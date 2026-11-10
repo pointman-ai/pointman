@@ -79,6 +79,28 @@ pub const READS: &[&str] = &[
 const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
 const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction"];
 
+/// The writes that make a reply's files (VEL-84; upload.rs): they name no thread, so [`Writes::Thread`] lets them through
+/// only for a post in its thread ([`For::Thread`], [`crate::Client::call_for`]). `UploadBytes` is the plain PUT of an
+/// upload's bytes (to core, or to the bucket's signed part), not a method of the API.
+pub const FOR_A_POST: &[&str] = &["CreateUpload", "UploadBytes", "CompleteUpload", "CreateFile"];
+/// A file's notes (VEL-84): they're on a file, not in a thread, so [`Writes::Thread`] lets them through only for a file
+/// whose every post is in its thread (asked of core: ListFilePosts), and an UpdateNote only for a note core has on that
+/// file ([`For::File`]; asked of core: ListNotes).
+pub const BY_FILE: &[&str] = &["CreateNote", "UpdateNote"];
+
+/// What a write that names no thread is for, said by its caller ([`crate::Client::call_for`]), so a client held to one
+/// thread can tell whether it lands there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum For {
+    /// nothing said: such a write goes only with every write allowed
+    #[default]
+    Nothing,
+    /// the files of a post in this thread: their uploads, and the file made of them
+    Thread(String),
+    /// a note on this file
+    File(String),
+}
+
 static PROCESS: OnceLock<Writes> = OnceLock::new();
 
 /// Holds every client in this process to `writes` from now on, its own setting or not. Once only: a second lock, even
@@ -128,6 +150,18 @@ pub fn check(
     token: &str,
     ask: &dyn Fn(&str, Value) -> Result<Value, Error>,
 ) -> Result<(), Error> {
+    check_for(writes, method, req, token, ask, &For::Nothing)
+}
+
+/// [`check`], with what the write is for when its request doesn't say (a reply's uploads, a note's file).
+pub fn check_for(
+    writes: &Writes,
+    method: &str,
+    req: &Value,
+    token: &str,
+    ask: &dyn Fn(&str, Value) -> Result<Value, Error>,
+    what: &For,
+) -> Result<(), Error> {
     if *writes == Writes::All || READS.contains(&method) {
         return Ok(());
     }
@@ -147,10 +181,39 @@ pub fn check(
             }
             None => false,
         }
+    } else if FOR_A_POST.contains(&method) {
+        *what == For::Thread(only.clone())
+    } else if BY_FILE.contains(&method) {
+        on_file_in(only, method, req, what, ask)?
     } else {
         false
     };
     if lands { Ok(()) } else { Err(withheld(method, writes)) }
+}
+
+/// Whether a note's write lands in `only`: its file (the request's, for a new note; the caller's, for a change, when core
+/// has the note on it) is on at least one post, and every post it's on is in `only`. A file on more posts than one page
+/// holds isn't one thread's.
+fn on_file_in(only: &str, method: &str, req: &Value, what: &For, ask: &dyn Fn(&str, Value) -> Result<Value, Error>) -> Result<bool, Error> {
+    let file = match (method, what) {
+        ("CreateNote", _) => req.pointer("/file/id").and_then(Value::as_str).map(str::to_string),
+        (_, For::File(f)) => Some(f.clone()),
+        _ => None,
+    };
+    let Some(file) = file else { return Ok(false) };
+    if method == "UpdateNote" {
+        let Some(note) = req.pointer("/note/id").and_then(Value::as_str) else { return Ok(false) };
+        let got = ask("ListNotes", json!({"file": {"id": file}, "page": {"limit": 500}}))?;
+        let notes = got["notes"].as_array().cloned().unwrap_or_default();
+        if !notes.iter().any(|n| n["id"] == note) {
+            return Ok(false);
+        }
+    }
+    let got = ask("ListFilePosts", json!({"file": {"id": file}, "page": {"limit": 50}}))?;
+    let posts = got["filePosts"].as_array().cloned().unwrap_or_default();
+    let more = got.pointer("/page/next").and_then(Value::as_str).is_some_and(|n| !n.is_empty());
+    let thread_of = |p: &Value| p.pointer("/thread/id").or_else(|| p.pointer("/post/thread/id")).and_then(Value::as_str).map(str::to_string);
+    Ok(!posts.is_empty() && !more && posts.iter().all(|p| thread_of(p).as_deref() == Some(only)))
 }
 
 /// Whether frames may go up the stream (a terminal's keys, a pane's edits): only with every write allowed.
@@ -236,6 +299,63 @@ mod tests {
         assert!(is_withheld(check(&w, "CreateTask", &json!({"thread": {"id": "thr_9"}}), "tok", &ask)), "only a post's writes");
         let said = check(&w, "CreatePost", &json!({"thread": {"id": "thr_1"}}), "tok", &ask).unwrap_err().to_string();
         assert_eq!(said, "CreatePost not sent: Next writes only in thr_9");
+    }
+
+    /// A reply's uploads and the file made of them name no thread: held to one, they go for a post in it, only.
+    #[test]
+    fn a_threads_uploads_go_for_its_posts_only() {
+        let w = Writes::Thread("thr_43983".into());
+        let here = For::Thread("thr_43983".into());
+        for m in FOR_A_POST {
+            assert!(check_for(&w, m, &json!({}), "tok", &no_ask, &here).is_ok(), "{m} for a post in thr_43983");
+            assert!(is_withheld(check_for(&w, m, &json!({}), "tok", &no_ask, &For::Thread("thr_28818".into()))), "{m} elsewhere");
+            assert!(is_withheld(check_for(&w, m, &json!({}), "tok", &no_ask, &For::Nothing)), "{m}, nothing said");
+            assert!(is_withheld(check(&w, m, &json!({}), "tok", &no_ask)), "{m} by check");
+            assert!(is_withheld(check_for(&Writes::None, m, &json!({}), "tok", &no_ask, &here)), "{m} read-only");
+            assert!(check_for(&Writes::All, m, &json!({}), "tok", &no_ask, &For::Nothing).is_ok());
+            assert!(!READS.contains(m));
+        }
+        for m in ["CreateUpload", "CompleteUpload", "CreateFile", "CreateNote", "UpdateNote"] {
+            assert!(crate::http::door_of(m).is_ok(), "{m} is the API's");
+        }
+        let said = check_for(&w, "CreateUpload", &json!({}), "tok", &no_ask, &For::Thread("thr_1".into())).unwrap_err().to_string();
+        assert_eq!(said, "CreateUpload not sent: Next writes only in thr_43983");
+    }
+
+    /// A note goes, held to one thread, when every post its file is on is there; a change, when core has the note on
+    /// that file too.
+    #[test]
+    fn a_threads_notes_go_on_its_files_only() {
+        let w = Writes::Thread("thr_43983".into());
+        let asked = RefCell::new(vec![]);
+        let ask = |m: &str, req: Value| -> Result<Value, Error> {
+            asked.borrow_mut().push(m.to_string());
+            let file = req["file"]["id"].as_str().unwrap_or("").to_string();
+            Ok(match (m, file.as_str()) {
+                ("ListNotes", "file_in") => json!({"notes": [{"id": "note_1"}]}),
+                ("ListNotes", _) => json!({"notes": []}),
+                ("ListFilePosts", "file_in") => json!({"filePosts": [{"post": {"id": "post_1"}, "thread": {"id": "thr_43983"}}]}),
+                ("ListFilePosts", "file_both") => json!({"filePosts": [{"post": {"id": "post_1"}, "thread": {"id": "thr_43983"}},
+                    {"post": {"id": "post_2", "thread": {"id": "thr_28818"}}}]}),
+                ("ListFilePosts", "file_many") => json!({"filePosts": [{"post": {"id": "post_1"}, "thread": {"id": "thr_43983"}}], "page": {"next": "c2"}}),
+                _ => json!({"filePosts": []}),
+            })
+        };
+        let note = |f: &str| json!({"file": {"id": f}, "text": "Brighter here", "x": 0.5, "y": 0.5});
+        assert!(check(&w, "CreateNote", &note("file_in"), "tok", &ask).is_ok(), "its file is only in thr_43983");
+        assert!(is_withheld(check(&w, "CreateNote", &note("file_both"), "tok", &ask)), "it's in another thread too");
+        assert!(is_withheld(check(&w, "CreateNote", &note("file_many"), "tok", &ask)), "on more posts than a page");
+        assert!(is_withheld(check(&w, "CreateNote", &note("file_none"), "tok", &ask)), "on no post");
+        assert!(is_withheld(check(&w, "CreateNote", &json!({"text": "x"}), "tok", &ask)), "no file named");
+        let resolve = json!({"note": {"id": "note_1"}, "resolved": true});
+        assert!(check_for(&w, "UpdateNote", &resolve, "tok", &ask, &For::File("file_in".into())).is_ok());
+        assert!(is_withheld(check_for(&w, "UpdateNote", &resolve, "tok", &ask, &For::File("file_both".into()))), "not on it");
+        assert!(is_withheld(check_for(&w, "UpdateNote", &json!({"note": {"id": "note_9"}, "resolved": true}), "tok", &ask, &For::File("file_in".into()))), "core hasn't that note on it");
+        assert!(is_withheld(check(&w, "UpdateNote", &resolve, "tok", &ask)), "nothing said: withheld");
+        assert!(is_withheld(check(&Writes::None, "CreateNote", &note("file_in"), "tok", &no_ask)), "read-only asks nothing");
+        assert!(asked.borrow().contains(&"ListNotes".to_string()) && asked.borrow().contains(&"ListFilePosts".to_string()));
+        let said = check(&w, "CreateNote", &note("file_both"), "tok", &ask).unwrap_err().to_string();
+        assert_eq!(said, "CreateNote not sent: Next writes only in thr_43983");
     }
 
     #[test]

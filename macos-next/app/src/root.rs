@@ -57,6 +57,9 @@ pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
+// dd-files: pointman://asset links open their file (VEL-84)
+#[path = "asset_links.rs"]
+pub mod asset_links;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
@@ -185,6 +188,8 @@ pub struct Root {
     bar_has_keys: bool,
     /// a file a search result opened, for Files to open once its view is made (`view_here`)
     file_wanted: Option<String>,
+    /// a file link's version and moment, for that file when Files opens it (asset_links.rs)
+    asset_at: Option<asset_links::At>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
     /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
@@ -342,6 +347,7 @@ impl Root {
             kept: None,
             search,
             file_wanted: None,
+            asset_at: None,
             hovered_item: None,
             list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
@@ -826,6 +832,7 @@ impl Root {
             Link::NotHere { kind, id } if kind == "machine" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Machine(id) });
             }
+            Link::File { file, version, seek } => self.open_asset(&file, version, seek, cx),
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
             Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
         }
@@ -2748,7 +2755,8 @@ impl Root {
                     v.update(cx, |v, _| v.set_mac_online(online));
                     // a search result's file, asked for before this screen was made (search.rs `reveal_file`)
                     if let Some(file) = self.file_wanted.take() {
-                        v.update(cx, |v, cx| v.open_file(&file, None, cx));
+                        let at = asset_links::at_for(&mut self.asset_at, &file);
+                        v.update(cx, |v, cx| v.open_file_at(&file, at.version, at.seek, cx));
                     }
                     self.files = Some(v);
                     self.files_thread = Some(thread.clone());

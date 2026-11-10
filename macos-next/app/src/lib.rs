@@ -12,6 +12,8 @@ pub mod layout;
 pub mod links;
 pub mod menus;
 pub mod root;
+// dd-files: POINTMAN_NEXT_OPEN=reply-files (VEL-84)
+pub mod reply_files;
 pub mod sidebar;
 /// `POINTMAN_NEXT_STILLS`: each window's still on SIGUSR1 (VEL-76): main.rs listens
 pub mod stills;
@@ -61,6 +63,8 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "files" => FILES,
         // and its first file zoomed to twice fit, its More menu open
         "files-zoomed-more" => FILES_ZOOMED_MORE,
+        // the Inbox's first thread, a chip on its reply in each state of going up (reply_files.rs)
+        "reply-files" => REPLY_FILES,
         _ => return None,
     })
 }
@@ -71,6 +75,8 @@ const FILES: &str = "place.files";
 const FILES_ZOOMED_MORE: &str = "place.files.zoomed_more";
 /// `settings-general`: Settings (`settings.open`) on its General page
 const SETTINGS_GENERAL: &str = "settings.open.general";
+/// `reply-files`: the Inbox's first thread with a chip in each upload state on its reply
+const REPLY_FILES: &str = "reply.files.staged";
 
 /// Opens what `POINTMAN_NEXT_OPEN` named (`opens_at_launch`), as its keys would. Open a Reference needs something with
 /// the keys: the Inbox's first thread and its newest post have them first, as ⇧⌘I, the list's first row and → would.
@@ -85,6 +91,15 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         let done = root.run("settings.open", window, cx);
         cx.notify();
         return done;
+    }
+    if action == REPLY_FILES {
+        for step in ["go.inbox", "list.first"] {
+            root.run(step, window, cx);
+        }
+        let Ok(paths) = reply_files::staged() else { return false };
+        root.reply.update(cx, |r, cx| r.attach_paths(&paths, cx));
+        cx.notify();
+        return true;
     }
     if action == FILES_ZOOMED_MORE {
         next_files::show_at_launch(true, true, cx);

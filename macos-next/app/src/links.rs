@@ -16,6 +16,8 @@ pub enum Link {
     Task(String),
     /// a channel or DM, by id
     Channel(String),
+    /// a file (`pointman://asset/2610?v=70&t=12.5`, VEL-84): at a version and a moment if the link names them
+    File { file: String, version: Option<String>, seek: Option<f64> },
     /// something Next has no screen for yet: its kind (member, file, run…) and id
     NotHere { kind: String, id: String },
     /// not a link Next can follow
@@ -56,6 +58,8 @@ pub fn parse(link: &str) -> Link {
         "channel" => Link::Channel(prefixed("ch", one)),
         // pointman://item/MB-123 (TaskRefs): a task by its ref, or its id
         "item" => Link::Task(one.into()),
+        // pointman://asset/2610?v=70&t=12.5: a file at a version and a moment (AppModel.route's `.asset`)
+        "asset" => file_link(one, q("v"), q("t")).unwrap_or_else(|| Link::Unknown(link.into())),
         kind => of_kind(kind, one, Some(link)),
     }
 }
@@ -70,8 +74,28 @@ fn of_kind(kind: &str, id: &str, url: Option<&str>) -> Link {
         "post" => Link::Post(prefixed("post", id)),
         "task" => Link::Task(id.into()),
         "channel" => Link::Channel(prefixed("ch", id)),
+        "file" | "asset" => file_link(id, None, None).unwrap_or_else(|| Link::Unknown(url.unwrap_or(kind).into())),
         _ => Link::NotHere { kind: kind.into(), id: id.into() },
     }
+}
+
+/// A file link's parts: its id (a number, `file_2610`, or an older `asset_2610`), its version (`v`: a number or
+/// `ver_70`) and its moment (`t` in seconds: one that isn't a number, or is below 0, is dropped, as Swift drops it).
+fn file_link(id: &str, v: Option<String>, t: Option<String>) -> Option<Link> {
+    let n = id.strip_prefix("asset_").unwrap_or(id);
+    let file = if n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() {
+        format!("file_{n}")
+    } else if n.starts_with("file_") {
+        n.to_string()
+    } else {
+        return None;
+    };
+    let version = v.and_then(|v| match v.parse::<u64>() {
+        Ok(n) => Some(format!("ver_{n}")),
+        Err(_) => v.starts_with("ver_").then_some(v),
+    });
+    let seek = t.and_then(|t| t.parse::<f64>().ok()).filter(|t| t.is_finite() && *t >= 0.);
+    Some(Link::File { file, version, seek })
 }
 
 /// core's id from a number in a URL (40 -> thr_40); an id already is one
@@ -87,6 +111,7 @@ pub fn words(link: &str) -> String {
         Link::Post(p) => format!("post {}", n(&p)),
         Link::Task(t) => t,
         Link::Channel(_) => "that channel".into(),
+        Link::File { .. } => "that file".into(),
         _ => "that".into(),
     }
 }
@@ -120,6 +145,7 @@ mod tests {
         assert_eq!(parse("pm:post:post_42264"), Link::Post("post_42264".into()));
         assert_eq!(parse("pm:task:task_1898"), Link::Task("task_1898".into()));
         assert_eq!(parse("pm:channel:ch_3"), Link::Channel("ch_3".into()));
+        assert_eq!(parse("pm:file:file_2610"), Link::File { file: "file_2610".into(), version: None, seek: None });
         assert_eq!(parse("pm:member:velocity"), Link::NotHere { kind: "member".into(), id: "velocity".into() });
         assert_eq!(parse("pm:task:"), Link::Unknown("task".into()));
     }
@@ -138,6 +164,17 @@ mod tests {
         assert_eq!(parse("pointman://member/shipwright"), Link::NotHere { kind: "member".into(), id: "shipwright".into() });
         assert_eq!(parse("pointman://terminal/term_42"), Link::NotHere { kind: "terminal".into(), id: "term_42".into() });
         assert_eq!(parse("pointman://thread/abc"), Link::Unknown("pointman://thread/abc".into()));
+        // a file, at a version and a moment (VEL-84)
+        let file = |f: &str, v: Option<&str>, t: Option<f64>| Link::File { file: f.into(), version: v.map(Into::into), seek: t };
+        assert_eq!(parse("pointman://asset/2610?v=70&t=12.5"), file("file_2610", Some("ver_70"), Some(12.5)));
+        assert_eq!(parse("pointman://asset/2610"), file("file_2610", None, None));
+        assert_eq!(parse("pointman://asset/2610?t=3"), file("file_2610", None, Some(3.)));
+        assert_eq!(parse("pointman://asset/file_2610?v=ver_70"), file("file_2610", Some("ver_70"), None));
+        assert_eq!(parse("pointman://asset/2610?v=70&t=nan"), file("file_2610", Some("ver_70"), None), "t=nan: no moment");
+        assert_eq!(parse("pointman://asset/2610?t=inf"), file("file_2610", None, None));
+        assert_eq!(parse("pointman://asset/2610?t=-4&v=x"), file("file_2610", None, None));
+        assert_eq!(parse("messageboard://asset/12"), file("file_12", None, None), "an older post's");
+        assert_eq!(parse("pointman://asset/abc"), Link::Unknown("pointman://asset/abc".into()));
         assert_eq!(parse("pointman://"), Link::Unknown("pointman://".into()));
     }
 

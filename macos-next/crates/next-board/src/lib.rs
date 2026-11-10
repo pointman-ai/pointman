@@ -41,6 +41,9 @@ pub mod today;
 pub mod trace_pages;
 pub mod workflow_writes;
 pub mod writes;
+// dd-files
+pub mod uploads;
+pub use uploads::UploadState;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
@@ -1167,6 +1170,24 @@ pub trait Board {
     /// (`/media/…`) on the board's address, a whole one as it is. None: a path, and no address to put it on.
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
+    }
+
+    // dd-files
+    /// Starts a reply's file going up at once, for a post in `thread` (VEL-84; Uploader.swift's `start`, as its chip is
+    /// added): its ticket for `upload_state`. None: this board takes the files only as the reply is sent (the fixture).
+    fn start_upload(&mut self, _thread: &str, _file: &Attachment) -> Option<u64> {
+        None
+    }
+    /// How a started upload is going; None for a ticket this board never gave (or has let go of, once sent).
+    fn upload_state(&self, _ticket: u64) -> Option<UploadState> {
+        None
+    }
+    /// Its chip's gone: it stops, and nothing's made of it (MB-889).
+    fn cancel_upload(&mut self, _ticket: u64) {}
+    /// `send`, the files' uploads started already (`tickets`, in `out.files`' order, every one done): the post names
+    /// the files they made. A board that starts none sends as `send` does.
+    fn send_uploaded(&mut self, thread: &str, out: Outgoing, _tickets: &[u64]) -> Result<Post, SendError> {
+        self.send(thread, out)
     }
 }
 
@@ -2667,6 +2688,19 @@ impl Board for FixtureBoard {
 
     fn workflow_schema(&self) -> WorkflowSchema {
         workflows::fixture().schema.clone()
+    }
+
+    // dd-files: staged by the file's name (uploads.rs)
+    fn start_upload(&mut self, _thread: &str, file: &Attachment) -> Option<u64> {
+        self.fixture_start_upload(file)
+    }
+
+    fn upload_state(&self, ticket: u64) -> Option<UploadState> {
+        self.fixture_upload_state(ticket)
+    }
+
+    fn cancel_upload(&mut self, ticket: u64) {
+        self.fixture_cancel_upload(ticket)
     }
 }
 
