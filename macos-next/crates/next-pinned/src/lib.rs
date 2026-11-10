@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, ScrollHandle,
-    SharedString, Window, div, prelude::*,
+    SharedString, Window, div, prelude::*, px,
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{Pin, SharedBoard};
@@ -34,6 +34,10 @@ pub const A_EMPTY: u64 = 220_003;
 pub const A_ROW0: u64 = 220_100;
 const A_END: u64 = 230_000;
 const ROWS: usize = 800;
+/// a row's face (brand v2), 30 pt, and the line between rows: the text's colour this faint (NSColor.separatorColor), as the
+/// Inbox panel's (list_panels.rs)
+const FACE: f32 = 30.;
+const SEPARATOR: f32 = 0.1;
 
 /// keys.toml's place for these keys
 pub const PLACE: &str = "pinned";
@@ -306,7 +310,7 @@ impl PinnedView {
     /// pinned colour, the author and when it was pinned; the post's words (three lines at most); its thread and channel.
     /// Picked, the theme's tint behind it as a list's picked row (PaneBackdrop.swift:103): the accent while the list has
     /// the keys, else the highlight, at a chip's opacity, no edge.
-    fn row(&self, ix: usize, pin: &Pin, keys_here: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn row(&self, ix: usize, pin: &Pin, keys_here: bool, separator: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = palette(cx).clone();
         let on = self.selected.as_deref() == Some(pin.post.as_str());
         let post = pin.post.clone();
@@ -329,12 +333,25 @@ impl PinnedView {
             .cursor_pointer()
             .when(on, |d| d.bg(tokens::alpha(tint, Fill::CHIP)))
             .child(track(&self.rects, A_ROW0 + ix as u64))
+            // the inset list's line under a row (PinnedListView.swift:44, .listStyle(.inset)): from the words' edge, past
+            // the face, to the row's end; none under the last, none beside the picked one, whose tint stands alone
+            .when(separator, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom(px(0.))
+                        .left(pt(Shell::ROW_INSET + FACE + 10.))
+                        .right(pt(Shell::ROW_INSET))
+                        .h(px(1.))
+                        .bg(tokens::alpha(p.text, SEPARATOR)),
+                )
+            })
             // the face a post draws (brand v2), 30 pt; a pin doesn't carry its author's kind, so a person's round
             .child(next_posts::post::face(
                 pin.author.as_deref().unwrap_or_default(),
                 pin.author_name.trim_start_matches('@'),
                 false,
-                30.,
+                FACE,
                 &p,
             ))
             .child(
@@ -383,8 +400,13 @@ impl Render for PinnedView {
             let shown = if self.loaded() { unavailable(&p, Some("pin"), EMPTY_TITLE, Some(EMPTY_NOTE)) } else { unavailable(&p, None, LOADING, None) };
             div().relative().flex_1().flex().items_center().justify_center().child(track(&self.rects, A_EMPTY)).child(shown).into_any_element()
         } else {
-            let rows: Vec<gpui::AnyElement> =
-                self.pins().to_vec().iter().take(ROWS).enumerate().map(|(i, pin)| self.row(i, pin, keys_here, cx)).collect();
+            let pins: Vec<Pin> = self.pins().iter().take(ROWS).cloned().collect();
+            let on = |i: usize| pins.get(i).is_some_and(|pin| self.selected.as_deref() == Some(pin.post.as_str()));
+            let rows: Vec<gpui::AnyElement> = pins
+                .iter()
+                .enumerate()
+                .map(|(i, pin)| self.row(i, pin, keys_here, i + 1 < pins.len() && !on(i) && !on(i + 1), cx))
+                .collect();
             div()
                 .id("pinned-list")
                 .relative()
