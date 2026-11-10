@@ -126,9 +126,12 @@ mod mac {
 
     use gpui::{Bounds, IntoElement, Pixels, Window, canvas, deferred, prelude::*};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Method, Sel};
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow, NSWorkspace};
+    use objc2_app_kit::{
+        NSAccessibilityUnignoredChildren, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow,
+        NSWorkspace,
+    };
     use objc2_foundation::{NSArray, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
     use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -185,6 +188,10 @@ mod mac {
         hidden: Cell<bool>,
         covered: Cell<bool>,
         clicked: Cell<bool>,
+        /// for POINTMAN_NEXT_AX_TRACE: what hid it last, and how often it's been set showing and been hidden
+        hid_by: Cell<&'static str>,
+        shown_n: Cell<u32>,
+        hidden_n: Cell<u32>,
     }
 
     impl Page {
@@ -198,6 +205,9 @@ mod mac {
                 hidden: Cell::new(true),
                 covered: Cell::new(false),
                 clicked: Cell::new(false),
+                hid_by: Cell::new("never shown"),
+                shown_n: Cell::new(0),
+                hidden_n: Cell::new(0),
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -251,6 +261,7 @@ mod mac {
         fn apply(&self) {
             let Some(now) = self.placed.get() else { return };
             if !now.shows() || self.covered.get() {
+                self.hid_by.set(if self.covered.get() { "covered" } else { "none of it shows" });
                 self.hide();
                 return;
             }
@@ -258,13 +269,17 @@ mod mac {
                 return;
             }
             let views = self.views.borrow();
-            let Some(v) = views.as_ref() else { return };
+            let Some(v) = views.as_ref() else {
+                self.hid_by.set("not made");
+                return;
+            };
             let flipped = v.gpui.isFlipped();
             v.clip.setFrame(rect(now.clip_frame(flipped)));
             v.web.setFrame(rect(now.page_frame(flipped)));
             v.clip.setHidden(false);
             self.set.set(Some(now));
             self.hidden.set(false);
+            self.shown_n.set(self.shown_n.get().wrapping_add(1));
         }
 
         /// Off the window: it stops showing, and if it had the keys, GPUI's view has them again.
@@ -277,6 +292,7 @@ mod mac {
                 v.clip.setHidden(true);
             }
             self.hidden.set(true);
+            self.hidden_n.set(self.hidden_n.get().wrapping_add(1));
         }
 
         fn web(&self) -> Option<Retained<WKWebView>> {
@@ -375,6 +391,30 @@ mod mac {
         fn is_on(&self, gpui: &NSView) -> bool {
             self.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.gpui, gpui))
         }
+
+        /// for the trace: whether it's on `gpui` and showing, and if not, what hid it last
+        fn why(&self, gpui: &NSView) -> String {
+            let made = self.views.borrow().is_some();
+            let placed = match self.placed.get() {
+                Some(p) => {
+                    let v = p.visible();
+                    // its own box and its clip as GPUI gave them: which of the two has no height
+                    format!("{}x{} ({p:?})", f32::from(v.size.width), f32::from(v.size.height))
+                }
+                None => "never".to_string(),
+            };
+            format!(
+                "made {made}, on {}, hidden {}, covered {}, showing {placed}, drawn {} in frame {}, hid by {}, set showing {} hidden {} times",
+                self.is_on(gpui),
+                self.hidden.get(),
+                self.covered.get(),
+                self.drawn.get(),
+                FRAME.with(|f| f.get()),
+                self.hid_by.get(),
+                self.shown_n.get(),
+                self.hidden_n.get()
+            )
+        }
     }
 
     impl Drop for Page {
@@ -404,6 +444,7 @@ mod mac {
         let frame = FRAME.with(|f| f.get());
         for p in live() {
             if p.is_on(gpui) && p.drawn.get() != frame {
+                p.hid_by.set("not drawn this frame");
                 p.hide();
             }
         }
@@ -429,49 +470,99 @@ mod mac {
 
     // ---------------------------------------------------------------- the accessibility tree (VEL-92)
     //
-    // GPUI's window answers accessibility through accesskit's subclassing adapter, which replaces its view's
-    // `accessibilityChildren` and `accessibilityHitTest:` with accesskit's own tree: a native view on it (a page's
-    // web view) never joins. So the view gets one more subclass, of the class it has then (accesskit's): its children
-    // are accesskit's and then each page's web view showing on it, and a hit test inside a showing page is WebKit's.
-    // A page that's hidden (under a menu, off screen) is neither, so what's drawn over it keeps its own.
+    // GPUI's window answers accessibility through accesskit's subclassing adapter: a class it puts over GPUI's view
+    // (`AccessKitSubclassOf…`) whose `accessibilityChildren` and `accessibilityHitTest:` give accesskit's own tree, so a
+    // native view on it (a page's web view) never joins. Those two methods of that class take ours in front, once: the
+    // children are accesskit's and then each page's web view showing on the view, and a hit test inside a showing page
+    // is WebKit's. A page that's hidden (under a menu, off screen) is neither, so what's drawn over it keeps its own.
+    //
+    // The view's class stays as it is. AppKit's key-value observing subclasses it in turn (accesskit's adapter says so),
+    // and a class of ours over KVO's is dropped when KVO puts its own back, or breaks KVO: the Air's first check with
+    // the switch on (a class of ours on the view) found no web view in the tree.
 
-    /// Each class we made, by the class it's made from (their addresses).
-    static AX_CLASSES: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+    /// accesskit's methods as they were, by the class they're on (its address): children, then hit test.
+    static AX_PATCHED: std::sync::Mutex<Vec<(usize, Imp, Imp)>> = std::sync::Mutex::new(Vec::new());
 
-    /// The class ours was made from, for `super`: None when `class` isn't one of ours.
-    fn ax_base_of(class: &AnyClass) -> Option<&'static AnyClass> {
-        let mine = class as *const AnyClass as usize;
-        let base = AX_CLASSES.lock().unwrap().iter().find(|(_, m)| *m == mine).map(|(b, _)| *b)?;
-        Some(unsafe { &*(base as *const AnyClass) })
+    type ChildrenFn = unsafe extern "C-unwind" fn(&NSView, Sel) -> *mut AnyObject;
+    type HitFn = unsafe extern "C-unwind" fn(&NSView, Sel, NSPoint) -> *mut AnyObject;
+
+    /// `class`'s own `sel` (not one it inherits)
+    fn own_method(class: &AnyClass, sel: Sel) -> Option<&Method> {
+        let m = class.instance_method(sel)?;
+        let inherited = class.superclass().and_then(|s| s.instance_method(sel));
+        if inherited.is_some_and(|i| std::ptr::eq(i, m)) { None } else { Some(m) }
     }
 
-    /// Ours, from the view's class now (made once per class).
-    fn ax_class_of(base: &'static AnyClass) -> Option<&'static AnyClass> {
-        let key = base as *const AnyClass as usize;
-        if let Some(&(_, mine)) = AX_CLASSES.lock().unwrap().iter().find(|(b, _)| *b == key) {
-            return Some(unsafe { &*(mine as *const AnyClass) });
-        }
-        let name = std::ffi::CString::new(format!("PointmanNextPagesOf{}", base.name().to_string_lossy())).ok()?;
-        let mut builder = ClassBuilder::new(&name, base)?;
-        unsafe {
-            builder.add_method(sel!(accessibilityChildren), ax_children as unsafe extern "C-unwind" fn(_, _) -> _);
-            builder.add_method(sel!(accessibilityHitTest:), ax_hit_test as unsafe extern "C-unwind" fn(_, _, _) -> _);
-        }
-        let mine: &'static AnyClass = builder.register();
-        AX_CLASSES.lock().unwrap().push((key, mine as *const AnyClass as usize));
-        Some(mine)
-    }
-
-    /// GPUI's view takes our subclass, unless it has it already.
-    fn ax_install(gpui: &NSView) {
+    /// accesskit's class over GPUI's view `gpui` (the view's own class, or one under KVO's over it)
+    fn accesskit_class(gpui: &NSView) -> Option<&'static AnyClass> {
         let any: &AnyObject = gpui;
-        let now = any.class();
-        if ax_base_of(now).is_some() {
+        let mut class: Option<&'static AnyClass> = Some(any.class());
+        while let Some(c) = class {
+            if c.name().to_bytes().starts_with(b"AccessKitSubclassOf") {
+                return Some(c);
+            }
+            class = c.superclass();
+        }
+        None
+    }
+
+    /// accesskit's class over `gpui` takes our two methods, unless it has them already.
+    fn ax_install(gpui: &NSView) {
+        let Some(class) = accesskit_class(gpui) else {
+            // no accesskit: AppKit's own children of a view are its subviews', the web view's among them
+            eprintln!("ax: no accesskit class over {}: page panels left to AppKit", class_chain(gpui));
+            return;
+        };
+        let key = class as *const AnyClass as usize;
+        let mut patched = AX_PATCHED.lock().unwrap();
+        if patched.iter().any(|(c, _, _)| *c == key) {
             return;
         }
-        if let Some(mine) = ax_class_of(now) {
-            unsafe { AnyObject::set_class(any, mine) };
+        let (Some(children), Some(hit)) =
+            (own_method(class, sel!(accessibilityChildren)), own_method(class, sel!(accessibilityHitTest:)))
+        else {
+            eprintln!("ax: {} has no accessibilityChildren / accessibilityHitTest: of its own: page panels not in the tree", class_chain(gpui));
+            return;
+        };
+        let mine_children: ChildrenFn = ax_children;
+        let mine_hit: HitFn = ax_hit_test;
+        // SAFETY: each is the same method's signature as the one it takes the place of (accesskit's `children` and
+        // `hit_test`), and ours call those through what `set_implementation` gives back.
+        unsafe {
+            let theirs_children = children.set_implementation(std::mem::transmute::<ChildrenFn, Imp>(mine_children));
+            let theirs_hit = hit.set_implementation(std::mem::transmute::<HitFn, Imp>(mine_hit));
+            patched.push((key, theirs_children, theirs_hit));
         }
+        eprintln!("ax: page panels join accesskit's tree on {}", class_chain(gpui));
+    }
+
+    /// `gpui`'s classes, its own first: for the log
+    fn class_chain(gpui: &NSView) -> String {
+        let any: &AnyObject = gpui;
+        let mut names = vec![];
+        let mut class: Option<&AnyClass> = Some(any.class());
+        while let Some(c) = class
+            && names.len() < 4
+        {
+            names.push(c.name().to_string_lossy().into_owned());
+            class = c.superclass();
+        }
+        names.join(" < ")
+    }
+
+    /// accesskit's methods for `this` (a view of a class we patched, or one over it)
+    fn theirs(this: &NSView) -> Option<(Imp, Imp)> {
+        let any: &AnyObject = this;
+        let patched = AX_PATCHED.lock().unwrap();
+        let mut class: Option<&AnyClass> = Some(any.class());
+        while let Some(c) = class {
+            let key = c as *const AnyClass as usize;
+            if let Some(&(_, ch, hit)) = patched.iter().find(|(k, _, _)| *k == key) {
+                return Some((ch, hit));
+            }
+            class = c.superclass();
+        }
+        None
     }
 
     /// the web views of the pages showing on `gpui`
@@ -479,28 +570,79 @@ mod mac {
         live().iter().filter(|p| p.is_on(gpui) && !p.hidden.get()).filter_map(|p| p.web()).collect()
     }
 
-    unsafe extern "C-unwind" fn ax_children(this: &NSView, _cmd: Sel) -> *mut AnyObject {
-        let any: &AnyObject = this;
-        let base = ax_base_of(any.class()).unwrap_or(NSView::class());
-        let theirs: *mut NSArray<AnyObject> = unsafe { msg_send![super(this, base), accessibilityChildren] };
+    thread_local! {
+        /// POINTMAN_NEXT_AX_TRACE=1: a line each time what the tree is told changes (for the Air's check)
+        static TRACING: bool = std::env::var_os("POINTMAN_NEXT_AX_TRACE").is_some();
+        static TRACED: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    fn tracing() -> bool {
+        TRACING.with(|on| *on)
+    }
+
+    fn trace(line: String) {
+        if TRACED.with(|l| l.replace(line.clone()) != line) {
+            eprintln!("ax: {line}");
+        }
+    }
+
+    unsafe extern "C-unwind" fn ax_children(this: &NSView, cmd: Sel) -> *mut AnyObject {
+        let theirs: *mut AnyObject = match self::theirs(this) {
+            // SAFETY: accesskit's `children`, which this one took the place of
+            Some((ch, _)) => unsafe { std::mem::transmute::<Imp, ChildrenFn>(ch)(this, cmd) },
+            None => unsafe { msg_send![super(this, NSView::class()), accessibilityChildren] },
+        };
         let webs = showing_on(this);
         if webs.is_empty() {
-            return theirs.cast();
+            if tracing() {
+                let pages = live();
+                let each: Vec<String> = pages.iter().map(|p| p.why(this)).collect();
+                trace(format!("children: accesskit's only ({} pages made: {})", pages.len(), each.join("; ")));
+            }
+            return theirs;
         }
         let all: Retained<NSMutableArray<AnyObject>> = NSMutableArray::new();
-        if let Some(t) = unsafe { theirs.as_ref() } {
-            all.addObjectsFromArray(t);
-        }
+        let theirs: *mut NSArray<AnyObject> = theirs.cast();
+        let n_theirs = match unsafe { theirs.as_ref() } {
+            Some(t) => {
+                all.addObjectsFromArray(t);
+                t.count()
+            }
+            None => 0,
+        };
+        let raw: Retained<NSMutableArray<AnyObject>> = NSMutableArray::new();
         for w in &webs {
             let any: &AnyObject = w;
-            all.addObject(any);
+            raw.addObject(any);
+        }
+        // a web view that says it's ignored is its children here, as AppKit's own lists are
+        let webs_in = unsafe { NSAccessibilityUnignoredChildren(&raw) };
+        let n_webs = webs_in.count();
+        for i in 0..n_webs {
+            all.addObject(&webs_in.objectAtIndex(i));
+        }
+        if tracing() {
+            let each: Vec<String> = webs.iter().map(|w| web_line(w)).collect();
+            trace(format!("children: accesskit's {n_theirs}, pages {} showing -> {n_webs} ({})", webs.len(), each.join("; ")));
         }
         Retained::autorelease_return(all).cast()
     }
 
-    unsafe extern "C-unwind" fn ax_hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
-        let any: &AnyObject = this;
-        let base = ax_base_of(any.class()).unwrap_or(NSView::class());
+    /// what a web view says of itself to accessibility: for the trace
+    fn web_line(w: &WKWebView) -> String {
+        unsafe {
+            let ignored: bool = msg_send![w, accessibilityIsIgnored];
+            let role: Option<Retained<NSString>> = msg_send![w, accessibilityRole];
+            let kids: Option<Retained<NSArray<AnyObject>>> = msg_send![w, accessibilityChildren];
+            format!(
+                "ignored {ignored}, role {}, children {}",
+                role.map(|r| r.to_string()).unwrap_or_else(|| "none".into()),
+                kids.map(|k| k.count()).unwrap_or(0)
+            )
+        }
+    }
+
+    unsafe extern "C-unwind" fn ax_hit_test(this: &NSView, cmd: Sel, point: NSPoint) -> *mut AnyObject {
         // the part of a page that shows, as a click's (`under`): not a part its clip hides, nor a page under a menu
         if let Some(window) = this.window() {
             let at = window.convertPointFromScreen(point);
@@ -509,7 +651,11 @@ mod mac {
                 return unsafe { msg_send![&*web, accessibilityHitTest: point] };
             }
         }
-        unsafe { msg_send![super(this, base), accessibilityHitTest: point] }
+        match self::theirs(this) {
+            // SAFETY: accesskit's `hit_test`, which this one took the place of
+            Some((_, hit)) => unsafe { std::mem::transmute::<Imp, HitFn>(hit)(this, cmd, point) },
+            None => unsafe { msg_send![super(this, NSView::class()), accessibilityHitTest: point] },
+        }
     }
 
     /// Keys and clicks, before AppKit sends them on: see the module's words.
