@@ -1274,10 +1274,12 @@ fn s11_zoom_steps(cx: &mut TestAppContext) {
 }
 
 /// the lead of the last checks (clicks at a zoom). at 150% a click on a thread row's words opens it, and one on a
-/// sidebar row opens its place: what's drawn and what's clicked agree
+/// sidebar row opens its place: what's drawn and what's clicked agree. The sidebar row is the lowest one on screen with
+/// another place: at 150% the sidebar's channels are under its foot, scrolled out of sight (its rows 32 pt apart, the
+/// search field over them), and a click there isn't on anything drawn
 #[gpui::test]
 fn s13x_clicks_at_150(cx: &mut TestAppContext) {
-    use pointman_next::root::{A_SIDE_ROW, A_THREAD_ROW};
+    use pointman_next::root::{A_SIDE_MAC, A_SIDE_ROW, A_THREAD_ROW};
     let mut s = harness::open(cx);
     s.settings("zoom = 1.5\n");
     assert_eq!(s.read(|r| r.zoom), 1.5, "the window at 150%");
@@ -1288,13 +1290,17 @@ fn s13x_clicks_at_150(cx: &mut TestAppContext) {
     s.draw();
     assert_eq!(s.read(|r| r.item_ix), Some(2), "a click on the third row's words opened it");
     let here = s.place();
-    let (ix, place) = s
-        .read(|r| r.rows.iter().enumerate().find_map(|(i, x)| x.place().filter(|p| matches!(p, Place::Channel(_)) && **p != here).map(|p| (i, p.clone()))))
-        .expect("another channel in the sidebar");
-    let side = rect(&mut s, A_SIDE_ROW + ix as u64).expect("its sidebar row is drawn");
+    // the foot's first line ("Mac online") is under the foot's hairline: a row ending over it is on screen
+    let foot = rect(&mut s, A_SIDE_MAC).expect("the sidebar's foot is drawn");
+    let places: Vec<(usize, Place)> = s.read(|r| r.rows.iter().enumerate().filter_map(|(i, x)| x.place().filter(|p| **p != here).map(|p| (i, p.clone()))).collect());
+    let (place, side) = places
+        .into_iter()
+        .filter_map(|(i, p)| rect(&mut s, A_SIDE_ROW + i as u64).filter(|b| b.bottom() <= foot.top()).map(|b| (p, b)))
+        .last()
+        .expect("a sidebar row with another place, on screen");
     s.cx.simulate_click(side.center(), gpui::Modifiers::none());
     s.draw();
-    assert_eq!(s.place(), place, "a click on a sidebar row opened its channel");
+    assert_eq!(s.place(), place, "a click on a sidebar row opened its place");
 }
 
 /// 11. ⌥⌘R goes to the reply box from the list; ⇧⌘I opens the inbox
