@@ -54,17 +54,31 @@ pub fn toolbar_measured(
         .when(lights, |d| d.child(sidebar_switch(p)))
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .when_some(title, |d, t| {
-                    let words = div().typed(TypeStyle::Title3, p).text_color(p.text).truncate().child(t);
-                    match title_at {
-                        // in a row, the words are as wide as they are (down to nothing, truncated), and that's measured
-                        Some(at) => d.child(div().flex().min_w_0().child(words.relative().min_w_0().child(at))),
-                        None => d.child(words),
-                    }
+                    let d = d.child(div().typed(TypeStyle::Title3, p).text_color(p.text).truncate().child(t.clone()));
+                    // where the words end is measured on an unseen copy as wide as they are, down to the column's
+                    // width: the words themselves stay as wide as the column. Sized to their own width they'd be cut,
+                    // as gpui's truncate_line adds up the letters unkerned, a few px over the kerned width the words
+                    // are laid out at ("Workflo…" at 200%)
+                    d.when_some(title_at, |d, at| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .max_w_full()
+                                .typed(TypeStyle::Title3, p)
+                                .whitespace_nowrap()
+                                .text_color(gpui::transparent_black())
+                                .child(t)
+                                .child(at),
+                        )
+                    })
                 })
                 .when_some(subtitle, |d, s| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(s))),
         )
