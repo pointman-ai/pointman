@@ -4393,14 +4393,17 @@ mod tests {
         let bar = drawn(cx, one, P_BAR).expect("the bar, with the pointer in the band");
         assert_eq!(bar.top(), panel.top(), "over the top, not above it");
         assert!(drawn(cx, one, P_CLOSE).is_some() && posts_top(cx) == before, "its buttons; what's under it stays");
-        // the thread's own header under it is covered whole, to where its posts start: no line of it shows cut
+        // the thread's own header under it is covered whole, to where its posts start: no line of it shows cut. The cover's
+        // node sits inside its 1 pt divider (an absolute child starts inside its parent's border), so the divider is the
+        // last point between it and the posts
         draw(cx);
         let cover = drawn(cx, one, P_COVER).expect("the header covered");
         let posts = root.read_with(cx, |r, cx| {
             r.posts_view.as_ref().expect("the window's posts").read(cx).ctx().rects.borrow().get(&next_posts::post::A_ROOT).copied()
         });
         let posts = posts.expect("the posts' list");
-        assert!((f32::from(cover.bottom() - posts.top())).abs() < 1. && cover.top() == panel.top(), "{cover:?} to {posts:?}");
+        let divider = 1.;
+        assert!((f32::from(posts.top() - cover.bottom()) - divider).abs() < 0.5 && cover.top() == panel.top(), "{cover:?} to {posts:?}");
         cx.simulate_mouse_move(panel.center(), None, gpui::Modifiers::none());
         draw(cx);
         assert!(drawn(cx, one, P_BAR).is_none(), "gone once the pointer's below the band");
