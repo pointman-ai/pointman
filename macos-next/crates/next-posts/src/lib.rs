@@ -1596,6 +1596,67 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_narrow_spawn_card_cuts_its_machine_chip_and_keeps_its_state(cx: &mut TestAppContext) {
+        use gpui::px;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let draw = |w: f32, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_resize(gpui::size(px(w), px(700.)));
+            // drawn, measured, drawn again as it fits
+            for _ in 0..2 {
+                cx.update(|window, cx| window.draw(cx).clear());
+                cx.run_until_parked();
+            }
+        };
+        // GPUI keeps an element's debug bounds after it stops being drawn, so what a card shows is read from how much of
+        // it fits (0 all, 1 all but its kind, 2 neither its kind nor its machine), and only what's drawn is measured
+        let bounds = |cx: &mut gpui::VisualTestContext, what: &str, key: &str| cx.debug_bounds(Box::leak(format!("spawn-{what} {key}").into_boxed_str()));
+        let fit = |cx: &mut gpui::VisualTestContext, key: &str| view.read_with(cx, |v, _| v.ctx.state.borrow().spawn_fit.get(&format!("{key}-fit")).copied().unwrap_or(0));
+        // the spawn card at the top of the window: "@vel23-gpui · Claude Code on jamess-macbook-air · Ready" under "2 new"
+        draw(900., cx);
+        let keys: Vec<String> = view.read_with(cx, |v, _| {
+            let spawn = |b: &next_board::pb::Block| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_)));
+            v.posts().iter().flat_map(|p| p.blocks.iter().enumerate().filter(|(_, b)| spawn(b)).map(|(i, _)| format!("{}-b{i}", p.id)).collect::<Vec<_>>()).collect()
+        });
+        let key = keys
+            .iter()
+            .filter_map(|k| bounds(cx, "card", k).filter(|b| b.top() >= px(0.) && b.top() < px(700.)).map(|b| (b.top(), k.clone())))
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+            .map(|(_, k)| k)
+            .expect("a spawn card in the window");
+        let mut seen = vec![];
+        for w in (240..=900).rev().step_by(20) {
+            draw(w as f32, cx);
+            let card = bounds(cx, "card", &key).expect("the card");
+            let state = bounds(cx, "state", &key).expect("its state");
+            assert!(card.top() >= px(0.) && card.bottom() <= px(700.), "{w}: the card stays in the window: {card:?}");
+            assert!(state.right() <= card.right(), "{w}: its state stays in the card: {state:?} in {card:?}");
+            let level = fit(cx, &key);
+            if level < 2 {
+                let inside = |b: gpui::Bounds<gpui::Pixels>| b.top() >= card.top() && b.bottom() <= card.bottom();
+                let runs = bounds(cx, "runs", &key).filter(|b| inside(*b)).unwrap_or_else(|| panic!("{w}: what it runs, in the card"));
+                let chip = bounds(cx, "machine", &key).filter(|b| inside(*b)).unwrap_or_else(|| panic!("{w}: its chip, in the card"));
+                assert!(runs.right() <= state.left(), "{w}: what it runs comes before the state: {runs:?} then {state:?}");
+                // never a sliver: what shows is at least its narrowest, inside the piece
+                assert!(chip.size.width >= px(24.) && chip.right() <= runs.right() + px(0.5), "{w}: {chip:?} in {runs:?}");
+                if level == 0 {
+                    let kind = bounds(cx, "kind", &key).filter(|b| inside(*b)).unwrap_or_else(|| panic!("{w}: its kind, in the card"));
+                    assert!(kind.size.width >= px(23.5) && kind.right() <= chip.left(), "{w}: its kind, a letter and its … at least: {kind:?}");
+                }
+                if w == 900 {
+                    assert!(level == 0 && chip.size.width > px(100.), "900: all of it, the chip's name whole: {chip:?}");
+                }
+            }
+            seen.push((w, level));
+        }
+        // narrower only ever shows less, and each step is seen: the kind goes first, then "on", the chip and the "·"
+        assert!(seen.windows(2).all(|p| p[1].1 >= p[0].1), "{seen:?}");
+        assert!((0..=2).all(|l| seen.iter().any(|s| s.1 == l)), "all, all but its kind, and neither: {seen:?}");
+        assert_eq!(seen.last().map(|s| s.1), Some(2), "at 240: \"@vel23-gpui · ✓ Ready\" {seen:?}");
+    }
+
+    #[gpui::test]
     fn the_tree_has_one_node_per_post_and_offscreen_ones_scroll(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
