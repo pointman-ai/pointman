@@ -443,7 +443,7 @@ mod tests {
         let labels: Vec<String> = root.children().iter().filter_map(|c| node(c.0)).filter_map(|n| n.label().map(str::to_string)).collect();
         assert_eq!(labels, [RELOAD, BROWSER], "no Back with no page before");
         assert!(node(A_PAGE_RELOAD).is_some_and(|n| n.role() == Role::Button && n.supports_action(A11yAction::Click)));
-        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), data: None };
+        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
         assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_RELOAD), cx)));
         assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_END + 1), cx)), "not its node");
     }
