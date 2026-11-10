@@ -184,6 +184,17 @@ pub fn words(i: &TodayInput) -> String {
 /// The fixture's day: its Today is this day's, and history counts back from it.
 pub const FIXTURE_DAY: (i32, i32, i32) = (2026, 11, 7);
 
+/// A thread's newest post as Today's card says it, as core's needs_you item does: its id, its author's handle, its
+/// first line, where it is (#its-channel, or DM) and when it was posted (RFC 3339; the card's "12 min. ago").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardPost {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    pub context: String,
+    pub at: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 struct FixTodo {
     id: String,
@@ -276,8 +287,8 @@ impl TodayFixture {
     }
 
     /// One of core's sections, as it is now; None for an id core hasn't.
-    pub fn section(&self, id: &str, needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<(String, String, String, String)>) -> Option<TodaySection> {
-        let cards: Vec<&Thread> = needs_you.iter().filter(|t| !self.dismissed.iter().any(|d| last_post(&t.id).is_some_and(|p| &p.0 == d))).collect();
+    pub fn section(&self, id: &str, needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<CardPost>) -> Option<TodaySection> {
+        let cards: Vec<&Thread> = needs_you.iter().filter(|t| !self.dismissed.iter().any(|d| last_post(&t.id).is_some_and(|p| &p.id == d))).collect();
         let v = match id {
             "rings" => {
                 let n = cards.len() as u32;
@@ -294,12 +305,16 @@ impl TodayFixture {
                     .iter()
                     .take(3)
                     .filter_map(|t| {
-                        let (post, author, text, context) = last_post(&t.id)?;
+                        let CardPost { id: post, author, text, context, at } = last_post(&t.id)?;
                         let num = |s: &str| s.rsplit('_').next().unwrap_or(s).to_string();
-                        Some(json!({"id": post, "title": t.title, "subtitle": text, "who": {"name": author},
+                        let mut item = json!({"id": post, "title": t.title, "subtitle": text, "who": {"name": author},
                             "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision", "context": context,
                             "link": format!("messageboard://thread/{}?post={}", num(&t.id), num(&post)),
-                            "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}))
+                            "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]});
+                        if let Some(at) = at {
+                            item["at"] = json!(at);
+                        }
+                        Some(item)
                     })
                     .collect();
                 if items.is_empty() {
@@ -330,7 +345,7 @@ impl TodayFixture {
     }
 
     /// Today in `order` (your app.today.sections), core's sections only.
-    pub fn page(&self, order: &[String], needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<(String, String, String, String)>) -> Today {
+    pub fn page(&self, order: &[String], needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<CardPost>) -> Today {
         let sections: Vec<TodaySection> = order.iter().filter_map(|id| self.section(id, needs_you, last_post)).collect();
         let mut page: Today = from(json!({"day": date(FIXTURE_DAY)}));
         page.sections = sections;
@@ -476,7 +491,7 @@ const PAST: [((i32, i32, i32), &[(&str, bool)]); 3] = [
 mod tests {
     use super::*;
 
-    fn none(_: &str) -> Option<(String, String, String, String)> {
+    fn none(_: &str) -> Option<CardPost> {
         None
     }
 

@@ -316,6 +316,8 @@ struct TextLayoutInner {
     lines: SmallVec<[WrappedLine; 1]>,
     line_height: Pixels,
     wrap_width: Option<Pixels>,
+    /// pointman (VEL-65): the width a one-line text was cut at, part of what its layout is kept for
+    truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
 }
@@ -334,7 +336,7 @@ impl TextLayout {
             .line_height
             .to_pixels(font_size.into(), window.rem_size());
 
-        let mut runs = if let Some(runs) = runs {
+        let runs = if let Some(runs) = runs {
             runs
         } else {
             vec![text_style.to_run(text.len())]
@@ -353,49 +355,88 @@ impl TextLayout {
                     None
                 };
 
-                let (truncate_width, truncation_suffix) =
-                    if let Some(text_overflow) = text_style.text_overflow.clone() {
-                        let width = known_dimensions.width.or(match available_space.width {
-                            crate::AvailableSpace::Definite(x) => match text_style.line_clamp {
-                                Some(max_lines) => Some(x * max_lines),
-                                None => Some(x),
-                            },
-                            _ => None,
-                        });
+                // pointman (VEL-75, VEL-65): any line_clamp, at a known width, cuts its last line itself and ends it in
+                // the suffix (clamp_lines): text_ellipsis's, else "…", as SwiftUI's lineLimit and CSS's line-clamp draw
+                // it. Upstream truncated the whole text to n widths as one line, or with no ellipsis left the rest on
+                // the last line, where the box clipped it mid-letter.
+                let clamp = match (text_style.line_clamp, wrap_width) {
+                    (Some(max_lines), Some(width)) => {
+                        let suffix = match &text_style.text_overflow {
+                            Some(TextOverflow::Truncate(suffix)) => suffix.clone(),
+                            None => SharedString::new_static("…"),
+                        };
+                        Some((suffix, max_lines, width))
+                    }
+                    _ => None,
+                };
 
-                        match text_overflow {
-                            TextOverflow::Truncate(s) => (width, s),
-                        }
-                    } else {
-                        (None, "".into())
-                    };
+                let (truncate_width, truncation_suffix) = if clamp.is_some() {
+                    (None, "".into())
+                } else if let Some(text_overflow) = text_style.text_overflow.clone() {
+                    let width = known_dimensions.width.or(match available_space.width {
+                        crate::AvailableSpace::Definite(x) => match text_style.line_clamp {
+                            Some(max_lines) => Some(x * max_lines),
+                            None => Some(x),
+                        },
+                        _ => None,
+                    });
+
+                    match text_overflow {
+                        TextOverflow::Truncate(s) => (width, s),
+                    }
+                } else {
+                    (None, "".into())
+                };
 
                 if let Some(text_layout) = element_state.0.borrow().as_ref()
                     && text_layout.size.is_some()
                     && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                    // pointman (VEL-65): and cut at the same width. Text that doesn't wrap kept its first layout,
+                    // often measured before its width was known, so a one-line truncate() was clipped with no "…".
+                    && truncate_width == text_layout.truncate_width
                 {
                     return text_layout.size.unwrap();
                 }
 
                 let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
-                let text = if let Some(truncate_width) = truncate_width {
-                    line_wrapper.truncate_line(
+                let mut clamped_runs = None;
+                let text = if let Some((suffix, max_lines, width)) = &clamp {
+                    let mut cut_runs = runs.clone();
+                    let text = clamp_lines(
+                        window,
+                        text.clone(),
+                        font_size,
+                        &mut cut_runs,
+                        *width,
+                        *max_lines,
+                        suffix,
+                    );
+                    clamped_runs = Some(cut_runs);
+                    text
+                } else if let Some(truncate_width) = truncate_width {
+                    // pointman (VEL-65): cut a copy of the runs, as the text is: a measure at another width starts
+                    // again from the whole text
+                    let mut cut_runs = runs.clone();
+                    let text = line_wrapper.truncate_line(
                         text.clone(),
                         truncate_width,
                         &truncation_suffix,
-                        &mut runs,
-                    )
+                        &mut cut_runs,
+                    );
+                    clamped_runs = Some(cut_runs);
+                    text
                 } else {
                     text.clone()
                 };
                 let len = text.len();
+                let runs_now = clamped_runs.as_ref().unwrap_or(&runs);
 
                 let Some(lines) = window
                     .text_system()
                     .shape_text(
                         text,
                         font_size,
-                        &runs,
+                        runs_now,
                         wrap_width,            // Wrap if we know the width.
                         text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                     )
@@ -406,6 +447,7 @@ impl TextLayout {
                         len: 0,
                         line_height,
                         wrap_width,
+                        truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
                     });
@@ -424,6 +466,7 @@ impl TextLayout {
                     len,
                     line_height,
                     wrap_width,
+                    truncate_width,
                     size: Some(size),
                     bounds: None,
                 });
@@ -620,6 +663,127 @@ impl TextLayout {
 
         lines.join("\n")
     }
+}
+
+/// pointman (VEL-75): the text as at most `max_lines` lines at `wrap_width`, its last line cut and ended in `suffix`
+/// when there's more, as CSS's line-clamp and SwiftUI's lineLimit draw it. `line_clamp` alone stops wrapping at its
+/// last line and leaves all the rest on it, where the box clips it mid-letter. Text that fits comes back as it is;
+/// `runs` are cut to match, the suffix in the style of the run it follows. A text's element uses it for every
+/// `line_clamp(n)` once its width is known, with `text_ellipsis`'s suffix or "…" (VEL-65).
+pub fn clamp_lines(
+    window: &Window,
+    text: SharedString,
+    font_size: Pixels,
+    runs: &mut Vec<TextRun>,
+    wrap_width: Pixels,
+    max_lines: usize,
+    suffix: &str,
+) -> SharedString {
+    let system = window.text_system();
+    let line_count = |text: &SharedString, runs: &[TextRun]| -> Option<usize> {
+        let shaped = system
+            .shape_text(text.clone(), font_size, runs, Some(wrap_width), None)
+            .log_err()?;
+        Some(shaped.iter().map(|l| l.wrap_boundaries().len() + 1).sum())
+    };
+    if max_lines == 0 {
+        return text;
+    }
+    let Some(shaped) = system
+        .shape_text(text.clone(), font_size, runs, Some(wrap_width), None)
+        .log_err()
+    else {
+        return text;
+    };
+    // the byte where the last line allowed starts, and where its paragraph ends
+    let (mut seen, mut paragraph) = (0, 0);
+    let mut last = None;
+    for (i, line) in shaped.iter().enumerate() {
+        let layout = &line.unwrapped_layout;
+        let mut starts = vec![0];
+        starts.extend(
+            line.wrap_boundaries()
+                .iter()
+                .map(|b| layout.runs[b.run_ix].glyphs[b.glyph_ix].index),
+        );
+        if seen + starts.len() >= max_lines {
+            if seen + starts.len() == max_lines && i + 1 == shaped.len() {
+                return text;
+            }
+            last = Some((paragraph + starts[max_lines - 1 - seen], paragraph + line.len()));
+            break;
+        }
+        seen += starts.len();
+        paragraph += line.len() + 1; // and its "\n"
+    }
+    let Some((start, end)) = last else {
+        return text;
+    };
+    let cut = |keep: usize| -> (SharedString, Vec<TextRun>) {
+        let kept = text[..keep].trim_end();
+        let words = SharedString::from(format!("{kept}{suffix}"));
+        let runs = runs_up_to(runs, kept.len(), suffix.len());
+        (words, runs)
+    };
+    // the most of the last line that fits beside the suffix, a character at a time
+    let mut ends: Vec<usize> = text[start..end].char_indices().map(|(i, _)| start + i).collect();
+    ends.push(end);
+    let fits = |keep: usize| {
+        let kept = text[start..keep].trim_end();
+        let line = format!("{kept}{suffix}");
+        let line_runs = runs_up_to(&runs_from(runs, start), kept.len(), suffix.len());
+        system.layout_line(&line, font_size, &line_runs, None).width <= wrap_width
+    };
+    let (mut lo, mut hi) = (0, ends.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if fits(ends[mid]) { lo = mid } else { hi = mid - 1 }
+    }
+    // the lines above can wrap differently by a word once the last is cut: back off till it's n lines
+    loop {
+        let (words, cut_runs) = cut(ends[lo]);
+        if lo == 0 || line_count(&words, &cut_runs).is_none_or(|n| n <= max_lines) {
+            *runs = cut_runs;
+            return words;
+        }
+        lo -= 1;
+    }
+}
+
+/// `runs` over the text's first `len` bytes, then `extra` more bytes in the last one's style
+fn runs_up_to(runs: &[TextRun], len: usize, extra: usize) -> Vec<TextRun> {
+    let mut out: Vec<TextRun> = Vec::new();
+    let mut left = len;
+    for run in runs {
+        if left == 0 && !out.is_empty() {
+            break;
+        }
+        let mut run = run.clone();
+        run.len = run.len.min(left);
+        left -= run.len;
+        out.push(run);
+    }
+    if let Some(run) = out.last_mut() {
+        run.len += extra;
+    }
+    out.retain(|r| r.len > 0);
+    out
+}
+
+/// `runs` from byte `start` of the text on
+fn runs_from(runs: &[TextRun], start: usize) -> Vec<TextRun> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for run in runs {
+        let end = at + run.len;
+        if end > start {
+            let mut run = run.clone();
+            run.len = end - at.max(start);
+            out.push(run);
+        }
+        at = end;
+    }
+    out
 }
 
 /// A text element that can be interacted with.

@@ -1534,8 +1534,8 @@ fn block_path(blocks: &[Value], name: &str) -> Option<String> {
 pub const FIXTURE_MOST: usize = 100 << 20;
 
 impl FixtureBoard {
-    /// A thread's newest post as Today's card says it: (its id, its author, its first line, where it is).
-    fn last_post(&self, thread: &str) -> Option<(String, String, String, String)> {
+    /// A thread's newest post as Today's card says it: its id, its author, its first line, where it is, and when.
+    fn last_post(&self, thread: &str) -> Option<today::CardPost> {
         let (_, posts) = self.posts.iter().find(|(t, _)| t == thread)?;
         let p = posts.last()?;
         let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
@@ -1547,7 +1547,8 @@ impl FixtureBoard {
             Some(c) => format!("#{}", c.name.clone().unwrap_or_default().to_lowercase()),
             None => String::new(),
         };
-        Some((p.id.clone(), author, text.lines().next().unwrap_or_default().to_string(), context))
+        let at = p.created_at.as_option().map(|t| iso(t.seconds));
+        Some(today::CardPost { id: p.id.clone(), author, text: text.lines().next().unwrap_or_default().to_string(), context, at })
     }
 
     /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
@@ -2365,7 +2366,7 @@ impl Board for FixtureBoard {
 
     fn today_input(&mut self, section: &str, block: &str, input: today::TodayInput) -> Result<u64, String> {
         let needs = self.needs_you();
-        let last: Vec<(String, Option<(String, String, String, String)>)> = needs.iter().map(|t| (t.id.clone(), self.last_post(&t.id))).collect();
+        let last: Vec<(String, Option<today::CardPost>)> = needs.iter().map(|t| (t.id.clone(), self.last_post(&t.id))).collect();
         let lookup = move |t: &str| last.iter().find(|(id, _)| id == t).and_then(|(_, p)| p.clone());
         let id = section.to_string();
         Ok(self.today.send(section, block, input, |f| f.section(&id, &needs, &lookup)))
@@ -2790,6 +2791,20 @@ mod tests {
         let todos = &sections[2]["blocks"][0]["input"]["checklist"];
         assert!(todos["items"].as_array().is_none_or(|a| a.is_empty()) && todos["add"] == true);
         assert!(sections[3]["blocks"][0]["list"]["items"].as_array().is_none_or(|a| a.is_empty()), "nothing done today");
+    }
+
+    /// Waiting on you's cards carry who posted (a handle) and when, as core's needs_you items do ("12 min. ago")
+    #[test]
+    fn todays_cards_say_who_posted_and_when() {
+        let b = FixtureBoard::new();
+        let page = b.today().expect("read");
+        let cards = page.sections.iter().find(|s| s.id == "needs_you").map(|s| serde_json::to_value(s).unwrap()).expect("Waiting on you");
+        let items = cards["blocks"][0]["list"]["items"].as_array().cloned().unwrap_or_default();
+        assert!(!items.is_empty(), "the fixture has cards: {cards}");
+        for i in &items {
+            assert!(i["who"]["name"].as_str().is_some_and(|h| !h.is_empty()), "a handle: {i}");
+            assert!(i["at"].as_str().is_some_and(|t| t.starts_with("20") && t.ends_with('Z')), "when its post was posted: {i}");
+        }
     }
 
     /// POINTMAN_NEXT_FIXTURE=loading: Today, your todos' days, pins, Machines' status and the channels' threads (counted) never read;

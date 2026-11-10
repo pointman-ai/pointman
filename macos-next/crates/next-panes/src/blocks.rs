@@ -204,13 +204,10 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
     let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
     let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
     let now = fmt::now();
+    let members = ctx.board.borrow().members();
     let mut col = div().flex().flex_col().gap(pt(Space::M));
     for (i, it) in l.items.iter().take(shown).enumerate() {
-        let (handle, who, agent) = it
-            .who
-            .as_option()
-            .map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id)))
-            .unwrap_or_else(|| (String::new(), "Someone".to_string(), false));
+        let (handle, who, agent) = it.who.as_option().map(|w| card_who(ctx, &members, w)).unwrap_or_else(|| (String::new(), "Someone".to_string(), false));
         let tint = if it.tone.to_i32() == 0 { p.alert } else { post_blocks::tone_color(p, it.tone.to_i32()) };
         let what = div()
             .flex()
@@ -238,7 +235,13 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
                 lit_runs.push((sp.range.start + off..sp.range.end + off, HighlightStyle { color: Some(p.alert.into()), ..Default::default() }));
             }
         }
-        let said = div().line_clamp(2).typed(TypeStyle::Subheadline, p).text_color(p.dim).child(StyledText::new(words).with_highlights(lit_runs));
+        // two lines at most, the second ending in "…" when there's more (gpui's clamp alone clips it mid-letter)
+        let said = div()
+            .line_clamp(2)
+            .text_ellipsis()
+            .typed(TypeStyle::Subheadline, p)
+            .text_color(p.dim)
+            .child(StyledText::new(words).with_highlights(lit_runs));
         let note = it.note.clone().map(|n| div().truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(n));
         let (fill, edge) = if lit { status_card(p.alert, false, true, p) } else { (p.surface, p.surface) };
         let link = it.link.clone();
@@ -267,6 +270,19 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
         col = col.child(show_all(l.items.len(), all, id, d));
     }
     col.into_any_element()
+}
+
+/// Who asked, as a thread's header shows them: (handle, name, an agent?). A thread's own members first; else the
+/// workspace's, by id or handle, since Today's cards come with an id and a handle only and Today has no thread's
+/// members (so velocity drew as a person's circle saying "velocity", not an agent's square saying "Velocity").
+fn card_who(ctx: &PostCtx, members: &[pb::Member], w: &pb::MemberRef) -> (String, String, bool) {
+    if ctx.linked.members.iter().any(|m| !w.id.is_empty() && m.id == w.id) {
+        return (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id));
+    }
+    match members.iter().find(|m| (!w.id.is_empty() && m.id == w.id) || (!w.name.is_empty() && m.handle == w.name)) {
+        Some(m) => (m.handle.clone(), if m.name.is_empty() { m.handle.clone() } else { m.name.clone() }, m.kind.as_known() == Some(pb::member::Kind::KIND_AGENT)),
+        None => (w.name.clone(), w.name.clone(), false),
+    }
 }
 
 /// A post's first line as a line of its own, as Swift's TodayText.headline: no ✅, @mentions or markdown marks, no
@@ -497,6 +513,22 @@ fn tabs_view(tabs: &[Tab], selected: Option<&str>, d: &Draw, key: &SharedString,
 mod tests {
     use super::headline;
 
+    /// A card's face and name come from the workspace's members when its thread's aren't there (Today's): velocity
+    /// is an agent called Velocity, found by handle or by id
+    #[test]
+    fn a_cards_who_is_the_workspaces_member() {
+        use super::{card_who, pb};
+        use next_board::SharedBoard;
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let ctx = next_posts::PostCtx::new(board.clone(), "");
+        let members = board.borrow().members();
+        let by = |id: &str, name: &str| card_who(&ctx, &members, &pb::MemberRef { id: id.into(), name: name.into(), ..Default::default() });
+        let velocity = ("velocity".to_string(), "Velocity".to_string(), true);
+        assert_eq!(by("", "velocity"), velocity, "by handle, as the fixture's cards come");
+        assert_eq!(by("mem_20805", ""), velocity, "by id, as core's do");
+        assert_eq!(by("", "nobody-here"), ("nobody-here".to_string(), "nobody-here".to_string(), false), "unknown: its handle, a person's face");
+    }
+
     /// Done today's results as Swift's TodayText.headline says them
     #[test]
     fn a_result_as_a_headline() {
@@ -509,5 +541,42 @@ mod tests {
         let long = format!("✅ {}", "a".repeat(100));
         assert_eq!(headline(&long).chars().count(), 80);
         assert!(headline(&long).ends_with('…'));
+    }
+
+    /// A card's "what they said" (`line_clamp(2).text_ellipsis()`) as drawn at a card's width, a line each
+    fn said_lines(cx: &mut gpui::TestAppContext, words: &'static str, width: f32) -> (Vec<String>, Vec<f32>) {
+        use gpui::{AvailableSpace, ParentElement, Styled, StyledText, div, point, px, size};
+        let cx = cx.add_empty_window();
+        let said = StyledText::new(words);
+        let layout = said.layout().clone();
+        cx.draw(point(px(0.), px(0.)), size(AvailableSpace::Definite(px(width)), AvailableSpace::MinContent), |_, _| {
+            div().w(px(width)).line_clamp(2).text_ellipsis().child(said)
+        });
+        let lines: Vec<String> = layout.wrapped_text().lines().map(str::to_string).collect();
+        let widths = cx.update(|window, _| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            lines.iter().map(|l| f32::from(window.text_system().layout_line(l.trim_end(), size, &[style.to_run(l.trim_end().len())], None).width)).collect()
+        });
+        (lines, widths)
+    }
+
+    /// Waiting on you's cards: what they said wraps inside the card, and its second line ends in "…" when there's
+    /// more, as Swift's lineLimit(2); gpui's line_clamp alone left the rest on that line, clipped mid-letter
+    #[gpui::test]
+    fn a_cards_second_line_ends_in_an_ellipsis_inside_the_card(cx: &mut gpui::TestAppContext) {
+        let words = "velocity  @vel23-gpui you've just been spawned by @velocity to take one part of the work: Claude Code on jamess-macbook-air, working in ~/Documents/message-board.";
+        let (lines, widths) = said_lines(cx, words, 240.);
+        assert_eq!(lines.len(), 2, "two lines: {lines:?}");
+        assert!(lines[1].ends_with('…'), "the second ends in an ellipsis: {lines:?}");
+        assert!(widths.iter().all(|w| *w <= 240.), "every line fits the card's 240 px: {widths:?} {lines:?}");
+        let shown = lines.concat();
+        assert!(words.starts_with(shown.trim_end_matches('…').trim_end()), "the start of what they said: {shown}");
+    }
+
+    #[gpui::test]
+    fn a_short_said_is_left_as_it_is(cx: &mut gpui::TestAppContext) {
+        let (lines, _) = said_lines(cx, "james-briggs  Thanks.", 240.);
+        assert_eq!(lines, vec!["james-briggs  Thanks.".to_string()]);
     }
 }

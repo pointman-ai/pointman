@@ -56,6 +56,8 @@ pub const P_MENU_ZOOM: u64 = 31;
 pub const P_MENU_EVEN: u64 = 32;
 /// an agent's session's Take Over or Give Back, on its terminal panel's strip
 pub const P_KEYS: u64 = 33;
+/// the panel's bar (VEL-75's panel headers, a: one bar)
+pub const P_BAR: u64 = 34;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
 pub const A_DIVIDER0: u64 = 40_010;
 /// the saved layouts' line under several panels: each layout's button (A_LAYOUT0 + its index), Save Layout's +, its name
@@ -196,6 +198,176 @@ fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
         .border_color(if marked { p.chrome } else { p.edge })
 }
 
+/// A panel's bar as last painted: its top, the height its words take and its width (points), and its words' width and
+/// the rem (the window's px), NaN before its first paint (VEL-75)
+#[derive(Clone, Copy, Debug)]
+pub struct Bar {
+    pub top: f32,
+    pub words: f32,
+    pub width: f32,
+    pub words_px: f32,
+    pub rem: f32,
+}
+
+impl Default for Bar {
+    fn default() -> Bar {
+        Bar { top: f32::NAN, words: f32::NAN, width: f32::NAN, words_px: f32::NAN, rem: f32::NAN }
+    }
+}
+
+/// Each panel's bar as last painted, by tile
+pub type Bars = std::rc::Rc<std::cell::RefCell<HashMap<TileId, Bar>>>;
+
+/// A bar narrower than this (points) puts Split Right and Split Down in its ⋯ menu, so its title keeps room for a few
+/// words beside the ⋯ and Close (VEL-75: a narrow panel shows its whole name, at the largest text too)
+pub const NARROW_BAR: f32 = 288.;
+
+/// What a thread panel's bar says under its title, its thread's own header gone (VEL-75's panel headers, a: one bar):
+/// the where-line's pieces, the loading word and Archived.
+#[derive(Clone, Debug, PartialEq)]
+struct About {
+    pieces: Vec<String>,
+    loading: Option<&'static str>,
+    archived: bool,
+}
+
+impl About {
+    fn of(v: &next_posts::ThreadView) -> About {
+        About { pieces: v.where_pieces(), loading: v.loading_word(), archived: v.archived() }
+    }
+
+    /// what VoiceOver reads after the panel's name: all of it, as the bar shows it with room for everything
+    fn said(&self) -> String {
+        let mut said = vec![self.pieces.join(" · ")];
+        said.extend(self.loading.map(str::to_string));
+        if self.archived {
+            said.push("Archived".into());
+        }
+        said.retain(|s| !s.is_empty());
+        said.join(", ")
+    }
+}
+
+/// The where-line's pieces as the bar lays them out: the first as it is, each after it with its "·" in front, so a piece
+/// that doesn't fit goes with its dot and the line never ends on a bare "·"
+fn where_items(pieces: &[String]) -> Vec<String> {
+    pieces.iter().enumerate().map(|(i, s)| if i == 0 { s.clone() } else { format!("· {s}") }).collect()
+}
+
+/// A thread panel's where-line in its bar (VEL-75): its pieces on one line, those that don't fit going whole from the end,
+/// each with its "·" (they wrap onto a second line the row hides), so a narrow panel says "pm-velocity · Thread 30001",
+/// never "…Thread 30001 ·" or "6 fi"; the first alone, too long, ends in "…". Then the loading word and Archived
+/// (ThreadArchive.swift:188's ArchivedMark), which always stay.
+fn where_row(about: &About, p: &next_theme::Palette) -> AnyElement {
+    let line = TypeStyle::Footnote.size() * TypeStyle::Footnote.leading(p);
+    let pieces = where_items(&about.pieces).into_iter().enumerate().map(|(i, s)| {
+        if i == 0 {
+            div().min_w_0().line_clamp(1).text_ellipsis().child(s)
+        } else {
+            div().flex_none().ml(pt(3.)).whitespace_nowrap().child(s)
+        }
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap(pt(Space::XS))
+        .min_w_0()
+        .typed(TypeStyle::Footnote, p)
+        .text_color(p.dim)
+        .child(div().flex().flex_wrap().min_w_0().h(pt(line)).overflow_hidden().children(pieces))
+        .children(about.loading.map(|w| div().flex_none().whitespace_nowrap().child(format!("· {w}"))))
+        .when(about.archived, |d| d.child(next_posts::archived_mark(p)))
+        .into_any_element()
+}
+
+/// How a bar lays out its title (VEL-75): where a line of it ends, and a line cut to end in "…"
+trait Lines {
+    /// where the first line of `s` ends, if it doesn't all fit on one
+    fn first_break(&mut self, s: &str) -> Option<usize>;
+    /// `s` cut to one line ending in "…"
+    fn cut(&mut self, s: &str) -> String;
+}
+
+/// gpui's own line wrapper at the title's font, size and width: the lines it draws
+struct Wrapper(gpui::LineWrapperHandle, gpui::Pixels);
+
+impl Lines for Wrapper {
+    fn first_break(&mut self, s: &str) -> Option<usize> {
+        let width = self.1;
+        self.0.wrap_line(&[gpui::LineFragment::text(s)], width).next().map(|b| b.ix)
+    }
+
+    fn cut(&mut self, s: &str) -> String {
+        self.0.truncate_line(s.to_string().into(), self.1 - gpui::px(1.), "…", &mut vec![]).to_string()
+    }
+}
+
+/// A word's letters as gpui's wrapper keeps them together (LineWrapper::is_word_char, ASCII and Latin)
+fn word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}') || "-_.'$%@#^~,=:".contains(c)
+}
+
+/// A title in at most `most` lines, wrapped at its words; the last line, or a word too long for a line, is cut to end in
+/// "…" (gpui's two-line clamp cuts its second line with none, and breaks a long word across lines: "Termin / al")
+fn fit_lines(text: &str, most: usize, lines: &mut impl Lines) -> Vec<String> {
+    let mut out = vec![];
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let Some(at) = lines.first_break(rest).filter(|at| *at > 0 && *at < rest.len()) else {
+            out.push(rest.to_string());
+            break;
+        };
+        let (head, tail) = rest.split_at(at);
+        let mid_word = head.chars().last().is_some_and(word_char) && tail.chars().next().is_some_and(word_char);
+        if out.len() + 1 >= most || mid_word {
+            out.push(lines.cut(rest));
+            break;
+        }
+        out.push(head.trim_end().to_string());
+        rest = tail.trim_start();
+    }
+    out
+}
+
+/// Records a panel's bar as it's painted: the bar's top and width (`top`), else its words' height and width, in points
+/// (the window's px over the rem, as the status line's keys do), and the rem. A change draws the window again once this frame is done (a window
+/// refreshed while it draws isn't drawn again), so the bars side by side take one height a frame later; the words' height
+/// doesn't hang on the bar's, so the second frame changes nothing.
+fn bar_measure(bars: &Bars, id: TileId, top: bool) -> impl IntoElement + use<> {
+    let bars = bars.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |b, _, window, cx| {
+            let points = |px: gpui::Pixels| f32::from(px) * 16. / f32::from(window.rem_size());
+            let mut bars = bars.borrow_mut();
+            let e = bars.entry(id).or_default();
+            let mut moved = false;
+            let mut set = |was: &mut f32, now: f32| {
+                if was.is_nan() || (*was - now).abs() > 0.5 {
+                    *was = now;
+                    moved = true;
+                }
+            };
+            if top {
+                set(&mut e.top, points(b.top()));
+                set(&mut e.width, points(b.size.width));
+            } else {
+                set(&mut e.words, points(b.size.height));
+                set(&mut e.words_px, f32::from(b.size.width));
+                set(&mut e.rem, f32::from(window.rem_size()));
+            }
+            if moved {
+                cx.defer(|cx| cx.refresh_windows());
+            }
+        },
+    )
+    .absolute()
+    .top(gpui::px(0.))
+    .left(gpui::px(0.))
+    .right(gpui::px(0.))
+    .bottom(gpui::px(0.))
+}
+
 /// What a picker row puts in its panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -326,6 +498,10 @@ pub struct Panels {
     /// the status line's panel keys: whether they're shown, the room its spacer had and what the keys took (points), as
     /// last painted
     pub hints_fit: std::rc::Rc<std::cell::Cell<(bool, f32, f32)>>,
+    /// each panel's bar as last painted: its top, the height its words take and its width (points), so the bars of
+    /// panels side by side (one top) all take the tallest one's height, and a narrow one moves its splits to its ⋯ menu
+    /// (VEL-75)
+    pub bars: Bars,
     /// the panel held by its strip while it's dragged (drawn faded where it was), and its name for where it'd land
     pub lifted: Option<(TileId, String, &'static str)>,
     next: u64,
@@ -361,6 +537,7 @@ impl Panels {
             layout_menu: None,
             panel_menu: None,
             hints_fit: std::rc::Rc::new(std::cell::Cell::new((false, 0., 270.))),
+            bars: Default::default(),
             lifted: None,
             next: 2,
         }
@@ -945,6 +1122,10 @@ impl Root {
             let tile = self.panels.tiles.focused;
             let card = self.instructions_element(tile, cx);
             let thread = if self.posts_thread.is_none() { self.no_thread(cx) } else { thread };
+            // no bar: the thread's own header names it (VEL-75)
+            if let Some(v) = self.posts_view.clone() {
+                v.update(cx, |v, _| v.set_header_in_draw(true));
+            }
             // a side thread open inside it: the two halves
             let thread = match self.panels.key_of(tile).and_then(|k| self.panels.inside.get(&k)) {
                 Some(side) => self.split_element(thread, side, tile, cx),
@@ -966,6 +1147,8 @@ impl Root {
                 .into_any_element();
         }
         let mut thread = Some(thread);
+        let leaves: Vec<TileId> = self.panels.tiles.leaves().iter().map(|l| l.id).collect();
+        self.panels.bars.borrow_mut().retain(|id, _| leaves.contains(id));
         let tree = match self.panels.tiles.zoomed.and_then(|z| self.panels.tiles.tile(z).cloned()) {
             Some(t) => self.leaf(&t, &mut thread, cx),
             None => {
@@ -1483,7 +1666,14 @@ impl Root {
             Some(side) => self.split_element(body, side, id, cx),
             None => body,
         };
-        let bar = self.strip(t, title, cx);
+        // VEL-75 (a: one bar): a thread panel's bar says what its thread's header did, and the thread draws none
+        let about = self.panel_thread_view(key.as_deref()).map(|v| {
+            v.update(cx, |v, _| {
+                v.set_header_in_draw(false);
+                About::of(v)
+            })
+        });
+        let bar = self.strip(t, title, about, cx);
         let lifted = self.panels.lifted.as_ref().is_some_and(|(t, _, _)| *t == id);
         div()
             .id(("panel", id as usize))
@@ -1547,18 +1737,70 @@ impl Root {
             .into_any_element()
     }
 
-    /// A panel's strip (PanelsView.swift's `strip`): its number (on the accent while it has the focus), what it shows and
-    /// what that's in, then an agent's session's Take Over, Split Right, Split Down, the ⋯ menu and Close. It picks the
-    /// panel up to move it.
-    fn strip(&self, t: &Tile, title: String, cx: &mut Context<Self>) -> AnyElement {
+    /// A thread panel's posts view while it shows a thread: its bar says what the view's header did (VEL-75)
+    fn panel_thread_view(&self, key: Option<&str>) -> Option<Entity<next_posts::ThreadView>> {
+        match key.and_then(|k| self.panels.held.get(k)) {
+            Some(Panel::Thread(None)) if self.posts_thread.is_some() => self.posts_view.clone(),
+            Some(Panel::Thread(Some(s))) if s.thread.is_some() => s.posts_view.clone(),
+            _ => None,
+        }
+    }
+
+    /// The height of a panel's bar (VEL-75): the tallest any bar needs among the panels whose tops are its top, as last
+    /// painted, so posts side by side start on one line (zoomed, its own). None before its first paint: its own.
+    fn bar_height(&self, id: TileId) -> Option<f32> {
+        let bars = self.panels.bars.borrow();
+        let top = bars.get(&id)?.top;
+        let zoomed = self.panels.tiles.zoomed.is_some();
+        let need = |words: f32| (words.max(Parts::HOVER_TARGET) + 2. * Space::S).max(Parts::PANEL_STRIP);
+        let tallest = self
+            .panels
+            .tiles
+            .leaves()
+            .iter()
+            .filter(|l| l.id == id || !zoomed)
+            .filter_map(|l| bars.get(&l.id))
+            .filter(|b| (b.top - top).abs() < 1. && !b.words.is_nan())
+            .map(|b| need(b.words))
+            .fold(f32::NAN, f32::max);
+        (!tallest.is_nan()).then_some(tallest)
+    }
+
+    /// A bar's title as it's drawn (VEL-75): two lines at most, each cut with "…", at its words' width as last
+    /// painted; None before the bar's first paint (gpui's clamp draws it then)
+    fn title_lines(&self, id: TileId, title: &str, p: &next_theme::Palette, cx: &gpui::App) -> Option<Vec<String>> {
+        let b = *self.panels.bars.borrow().get(&id)?;
+        if !(b.words_px > 0. && b.rem > 0.) {
+            return None;
+        }
+        let mut font = gpui::font(TypeStyle::Title3.family(p));
+        font.weight = gpui::FontWeight::BOLD;
+        let size = gpui::px(TypeStyle::Title3.size() * b.rem / 16.);
+        // a pixel in hand: the wrapper adds up each letter, the line drawn is shaped as one
+        let mut w = Wrapper(cx.text_system().line_wrapper(font, size), gpui::px(b.words_px - 1.));
+        Some(fit_lines(title, 2, &mut w))
+    }
+
+    /// Whether a panel's bar, as last painted, is narrow: its Split Right and Split Down go in its ⋯ menu (VEL-75)
+    fn bar_narrow(&self, id: TileId) -> bool {
+        self.panels.bars.borrow().get(&id).is_some_and(|b| b.width < NARROW_BAR)
+    }
+
+    /// A panel's bar (VEL-75's panel headers, a: one bar, where PanelsView.swift had a strip over the thread's header):
+    /// its number (on the accent while it has the focus), what it shows, two lines at most, and under that a thread's
+    /// where-line, loading word and Archived (else a terminal's path); then an agent's session's Take Over, Split Right,
+    /// Split Down, the ⋯ menu and Close. Bars side by side share the tallest one's height. It picks the panel up to move it.
+    fn strip(&self, t: &Tile, title: String, about: Option<About>, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let id = t.id;
         let focused = self.panels.tiles.focused == id;
         let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
         let held = t.content.key().and_then(|k| self.panels.held.get(&k));
         let symbol = panel_symbol(held);
-        // what it names besides itself (PanelTitles.subtitle): a thread's channel, a terminal's path and keys
+        // what it names besides itself (PanelTitles.subtitle), when there's no where-line: a thread's channel, a
+        // terminal's path and keys
         let subtitle = match held {
+            _ if about.is_some() => None,
             Some(Panel::Thread(None)) => self.shown_thread().and_then(|t| self.thread_channel(&t)),
             Some(Panel::Thread(Some(s))) => s.thread.as_ref().and_then(|t| self.thread_channel(t)),
             Some(Panel::Terminal(v, _)) => terminals::panel_subtitle(v, cx),
@@ -1596,8 +1838,8 @@ impl Root {
             .typed(TypeStyle::Caption2, &p)
             .text_color(if focused { p.ink } else { p.dim })
             .child(number.to_string());
-        let words = |d: gpui::Div| d.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis();
         let menu_open = self.panels.panel_menu == Some(id);
+        let lines = self.title_lines(id, &title, &p, cx);
         let controls = div()
             .flex()
             .flex_none()
@@ -1625,16 +1867,19 @@ impl Root {
                         })),
                 )
             })
-            .child(button("panel-split-right", P_SPLIT_RIGHT, "rectangle.split.2x1").on_click(cx.listener(move |r, _, window, cx| {
-                r.panels.tiles.focus(id);
-                r.run_panels("panels.split_right", window, cx);
-                cx.notify();
-            })))
-            .child(button("panel-split-down", P_SPLIT_DOWN, "rectangle.split.1x2").on_click(cx.listener(move |r, _, window, cx| {
-                r.panels.tiles.focus(id);
-                r.run_panels("panels.split_down", window, cx);
-                cx.notify();
-            })))
+            // a narrow bar has them in its ⋯ menu (VEL-75)
+            .when(!self.bar_narrow(id), |d| {
+                d.child(button("panel-split-right", P_SPLIT_RIGHT, "rectangle.split.2x1").on_click(cx.listener(move |r, _, window, cx| {
+                    r.panels.tiles.focus(id);
+                    r.run_panels("panels.split_right", window, cx);
+                    cx.notify();
+                })))
+                .child(button("panel-split-down", P_SPLIT_DOWN, "rectangle.split.1x2").on_click(cx.listener(move |r, _, window, cx| {
+                    r.panels.tiles.focus(id);
+                    r.run_panels("panels.split_down", window, cx);
+                    cx.notify();
+                })))
+            })
             .child(
                 button("panel-menu", P_MENU, "ellipsis")
                     .on_click(cx.listener(move |r, _, _, cx| {
@@ -1661,30 +1906,57 @@ impl Root {
                     cx.new(|_| PanelDragView(title.clone(), symbol))
                 }
             })
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap(pt(Space::S))
             .px(pt(Space::S))
-            .h(pt(Parts::PANEL_STRIP))
-            // the sky's own colour at its top, under the panel's top corners
+            .py(pt(Space::S))
+            .min_h(pt(Parts::PANEL_STRIP))
+            .when_some(self.bar_height(id), |d, h| d.h(pt(h)))
+            // the sky's own colour at its top, under the panel's top corners; its divider drawn over its foot, so the
+            // height it's given is all of it
             .rounded_t(pt(Radius::CARD))
             .bg(p.top)
-            .border_b_1()
-            .border_color(p.edge)
             .typed(TypeStyle::Callout, &p)
+            .child(track(&self.rects, panel_node(id, P_BAR)))
+            .child(bar_measure(&self.panels.bars, id, true))
             .child(badge)
-            .child(icon(symbol).color(p.dim))
-            .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
-            // what it's in gives way first, all of it, before its title loses a letter (as a picker row's note does): a narrow
-            // thread panel says "Planning", not "P #p"
-            .children(subtitle.map(|s| {
-                let mut d = words(div()).text_color(p.dim).child(s);
-                d.style().flex_shrink = Some(1000.);
-                d
-            }))
-            .child(div().flex_1().min_w(pt(Space::S)))
+            // a thread's bar is its title (as the sketch James picked); the others keep what kind of panel they are
+            .when(about.is_none(), |d| d.child(icon(symbol).color(p.dim)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(pt(2.))
+                    .child(bar_measure(&self.panels.bars, id, false))
+                    // two lines at most, each cut with "…": a narrow panel shows the whole name
+                    .child(
+                        match lines {
+                            Some(lines) => div().flex().flex_col().min_w_0().children(
+                                lines.into_iter().map(|l| div().min_w_0().overflow_hidden().whitespace_nowrap().child(l)),
+                            ),
+                            None => div().line_clamp(2).text_ellipsis().child(title),
+                        }
+                        .typed(TypeStyle::Title3, &p)
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(p.text),
+                    )
+                    .children(match (&about, subtitle) {
+                        (Some(a), _) => Some(where_row(a, &p)),
+                        // one line, wrapped and clamped with its "…" (a cut nowrap line in a column shows only "…")
+                        (None, Some(s)) => Some(
+                            div().typed(TypeStyle::Footnote, &p).text_color(p.dim).line_clamp(1).text_ellipsis().child(s).into_any_element(),
+                        ),
+                        (None, None) => None,
+                    }),
+            )
             .child(controls)
+            .child(div().absolute().left_0().right_0().bottom_0().h(gpui::px(1.)).bg(p.edge))
             .into_any_element()
     }
 
@@ -1730,6 +2002,21 @@ impl Root {
             .text_color(p.text)
             .occlude()
             .children(crate::terminals::Terminals::cover())
+            // a narrow bar's Split Right and Split Down, in the same places as its buttons (VEL-75)
+            .when(self.bar_narrow(id), |d| {
+                d.child(item("panel-menu-split-right", P_SPLIT_RIGHT, "Split Right").on_click(cx.listener(move |r, _, window, cx| {
+                    r.panels.panel_menu = None;
+                    r.panels.tiles.focus(id);
+                    r.run_panels("panels.split_right", window, cx);
+                    cx.notify();
+                })))
+                .child(item("panel-menu-split-down", P_SPLIT_DOWN, "Split Down").on_click(cx.listener(move |r, _, window, cx| {
+                    r.panels.panel_menu = None;
+                    r.panels.tiles.focus(id);
+                    r.run_panels("panels.split_down", window, cx);
+                    cx.notify();
+                })))
+            })
             .child(item("panel-menu-zoom", P_MENU_ZOOM, if zoomed { "Unzoom" } else { "Zoom" }).on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.panel_menu = None;
                 r.panels.tiles.focus(id);
@@ -2020,6 +2307,10 @@ impl Root {
             };
             let mut n = Node::new(Role::Group);
             n.set_label(format!("Panel: {title}"));
+            // what its bar says under its name (VEL-75): a thread's where-line, loading word and Archived
+            if let Some(v) = self.panel_thread_view(key.as_deref()) {
+                n.set_description(About::of(v.read(cx)).said());
+            }
             n.set_bounds(next_ui::arect(*b));
             n.set_selected(self.marked_panel() == Some(id));
             let mut inner = vec![];
@@ -2029,10 +2320,12 @@ impl Root {
                 _ => None,
             };
             let zoom = if self.panels.tiles.zoomed == Some(id) { "Unzoom" } else { "Zoom" };
+            let split = if self.bar_narrow(id) { Role::MenuItem } else { Role::Button };
             let buttons = [
                 (P_KEYS, Role::Button, keys.unwrap_or_default()),
-                (P_SPLIT_RIGHT, Role::Button, "Split right".to_string()),
-                (P_SPLIT_DOWN, Role::Button, "Split down".to_string()),
+                // a narrow bar's are in its ⋯ menu (VEL-75)
+                (P_SPLIT_RIGHT, split, "Split right".to_string()),
+                (P_SPLIT_DOWN, split, "Split down".to_string()),
                 (P_MENU, Role::Button, format!("More: {title}")),
                 (P_MENU_ZOOM, Role::MenuItem, zoom.to_string()),
                 (P_MENU_EVEN, Role::MenuItem, "Even Out".to_string()),
@@ -2483,6 +2776,8 @@ impl Root {
             P_INSTR_HIDE => self.instructions_hide(tile, cx),
             P_INSTR_SHOW => self.instructions_show(tile),
             P_SPLIT_RIGHT | P_SPLIT_DOWN => {
+                // from a narrow bar's ⋯ menu too (VEL-75)
+                self.panels.panel_menu = None;
                 self.panels.tiles.focus(tile);
                 self.run_panels(if part == P_SPLIT_RIGHT { "panels.split_right" } else { "panels.split_down" }, window, cx)
             }
@@ -3744,6 +4039,111 @@ mod tests {
             assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
         });
         cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: the band's back, empty"));
+    }
+
+    /// VEL-75's panel headers (a: one bar): a thread panel's bar carries its thread's title and where-line, and the thread
+    /// draws no header of its own. Side by side, the narrow panel's long title takes two lines, and both bars take its
+    /// height, so their posts start on one line. VoiceOver hears the where-line on the panel. Alone again, the thread's
+    /// own header is back.
+    #[gpui::test]
+    fn thread_panels_side_by_side_have_one_bar_each_and_one_height(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        draw(cx);
+        let ix = |cx: &mut VisualTestContext, id: &str| {
+            root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
+        };
+        let planning = ix(cx, "thr_28818");
+        root.update(cx, |r, _| r.open_item(planning));
+        draw(cx);
+        act(&root, cx, "panels.split_right");
+        let shell = ix(cx, "thr_30001");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        // the long title's panel the narrow one
+        root.update(cx, |r, _| r.panels.tiles.set_ratio(&[], 0.8));
+        draw(cx);
+        draw(cx);
+        let (one, two) = root.read_with(cx, |r, _| {
+            let l = r.panels.tiles.leaves();
+            (l[0].id, l[1].id)
+        });
+        // the narrow bar's Split Right and Split Down are in its ⋯ menu, so its title has the room
+        let width = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.panels.bars.borrow().get(&id).map(|b| b.width)).expect("measured");
+        assert!(width(cx, two) < NARROW_BAR && width(cx, one) >= NARROW_BAR, "{} and {}", width(cx, one), width(cx, two));
+        let drawn = |cx: &mut VisualTestContext, id: TileId, part: u64| root.read_with(cx, |r, _| r.rects.borrow().contains_key(&panel_node(id, part)));
+        assert!(drawn(cx, one, P_SPLIT_RIGHT) && drawn(cx, one, P_SPLIT_DOWN), "the wide bar has its buttons");
+        assert!(!drawn(cx, two, P_SPLIT_RIGHT) && !drawn(cx, two, P_SPLIT_DOWN) && drawn(cx, two, P_MENU), "the narrow one its ⋯");
+        root.update(cx, |r, _| r.panels.panel_menu = Some(two));
+        draw(cx);
+        assert!(drawn(cx, two, P_SPLIT_RIGHT) && drawn(cx, two, P_SPLIT_DOWN) && drawn(cx, two, P_MENU_ZOOM), "in its menu");
+        root.update(cx, |r, _| r.panels.panel_menu = None);
+        draw(cx);
+        let bar = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(id, P_BAR)).copied()).expect("its bar");
+        let words = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.panels.bars.borrow().get(&id).map(|b| b.words)).expect("measured");
+        assert!(words(cx, two) > words(cx, one) + 10., "the narrow one's title takes two lines: {} against {}", words(cx, two), words(cx, one));
+        let (b1, b2) = (bar(cx, one), bar(cx, two));
+        assert_eq!(b1.top(), b2.top(), "side by side");
+        assert!((f32::from(b1.size.height) - f32::from(b2.size.height)).abs() < 0.5, "one height: {b1:?} {b2:?}");
+        root.read_with(cx, |r, cx| {
+            assert_eq!(r.current_thread().as_deref(), Some("thr_30001"));
+            assert!(!r.posts_view.as_ref().expect("the window's posts").read(cx).header(), "panel 2's thread draws no header");
+            match r.panels.key_of(one).and_then(|k| r.panels.held.get(&k)) {
+                Some(Panel::Thread(Some(s))) => assert!(!s.posts_view.as_ref().expect("its posts").read(cx).header(), "nor panel 1's"),
+                _ => panic!("panel 1 keeps its thread"),
+            }
+        });
+        let said = root.read_with(cx, |r, cx| {
+            let mut nodes = vec![];
+            r.panel_nodes(&mut nodes, cx);
+            nodes.into_iter().find(|(id, _)| id.0 == panel_node(two, P_PANEL)).and_then(|(_, n)| n.description().map(str::to_string))
+        });
+        assert!(said.as_deref().is_some_and(|s| s.contains("Thread 30001") && s.contains("repl")), "{said:?}");
+        // alone again: no bar, so the thread's own header names it
+        act(&root, cx, "panels.close");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 1);
+        assert!(root.read_with(cx, |r, cx| r.posts_view.as_ref().expect("the window's posts").read(cx).header()), "the header's back");
+    }
+
+    /// A bar's where-line (VEL-75): each piece after the first carries its "·", so pieces that don't fit go with their
+    /// dots and what shows never ends on a bare "·"; VoiceOver hears it all, then the loading word and Archived.
+    #[test]
+    fn a_bars_where_line_drops_whole_pieces_and_says_loading_and_archived() {
+        let pieces: Vec<String> = ["pm-velocity", "Thread 30001", "1 reply", "6 files"].map(String::from).to_vec();
+        let items = where_items(&pieces);
+        assert_eq!(items, ["pm-velocity", "· Thread 30001", "· 1 reply", "· 6 files"]);
+        for n in 1..=items.len() {
+            assert!(!items[..n].join(" ").ends_with('·'), "{:?}", &items[..n]);
+        }
+        let a = About { pieces: pieces.clone(), loading: Some("loading older…"), archived: true };
+        assert_eq!(a.said(), "pm-velocity · Thread 30001 · 1 reply · 6 files, loading older…, Archived");
+        assert_eq!(About { pieces, loading: None, archived: false }.said(), "pm-velocity · Thread 30001 · 1 reply · 6 files");
+    }
+
+    /// A bar's title (VEL-75): wrapped at its words into two lines at most; the second, too long, ends in "…", and so
+    /// does a word too long for a line, rather than breaking across two ("Termin / al").
+    #[test]
+    fn a_bars_title_takes_two_lines_at_most_and_cuts_with_an_ellipsis() {
+        // each letter one unit wide, as gpui's wrapper adds them up: a line ends before the word that won't fit
+        struct Units(usize);
+        impl Lines for Units {
+            fn first_break(&mut self, s: &str) -> Option<usize> {
+                if s.chars().count() <= self.0 {
+                    return None;
+                }
+                let start = s.char_indices().rfind(|(i, c)| *i > 0 && *i <= self.0 && *c != ' ' && s[..*i].ends_with(' '));
+                Some(start.map_or(self.0, |(i, _)| i))
+            }
+            fn cut(&mut self, s: &str) -> String {
+                format!("{}…", s.chars().take(self.0 - 1).collect::<String>())
+            }
+        }
+        assert_eq!(fit_lines("Planning", 2, &mut Units(14)), ["Planning"]);
+        assert_eq!(fit_lines("VEL-29 shell: window and sidebar", 2, &mut Units(14)), ["VEL-29 shell:", "window and si…"]);
+        assert_eq!(fit_lines("VEL-29 shell: window", 2, &mut Units(14)), ["VEL-29 shell:", "window"]);
+        assert_eq!(fit_lines("Terminal", 2, &mut Units(5)), ["Term…"], "a word too long for its line is cut, not broken");
+        assert_eq!(fit_lines("Go to market", 2, &mut Units(5)), ["Go", "to m…"]);
     }
 
     /// What goes here?'s Terminal row (4): Open a terminal, and a number opens one of the board's terminals in the panel
