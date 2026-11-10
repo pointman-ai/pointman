@@ -40,6 +40,10 @@ pub enum SidePanel {
     Machines,
     /// your extensions' panes (the Mac app's Extensions panel)
     Extensions,
+    /// the Inbox's list, in a panel (the Mac app's `.list(.inbox)`)
+    Inbox,
+    /// Needs you's list, in a panel (`.list(.needsYou)`), red while something waits on you
+    NeedsYou,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,8 +127,9 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
     for name in &items {
         match name.as_str() {
             "today" => out.push(item(Place::Today, "Today", badge(counts.today_waiting), Tone::NeedsYou, "sun.horizon")),
-            "needs_you" => out.push(item(Place::NeedsYou, "Needs you", badge(counts.needs_you), Tone::NeedsYou, "hand.point.up.left")),
-            "inbox" => out.push(item(Place::Inbox, "Inbox", badge(counts.inbox_unread), Tone::Plain, "tray")),
+            // their lists in panels, with their counts (MainWindow.swift:733-744's panelRows)
+            "needs_you" => out.push(panel(SidePanel::NeedsYou, "Needs you", badge(counts.needs_you), Tone::NeedsYou, "hand.point.up.left")),
+            "inbox" => out.push(panel(SidePanel::Inbox, "Inbox", badge(counts.inbox_unread), Tone::Plain, "tray")),
             // your extensions' panes, in a panel (PanelKind.extensions)
             "extensions" => out.push(panel(SidePanel::Extensions, "Extensions", None, Tone::Plain, "puzzlepiece.extension")),
             "pinned" => out.push(panel(SidePanel::Pinned, "Pinned", None, Tone::Plain, "pin")),
@@ -359,6 +364,23 @@ mod tests {
         assert!(matches!(at(&r, "Machines"), Row::Panel { badge: Some(3), tone: Tone::NeedsYou, .. }));
         let pinned = r.iter().position(|x| x.title() == "Pinned").unwrap();
         assert_eq!(step(&r, pinned - 1, 1), pinned, "the keys can be on it");
+    }
+
+    /// Inbox and Needs you open their lists in panels (MainWindow.swift:733-744, `panelRow(.list(.inbox))`), with their
+    /// counts: the Inbox's unread plain, Needs you's red.
+    #[test]
+    fn inbox_and_needs_you_are_panel_rows_with_their_counts() {
+        let b = FixtureBoard::new();
+        let counts = b.counts();
+        assert!(counts.inbox_unread > 0 && counts.needs_you > 0, "the fixture has some of each: {counts:?}");
+        let r = rows(&b, None, &HashSet::new(), 0);
+        let at = |t: &str| r.iter().find(|x| x.title() == t).cloned().unwrap();
+        assert_eq!(at("Inbox"), Row::Panel { panel: SidePanel::Inbox, title: "Inbox".into(), badge: Some(counts.inbox_unread), tone: Tone::Plain, icon: "tray".into() });
+        assert_eq!(
+            at("Needs you"),
+            Row::Panel { panel: SidePanel::NeedsYou, title: "Needs you".into(), badge: Some(counts.needs_you), tone: Tone::NeedsYou, icon: "hand.point.up.left".into() }
+        );
+        assert_eq!(at("Inbox").place(), None, "no place of its own: ↑ ↓ only point at it");
     }
 
     /// The footer: this Mac's name from agent.toml's top level, and online while its node is.

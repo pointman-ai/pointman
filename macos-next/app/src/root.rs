@@ -36,6 +36,8 @@ pub mod panels;
 /// window's fields)
 #[path = "list.rs"]
 pub mod list;
+#[path = "list_panels.rs"]
+pub mod list_panels;
 #[path = "refs.rs"]
 pub mod refs;
 /// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
@@ -152,6 +154,8 @@ pub struct Root {
     pub item_ix: Option<usize>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
+    /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
+    pub list_panels: list_panels::ListPanels,
     pub items_list: ListState,
     pub posts: Vec<thread::Row>,
     pub post_ix: Option<usize>,
@@ -298,6 +302,7 @@ impl Root {
             items: vec![],
             item_ix: None,
             hovered_item: None,
+            list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
             posts: vec![],
             post_ix: None,
@@ -503,6 +508,7 @@ impl Root {
                 _ => {}
             }
         }
+        self.reload_list_panels(cx);
         self.refresh_rows();
         let open = self.current_thread();
         // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,
@@ -3033,16 +3039,6 @@ mod tests {
         }
     }
 
-    /// LoadFailure's words (LoadStates.swift:15): core's refusal as it said it, never nothing; offline, the connection's.
-    #[test]
-    fn a_failed_load_is_worded_as_the_swift_apps() {
-        let refused = super::list::Failure::of("  page.limit: 1 to 100 ", false);
-        assert_eq!((refused.message.as_str(), refused.title(), refused.icon()), ("page.limit: 1 to 100", "Can't load", "exclamationmark.triangle"));
-        assert_eq!(super::list::Failure::of(" ", false).message, "Something went wrong.");
-        let off = super::list::Failure::of("error sending request: connection refused", true);
-        assert_eq!((off.message.as_str(), off.title(), off.icon()), ("The board isn't answering.", "You're offline", "wifi.slash"));
-    }
-
     /// Mark All Read (ThreadListView.swift:102): every thread in the list with something new is read; with nothing new
     /// it does nothing.
     #[gpui::test]
@@ -3057,6 +3053,79 @@ mod tests {
         assert!(run(cx));
         assert_eq!(unread(cx), 0);
         assert!(!run(cx), "nothing left to mark");
+    }
+
+    /// Inbox and Needs you as panels (MainWindow.swift:733-743): a row per thread, saying why it's there as InboxWhy
+    /// words it (a direct message, a mention of you, else new; Needs you's all waiting on you), where, who said its last
+    /// post and what, with the thread's number as Swift's Text prints it. The window's panels show the board as it is:
+    /// launching opens Today's first thread and reads it, so that one has left both lists.
+    #[gpui::test]
+    fn the_inbox_and_needs_you_panels_say_why_each_thread_is_there(cx: &mut TestAppContext) {
+        use super::list_panels::{PanelRow, Which};
+        // the rows as a panel makes them, from a board nothing has opened yet
+        let board = next_board::fixture();
+        let rows = |which: Which| -> Vec<PanelRow> {
+            let b = board.borrow();
+            let threads = match which {
+                Which::Inbox => b.inbox(),
+                Which::NeedsYou => b.needs_you(),
+            };
+            let mut rows: Vec<PanelRow> = threads.iter().map(|t| PanelRow::of(t, which, &*b)).collect();
+            rows.sort_by(|a, b| a.thread.cmp(&b.thread));
+            rows
+        };
+        let inbox = rows(Which::Inbox);
+        let said: Vec<(&str, String, &str)> = inbox.iter().map(|r| (r.thread.as_str(), r.kind(), r.symbol())).collect();
+        assert_eq!(
+            said,
+            vec![
+                ("thr_17421", "New in #pm-velocity".to_string(), "tray.fill"),
+                ("thr_28818", "Mentioned you in #pm-velocity".to_string(), "at"),
+                ("thr_31001", "New in #pm-pointman".to_string(), "tray.fill"),
+                ("thr_35001", "Direct message".to_string(), "bubble.left.fill"),
+            ],
+            "the fixture's threads with something new"
+        );
+        let row = |id: &str| inbox.iter().find(|r| r.thread == id).unwrap().clone();
+        let release = row("thr_31001");
+        assert_eq!((release.name.as_str(), release.agent, release.words.as_str()), ("Airlane", true, "Notarised and live."), "an agent's face");
+        let dm = row("thr_35001");
+        assert_eq!((dm.name.as_str(), dm.agent, dm.words.as_str(), dm.place.as_str()), ("James Briggs", false, "Thanks.", "DM"), "a person's face");
+        assert_eq!(row("thr_28818").number(), "#28,818");
+        assert_eq!(row("thr_31001").number(), "#31,001");
+
+        let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
+        assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
+
+        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it
+        let (root, cx) = list_window(cx, board.clone());
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "Today's first thread open");
+        let ids = |rows: Vec<PanelRow>| {
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.thread).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), ["thr_17421", "thr_31001", "thr_35001"], "read, so not new");
+        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), ["thr_35001"], "read, so not waiting");
+    }
+
+    /// Each list panel keeps its own state by its panel's key (For you or Pinned, the picked row), the Pinned list made
+    /// the first time it's shown, until the panel closes.
+    #[gpui::test]
+    fn a_list_panel_keeps_its_own_state_until_it_closes(cx: &mut TestAppContext) {
+        let (root, cx) = list_window(cx, next_board::fixture());
+        root.update(cx, |r, cx| {
+            r.inbox_panel("panel:2", cx);
+            r.needs_you_panel("panel:3", cx);
+            assert!(!r.list_panels["panel:2"].pinned, "the Inbox opens on For you");
+            assert!(r.list_panels["panel:2"].pins.is_none(), "no Pinned list until it's shown");
+            r.list_panels.get_mut("panel:2").unwrap().pinned = true;
+            r.inbox_panel("panel:2", cx);
+            assert!(r.list_panels["panel:2"].pins.is_some(), "Pinned shows the Pinned list");
+            r.drop_list_panel("panel:2");
+            assert!(!r.list_panels.contains_key("panel:2"), "gone with its panel");
+            assert!(r.list_panels.contains_key("panel:3"), "the other panel's stays");
+        });
     }
 
     /// VEL-44: the board's mode stays on the status line whenever nothing else is said there.

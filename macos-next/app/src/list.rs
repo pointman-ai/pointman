@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, Rgba, SharedString, div
 use next_board::ListLoad;
 use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
-use next_ui::track;
+use next_ui::{LoadFailure, stale_banner, track};
 
 use super::{A_THREAD_ROW, Area, Item, Root};
 use crate::sidebar::Place;
@@ -153,46 +153,24 @@ impl Root {
         div().flex_none().h(pt(LIST_TOP)).into_any_element()
     }
 
-    /// StaleBanner (LoadStates.swift:247) over rows the board couldn't refresh: offline's "Offline: this may be out of
-    /// date" by a grey symbol, else "Couldn't refresh: <why>" by a red one; Retry in the accent. The footnote, on the
-    /// bar, a line under it. None while the threads are as core has them, and with no rows (list_empty says why).
+    /// The shared StaleBanner (next-ui, LoadStates.swift:247) over rows the board couldn't refresh, with Retry. None while
+    /// the threads are as core has them, and with no rows (list_empty says why).
     pub(super) fn list_stale(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ListLoad::Failed { why, offline } = self.list_load() else { return None };
         if self.items.is_empty() {
             return None;
         }
-        let failure = Failure::of(&why, offline);
-        let words = if offline { "Offline: this may be out of date".to_string() } else { format!("Couldn't refresh: {}", failure.message) };
-        Some(
-            div()
-                .flex_none()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(pt(Space::S))
-                .px(pt(Space::M))
-                .py(pt(Space::XS))
-                .typed(TypeStyle::Footnote, p)
-                .bg(p.surface)
-                .border_b_1()
-                .border_color(p.edge)
-                .child(icon(failure.icon()).size(TypeStyle::Footnote.size()).color(if offline { p.dim } else { p.alert }))
-                .child(div().flex_1().min_w_0().line_clamp(2).text_color(p.text).child(words))
-                .child(
-                    div()
-                        .id("list-stale-retry")
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.accent)
-                        .cursor_pointer()
-                        .child("Retry")
-                        .on_click(cx.listener(|r, _, window, cx| {
-                            r.run("view.refresh", window, cx);
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
+        Some(stale_banner(
+            "list-stale-retry",
+            &why,
+            offline,
+            p,
+            cx.listener(|r, _, window, cx| {
+                r.run("view.refresh", window, cx);
+                cx.notify();
+            }),
         )
+        .into_any_element())
     }
 
     /// With no rows: why (ThreadListView.swift:107 a channel's "No threads yet", :588 the Inbox's, :1068 Needs you's),
@@ -206,7 +184,7 @@ impl Root {
         let (symbol, title, words, start) = match &self.place {
             Place::Channel(_) => match self.list_load() {
                 ListLoad::Loading => return Some(loading(&p)),
-                ListLoad::Failed { why, offline } => return Some(self.load_failed(&p, &Failure::of(&why, offline), cx)),
+                ListLoad::Failed { why, offline } => return Some(self.load_failed(&p, &LoadFailure::of(&why, offline), cx)),
                 ListLoad::Loaded => ("text.bubble", "No threads yet", "Start one: give it a title, say what it's about, drop in files.", true),
             },
             Place::Inbox => (
@@ -229,7 +207,7 @@ impl Root {
 
     /// LoadFailedView (LoadStates.swift:173): "You're offline" or "Can't load", why ("… It tries again by itself when
     /// you're back." offline), and Try Again.
-    fn load_failed(&self, p: &Palette, f: &Failure, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn load_failed(&self, p: &Palette, f: &LoadFailure, cx: &mut Context<Self>) -> AnyElement {
         let words = if f.offline { format!("{} It tries again by itself when you're back.", f.message) } else { f.message.clone() };
         unavailable(p, f.icon(), f.title(), &words).child(ink_button("list-try-again", "Try Again", "view.refresh", p, cx)).into_any_element()
     }
@@ -399,34 +377,6 @@ fn tool_button(id: &'static str, symbol: &'static str, run: &'static str, p: &Pa
         .into_any_element()
 }
 
-/// Why a list didn't load, as Swift's LoadFailure (LoadStates.swift:15) words it: core's refusal in its own words (never
-/// nothing), or, when core couldn't be reached, the connection's words.
-pub(super) struct Failure {
-    pub(super) message: String,
-    pub(super) offline: bool,
-}
-
-impl Failure {
-    pub(super) fn of(why: &str, offline: bool) -> Failure {
-        let message = if offline {
-            // LoadFailure.connection: core not reached at all (cannotConnectToHost, timedOut)
-            "The board isn't answering.".to_string()
-        } else {
-            let why = why.trim();
-            if why.is_empty() { "Something went wrong.".to_string() } else { why.to_string() }
-        };
-        Failure { message, offline }
-    }
-
-    pub(super) fn title(&self) -> &'static str {
-        if self.offline { "You're offline" } else { "Can't load" }
-    }
-
-    pub(super) fn icon(&self) -> &'static str {
-        if self.offline { "wifi.slash" } else { "exclamationmark.triangle" }
-    }
-}
-
 /// An ink button (Tokens.swift:259, .inkButton()): the highlight, its words in the sky's colour, the callout.
 fn ink_button(id: &'static str, words: &'static str, run: &'static str, p: &Palette, cx: &mut Context<Root>) -> gpui::Stateful<gpui::Div> {
     div()
@@ -519,7 +469,7 @@ fn archived(p: &Palette) -> AnyElement {
 
 /// ContentUnavailableView as LoadFailedView draws it (ios/MessageBoard/Support/LoadStates.swift:173): the symbol at 44
 /// pt, the title in Title2 bold, the words in the callout, dim, centred, at most 420 pt across.
-fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
+pub(super) fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
     div()
         .size_full()
         .flex()
@@ -534,7 +484,7 @@ fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> g
 }
 
 /// LoadingView (LoadStates.swift:159): "Loading…" in the callout, dim, in the middle.
-fn loading(p: &Palette) -> AnyElement {
+pub(super) fn loading(p: &Palette) -> AnyElement {
     div()
         .size_full()
         .flex()
@@ -563,11 +513,11 @@ fn just(names: &[String]) -> String {
 
 /// Swift's Fmt.ago (ios/MessageBoard/Support/Format.swift:56): "4 min. ago", its words held together by no-break
 /// spaces, so a narrow list never breaks it over two lines.
-fn ago(at: i64, now: i64) -> String {
+pub(super) fn ago(at: i64, now: i64) -> String {
     next_pinned::ago(at, now).replace(' ', "\u{a0}")
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 

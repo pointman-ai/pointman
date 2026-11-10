@@ -523,6 +523,8 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Terminal(..)) => "terminal",
         Some(Panel::Pinned(_)) => "pinned",
         Some(Panel::Machines(_)) => "machines",
+        Some(Panel::Inbox) => "inbox",
+        Some(Panel::NeedsYou) => "needs_you",
         Some(Panel::Side(_)) => "side",
         Some(Panel::Kept(_)) => "kept",
     })
@@ -1320,14 +1322,16 @@ needs! {
 
 // ---- KEYS_SMOKE_ONLY groups
 
-/// sidebar: gg j k ⇧G move on the sidebar and open what they land on; f folds a heading; ⌥⌘1 takes the keys back
+/// sidebar: gg j k ⇧G move on the sidebar and open what they land on (a panel's row they only point at); f folds a
+/// heading; ⌥⌘1 takes the keys back
 #[gpui::test]
 fn g_sidebar_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     s.press("g>g");
     assert_eq!(s.sidebar_row(), "Today", "gg: the top");
     s.press("j");
-    assert_eq!((s.sidebar_row(), s.place()), ("Inbox".into(), Place::Inbox), "j moves down and opens Inbox");
+    // Inbox opens its list in a panel (MainWindow.swift:739, a panelRow): the keys only point at it
+    assert_eq!((s.sidebar_row(), s.place()), ("Inbox".into(), Place::Today), "j moves down onto Inbox, which it only points at");
     s.press("k");
     assert_eq!((s.sidebar_row(), s.place()), ("Today".into(), Place::Today), "k moves up");
     s.press("shift+g");
