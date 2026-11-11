@@ -732,4 +732,15 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertTrue(plain.accepts("abc") && !plain.accepts("ab1"))
         XCTAssertEqual(try json(VaultSeal.payload(name: "K", value: "v")), #"{"kind":"env","vars":{"K":"v"}}"#)
     }
+
+    /// Core's typed node: a false bool is left out, so no `plain` is hidden and no `optional` is required; a field with no name is skipped.
+    func testTheNodesFieldsMapToTheForm() throws {
+        let json = #"{"name":"mac-m4","extensions":[{"id":"browser","credentials":[{"id":"login","title":"Test login","secret":{"id":"browser.login.{label}"},"fields":[{"name":"URL","title":"Sign-in page","plain":true},{"title":"nameless"},{"name":"PASSWORD","title":"Password","optional":true,"value":".+"}]}]}]}"#
+        let node = try BoardV1.decode(Components.Schemas.Node.self, from: Data(json.utf8))
+        let form = try XCTUnwrap(Nodes.node(node)?.extensions?.first?.credentials?.first)
+        XCTAssertEqual(form.fields?.map(\.name), ["URL", "PASSWORD"])
+        XCTAssertEqual(form.fields?.map(\.plain), [true, false])
+        XCTAssertEqual(form.fields?.map(\.optional), [false, true])
+        XCTAssertEqual(form.fields?[1].value, ".+")
+    }
 }
