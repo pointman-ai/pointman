@@ -9,6 +9,46 @@ import SwiftUI
 // one and the value, checked against the form's pattern, then sealed like `/secrets add`. Shared
 // with the Mac.
 
+/// One value of a form that asks for several (MB-912), as the node sends it: {name, title, value, placeholder, plain, optional}.
+/// `name` is the variable it's stored as; `plain` shows the entry as it's typed; an `optional` one may be left empty and
+/// then isn't stored.
+struct CredentialField: Codable, Hashable, Identifiable {
+    let name: String
+    let title: String
+    /// the pattern the whole entry must match
+    var value: String? = nil
+    var placeholder: String? = nil
+    var plain: Bool = false
+    var optional: Bool = false
+
+    var id: String { name }
+
+    init(name: String, title: String, value: String? = nil, placeholder: String? = nil, plain: Bool = false, optional: Bool = false) {
+        self.name = name; self.title = title; self.value = value; self.placeholder = placeholder
+        self.plain = plain; self.optional = optional
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? name
+        value = try c.decodeIfPresent(String.self, forKey: .value)
+        placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder)
+        plain = try c.decodeIfPresent(Bool.self, forKey: .plain) ?? false      // a missing `plain` reads as hidden
+        optional = try c.decodeIfPresent(Bool.self, forKey: .optional) ?? false
+    }
+
+    /// Whether an entry fits the field's pattern, all of it; no pattern takes anything non-empty.
+    func accepts(_ v: String) -> Bool {
+        guard let value, !value.isEmpty else { return !v.isEmpty }
+        guard let re = try? NSRegularExpression(pattern: "^(?:" + value + ")$") else { return !v.isEmpty }
+        return re.firstMatch(in: v, range: NSRange(location: 0, length: (v as NSString).length)) != nil
+    }
+
+    /// Whether the entry will do: a required field must fit; an optional one may be empty, else it must fit too.
+    func fine(_ v: String) -> Bool { optional && v.isEmpty ? true : accepts(v) }
+}
+
 /// One form, as the node reports it: {id, title, help, item, value, placeholder, needed, have}.
 struct CredentialForm: Codable, Hashable {
     let id: String
@@ -23,9 +63,20 @@ struct CredentialForm: Codable, Hashable {
     var have: Int? = nil
     /// the extension can sign the person in itself (MB-216): the sheet offers Sign in (ExtensionSignIn)
     var signIn: Bool? = nil
+    /// a form that asks for several values (MB-912), each in its own row, in place of the one `value`
+    var fields: [CredentialField]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in"
+        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in", fields
+    }
+
+    /// The rows to draw, when it has any.
+    var rows: [CredentialField]? { fields.flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// Whether every required field fits, and every optional one that isn't empty (`entries` by field name).
+    func fieldsReady(_ entries: [String: String]) -> Bool {
+        guard let rows else { return false }
+        return rows.allSatisfy { $0.fine(entries[$0.name] ?? "") }
     }
 
     var asksLabel: Bool { item.contains("{label}") }

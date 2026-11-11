@@ -674,3 +674,62 @@ final class FixedItemLabelTests: XCTestCase {
         XCTAssertNil(ExtensionForms.label("/grok add", commands: [grok]))
     }
 }
+
+/// A form that asks for each value in its own field (MB-912; James, thread 40337 [49859]): the node's keys decode, each field
+/// has its own full-match check, and what's sealed is one env record of the variables that were filled in.
+final class FormFieldsTests: XCTestCase {
+    static let json = #"""
+    {"id": "login", "title": "Test login", "item": "browser.login.{label}", "needed": 0, "have": 0, "fields": [
+      {"name": "URL", "title": "Sign-in page", "value": "https://[^ ]+", "placeholder": "https://…", "plain": true, "optional": false},
+      {"name": "PASSWORD", "title": "Password", "value": ".+", "placeholder": "", "plain": false, "optional": false},
+      {"name": "ACCESS_CLIENT_ID", "title": "Access client ID", "value": "[a-z0-9]+\\.access", "placeholder": "", "plain": true, "optional": true}]}
+    """#
+
+    func form() throws -> CredentialForm { try JSONDecoder().decode(CredentialForm.self, from: Data(Self.json.utf8)) }
+
+    func testExtensionForms() throws {
+        // decoding
+        let f = try form()
+        let rows = try XCTUnwrap(f.fields)
+        XCTAssertEqual(rows.map(\.name), ["URL", "PASSWORD", "ACCESS_CLIENT_ID"])
+        XCTAssertEqual(rows[0].title, "Sign-in page")
+        XCTAssertEqual(rows[0].placeholder, "https://…")
+        XCTAssertTrue(rows[0].plain)
+        XCTAssertFalse(rows[1].plain)
+        XCTAssertTrue(rows[2].optional && !rows[0].optional)
+        let bare = try JSONDecoder().decode(CredentialForm.self, from: Data(#"{"id":"a","title":"A","item":"a","fields":[{"name":"X","title":"X"}]}"#.utf8))
+        XCTAssertEqual(bare.fields?.first?.plain, false, "a missing plain reads as hidden")
+        XCTAssertNil(try JSONDecoder().decode(CredentialForm.self, from: Data(#"{"id":"a","title":"A","item":"a"}"#.utf8)).fields)
+
+        // each field's own check, all of the entry
+        XCTAssertTrue(rows[0].accepts("https://admin.spark.my.alaispark.app/"))
+        XCTAssertFalse(rows[0].accepts("admin.spark.my.alaispark.app"))
+        XCTAssertFalse(rows[0].accepts("see https://x.y"), "the whole entry, not a part")
+        XCTAssertFalse(rows[1].accepts(""))
+        XCTAssertTrue(rows[2].fine(""), "an optional field may be empty")
+        XCTAssertFalse(rows[2].fine("nope"), "but not wrong")
+        XCTAssertTrue(rows[2].fine("abc1.access"))
+
+        // ready: every required field fits, every optional one that isn't empty
+        let ok = ["URL": "https://a.b/", "PASSWORD": "pw"]
+        XCTAssertTrue(f.fieldsReady(ok))
+        XCTAssertFalse(f.fieldsReady(["URL": "https://a.b/"]), "a required field is missing")
+        XCTAssertFalse(f.fieldsReady(ok.merging(["URL": "a.b"]) { $1 }))
+        XCTAssertFalse(f.fieldsReady(ok.merging(["ACCESS_CLIENT_ID": "x"]) { $1 }), "a filled optional field must fit")
+        XCTAssertTrue(f.fieldsReady(ok.merging(["ACCESS_CLIENT_ID": "x1.access"]) { $1 }))
+
+        // sealed: one env record, an empty optional field left out
+        func json(_ d: Data) throws -> String { String(decoding: d, as: UTF8.self) }
+        XCTAssertEqual(try json(VaultSeal.payload(vars: ["URL": "https://a.b/", "PASSWORD": "pw", "ACCESS_CLIENT_ID": ""])),
+                       #"{"kind":"env","vars":{"PASSWORD":"pw","URL":"https:\/\/a.b\/"}}"#)
+        let all = try VaultSeal.payload(vars: ["URL": "u", "ACCESS_CLIENT_ID": "i"])
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: all) as? [String: Any])
+        XCTAssertEqual(parsed["kind"] as? String, "env")
+        XCTAssertEqual(parsed["vars"] as? [String: String], ["URL": "u", "ACCESS_CLIENT_ID": "i"])
+        // a form without fields works as before
+        let plain = CredentialForm(id: "key", title: "Key", item: "k", value: "[a-z]+")
+        XCTAssertNil(plain.rows)
+        XCTAssertTrue(plain.accepts("abc") && !plain.accepts("ab1"))
+        XCTAssertEqual(try json(VaultSeal.payload(name: "K", value: "v")), #"{"kind":"env","vars":{"K":"v"}}"#)
+    }
+}
