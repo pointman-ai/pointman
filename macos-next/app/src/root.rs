@@ -66,6 +66,9 @@ pub mod notify;
 // dd-files: pointman://asset links open their file (VEL-84)
 #[path = "asset_links.rs"]
 pub mod asset_links;
+/// links opened from outside the app: a browser's, a banner's (VEL-94)
+#[path = "outside.rs"]
+pub mod outside;
 #[path = "signed_out.rs"]
 pub mod signed_out;
 /// a window's own light or dark (its title bar) as the theme's
@@ -234,6 +237,8 @@ pub struct Root {
     /// a link to something the board is still finding (a post's thread, a project's tasks): tried again as the
     /// board changes, until it opens or 10 s have gone
     pending_link: Option<(String, Instant)>,
+    /// links opened from outside the app, waiting for the board (outside.rs): each with when the board first had it
+    outside: Vec<(String, Option<Instant>)>,
     applied_zoom: Cell<f32>,
     /// the panels right of the list (panels.rs)
     pub panels: Panels,
@@ -383,6 +388,7 @@ impl Root {
             reveal_post: None,
             reveal_task: None,
             pending_link: None,
+            outside: Vec::new(),
             applied_zoom: Cell::new(0.0),
             panels: Panels::new(),
             deferred: None,
@@ -576,6 +582,8 @@ impl Root {
                 cx.notify();
             }
         }
+        // links from outside the app: once the board's first load is in, and a thread's while the board finds it
+        self.follow_outside(cx);
         let v = self.board.borrow().version();
         if v == self.board_version.get() {
             return;

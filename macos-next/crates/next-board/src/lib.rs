@@ -836,6 +836,11 @@ pub trait Board {
     fn version(&self) -> u64 {
         0
     }
+    /// Whether the first load is in (a live board's channels and threads): links opened from outside the app wait for
+    /// it (VEL-94). A board with nothing to load has it from the start.
+    fn loaded(&self) -> bool {
+        true
+    }
 
     // Settings' (vel29-settings): read-only for now. A board that hasn't them yet has none.
     /// you, as the workspace has you: name, handle, role (`GetMe`)

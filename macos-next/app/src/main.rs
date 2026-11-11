@@ -15,7 +15,15 @@ fn main() {
     pointman_next::crashlog::install(&pointman_next::crashlog::dir());
     #[cfg(feature = "bench")]
     let started = std::time::Instant::now();
-    Application::new().run(move |cx: &mut App| {
+    // pointman:// links macOS opens in this app (VEL-94), kept until the window takes them: one that launched the app
+    // comes before the window is up
+    let outside = pointman_next::root::outside::Inbox::default();
+    let app = Application::new();
+    {
+        let outside = outside.clone();
+        app.on_open_urls(move |urls| outside.push(urls));
+    }
+    app.run(move |cx: &mut App| {
         let settings = Settings::load();
         // James's own board (VEL-44): every client in this process held to [board] writes (read-only unless it names a
         // thread) before any is made, and nothing can loosen it after
@@ -173,6 +181,11 @@ fn main() {
                 if handle.update(cx, |root, window, cx| {
                     root.sync_board(cx);
                     root.sync_arranged(window, cx);
+                    // and links macOS opened in this app since the last look (outside.rs)
+                    let urls = outside.take();
+                    if !urls.is_empty() {
+                        root.open_outside(urls, cx);
+                    }
                 })
                 .is_err()
                 {

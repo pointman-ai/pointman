@@ -1319,6 +1319,10 @@ impl Board for LiveBoard {
         self.shared.version.load(Ordering::Relaxed)
     }
 
+    fn loaded(&self) -> bool {
+        self.shared.state.lock().unwrap().loaded
+    }
+
     fn me(&self) -> String {
         self.shared.state.lock().unwrap().me.clone()
     }

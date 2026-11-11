@@ -36,7 +36,10 @@ mode=stage
 build=0
 bundle_id=${NEXT_BUNDLE_ID:-ai.aurelio.pointman.next}   # (another id only for a test of this script: then it's
 extra=""                                                  #  a background-only app, with no Dock icon)
-[[ $bundle_id == ai.aurelio.pointman.next ]] || extra="<key>LSBackgroundOnly</key><true/>"
+# the board's links, pointman:// and the older schemes, open in it (VEL-94): the real app's only, never a test copy's
+schemes="<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$bundle_id</string>"
+schemes+="<key>CFBundleURLSchemes</key><array><string>pointman</string><string>messageboard</string><string>dailies</string></array></dict></array>"
+[[ $bundle_id == ai.aurelio.pointman.next ]] || { extra="<key>LSBackgroundOnly</key><true/>"; schemes=""; }
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 settings=${POINTMAN_NEXT_SETTINGS:-"$HOME/Library/Application Support/Pointman Next/settings.toml"}
 
@@ -199,6 +202,7 @@ cat > "$staged/Contents/Info.plist" <<PL
 <key>CFBundleVersion</key><string>$rev</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+$schemes
 $extra
 </dict></plist>
 PL
