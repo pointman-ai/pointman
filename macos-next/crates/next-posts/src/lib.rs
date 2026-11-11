@@ -80,6 +80,9 @@ pub struct ThreadView {
     /// opened and not landed yet, its posts still coming: the thread's unread count as it opened, and whether you opened
     /// it (`opened_in_draw`)
     opening: Option<(i32, bool)>,
+    /// a post to select once the board has it (`select_post`): a link to a side thread's reply opened before the side
+    /// thread's posts came (VEL-95)
+    wanted: Option<String>,
     /// the posts have the keys (ThreadView.swift's postsFocused): the mark is the accent's, and the selected post draws
     /// its chips, only then. The app says for a thread's main stream (`set_keys_here_in_draw`); a side thread's view
     /// knows from its own focus (`render`).
@@ -197,6 +200,7 @@ impl ThreadView {
             files: 0,
             new_mark: None,
             opening: None,
+            wanted: None,
             keys_here: true,
             editing: None,
             flash: None,
@@ -318,6 +322,7 @@ impl ThreadView {
         self.selected = None;
         self.landed = None;
         self.opening = None;
+        self.wanted = None;
         self.flash = None;
     }
 
@@ -340,6 +345,12 @@ impl ThreadView {
             }
         }
         self.selected = selected.and_then(|s| self.posts.iter().position(|p| p.id == s));
+        // a link's post asked for before it came: selected now it's in
+        if let Some(ix) = self.wanted.as_ref().and_then(|w| self.posts.iter().position(|p| p.id == *w)) {
+            self.wanted = None;
+            self.selected = Some(ix);
+            self.list.scroll_to_reveal_item(ix);
+        }
         // opened before its posts came: it lands now they're in
         if let Some((unread, asked)) = self.opening {
             self.opened_in_draw(unread, asked);
@@ -469,6 +480,7 @@ impl ThreadView {
         // open still waiting for its posts lands nowhere
         self.landed = None;
         self.opening = None;
+        self.wanted = None;
         self.flash = None;
         let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
@@ -480,6 +492,21 @@ impl ThreadView {
             self.list.scroll_to_reveal_item(i);
         }
         cx.notify();
+    }
+
+    /// The post with this id selected: now when it's here, else once the board has it (a link to a side thread's reply,
+    /// opened before the side thread's posts came: VEL-95). Picking a post with the keys meanwhile forgets it.
+    pub fn select_post(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ix = self.posts.iter().position(|p| p.id == id);
+        self.select(ix, cx);
+        if ix.is_none() {
+            self.wanted = Some(id.to_string());
+        }
+    }
+
+    /// the post `select_post` is waiting for, if it is
+    pub fn wanted(&self) -> Option<&str> {
+        self.wanted.as_deref()
     }
 
     /// the selected post's index, if one is
@@ -2154,6 +2181,40 @@ mod tests {
         cx.update(|window, cx| window.focus(&view.read(cx).focus));
         draw(cx);
         assert!(view.read_with(cx, |v, _| v.item(0).is_some_and(|it| it.marked && it.keys && it.selected)), "focused: the accent, its chips");
+    }
+
+    /// A link's reply in a side thread whose posts haven't come yet (a live board loads them as it opens: VEL-95):
+    /// nothing picked meanwhile, and the reply selected once they're in, not the newest. Picking a post with the keys
+    /// first forgets it.
+    #[gpui::test]
+    fn a_side_reply_asked_for_before_its_posts_came_is_selected_once_they_do(cx: &mut TestAppContext) {
+        use next_board::Board as _;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let root = board.borrow().posts("thr_28818")[1].id.clone();
+        let side = |b: &mut next_board::FixtureBoard, n| b.add_side("thr_28818", &root, n, "velocity", |i| format!("reply {i}"));
+        // the reply the link names: the second of the three its side thread will have (as a board made the same way has them)
+        let reply = {
+            let mut probe = next_board::FixtureBoard::new();
+            side(&mut probe, 3);
+            probe.side_posts("thr_28818", &root)[2].id.clone()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board.clone(), "thr_28818", &root, cx));
+        view.update(cx, |v, cx| v.select_post(&reply, cx));
+        assert_eq!(view.read_with(cx, |v, _| (v.selected(), v.wanted().map(str::to_string))), (None, Some(reply.clone())));
+        side(&mut fixture.borrow_mut(), 3);
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        let at = view.read_with(cx, |v, _| v.selected().map(|i| v.posts()[i].id.clone()));
+        assert_eq!(at, Some(reply), "the reply, not the newest");
+        assert_eq!(view.read_with(cx, |v, _| (v.posts().len(), v.wanted().is_none())), (4, true), "the root and its three");
+        // a post picked with the keys while one waits: that pick stands when the posts come
+        view.update(cx, |v, cx| v.select_post("post_none_yet", cx));
+        view.update(cx, |v, cx| v.select(Some(0), cx));
+        assert!(view.read_with(cx, |v, _| v.wanted().is_none()), "forgotten");
+        side(&mut fixture.borrow_mut(), 2);
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        assert_eq!(view.read_with(cx, |v, _| (v.selected(), v.posts().len())), (Some(0), 6));
     }
 
     /// A marked post's bar (and a jump's flash) is on its own row: the day line and the "N new" line over it stay unmarked, as

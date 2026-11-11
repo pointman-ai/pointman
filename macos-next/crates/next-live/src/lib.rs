@@ -311,7 +311,9 @@ impl Shared {
 
     fn want(&self, w: Want) {
         match w {
-            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Threads(_) | Want::Search(_) => {
+            // where a post is (GetPost, for a link) too: a link waits for it, and on the loader it waited behind the
+            // first load's other channels, past the link's wait (VEL-95)
+            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Threads(_) | Want::Search(_) | Want::PostThread(_) => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {

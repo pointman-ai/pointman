@@ -1443,6 +1443,8 @@ pub struct FixtureBoard {
     pub mac_updates: bool,
     /// this Mac's name as core says it (GetConfig's `device`), whose layer `app.mac.updates` goes on; None: not said
     pub config_device: Option<String>,
+    /// a test's: the first load never comes, as a live board's offline or signed out (links from outside wait: VEL-95)
+    pub never_loads: bool,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -1703,7 +1705,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, config_device: Some("mac-m4".into()),
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, config_device: Some("mac-m4".into()), never_loads: false,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2673,6 +2675,10 @@ impl Board for FixtureBoard {
     /// moves only with what a test brings as the stream would (`set_status`, `arrive`, `edit`)
     fn version(&self) -> u64 {
         self.changes
+    }
+
+    fn loaded(&self) -> bool {
+        !self.never_loads
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {

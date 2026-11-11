@@ -88,6 +88,8 @@ const THREAD_MORE_W: f32 = 47.5;
 const THREAD_MORE_H: f32 = 32.;
 /// how long a link waits for the board to find what it names
 const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
+/// how long a link from outside the app waits for the board's first load (offline, or signed out: it never comes)
+const UNLOADED_LINK: std::time::Duration = std::time::Duration::from_secs(60);
 pub const A_SIDE: u64 = 100;
 /// the sidebar's footer: Mac online or offline (opens Machines once this Mac's node is set up), and live updates off
 pub const A_SIDE_MAC: u64 = 150;
@@ -239,6 +241,8 @@ pub struct Root {
     pending_link: Option<(String, Instant)>,
     /// links opened from outside the app, waiting for the board (outside.rs): each with when the board first had it
     outside: Vec<(String, Option<Instant>)>,
+    /// when those links began waiting for the board's first load: they're given up after UNLOADED_LINK (VEL-95)
+    outside_unloaded: Option<Instant>,
     applied_zoom: Cell<f32>,
     /// the panels right of the list (panels.rs)
     pub panels: Panels,
@@ -389,6 +393,7 @@ impl Root {
             reveal_task: None,
             pending_link: None,
             outside: Vec::new(),
+            outside_unloaded: None,
             applied_zoom: Cell::new(0.0),
             panels: Panels::new(),
             deferred: None,

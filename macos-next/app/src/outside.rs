@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use gpui::Context;
 
-use super::{PENDING_LINK, Root};
+use super::{PENDING_LINK, Root, UNLOADED_LINK};
 use crate::links::{self, Link};
 
 /// What macOS has handed the app and the window hasn't taken yet: filled by gpui's `on_open_urls`, which can come before
@@ -57,15 +57,27 @@ impl Root {
         self.follow_outside(cx);
     }
 
-    /// The links waiting, followed once the board has its first load; a thread's waits while the board may still be
-    /// finding it (its channel's threads loading), up to PENDING_LINK, then says it couldn't, as a post link does.
+    /// The links waiting, followed once the board has its first load (up to UNLOADED_LINK, then it says it couldn't);
+    /// a thread's waits while the board may still be finding it (its channel's threads loading), up to PENDING_LINK,
+    /// then says it couldn't, as a post link does.
     pub(super) fn follow_outside(&mut self, cx: &mut Context<Self>) {
         let Some((last, _)) = self.outside.last() else { return };
         if !self.board.borrow().loaded() {
-            self.status = format!("Opening {}…", links::words(last));
+            // a board that never loads (offline, signed out): the links are given up, and it says so (VEL-95)
+            let since = *self.outside_unloaded.get_or_insert_with(Instant::now);
+            self.status = if since.elapsed() > UNLOADED_LINK {
+                let said =
+                    format!("Couldn't open {}: your board hasn't loaded (offline, or signed out)", links::words(last));
+                self.outside.clear();
+                self.outside_unloaded = None;
+                said
+            } else {
+                format!("Opening {}…", links::words(last))
+            };
             cx.notify();
             return;
         }
+        self.outside_unloaded = None;
         let now = Instant::now();
         for (link, since) in std::mem::take(&mut self.outside) {
             let since = since.unwrap_or(now);
@@ -110,10 +122,13 @@ mod tests {
 
     /// A window on the fixture board, nothing open yet, as a link that launched the app finds it.
     fn window(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        window_on(next_board::fixture(), cx)
+    }
+
+    fn window_on(board: next_board::SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
-        let (root, cx) = cx.add_window_view(|window, cx| {
-            Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx)
-        });
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Root::new(board, next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
         (root, cx)
     }
@@ -215,6 +230,68 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
         assert!(root.read_with(cx, |r, _| r.outside.is_empty()));
         assert_eq!(thread(&root, cx), before, "nothing else opened");
+    }
+
+    /// A board whose first load never comes (offline, signed out: VEL-95): the link waits, saying so, then is given up
+    /// after UNLOADED_LINK with a line that says why, and nothing opens.
+    #[gpui::test]
+    fn a_link_while_the_board_never_loads_waits_then_says_why(cx: &mut TestAppContext) {
+        let (root, cx) = window_on(next_board::fixture_with(|b| b.never_loads = true), cx);
+        let before = thread(&root, cx);
+        from_outside(&root, cx, &["pointman://thread/28818"]);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        assert_eq!(root.read_with(cx, |r, _| r.outside.len()), 1, "still waiting");
+        root.update(cx, |r, cx| {
+            if let Some(since) = r.outside_unloaded.as_mut() {
+                *since -= UNLOADED_LINK + std::time::Duration::from_millis(1);
+            }
+            r.sync_board(cx);
+        });
+        assert_eq!(
+            root.read_with(cx, |r, _| r.status.clone()),
+            "Couldn't open thread 28818: your board hasn't loaded (offline, or signed out)"
+        );
+        assert!(root.read_with(cx, |r, _| r.outside.is_empty() && r.outside_unloaded.is_none()), "given up");
+        assert_eq!(thread(&root, cx), before, "nothing opened");
+        // a later link waits its own minute
+        from_outside(&root, cx, &["pointman://thread/28818"]);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+    }
+
+    /// A link to a reply in a side thread (pointman://thread/28818?post=<the reply>, as the board's own links name one)
+    /// opens its thread with the side thread inside its panel, at that reply: on a live board it landed on the thread's
+    /// newest post (VEL-95).
+    #[gpui::test]
+    fn a_link_to_a_side_threads_reply_opens_the_side_thread_at_it(cx: &mut TestAppContext) {
+        use next_board::Board as _;
+        let mut root_id = String::new();
+        let board = next_board::fixture_with(|b| {
+            root_id = b.posts("thr_28818")[1].id.clone();
+            b.add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        });
+        let reply = board.borrow().side_posts("thr_28818", &root_id)[2].id.clone();
+        let (root, cx) = window_on(board, cx);
+        from_outside(&root, cx, &[&format!("pointman://thread/28818?post={}", reply.trim_start_matches("post_"))]);
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        let sides: Vec<(String, Option<String>)> = root.read_with(cx, |r, cx| {
+            let held = r.panels.held.values().filter_map(|p| match p {
+                panels::Panel::Side(s) => Some(s),
+                _ => None,
+            });
+            r.panels
+                .inside
+                .values()
+                .chain(held)
+                .map(|s| {
+                    let v = s.posts.read(cx);
+                    (s.root.clone(), v.selected().map(|i| v.posts()[i].id.clone()))
+                })
+                .collect()
+        });
+        assert_eq!(sides, [(root_id, Some(reply))], "its side thread, at the reply");
+        assert!(root.read_with(cx, |r, _| r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
     }
 
     #[test]

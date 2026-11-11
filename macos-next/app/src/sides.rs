@@ -162,8 +162,15 @@ impl Root {
             let posts = side.posts.clone();
             posts.update(cx, |v, cx| {
                 v.reload_quiet(cx);
-                let ix = at.and_then(|a| v.posts().iter().position(|p| p.id == a)).or(v.posts().len().checked_sub(1));
-                v.select(ix, cx);
+                match at {
+                    // a reply: at it, now or once the side thread's posts come (a live board loads them as it opens:
+                    // VEL-95, where it fell back to the newest)
+                    Some(a) => v.select_post(a, cx),
+                    None => {
+                        let ix = v.posts().len().checked_sub(1);
+                        v.select(ix, cx);
+                    }
+                }
             });
         }
         self.panels.keyed.insert(key.clone());

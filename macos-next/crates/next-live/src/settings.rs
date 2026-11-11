@@ -407,6 +407,42 @@ mod tests {
         assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hover, opacity: 0.5, vignette: 1. }, "unset: hover again; kept to 0–1");
     }
 
+    /// Where a post is (GetPost, for a link to it) comes while the first load's other channels are still loading: a
+    /// link waits only PENDING_LINK for it, and asked on the same loader it waited behind them, on a big board past
+    /// that wait (a side thread's reply opened nothing: VEL-95). Here the 25th channel's threads take 3 s.
+    #[test]
+    fn where_a_post_is_comes_while_the_first_loads_other_channels_still_load() {
+        let (url, _seen) = next_device::stand_in::core_parallel(|method, path, _| {
+            let route = path.split('?').next().unwrap();
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    let channels: Vec<Value> =
+                        (1..=25).map(|i| json!({"id": format!("ch_{i}"), "kind": "KIND_CHANNEL", "name": format!("c{i:02}")})).collect();
+                    (200, json!({"channels": channels}))
+                }
+                ("GET", r) if r.ends_with("/threads") => {
+                    if path.contains("ch_25") {
+                        std::thread::sleep(Duration::from_secs(3));
+                    }
+                    (200, json!({"threads": []}))
+                }
+                ("GET", "/v1/workspaces/ws_1/posts/post_77") => {
+                    (200, json!({"post": {"id": "post_77", "thread": {"id": "thr_9"}, "sideOf": {"id": "post_70"}}}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        let asked = Instant::now();
+        assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
+        until("GetPost's answer", || b.post_thread("post_77").is_some());
+        assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow channel", asked.elapsed());
+        assert_eq!(b.post_thread("post_77").as_deref(), Some("thr_9"));
+        assert_eq!(b.post_side_of("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
+    }
+
     #[test]
     fn a_post_named_alone_finds_its_thread_once_and_a_gone_one_is_not_asked_again() {
         let (url, seen) = config_core(None);
