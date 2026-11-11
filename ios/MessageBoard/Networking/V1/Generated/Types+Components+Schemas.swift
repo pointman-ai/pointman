@@ -21061,6 +21061,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NodeCredential`.
         internal struct NodeCredential: Codable, Hashable, Sendable {
+            /// The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {"kind":"env","vars":{name: value}}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredential/fields`.
+            internal var fields: [Components.Schemas.NodeCredentialField]?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/have`.
             internal var have: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/help`.
@@ -21088,6 +21092,7 @@ extension Components {
             /// Creates a new `NodeCredential`.
             ///
             /// - Parameters:
+            ///   - fields: The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {"kind":"env","vars":{name: value}}.
             ///   - have:
             ///   - help:
             ///   - id:
@@ -21098,6 +21103,7 @@ extension Components {
             ///   - title:
             ///   - value:
             internal init(
+                fields: [Components.Schemas.NodeCredentialField]? = nil,
                 have: Swift.Int32? = nil,
                 help: Swift.String? = nil,
                 id: Swift.String? = nil,
@@ -21108,6 +21114,7 @@ extension Components {
                 title: Swift.String? = nil,
                 value: Swift.String? = nil
             ) {
+                self.fields = fields
                 self.have = have
                 self.help = help
                 self.id = id
@@ -21119,6 +21126,7 @@ extension Components {
                 self.value = value
             }
             internal enum CodingKeys: String, CodingKey {
+                case fields
                 case have
                 case help
                 case id
@@ -21126,6 +21134,61 @@ extension Components {
                 case placeholder
                 case secret
                 case signIn
+                case title
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodeCredentialField`.
+        internal struct NodeCredentialField: Codable, Hashable, Sendable {
+            /// The variable it's kept as in the record: URL.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/name`.
+            internal var name: Swift.String?
+            /// May be left empty, and an empty one isn't stored.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/optional`.
+            internal var optional: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/placeholder`.
+            internal var placeholder: Swift.String?
+            /// Shown as it's typed (a URL, an email); hidden otherwise.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/plain`.
+            internal var plain: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/title`.
+            internal var title: Swift.String?
+            /// The pattern the whole entry must match.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/value`.
+            internal var value: Swift.String?
+            /// Creates a new `NodeCredentialField`.
+            ///
+            /// - Parameters:
+            ///   - name: The variable it's kept as in the record: URL.
+            ///   - optional: May be left empty, and an empty one isn't stored.
+            ///   - placeholder:
+            ///   - plain: Shown as it's typed (a URL, an email); hidden otherwise.
+            ///   - title:
+            ///   - value: The pattern the whole entry must match.
+            internal init(
+                name: Swift.String? = nil,
+                optional: Swift.Bool? = nil,
+                placeholder: Swift.String? = nil,
+                plain: Swift.Bool? = nil,
+                title: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.name = name
+                self.optional = optional
+                self.placeholder = placeholder
+                self.plain = plain
+                self.title = title
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case optional
+                case placeholder
+                case plain
                 case title
                 case value
             }

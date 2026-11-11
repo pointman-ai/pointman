@@ -754,6 +754,32 @@ class Client(_Strict):
 KEY_LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
 
+def _regex(v: str, where: str) -> str:
+    try:
+        re.compile(v)
+    except re.error as e:
+        raise ValueError(f"{where} isn't a regular expression: {e}") from None
+    return v
+
+
+class CredentialField(_Strict):
+    """One value of a form that asks for several (MB-912; James, thread 40337 [49859]): a test login's sign-in page,
+    email and password, each in its own field. The apps seal them together as one vault record,
+    `{"kind":"env","vars":{name: value, …}}`, so the extension reads each by its name. A plain field shows what's typed
+    (a URL, an email); the rest are hidden as a secret is."""
+    name: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$", description="the variable it's kept as in the record: URL")
+    title: str = Field(min_length=1, max_length=80, description="what the apps call the field: Sign-in page")
+    value: str = Field(default=".+", max_length=300, description="a regular expression the whole entry must match")
+    placeholder: str = Field(default="", max_length=80)
+    plain: bool = Field(default=False, description="shown as it's typed; hidden when false")
+    optional: bool = Field(default=False, description="may be left empty, and an empty one isn't stored")
+
+    @field_validator("value")
+    @classmethod
+    def _pattern(cls, v: str) -> str:
+        return _regex(v, "credentials.fields.value")
+
+
 class Credential(_Strict):
     """Something the extension needs from a person, as a form the apps draw (MB-154, James in thread 2255
     [2737]): rota's Claude accounts. The value is kept in the vault as `item` (`{label}` asked for), so the
@@ -778,20 +804,24 @@ class Credential(_Strict):
                                                   "(google, MB-841): with one, the sign-in comes back to its "
                                                   "redirect_uri, and the extension exchanges and refreshes through "
                                                   "core (`oauth.shared_client`, `oauth.token`)")
+    fields: list[CredentialField] = Field(default=[], max_length=12,
+                                          description="the values it asks for, each in its own field, in place of "
+                                                      "one `value` (MB-912)")
 
     @field_validator("value")
     @classmethod
     def _pattern(cls, v: str) -> str:
-        try:
-            re.compile(v)
-        except re.error as e:
-            raise ValueError(f"credentials.value isn't a regular expression: {e}") from None
-        return v
+        return _regex(v, "credentials.value")
 
     @model_validator(mode="after")
     def _shared(self) -> Credential:
         if self.shared_client and not self.sign_in:
             raise ValueError("credentials.shared_client: only a form with sign_in = true signs in with a shared client")
+        if self.fields:
+            if given := sorted({"value", "placeholder", "sign_in"} & self.model_fields_set):
+                raise ValueError(f"credentials {self.id}: a form with fields has no {' or '.join(given)} of its own: "
+                                 "each field has its own value and placeholder")
+            _unique([f.name for f in self.fields], f"credentials {self.id}: fields name")
         return self
 
     @property

@@ -577,13 +577,29 @@ def refresh_nodes_at(db_path, x, workspace_ids: list[int] | None = None) -> int:
 
 
 CREDENTIAL_KEYS = {"id": 64, "title": 120, "help": 500, "item": 128, "value": 300, "placeholder": 120}
+FIELD_KEYS = {"name": 64, "title": 120, "value": 300, "placeholder": 120}
+
+
+def _fields(raw) -> list[dict]:
+    """A form's fields (MB-912): {name, title, value, placeholder, plain, optional}, every key there. `plain` is true
+    only when the node said so, so a field nobody marked plain stays hidden."""
+    out = []
+    for f in raw[:12] if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not f["name"]:
+            continue
+        field = {k: str(f[k])[:n] if isinstance(f.get(k), str) else "" for k, n in FIELD_KEYS.items()}
+        field["plain"] = f.get("plain") is True
+        field["optional"] = f.get("optional") is True
+        out.append(field)
+    return out
 
 
 def _credentials(raw) -> list[dict]:
     """An extension's credential forms as its node reported them (MB-154; patchbay, thread 2255 [2807]):
-    {id, title, help, item, value, placeholder, needed, have, sign_in}, only those keys, sizes capped. The
-    apps draw the sheet from them; `have` counts the items this machine holds a seal of, and `sign_in` says
-    the extension signs the person in itself, so the sheet offers Sign in (MB-216)."""
+    {id, title, help, item, value, placeholder, needed, have, sign_in, fields}, only those keys, sizes capped. The
+    apps draw the sheet from them; `have` counts the items this machine holds a seal of, `sign_in` says the
+    extension signs the person in itself, so the sheet offers Sign in (MB-216), and `fields` are the values a form
+    asks for one by one (MB-912), each with its own pattern."""
     out = []
     for c in raw[:10] if isinstance(raw, list) else []:
         if not isinstance(c, dict) or not isinstance(c.get("id"), str):
@@ -592,6 +608,8 @@ def _credentials(raw) -> list[dict]:
         for k in ("needed", "have"):
             form[k] = c[k] if isinstance(c.get(k), int) and 0 <= c[k] <= 1000 else 0
         form["sign_in"] = c.get("sign_in") is True
+        if fields := _fields(c.get("fields")):
+            form["fields"] = fields
         out.append(form)
     return out
 

@@ -91,7 +91,8 @@ class NodeOut(BaseModel):
     extensions: list[dict] = Field([], description="the integrations it runs, as it last reported them (on the "
                                                   "stream, or the Python node's heartbeat): id, version, state, and "
                                                   "`credentials` (forms a person fills in: id, title, help, item, "
-                                                  "value, placeholder, needed, have, sign_in) when it has any")
+                                                  "value, placeholder, needed, have, sign_in, and `fields` for a "
+                                                  "form that asks for several values) when it has any")
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
     sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions")
