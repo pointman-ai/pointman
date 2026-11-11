@@ -64,8 +64,12 @@ enum VaultSeal {
 
     /// What's sealed for a form with several fields (MB-912): the item's one record, every variable by name. An empty
     /// optional field is left out.
-    static func payload(vars: [String: String]) throws -> Data {
-        let kept = vars.filter { !$0.value.isEmpty }
+    /// `plain` names the fields whose entries lose the whitespace around them first; the others are sealed as typed.
+    static func payload(vars: [String: String], plain: Set<String> = []) throws -> Data {
+        let kept = vars.mapValues { $0 }.reduce(into: [String: String]()) { out, v in
+            let value = plain.contains(v.key) ? v.value.trimmingCharacters(in: .whitespacesAndNewlines) : v.value
+            if !value.isEmpty { out[v.key] = value }
+        }
         return try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": kept], options: [.sortedKeys])
     }
 
@@ -165,7 +169,8 @@ enum VaultWrite {
         guard let number = Int(made.id.split(separator: "_").last ?? "") else { throw Problem("Core's answer had no secret number.") }
         let payload: Data
         if let form = draft.form?.form, let rows = form.rows {
-            payload = try VaultSeal.payload(vars: draft.vars.filter { v in rows.contains { $0.name == v.key } })
+            payload = try VaultSeal.payload(vars: draft.vars.filter { v in rows.contains { $0.name == v.key } },
+                                            plain: Set(rows.filter(\.plain).map(\.name)))
         } else {
             payload = try VaultSeal.payload(name: draft.name, value: draft.value)
         }
@@ -333,8 +338,8 @@ struct SecretSheet: View {
             others = draft.access.map { "@" + $0 + " " }.joined()
             if problem == nil { problem = draft.problem }     // storing it at once didn't work
             guard kept?.signIn == nil else { return }         // back as its sign-in's page opened: the keys stay there
-            if draft.form?.form.asksLabel == true {
-                labelFocused = true
+            if draft.form?.form.asksLabel == true, !(draft.form?.form.rows != nil && !draft.label.isEmpty && draft.form?.form.labelOK(draft.label) == true) {
+                labelFocused = true      // a label that came with the command (/browser add work) is done: on to the first field
             } else if let first = draft.form?.form.rows?.first {
                 fieldFocused = first.name
             } else if draft.value.isEmpty && draft.form?.form.signIn != true {
@@ -421,7 +426,12 @@ struct SecretSheet: View {
         if let rows = f.form.rows {
             if f.form.asksLabel && !signs { Section { labelField } footer: { labelProblem(f) } }
             ForEach(rows) { row in fieldRow(row, rows: rows) }
-            Section {} footer: { itemFooter(f) }
+            Section {} footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !f.form.asksLabel { labelProblem(f) }      // a fixed item's label came with the command
+                    itemFooter(f)
+                }
+            }
         } else {
         Section {
             if f.form.asksLabel && !signs { labelField }
@@ -491,7 +501,9 @@ struct SecretSheet: View {
             .onChange(of: draft.label) { _, now in if now != now.lowercased() { draft.label = now.lowercased() } }
             .focused($labelFocused)
             .onSubmit {                                  // a form that signs in: Sign in; else on to the value
-                if draft.form?.form.signIn == true, CredentialForm.validLabel(draft.label) { signInGo += 1 } else { valueFocused = true }
+                if draft.form?.form.signIn == true, CredentialForm.validLabel(draft.label) { signInGo += 1
+                } else if let first = draft.form?.form.rows?.first { fieldFocused = first.name
+                } else { valueFocused = true }
             }
             .accessibilityIdentifier("credential-label")
     }

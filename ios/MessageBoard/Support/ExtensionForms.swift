@@ -45,8 +45,15 @@ struct CredentialField: Codable, Hashable, Identifiable {
         return re.firstMatch(in: v, range: NSRange(location: 0, length: (v as NSString).length)) != nil
     }
 
+    /// The entry as it's kept: a plain one without the whitespace around it (a pasted URL's trailing newline); a hidden one
+    /// exactly as typed, since a password may hold spaces.
+    func kept(_ v: String) -> String { plain ? v.trimmingCharacters(in: .whitespacesAndNewlines) : v }
+
     /// Whether the entry will do: a required field must fit; an optional one may be empty, else it must fit too.
-    func fine(_ v: String) -> Bool { optional && v.isEmpty ? true : accepts(v) }
+    func fine(_ v: String) -> Bool {
+        let v = kept(v)
+        return optional && v.isEmpty ? true : accepts(v)
+    }
 }
 
 /// One form, as the node reports it: {id, title, help, item, value, placeholder, needed, have}.

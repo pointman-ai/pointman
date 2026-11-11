@@ -733,6 +733,18 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(try json(VaultSeal.payload(name: "K", value: "v")), #"{"kind":"env","vars":{"K":"v"}}"#)
     }
 
+    /// A pasted URL's trailing space or newline doesn't fail a plain field; a hidden one is kept exactly as typed.
+    func testPlainFieldsAreTrimmedAndHiddenOnesAreNot() throws {
+        let f = try form()
+        XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/ \n", "PASSWORD": "pw"]), "a plain entry's whitespace is ignored")
+        XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/", "PASSWORD": " pw "]), "a hidden one is as typed")
+                XCTAssertFalse(f.fieldsReady(["URL": "  \n", "PASSWORD": "pw"]), "only whitespace is empty, and URL is required")
+        XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/", "PASSWORD": "pw", "ACCESS_CLIENT_ID": " \n"]), "an optional plain one of spaces is empty")
+        let data = try VaultSeal.payload(vars: ["URL": " https://a.b/\n", "PASSWORD": " pw ", "ACCESS_CLIENT_ID": "  "], plain: ["URL", "ACCESS_CLIENT_ID"])
+        let vars = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["vars"] as? [String: String])
+        XCTAssertEqual(vars, ["URL": "https://a.b/", "PASSWORD": " pw "])
+    }
+
     /// Core's typed node: a false bool is left out, so no `plain` is hidden and no `optional` is required; a field with no name is skipped.
     func testTheNodesFieldsMapToTheForm() throws {
         let json = #"{"name":"mac-m4","extensions":[{"id":"browser","credentials":[{"id":"login","title":"Test login","secret":{"id":"browser.login.{label}"},"fields":[{"name":"URL","title":"Sign-in page","plain":true},{"title":"nameless"},{"name":"PASSWORD","title":"Password","optional":true,"value":".+"}]}]}]}"#
