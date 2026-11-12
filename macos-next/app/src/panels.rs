@@ -3992,6 +3992,10 @@ impl Root {
                     next_posts::ctx::PostEvent::Secret { post, name, act } => {
                         let _ = root.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
                     }
+                    // dd-calls (VEL-109): its thread's Call button, where the panel draws its own header (calls.rs)
+                    next_posts::ctx::PostEvent::CallButton { at } => {
+                        let _ = root.update(cx, |r, cx| r.call_button(Some(thread.clone()), at, cx));
+                    }
                     // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
                     e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                         let _ = root.update(cx, |r, cx| {

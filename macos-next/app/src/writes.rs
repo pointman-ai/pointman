@@ -176,6 +176,10 @@ impl Root {
                 self.sync_banner(cx);
             }
             self.status = last.clone();
+            // dd-calls (VEL-109): a start turned down says why in Start a Call…'s picker, which stays up (calls.rs)
+            if let Some(line) = refused.iter().rev().find(|l| l.starts_with(super::calls::START_REFUSED)) {
+                self.call_start_refused(line);
+            }
             // a task's move or a plan's end put back: Projects says why where its Undo was, and reads it again
             if let (Some(p), Some(line)) = (self.projects.clone(), refused.iter().rev().find(|l| l.starts_with("Couldn't move ") || l.starts_with("Couldn't undo "))) {
                 p.update(cx, |v, cx| v.refused(line, cx));

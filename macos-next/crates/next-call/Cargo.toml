@@ -12,6 +12,9 @@ next-board.workspace = true
 next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
+# a member's face, and the call words the card and the bar share (next-posts' post.rs, call_card.rs)
+next-posts.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

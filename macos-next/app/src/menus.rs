@@ -13,8 +13,9 @@ pub struct Run {
 
 gpui::actions!(pointman, [Quit, About]);
 
-/// the menus' items by title: `None` is a divider. The View menu's parts as the Swift app has them.
-pub fn layout(channels: &[String]) -> Vec<(&'static str, Vec<Option<(String, String)>>)> {
+/// the menus' items by title: `None` is a divider. The View menu's parts as the Swift app has them. `call`: the Thread
+/// menu's call item, as ⇧⌘H would do now (CallToggle.title: Start a Call…, Join the Call, Leave the Call).
+pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Option<(String, String)>>)> {
     let it = |name: &str, id: &str| Some((name.to_string(), id.to_string()));
     let file = vec![
         it("New Thread", "new.thread"),
@@ -36,7 +37,7 @@ pub fn layout(channels: &[String]) -> Vec<(&'static str, Vec<Option<(String, Str
         it("Stop the Agent Working Here", "thread.stop_agent"),
         it("Show or Hide Agents at Work", "thread.status"),
         None,
-        it("Start a Call…", "thread.start_call"),
+        it(call, "thread.start_call"),
         it("Archive Thread", "thread.archive"),
         it("Mark Channel Read", "thread.mark_channel_read"),
     ];
@@ -78,8 +79,8 @@ pub fn layout(channels: &[String]) -> Vec<(&'static str, Vec<Option<(String, Str
     vec![("File", file), ("Thread", thread), ("View", view), ("Go", go), ("Today", today)]
 }
 
-/// Sets the menu bar and the keys the menus show. Call again when your keys change.
-pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
+/// Sets the menu bar and the keys the menus show. Call again when your keys change, and when the call item's words do.
+pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String], call: &str) {
     let mut bindings = vec![];
     let mut menus = vec![Menu {
         name: "Pointman Next".into(),
@@ -94,7 +95,7 @@ pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
             MenuItem::action("Quit Pointman Next", Quit),
         ],
     }];
-    for (name, items) in layout(channel_names) {
+    for (name, items) in layout(channel_names, call) {
         let mut out = vec![];
         for item in items {
             match item {
@@ -132,7 +133,7 @@ mod tests {
     #[test]
     fn every_menu_item_names_an_action_in_keys_toml() {
         let keys = Keys::builtin();
-        for (menu, items) in layout(&["a".into()]) {
+        for (menu, items) in layout(&["a".into()], "Start a Call…") {
             for (name, id) in items.into_iter().flatten() {
                 assert!(keys.action(&id).is_some(), "{menu} › {name}: no action {id}");
             }
@@ -142,7 +143,14 @@ mod tests {
     #[test]
     fn the_channel_items_are_the_first_nine() {
         let names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
-        let go = layout(&names).into_iter().find(|m| m.0 == "Go").unwrap().1;
+        let go = layout(&names, "Start a Call…").into_iter().find(|m| m.0 == "Go").unwrap().1;
         assert_eq!(go.iter().flatten().filter(|(_, id)| id.starts_with("go.channel_")).count(), 9);
+    }
+
+    /// dd-calls (VEL-109): the Thread menu's call item says what ⇧⌘H would do (CallToggle.title)
+    #[test]
+    fn the_thread_menus_call_item_says_what_the_key_would_do() {
+        let thread = layout(&[], "Leave the Call").into_iter().find(|m| m.0 == "Thread").unwrap().1;
+        assert!(thread.iter().flatten().any(|(title, id)| title == "Leave the Call" && id == "thread.start_call"));
     }
 }

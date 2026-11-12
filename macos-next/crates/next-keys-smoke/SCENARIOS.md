@@ -148,7 +148,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | voice | VoiceKeys.swift:35 | `up down j k space opt+left/right enter escape` | voice picker | pick an agent's voice by keys | `g_voice_picker` | ignored: the voice picker |
 | call | CallKeys.swift:16 | `m h f enter escape` | call pane | mute, hand, invite, end | `g_call_pane_keys` | ignored: calls |
 | share | ShareKeys.swift:13 | `] s c shift+s` | call pane | shares in a call | `g_share_in_a_call` | ignored: calls |
-| calls | CallStartKeys.swift:66 | `shift+cmd+h`, `opt+cmd+3`, `opt+enter` | thread | start, join, open a call | `g_calls_start_and_join` | ignored: calls (thread.start_call, go.call) |
+| calls | CallStartKeys.swift:66 | `shift+cmd+h`, `opt+cmd+3`, `j space enter`, `escape`, `opt+enter` | thread | start, join, open a call | `g_calls_start_and_join` | passes (the call's panel itself: piece 5) |
 | tracenav | TraceNav.swift:11 | `j k enter escape / opt+enter` | trace navigator | move the list; ↩ opens the trace with the keys; Esc back; / searches | `g_tracenav_keys` | pass |
 | | | | | | `g_tracenav_tree_follows_the_keys_into_the_trace` | pass |
 | statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | pass: one late and two waiting are one `status-pill` ("1 late, 2 waiting"), folded; ⌥⌘S (`thread.status` in `Root::run`) opens it and folds it; open, it stays open leaving the thread and coming back; a line coming in folds it; one line is its row and ⌥⌘S says "Only one line here, already in full" |

@@ -1251,7 +1251,7 @@ fn s04_cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s11_the_view_menu(cx: &mut TestAppContext) {
     let _ = cx;
-    let view = crate::menus::layout(&[]).into_iter().find(|(t, _)| *t == "View").expect("a View menu").1;
+    let view = crate::menus::layout(&[], "Start a Call…").into_iter().find(|(t, _)| *t == "View").expect("a View menu").1;
     let groups: Vec<Vec<String>> = view.split(|i| i.is_none()).map(|g| g.iter().flatten().map(|(_, id)| id.clone()).collect()).collect();
     assert_eq!(
         groups,
@@ -3484,8 +3484,6 @@ needs! {
     g_call_pane_keys => "needs calls";
     /// share: in a call, ] cycles shares; S and C share the screen and camera; ⇧S stops
     g_share_in_a_call => "needs calls";
-    /// calls: the call keys, plus ⇧⌘H's picker, start, join, ⌥⌘3, Esc, ⌥↩
-    g_calls_start_and_join => "needs calls (thread.start_call, go.call)";
     /// threadarchive: the Archived fold, ⌃⌘E archives and unarchives; R is blocked; the More menu
     g_threadarchive_archived_threads => "needs thread archiving (thread.archive)";
     /// video: video panes attach, draw aspect-fit, follow sight; sound in step; leaving panels closes them (no keys)
@@ -5035,4 +5033,95 @@ fn g_sheets_new_thread_channel_dm(cx: &mut TestAppContext) {
     assert!(dialog(&mut s).is_some() && !s.typing());
     s.press("escape");
     assert!(dialog(&mut s).is_none() && s.typing(), "Esc: the sheet goes, the reply box has the keys");
+}
+
+// ---- calls (CallStartKeys.swift:66): into a call with no command (VOICE-16; dd-calls, VEL-109)
+
+/// The fixture's thread `thread` open, the keys in its posts.
+fn calls_thread(s: &mut harness::Smoke<'_>, thread: &str) {
+    use next_board::Board as _;
+    let channel = {
+        let b = s.fixture.borrow();
+        b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
+    };
+    let t = thread.to_string();
+    s.update(|r, _| {
+        r.open_place(Place::Channel(channel));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str())).expect("the thread in its channel");
+        r.open_item(ix);
+        r.area = Area::Thread;
+    });
+}
+
+/// what's been asked of core so far
+fn calls_acts(s: &mut harness::Smoke<'_>) -> Vec<String> {
+    s.fixture.borrow().acts().to_vec()
+}
+
+/// this device's call
+fn calls_mine(s: &mut harness::Smoke<'_>) -> Option<String> {
+    use next_board::Board as _;
+    s.fixture.borrow().calls().and_then(|c| c.mine().map(|m| m.id.clone()))
+}
+
+/// the call whose panel is up (call_panel.rs)
+fn calls_shown(s: &mut harness::Smoke<'_>) -> Option<String> {
+    s.update(|r, cx| r.call_panel_shown(cx))
+}
+
+/// calls: on "Spike results" (no live call), ⇧⌘H opens Start a Call…'s picker, the thread's agents ticked; j, space and
+/// ↩ start the call with those ticked, join it once live, and bring it forward here. In it the Thread menu says Leave
+/// the Call; ⌥⌘3 brings it forward again, ⇧⌘H leaves. Esc closes the picker unstarted; ⌥↩ starts it with just you. On
+/// "VEL-29 shell", whose call is live, the menu says Join the Call and ⇧⌘H joins it, no picker.
+#[gpui::test]
+fn g_calls_start_and_join(cx: &mut TestAppContext) {
+    use next_board::calls_fixture::{ENDED_THREAD, LIVE_CALL, LIVE_THREAD};
+    let mut s = harness::open(cx);
+    calls_thread(&mut s, ENDED_THREAD);
+
+    // 1. ⇧⌘H: the picker, the thread's agents ticked; j, space, ↩: StartCall with them, joined, brought forward
+    assert_eq!(s.read(|r| r.call_toggle_title()), "Start a Call…");
+    s.press("shift+cmd+h");
+    let k = s.read(|r| r.call_start.clone()).expect("⇧⌘H opens the picker");
+    assert!(!k.picked().is_empty(), "the thread's own agent ticked: {:?}", k.rows);
+    s.press("j space");
+    let expect = s.read(|r| r.call_start.as_ref().map(|k| k.picked())).expect("still up");
+    if k.rows.len() > 1 {
+        assert!(expect.contains(&k.rows[1].member), "space ticked the second row: {expect:?}");
+    }
+    s.press("enter");
+    let call = calls_mine(&mut s).expect("this device's call");
+    assert!(s.read(|r| r.call_start.is_none()), "the picker closes once the call is there");
+    assert_eq!(calls_acts(&mut s), [format!("StartCall {ENDED_THREAD} {}", expect.join(",")).trim_end().to_string(), format!("JoinCall {call}")]);
+    assert_eq!(calls_shown(&mut s), Some(call.clone()), "brought forward here");
+
+    // 2. in it: the menu says Leave the Call; ⌥⌘3 brings it forward, ⇧⌘H leaves
+    assert_eq!(s.read(|r| r.call_toggle_title()), "Leave the Call");
+    s.press("opt+cmd+3");
+    assert_eq!(calls_shown(&mut s), Some(call.clone()), "⌥⌘3: forward");
+    s.press("shift+cmd+h");
+    assert_eq!(calls_acts(&mut s).last(), Some(&format!("LeaveCall {call}")));
+    assert!(calls_mine(&mut s).is_none());
+
+    // 3. Esc closes the picker with nothing started; ⌥↩ starts the call with just you
+    let before = calls_acts(&mut s).len();
+    s.press("shift+cmd+h");
+    assert!(s.read(|r| r.call_start.is_some()));
+    s.press("escape");
+    assert!(s.read(|r| r.call_start.is_none()) && calls_acts(&mut s).len() == before, "closed, nothing asked");
+    s.press("shift+cmd+h");
+    s.press("opt+enter");
+    assert_eq!(calls_acts(&mut s).get(before).cloned(), Some(format!("StartCall {ENDED_THREAD}")), "with just you");
+    assert!(calls_mine(&mut s).is_some());
+    s.press("shift+cmd+h");
+    assert!(calls_mine(&mut s).is_none(), "left");
+
+    // 4. a live call here: the menu says Join the Call; ⇧⌘H joins it and brings it forward, no picker
+    calls_thread(&mut s, LIVE_THREAD);
+    assert_eq!(s.read(|r| r.call_toggle_title()), "Join the Call");
+    let before = calls_acts(&mut s).len();
+    s.press("shift+cmd+h");
+    assert!(s.read(|r| r.call_start.is_none()));
+    assert_eq!(calls_acts(&mut s)[before..], [format!("JoinCall {LIVE_CALL}")]);
+    assert_eq!(calls_shown(&mut s).as_deref(), Some(LIVE_CALL));
 }
