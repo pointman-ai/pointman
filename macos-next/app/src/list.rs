@@ -36,6 +36,8 @@ const LIST_TOP: f32 = 10.;
 const SEPARATOR: f32 = 0.1;
 /// where the toolbar's title words end (their own width): the call's pill gives way to them (in its 2050 band)
 pub const A_LIST_TITLE: u64 = 2059;
+/// New Thread and Mark All Read's glass, while it's drawn (it gives way to the call's pill's clock and Leave)
+pub const A_LIST_BUTTONS: u64 = 2060;
 
 /// New Thread and Mark All Read on their glass, in px (`u` px a point): the two buttons and the glass's 1 px edges
 pub(crate) fn buttons_width(u: f32) -> f32 {
@@ -68,6 +70,8 @@ impl Root {
                         tool_button("list-mark-all-read", "checkmark.circle", "list.mark_all_read", p, cx),
                     ],
                 )
+                .relative()
+                .child(track(&self.rects, A_LIST_BUTTONS))
                 .into_any_element(),
             );
         }

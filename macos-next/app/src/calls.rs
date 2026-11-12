@@ -840,7 +840,8 @@ mod tests {
         let at = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
         let fit = root.read_with(cx, |r, _| r.pill_fit);
         assert_eq!(fit, PillFit { look: Some(bar::PillLook::Clock), hide_buttons: true }, "the bare clock and Leave, the buttons given way");
-        assert!(cx.debug_bounds("list-new-thread").is_none() && cx.debug_bounds("list-mark-all-read").is_none(), "the buttons gave way");
+        // what this frame drew (the list forgets its rects as it draws; gpui's debug_bounds keeps every frame's)
+        assert!(at(&root, cx, crate::root::list::A_LIST_BUTTONS).is_none(), "the buttons gave way");
         let toolbar = at(&root, cx, A_LIST_BAR).expect("the toolbar");
         let pill = at(&root, cx, bar::A_PILL).expect("the pill");
         let clock = at(&root, cx, bar::A_PILL_CLOCK).expect("its clock");
@@ -871,7 +872,7 @@ mod tests {
         draw(cx);
         assert!(mine(&fixture).is_none(), "left");
         assert!(at(&root, cx, bar::A_PILL).is_none(), "no pill");
-        assert!(cx.debug_bounds("list-new-thread").is_some() && cx.debug_bounds("list-mark-all-read").is_some(), "the buttons are back");
+        assert!(at(&root, cx, crate::root::list::A_LIST_BUTTONS).is_some(), "the buttons are back");
     }
 
     /// The pill's looks, the most first, as the toolbar narrows: in a channel the buttons give way after Open's chip and
