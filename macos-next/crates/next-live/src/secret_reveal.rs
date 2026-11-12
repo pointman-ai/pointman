@@ -1,4 +1,5 @@
-//! dd-chips (VEL-102): a secret's value revealed to the person who asks (`RevealSecret`, `POST …/secrets/{name}:reveal`),
+//! dd-chips (VEL-102): a secret's value revealed to the person who asks (`RevealSecret` by its name,
+//! `POST …/secrets:reveal` with `secret.name` in the body: the by-name twin of `…/secrets/{secret.id}:reveal`),
 //! as the Swift app does it (ios/MessageBoard/Support/SecretChips.swift's SecretReveal):
 //!
 //! 1. **A key for this reveal alone:** a fresh X25519 key, its private half only in memory, let go when this returns.
@@ -231,7 +232,9 @@ pub(crate) mod tests {
         assert_eq!(reveal(&client, "ws_1", &device, "OPENAI_KEY").as_deref(), Ok("sk-live-0123456789abcdef"));
         let seen = seen.lock().unwrap();
         let (method, path, req) = seen.iter().find(|(_, p, _)| p.ends_with(":reveal")).unwrap();
-        assert_eq!((method.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/secrets/OPENAI_KEY:reveal"));
+        // by its name: core's twin of `…/secrets/{secret.id}:reveal` (TYPES-20), the name in the body
+        assert_eq!((method.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/secrets:reveal"));
+        assert_eq!(req["secret"]["name"].as_str(), Some("OPENAI_KEY"));
         let signed = &req["signed"];
         assert_eq!(signed["device"].as_str().unwrap(), device.fingerprint().unwrap());
         let p = signed["payload"].as_str().unwrap();
