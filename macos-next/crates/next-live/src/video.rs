@@ -18,8 +18,11 @@
 //!   or whose inner seq isn't its nonce's, ends that path (not the pane). Inside: when it was captured, its seq again,
 //!   its size and a whole JPEG, decoded here on the path's thread to BGRA; only the newest waits to be drawn.
 //! - **Hints:** the view's width and whether it's in sight go to the node as `video_ctl hint` (the pane's own rate in
-//!   sight, 0 out of it), and `audio: false`: this app plays no sound yet, so the node seals none and the extension can
-//!   leave its microphone off. A sound frame that comes anyway is dropped unopened.
+//!   sight, 0 out of it), with `audio`: whether this view wants its sound (it has some, its speaker's on and it's in
+//!   sight). Not wanted, the node seals none and the extension can leave its microphone off; a sound frame that comes
+//!   anyway is dropped unopened.
+//! - **Sound** (sound.rs): each frame in turn to the player; while it plays, pictures wait for their moment on its
+//!   clock (`PicturesOnClock`), so the two stay in step.
 //! - **Lost:** pings every 5 s, a path silent for 15 s goes; again after 1, 2 and 4 s, then every 5 s, while it's
 //!   open. With none attached for 10 s since it opened or the last went, it says "No direct path", and keeps trying.
 //!
@@ -45,15 +48,15 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::locks::Mutex;
+use crate::sound::{self, AudioInfo, Output, PicturesOnClock, SOUND};
 use crate::{Shared, open};
 
 /// the attach key's HKDF info
 const ATTACH_INFO: &[u8] = b"pointman-video-attach-v1";
 /// at most this many bytes a frame on the wire
 const MOST: usize = 4 << 20;
-/// the nonce's direction for pictures from the node; 2 is its sound
+/// the nonce's direction for pictures from the node (its sound's is sound.rs's)
 const PICTURES: u32 = 1;
-const SOUND: u32 = 2;
 /// captured_ms, seq, width, height
 const HEADER: usize = 8 + 8 + 2 + 2;
 const PING_EVERY: Duration = Duration::from_secs(5);
@@ -184,18 +187,19 @@ pub(crate) fn decode(f: &Frame) -> Option<VideoPicture> {
 pub(crate) struct Info {
     pub width: u32,
     pub fps: f64,
+    pub audio: Option<AudioInfo>,
 }
 
 /// `video_ctl hint` for what the view wants: the pane's own rate in sight (15 when it said none), 0 out of it; as wide
-/// as the view, at most the pane's own width; no sound (this app plays none yet).
-pub(crate) fn hint_line(id: &str, want: VideoHint, info: Option<Info>) -> Value {
+/// as the view, at most the pane's own width; and whether it wants the sound.
+pub(crate) fn hint_line(id: &str, want: VideoHint, info: Option<Info>, audio: bool) -> Value {
     let fps = if want.visible { info.map_or(15, |i| (i.fps.round() as u32).max(1)) } else { 0 };
     let width = match info {
         Some(i) if i.width > 0 => want.width.min(i.width),
         _ => want.width,
     }
     .max(1);
-    json!({"t": "video_ctl", "id": id, "op": "hint", "max_fps": fps, "max_width": width, "audio": false})
+    json!({"t": "video_ctl", "id": id, "op": "hint", "max_fps": fps, "max_width": width, "audio": audio})
 }
 
 /// Where the node can be reached (stream.proto's DirectPath): its listener's port and the machine's addresses. iroh's
@@ -247,6 +251,12 @@ struct Inner {
     direct: Option<Direct>,
     /// the path's thread has started
     running: bool,
+    /// the speaker button: on until it's turned off
+    speaker: bool,
+    /// the last sound seq taken: sound is played in turn, an older or repeated one dropped
+    sound_taken: Option<u64>,
+    /// pictures waiting for their moment in the sound, while it plays
+    pictures: PicturesOnClock,
 }
 
 pub(crate) struct Feed {
@@ -260,11 +270,22 @@ pub(crate) struct Feed {
     stopped: AtomicBool,
     /// what the view wants changed since the path last told the node
     retell: AtomicBool,
+    /// where its sound plays, while it's wanted and has come
+    out: Mutex<Option<Arc<dyn Output>>>,
+    /// what makes a player (sound.rs's; a test's fake)
+    player: fn() -> Option<Arc<dyn Output>>,
 }
 
 impl VideoFeed for Feed {
     fn take(&self) -> Option<VideoPicture> {
-        self.inner.lock().unwrap().newest.take()
+        let out = self.out.lock().unwrap().clone();
+        let mut i = self.inner.lock().unwrap();
+        if let Some(o) = out
+            && !i.pictures.is_empty()
+        {
+            return i.pictures.due(o.clock());
+        }
+        i.newest.take()
     }
     fn phase(&self) -> VideoPhase {
         self.inner.lock().unwrap().phase.clone()
@@ -279,12 +300,38 @@ impl VideoFeed for Feed {
             i.want = Some(hint);
             i.want_at = Some(Instant::now());
             self.retell.store(true, Ordering::Relaxed);
+            drop(i);
+            self.sound_follows();
         }
+    }
+    fn has_sound(&self) -> bool {
+        self.inner.lock().unwrap().info.is_some_and(|i| i.audio.is_some())
+    }
+    fn speaker(&self) -> bool {
+        self.inner.lock().unwrap().speaker
+    }
+    fn set_speaker(&self, on: bool) {
+        let mut i = self.inner.lock().unwrap();
+        if i.speaker != on {
+            i.speaker = on;
+            i.urgent = true;
+            drop(i);
+            self.retell.store(true, Ordering::Relaxed);
+            self.sound_follows();
+            self.moved();
+        }
+    }
+    fn pacing(&self) -> bool {
+        self.out.lock().unwrap().is_some() && !self.inner.lock().unwrap().pictures.is_empty()
     }
 }
 
 impl Feed {
     pub(crate) fn new(id: &str, machine: &str, this_mac: bool, key: Zeroizing<[u8; 32]>) -> Arc<Feed> {
+        Feed::with_player(id, machine, this_mac, key, sound::player)
+    }
+
+    pub(crate) fn with_player(id: &str, machine: &str, this_mac: bool, key: Zeroizing<[u8; 32]>, player: fn() -> Option<Arc<dyn Output>>) -> Arc<Feed> {
         Arc::new(Feed {
             id: id.into(),
             machine: machine.into(),
@@ -300,11 +347,56 @@ impl Feed {
                 info: None,
                 direct: None,
                 running: false,
+                speaker: true,
+                sound_taken: None,
+                pictures: PicturesOnClock::default(),
             }),
             version: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
             retell: AtomicBool::new(false),
+            out: Mutex::new(None),
+            player,
         })
+    }
+
+    /// whether this view wants the pane's sound: it has some, its speaker's on, it's in sight, and it's open
+    fn wants_sound(&self) -> bool {
+        let i = self.inner.lock().unwrap();
+        i.info.is_some_and(|i| i.audio.is_some()) && i.speaker && i.want.is_none_or(|w| w.visible) && !self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// Not wanted any more: its player stops, and the pictures waiting on its clock show as they come.
+    fn sound_follows(&self) {
+        if self.wants_sound() {
+            return;
+        }
+        if let Some(o) = self.out.lock().unwrap().take() {
+            o.stop();
+        }
+        let mut i = self.inner.lock().unwrap();
+        if let Some(p) = i.pictures.due(None) {
+            i.newest = Some(p);
+        }
+    }
+
+    /// A sound frame in turn, to the player (made with the first): None for one at or below the last taken.
+    fn hear(&self, wire: &[u8], seq: u64) -> Result<(), ()> {
+        if !self.wants_sound() || self.inner.lock().unwrap().sound_taken.is_some_and(|t| seq <= t) {
+            return Ok(());
+        }
+        let Some(frame) = sound::open_sound(wire, &self.key) else { return Err(()) };
+        self.inner.lock().unwrap().sound_taken = Some(frame.seq);
+        let out = {
+            let mut o = self.out.lock().unwrap();
+            if o.is_none() {
+                *o = (self.player)();
+            }
+            o.clone()
+        };
+        if let Some(o) = out {
+            o.take(frame);
+        }
+        Ok(())
     }
 
     /// What to tell the node now, if a change is due: at once for the first or for going in or out of sight, else
@@ -320,7 +412,8 @@ impl Feed {
         i.urgent = false;
         self.retell.store(false, Ordering::Relaxed);
         let want = i.want.unwrap_or(VideoHint { width: i.info.map_or(1280, |i| i.width.max(1)), visible: true });
-        Some(hint_line(&self.id, want, i.info))
+        let audio = i.info.is_some_and(|i| i.audio.is_some()) && i.speaker && want.visible && !self.stopped.load(Ordering::Relaxed);
+        Some(hint_line(&self.id, want, i.info, audio))
     }
 
     fn moved(&self) {
@@ -341,7 +434,7 @@ impl Feed {
         let mut i = self.inner.lock().unwrap();
         let v = &opened["video"];
         if v.is_object() {
-            i.info = Some(Info { width: v["width"].as_u64().unwrap_or(0) as u32, fps: v["fps"].as_f64().unwrap_or(0.) });
+            i.info = Some(Info { width: v["width"].as_u64().unwrap_or(0) as u32, fps: v["fps"].as_f64().unwrap_or(0.), audio: AudioInfo::of(&v["audio"]) });
         }
         if let Some(d) = Direct::of(&opened["direct"]) {
             i.direct = Some(d);
@@ -362,6 +455,7 @@ impl Feed {
     pub(crate) fn stop(&self, why: &str) {
         self.stopped.store(true, Ordering::Relaxed);
         self.inner.lock().unwrap().phase = VideoPhase::Closed(why.into());
+        self.sound_follows();
         self.moved();
     }
 
@@ -381,14 +475,20 @@ impl Feed {
         self.inner.lock().unwrap().taken.is_none_or(|t| seq > t)
     }
 
-    /// A picture decoded: the newest now, unless a newer one was taken meanwhile.
-    fn put(&self, p: VideoPicture) {
+    /// A picture decoded: the newest now, unless a newer one was taken meanwhile; while sound plays, held for its
+    /// moment on the sound's clock.
+    fn put(&self, p: VideoPicture, captured_ms: u64) {
+        let playing = self.out.lock().unwrap().is_some();
         let mut i = self.inner.lock().unwrap();
         if i.taken.is_some_and(|t| p.seq <= t) {
             return;
         }
         i.taken = Some(p.seq);
-        i.newest = Some(p);
+        if playing {
+            i.pictures.add(captured_ms, p);
+        } else {
+            i.newest = Some(p);
+        }
         drop(i);
         self.moved();
     }
@@ -523,12 +623,18 @@ fn read(mut ws: Socket, feed: &Feed) {
                     continue;
                 }
                 let Some((direction, seq)) = place(&wire) else { break };
-                if direction == SOUND || !feed.fresh(seq) {
+                if direction == SOUND {
+                    if feed.hear(&wire, seq).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                if !feed.fresh(seq) {
                     continue;
                 }
                 let Some(frame) = open_frame(&wire, &feed.key) else { break };
                 if let Some(p) = decode(&frame) {
-                    feed.put(p);
+                    feed.put(p, frame.captured_ms);
                 }
             }
             Ok(Message::Close(_)) => break,
@@ -799,13 +905,13 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_is_the_panes_rate_in_sight_none_out_of_it_and_never_sound() {
-        let info = Some(Info { width: 1280, fps: 15. });
-        let h = hint_line("pane_31", VideoHint { width: 1800, visible: true }, info);
+    fn the_hint_is_the_panes_rate_in_sight_and_none_out_of_it() {
+        let info = Some(Info { width: 1280, fps: 15., audio: None });
+        let h = hint_line("pane_31", VideoHint { width: 1800, visible: true }, info, false);
         assert_eq!(h, json!({"t": "video_ctl", "id": "pane_31", "op": "hint", "max_fps": 15, "max_width": 1280, "audio": false}));
-        let h = hint_line("pane_31", VideoHint { width: 640, visible: false }, info);
+        let h = hint_line("pane_31", VideoHint { width: 640, visible: false }, info, false);
         assert_eq!((h["max_fps"].as_u64(), h["max_width"].as_u64()), (Some(0), Some(640)));
-        assert_eq!(hint_line("pane_31", VideoHint { width: 900, visible: true }, None)["max_fps"], 15, "15 when it said none");
+        assert_eq!(hint_line("pane_31", VideoHint { width: 900, visible: true }, None, false)["max_fps"], 15, "15 when it said none");
     }
 
     #[test]
@@ -894,6 +1000,44 @@ mod tests {
         assert_eq!(next["max_fps"], 0, "out of sight: paused");
         feed.stop("closed");
         assert_eq!(feed.phase(), VideoPhase::Closed("closed".into()));
+    }
+
+    /// the sound test's player: what it was given, and a clock the test sets
+    static HEARD: std::sync::Mutex<Option<Arc<sound::Heard>>> = std::sync::Mutex::new(None);
+
+    fn heard() -> Option<Arc<dyn Output>> {
+        HEARD.lock().unwrap().clone().map(|h| h as Arc<dyn Output>)
+    }
+
+    #[test]
+    fn a_pane_with_sound_plays_it_in_turn_shows_its_pictures_on_its_clock_and_the_speaker_turns_it_off() {
+        let id = "pane_32";
+        let aac = vec![0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc, 0x21];
+        let s = |seq: u64, at: u64| sound::seal_sound(&KEY, &sound::SoundFrame { captured_ms: at, seq, adts: aac.clone() });
+        let pic = seal_frame(&KEY, &Frame { captured_ms: 1_200, seq: 0, width: 8, height: 8, jpeg: jpeg(8, 8, [10, 200, 10]) });
+        // sound 0, the picture, sound 0 again (a repeat: dropped), sound 1
+        let (port, told) = node(KEY, id, vec![s(0, 1_000), pic, s(0, 1_000), s(1, 1_100)]);
+        let h = Arc::new(sound::Heard { frames: Mutex::new(vec![]), clock: Mutex::new(Some(1_100)), stopped: AtomicBool::new(false) });
+        *HEARD.lock().unwrap() = Some(h.clone());
+        let feed = Feed::with_player(id, "mac-m4", true, Zeroizing::new(KEY), heard);
+        feed.hint(VideoHint { width: 600, visible: true });
+        feed.opened(&json!({"video": {"codec": "mjpeg", "width": 8, "height": 8, "fps": 10, "audio": {"codec": "aac", "rate": 44100, "channels": 2}},
+            "direct": {"port": port}}));
+        let first = told.recv_timeout(sound::WAIT).unwrap();
+        assert_eq!(first["audio"], true, "it has sound, its speaker's on and it's in sight: {first}");
+        assert!(feed.has_sound() && feed.speaker());
+        until("both sound frames, in turn", || h.frames.lock().unwrap().len() == 2);
+        assert_eq!(h.frames.lock().unwrap().iter().map(|f| f.seq).collect::<Vec<_>>(), [0, 1], "the repeat dropped");
+        until("the picture held", || feed.pacing());
+        assert_eq!(feed.take(), None, "captured at 1.2 s: not yet, the sound's at 1.1 s");
+        *h.clock.lock().unwrap() = Some(1_250);
+        assert_eq!(feed.take().map(|p| (p.width, p.height)), Some((8, 8)), "its moment came");
+        feed.set_speaker(false);
+        let off = told.recv_timeout(Duration::from_millis(SETTLE.as_millis() as u64 - 100)).expect("at once");
+        assert_eq!(off["audio"], false, "the speaker off: the node stops the sound");
+        assert!(h.stopped.load(Ordering::Relaxed), "and the player stops");
+        feed.stop("closed");
+        *HEARD.lock().unwrap() = None;
     }
 
     #[test]

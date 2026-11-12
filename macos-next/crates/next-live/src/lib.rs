@@ -51,6 +51,7 @@ mod note_writes;
 mod uploads;
 mod video_prep;
 mod video;
+mod sound;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;

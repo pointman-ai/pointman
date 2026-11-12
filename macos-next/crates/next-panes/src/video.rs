@@ -8,6 +8,8 @@
 //!   15 a second doesn't fill it.
 //! - Its width in pixels, and whether its tile is drawn, go to the feed as it changes (`VideoHint`): the node then
 //!   sends it no wider than it's shown, and pauses it while it's out of sight (another tile zoomed, or closed).
+//! - A pane with sound has a speaker button top right, on by default (Swift's `video-speaker`); while sound plays,
+//!   pictures wait for their moment in it, so the view looks for one at each look of its timer (`pacing`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -41,7 +43,7 @@ impl VideoView {
             loop {
                 cx.background_executor().timer(LOOK).await;
                 let Ok(()) = this.update(cx, |v, cx| {
-                    if v.feed.version() != v.seen {
+                    if v.feed.version() != v.seen || v.feed.pacing() {
                         cx.notify();
                     }
                 }) else {
@@ -91,7 +93,7 @@ impl VideoView {
     /// The newest picture, if one came since it last drew: the one it replaces leaves GPUI's atlas.
     fn take_picture(&mut self, window: &mut Window) {
         let v = self.feed.version();
-        if v == self.seen {
+        if v == self.seen && !self.feed.pacing() {
             return;
         }
         self.seen = v;
@@ -134,6 +136,29 @@ impl Render for VideoView {
                 .size_full(),
             )
             .children(self.shown.clone().map(|i| img(ImageSource::Render(i)).size_full().object_fit(ObjectFit::Contain)))
+            // the speaker, top right, when it has sound: off, the node stops its sound
+            .children(self.feed.has_sound().then(|| {
+                let on = self.feed.speaker();
+                let feed = self.feed.clone();
+                div()
+                    .id("video-speaker")
+                    .absolute()
+                    .top(pt(Space::S))
+                    .right(pt(Space::S))
+                    .w(pt(34.))
+                    .h(pt(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(gpui::rgba(0x0000008c))
+                    .cursor_pointer()
+                    .child(next_theme::icon(if on { "speaker.wave.2.fill" } else { "speaker.slash.fill" }).size(TypeStyle::Callout.size()).color(gpui::rgb(0xffffff)))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        feed.set_speaker(!on);
+                        cx.notify();
+                    }))
+            }))
             .children(status.map(|words| {
                 let line = div()
                     .id("video-status")

@@ -42,6 +42,11 @@ objc2-image-io = "0.3"
 objc2-foundation = "0.3"
 objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-graphics"] }
 objc2-core-media = "0.3"
+# a video pane's sound (sound.rs): AVAudioEngine and AVAudioConverter, already built for objc2-av-foundation, with
+# only the classes it uses (the default features would add objc2-audio-toolbox)
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-audio-types", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes"] }
+objc2-core-audio-types = "0.3"
+block2 = "0.6"
 
 [dev-dependencies]
 next-device = { workspace = true, features = ["stand-in"] }

@@ -54,6 +54,20 @@ pub trait VideoFeed: Send + Sync {
     fn version(&self) -> u64;
     /// what the view wants now: sent to the node when it changes
     fn hint(&self, hint: VideoHint);
+    /// whether the pane has sound (its speaker button shows)
+    fn has_sound(&self) -> bool {
+        false
+    }
+    /// its speaker: on until it's turned off
+    fn speaker(&self) -> bool {
+        true
+    }
+    /// Off, the node stops sending sound, and the extension its microphone once no one wants it.
+    fn set_speaker(&self, _on: bool) {}
+    /// pictures wait for their moment in the sound: the view looks for one each frame, not only when the count moves
+    fn pacing(&self) -> bool {
+        false
+    }
 }
 
 /// The fixture's feed: one picture (a test card), as a live pane on this Mac would show it.
