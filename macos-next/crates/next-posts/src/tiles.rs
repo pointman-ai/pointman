@@ -276,6 +276,15 @@ fn file_node(e: &Entry) -> FileNode {
     FileNode::File { file: e.file.clone(), version: e.version.clone(), name: e.name.clone() }
 }
 
+/// What a right-click on a tile asks: its own menu there, not its post's (the post's own right-click doesn't see it).
+fn menu(ctx: &std::rc::Rc<PostCtx>, post: &str, e: &Entry) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let (c, post, file, version, page) = (ctx.clone(), post.to_string(), e.file.clone(), e.version.clone(), e.shown.kind == "page");
+    move |ev, _, cx| {
+        cx.stop_propagation();
+        c.emit(PostEvent::FileMenu { post: post.clone(), file: file.clone(), version: version.clone(), page, at: ev.position }, cx)
+    }
+}
+
 /// what a click on a tile asks: its file, at the version its post attached
 fn opens(ctx: &std::rc::Rc<PostCtx>, e: &Entry) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     let (c, file, version) = (ctx.clone(), e.file.clone(), e.version.clone());
@@ -374,6 +383,7 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
         }
         None => t.on_click(opens(ctx, e)),
     };
+    t = t.on_mouse_down(gpui::MouseButton::Right, menu(ctx, bx.post, e));
     let fill = corners.on(div().absolute().top_0().left_0().size_full().overflow_hidden(), 10.);
     let content = if s.card {
         let (mime, file_name, size) = s.original.as_ref().map(|o| (o.mime.as_str(), o.name.as_str(), Some(o.size))).unwrap_or(("", e.name.as_str(), None));
@@ -465,6 +475,7 @@ fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
         .border_color(p.quaternary)
         .cursor_pointer()
         .on_click(opens(ctx, e))
+        .on_mouse_down(gpui::MouseButton::Right, menu(ctx, bx.post, e))
         .children(node.map(|n| track(&ctx.rects, n)))
         .child(media)
         .child(title_bar(e, p))

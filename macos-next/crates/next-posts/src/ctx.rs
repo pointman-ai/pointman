@@ -41,6 +41,9 @@ pub enum PostEvent {
     Reactors { post: String, at: gpui::Point<gpui::Pixels>, who: Vec<String> },
     /// dd-posts (VEL-101): a decision's Other…: your own words as its answer (DecisionCard.swift)
     Other { post: String },
+    /// dd-files (VEL-102): a file tile right-clicked (or VoiceOver's Show Menu on it), where: its own menu, as Swift's
+    /// attachment menu (MessageViews.swift:639); `page`: a page (an HTML artifact)
+    FileMenu { post: String, file: String, version: Option<String>, page: bool, at: gpui::Point<gpui::Pixels> },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the

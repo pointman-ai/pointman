@@ -72,6 +72,9 @@ pub mod notify;
 // dd-files: pointman://asset links open their file (VEL-84)
 #[path = "asset_links.rs"]
 pub mod asset_links;
+// dd-files: a file tile's own menu (VEL-102)
+#[path = "file_menu.rs"]
+pub mod file_menu;
 /// links opened from outside the app: a browser's, a banner's (VEL-94)
 #[path = "outside.rs"]
 pub mod outside;
@@ -2918,12 +2921,15 @@ impl Root {
                         next_posts::ctx::PostEvent::Open(link) => {
                             let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
                         }
-                        // dd-files: a file tile, in its panel (asset_links.rs)
+                        // dd-files: a file tile, in its panel (asset_links.rs); its own menu (file_menu.rs)
                         next_posts::ctx::PostEvent::OpenFile { file, version } => {
                             let _ = root.update(cx, |r, cx| {
                                 let thread = r.current_thread();
                                 r.open_post_file(&file, version, thread, cx)
                             });
+                        }
+                        e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
+                            let _ = root.update(cx, |r, cx| r.file_menu_event(e, r.thread_of_view(view), cx));
                         }
                         next_posts::ctx::PostEvent::Pressed => {
                             let _ = root.update(cx, |r, cx| {

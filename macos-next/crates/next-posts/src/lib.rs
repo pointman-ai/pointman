@@ -1106,7 +1106,13 @@ impl Screen for ThreadView {
                     OFF_DECLINE => k.set_label("Not now"),
                     // a file tile: what it showed as it was drawn (tiles.rs), pressed to open it (dd-files)
                     o if (OFF_FILE..OFF_FILE + FILE_NODES).contains(&o) => match self.ctx.file_nodes.borrow().get(&id) {
-                        Some(f) => k.set_label(f.label()),
+                        Some(f) => {
+                            k.set_label(f.label());
+                            // VoiceOver's Show Menu: the file's own menu (dd-files)
+                            if matches!(f, ctx::FileNode::File { .. }) {
+                                k.add_action(A11yAction::ShowContextMenu);
+                            }
+                        }
                         None => continue,
                     },
                     _ => continue,
@@ -1285,6 +1291,17 @@ impl Screen for ThreadView {
         let off = id - base;
         let Some(ix) = self.ctx.seen.borrow().get(&base).copied() else { return false };
         let Some(post) = self.posts.get(ix).cloned() else { return false };
+        // dd-files: Show Menu on a file tile opens its own menu over it, as a right-click there would
+        if req.action == A11yAction::ShowContextMenu && (OFF_FILE..OFF_FILE + FILE_NODES).contains(&off) {
+            let Some(ctx::FileNode::File { file, version, .. }) = self.ctx.file_nodes.borrow().get(&id).cloned() else { return false };
+            let Some(b) = self.ctx.rects.borrow().get(&id).copied() else { return false };
+            let at = b.origin + gpui::point(gpui::px(24.), gpui::px(24.));
+            let page = self.ctx.shown(&file, version.as_deref()).kind == "page";
+            let on = self.ctx.on_event.clone();
+            let post = post.id.clone();
+            cx.defer(move |cx| on(PostEvent::FileMenu { post, file, version, page, at }, cx));
+            return true;
+        }
         if req.action != A11yAction::Click {
             return false;
         }
