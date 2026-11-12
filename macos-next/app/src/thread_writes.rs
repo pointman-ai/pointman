@@ -47,8 +47,19 @@ pub const A_ARCHIVED_BAR: u64 = 9_641;
 pub const A_UNARCHIVE: u64 = 9_642;
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 7] =
-    ["thread.rename", "thread.archive", "thread.stop_sync", "thread.stop_agent", "needs.complete", "needs.dismiss", "list.open_mention"];
+pub const RUNS: [&str; 10] = [
+    "thread.rename",
+    "thread.archive",
+    "thread.stop_sync",
+    "thread.stop_agent",
+    "needs.complete",
+    "needs.dismiss",
+    "list.open_mention",
+    // a task's (next-projects' task_close.rs)
+    "task.close_done",
+    "task.close_not_needed",
+    "task.delete",
+];
 
 /// What a row's menu is on (ThreadMenuRow.Scope, NeedsTarget).
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +161,9 @@ pub fn thread_link(thread: &str) -> String {
 impl Root {
     /// Rename…, Archive, Stop Auto-Sync, Stop the Agent, and ⌘↩ ⌘⌫ on the open thread (Root::run's `RUNS`).
     pub(super) fn run_thread_write(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if id.starts_with("task.") {
+            return self.run_task_key(id, cx);
+        }
         let Some(thread) = self.current_thread() else { return false };
         let done = match id {
             "thread.rename" => return self.ask_rename(&thread, window, cx),
@@ -165,6 +179,29 @@ impl Root {
         }
         cx.notify();
         true
+    }
+
+    /// ⌥⌘↩, ⌥⌘X and ⌥⌘⌫ (task.*): on the task the keys are on, a project's board or a task's card in the focused panel,
+    /// else the window's Projects screen; with none, the status line says to pick one.
+    fn run_task_key(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(v) = self.keys_projects() else {
+            self.status = next_board::task_close::NO_TASK.into();
+            cx.notify();
+            return false;
+        };
+        v.update(cx, |v, cx| v.run_task_key(id, cx))
+    }
+
+    /// The projects screen the keys are on: the focused panel's board or task card, else the window's Projects.
+    fn keys_projects(&self) -> Option<gpui::Entity<next_projects::ProjectsView>> {
+        if let Some(k) = self.panels.focused_key() {
+            match self.panels.held.get(&k) {
+                Some(super::panels::Panel::Project(v)) => return Some(v.clone()),
+                Some(super::panels::Panel::Card(super::panels::task_panels::Card::Item(v, _))) => return Some(v.clone()),
+                _ => {}
+            }
+        }
+        if self.place == crate::sidebar::Place::Projects { self.projects.clone() } else { None }
     }
 
     /// The More menu's items over the open thread (ThreadMenuAbove, ThreadMoreItems): Copy Link; Rename… while it's
@@ -1074,6 +1111,21 @@ mod tests {
         let (root, cx, _) = window(cx, "thr_17421");
         run(&root, cx, "list.open_mention");
         assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread, "no @N: the reply box");
+    }
+
+    /// ⌥⌘X on a task's card in a panel closes it as not needed; with no task to act on, the status line says so.
+    #[gpui::test]
+    fn the_task_keys_close_the_task_card_with_the_keys(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        run(&root, cx, "task.close_not_needed");
+        assert_eq!(status(&root, cx), next_board::task_close::NO_TASK);
+        cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+        let opened = cx.update(|window, cx| root.update(cx, |r, cx| r.open_item_panel("VEL-40", window, cx)));
+        assert!(opened.is_some(), "VEL-40's card");
+        draw(cx);
+        run(&root, cx, "task.close_not_needed");
+        let closed = fixture.borrow().tasks("VEL").into_iter().find(|t| t.r#ref == "VEL-40").is_some_and(|t| next_board::task_close::closed(&t));
+        assert!(closed, "{:?}", fixture.borrow().acts());
     }
 
     /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;

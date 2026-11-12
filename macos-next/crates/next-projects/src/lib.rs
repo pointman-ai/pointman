@@ -12,6 +12,8 @@ pub mod card;
 pub mod comments;
 pub mod gantt;
 pub mod model;
+// dd-tasks: a task's Close as and Delete… (VEL-104)
+pub mod task_close;
 
 use std::collections::HashMap;
 
@@ -275,6 +277,8 @@ pub struct ProjectsView {
     keys_back: bool,
     /// dd-tasks: the card's scroll, for its ↓ while there's more below (card.rs)
     card_scroll: gpui::ScrollHandle,
+    /// dd-tasks: Delete… asked for this task: its question shows on the next draw (task_close.rs)
+    delete_asked: Option<String>,
 }
 
 /// The screen: the projects list.
@@ -315,6 +319,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             card_menu: None,
             keys_back: false,
             card_scroll: gpui::ScrollHandle::new(),
+            delete_asked: None,
         }
     })
 }
@@ -1836,6 +1841,8 @@ impl Render for ProjectsView {
         if std::mem::take(&mut self.keys_back) {
             window.focus(&self.focus);
         }
+        // dd-tasks: Delete…'s question (task_close.rs)
+        self.ask_delete_now(window, cx);
         if self.grip.is_some() && !cx.has_active_drag() {
             self.grip = None;
         }
