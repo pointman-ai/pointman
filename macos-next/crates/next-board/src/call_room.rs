@@ -370,6 +370,16 @@ pub trait CallFeed: Send + Sync {
     fn closed(&self, _reason: &str) {
         self.close()
     }
+    /// the newest picture of someone else's share, by its `no` (call-video.md, direction 7), for the stage; None
+    /// before its first
+    fn picture(&self, _no: u16) -> Option<Arc<crate::VideoPicture>> {
+        None
+    }
+    /// a frame of one of your shares, to go up (direction 6): a whole JPEG of `width` × `height`, captured then (unix
+    /// ms). Newest wins: one still waiting is replaced.
+    fn send_share(&self, _no: u16, _jpeg: Vec<u8>, _width: u16, _height: u16, _captured_ms: u64) {}
+    /// one of your shares has ended here: nothing more of it goes up
+    fn end_share(&self, _no: u16) {}
 }
 
 /// The sound one way, as the node's `opened` says it (call.md): `opus`, its rate and channels.
@@ -436,10 +446,11 @@ impl Drop for CallPane {
 pub type MakeFeed = Arc<dyn Fn(CallPane) -> Arc<dyn CallFeed> + Send + Sync>;
 
 /// The fixture's call pane: attached at once, its room what `push`ed events say, your mute and hand kept, and every
-/// control sent recorded (`sent`), as the node would get them.
+/// control sent recorded (`sent`), as the node would get them. Shares' pictures are what a test sets (`set_picture`).
 #[derive(Default)]
 pub struct ScriptedFeed {
     state: Mutex<(FeedNow, u64)>,
+    pictures: Mutex<std::collections::HashMap<u16, Arc<crate::VideoPicture>>>,
     /// the controls sent, in order: `{"kind": "mute", "on": true}`, `{"kind": "hand", "up": true}`, and `close`
     pub sent: Mutex<Vec<Value>>,
 }
@@ -471,6 +482,12 @@ impl ScriptedFeed {
         let mut s = self.state.lock().unwrap();
         s.0.path = path;
         s.1 += 1;
+    }
+
+    /// A share's newest picture, as direction 7 would bring it.
+    pub fn set_picture(&self, no: u16, picture: crate::VideoPicture) {
+        self.pictures.lock().unwrap().insert(no, Arc::new(picture));
+        self.state.lock().unwrap().1 += 1;
     }
 
     /// The sound's problem, as a test sets it.
@@ -511,6 +528,18 @@ impl CallFeed for ScriptedFeed {
         }
         s.1 += 1;
         self.sent.lock().unwrap().push(serde_json::json!("close"));
+    }
+
+    fn picture(&self, no: u16) -> Option<Arc<crate::VideoPicture>> {
+        self.pictures.lock().unwrap().get(&no).cloned()
+    }
+
+    fn send_share(&self, no: u16, jpeg: Vec<u8>, width: u16, height: u16, _captured_ms: u64) {
+        self.sent.lock().unwrap().push(serde_json::json!({"share": no, "bytes": jpeg.len(), "width": width, "height": height}));
+    }
+
+    fn end_share(&self, no: u16) {
+        self.sent.lock().unwrap().push(serde_json::json!({"unshare": no}));
     }
 }
 

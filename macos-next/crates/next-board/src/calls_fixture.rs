@@ -28,8 +28,9 @@ const ME: &str = "mem_2";
 
 pub struct CallsFixture {
     pub store: CallStore,
-    /// the next call's number
+    /// the next call's number, and the next share's
     next: u64,
+    next_share: u32,
     /// each joined call's pane, by call id
     feeds: HashMap<String, Arc<ScriptedFeed>>,
 }
@@ -68,7 +69,7 @@ impl CallsFixture {
             "endReason": "END_REASON_ENDED", "endedBy": who("mem_3", "james-briggs"),
             "joined": [who("mem_3", "james-briggs"), who("mem_21", "vel23")], "agents": [who("mem_21", "vel23")],
         })));
-        CallsFixture { store, next: 4, feeds: HashMap::new() }
+        CallsFixture { store, next: 4, next_share: 1, feeds: HashMap::new() }
     }
 
     /// A joined call's pane (what a test or keys-smoke sends events to).
@@ -316,6 +317,58 @@ impl FixtureBoard {
         Ok(())
     }
 
+    /// StartCallShare for a screen or the camera: the node has its first frame at once, so it's on the stage (its
+    /// `share {on: true}`); a screen or camera of yours shared already stops first.
+    pub(crate) fn fixture_share(&mut self, kind: pb::call_share::Kind, title: &str) -> Result<(), String> {
+        let Some(call) = self.calls.store.mine().cloned().filter(|c| calls::phase(c) == calls::Phase::Live) else { return Err(calls::NOT_IN_CALL.into()) };
+        if let Some(same) = self.calls.store.same_kind(kind).map(|s| s.id.clone()) {
+            self.fixture_stop_share(&same);
+        }
+        // as core has it now, that one gone
+        let call = self.calls.store.mine().cloned().unwrap_or(call);
+        let word = match kind {
+            pb::call_share::Kind::KIND_CAMERA => "camera",
+            pb::call_share::Kind::KIND_SCREEN => "screen",
+            _ => "pane",
+        };
+        let act = format!("StartCallShare {} {word} {title}", call.id);
+        if self.call_refused(act.clone(), "Couldn't share it in the call") {
+            return Ok(());
+        }
+        self.call_act(act);
+        let no = self.calls.next_share;
+        self.calls.next_share += 1;
+        let now = iso(unix_now());
+        let kind_json = match kind {
+            pb::call_share::Kind::KIND_CAMERA => "KIND_CAMERA",
+            pb::call_share::Kind::KIND_SCREEN => "KIND_SCREEN",
+            _ => "KIND_PANE",
+        };
+        let share: pb::CallShare = from(json!({"id": format!("share_{no}"), "no": no, "member": who(ME, &self.me()), "kind": kind_json,
+                                               "title": calls::share_title(title, kind), "startedAt": now, "liveAt": now}));
+        let mut c = call;
+        c.shares.push(share.clone());
+        self.calls.store.shared(share.clone(), &c.id);
+        if let Some(f) = self.calls.feeds.get(&c.id) {
+            f.push(&json!({"kind": "share", "id": share.id, "no": no, "handle": self.me(), "share": word, "title": share.title, "on": true}));
+        }
+        self.calls.store.take(c);
+        Ok(())
+    }
+
+    /// StopCallShare: off here at once, and off the stage.
+    pub(crate) fn fixture_stop_share(&mut self, share: &str) {
+        let Some(gone) = self.calls.store.unshare(share) else { return };
+        let Some(mut c) = self.calls.store.mine().cloned() else { return };
+        self.call_act(format!("StopCallShare {} {share}", c.id));
+        c.shares.retain(|s| s.id != share);
+        if let Some(f) = self.calls.feeds.get(&c.id) {
+            f.end_share(gone.no as u16);
+            f.push(&json!({"kind": "share", "id": share, "handle": self.me(), "on": false}));
+        }
+        self.calls.store.take(c);
+    }
+
     pub(crate) fn fixture_call_feed(&self, call: &str) -> Option<Arc<dyn CallFeed>> {
         if !self.calls.store.may_open(call) {
             return None;
@@ -444,6 +497,26 @@ mod tests {
         let agent = |_: &pb::MemberRef| false;
         assert_eq!(calls::ended_words(s.call(LIVE_CALL).unwrap(), ME, &name, &agent), "ended by you");
         assert_eq!(b.end_call(), Err(calls::NOT_IN_CALL.into()));
+    }
+
+    #[test]
+    fn sharing_puts_it_on_the_stage_and_a_second_screen_replaces_the_first() {
+        let mut b = board();
+        assert_eq!(b.share_screen(), Err(calls::NOT_IN_CALL.into()));
+        b.join_call(LIVE_CALL).unwrap();
+        b.share_screen().unwrap();
+        b.share_camera().unwrap();
+        assert_eq!(calls::sharing_words(store(&b).my_shares()), "Sharing Display 1 and FaceTime HD Camera");
+        let feed = b.call_feed(LIVE_CALL).unwrap();
+        assert_eq!(feed.now().room.shares().iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Display 1", "FaceTime HD Camera"]);
+        b.share_screen().unwrap();
+        let s = store(&b);
+        assert_eq!(s.my_shares().iter().map(|s| s.no).collect::<Vec<_>>(), [2, 3], "the first screen stopped, a new one on");
+        b.stop_sharing();
+        assert!(store(&b).my_shares().is_empty() && feed.now().room.shares().is_empty());
+        let acts: Vec<&String> = b.acts().iter().filter(|a| a.contains("CallShare")).collect();
+        assert_eq!(acts.len(), 6, "{acts:?}");
+        assert!(acts[0].starts_with("StartCallShare call_3 screen Display 1") && acts[2].starts_with("StopCallShare call_3 share_1"));
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub const NOT_ON_BOARD: &str = "Calls aren't on this board yet";
 pub const NOT_IN_CALL: &str = "You're not in a call";
 /// a call to join that has ended meanwhile
 pub const ENDED_ALREADY: &str = "That call has ended";
+/// a board, or a build, that can't share a screen or a camera in a call yet
+pub const SHARE_NOT_HERE: &str = "Sharing in calls isn't on this board yet.";
 
 /// Starting until its node takes it (ended with ERROR if none does in 30 s), then live, then ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +180,31 @@ pub fn busy_words(w: &pb::CallWait, stopping: bool, place: Option<&str>) -> Stri
     }
 }
 
+/// a share's title when its source gives none (CallShare.Kind.fallback)
+pub fn share_fallback(kind: pb::call_share::Kind) -> &'static str {
+    match kind {
+        pb::call_share::Kind::KIND_CAMERA => "Camera",
+        pb::call_share::Kind::KIND_SCREEN => "Screen",
+        _ => "Video",
+    }
+}
+
+/// a share's title as StartCallShare takes it: trimmed, at most 80 characters, its kind's word when there's none
+pub fn share_title(title: &str, kind: pb::call_share::Kind) -> String {
+    let t: String = title.trim().chars().take(80).collect();
+    if t.is_empty() { share_fallback(kind).to_string() } else { t }
+}
+
+/// The Sharing pill's words (CallSharingPill.words): "Sharing Display 1", "Sharing Display 1 and MacBook Pro Camera";
+/// none with nothing shared.
+pub fn sharing_words(shares: &[pb::CallShare]) -> String {
+    if shares.is_empty() {
+        return String::new();
+    }
+    let titles: Vec<String> = shares.iter().map(|s| s.title.clone()).collect();
+    format!("Sharing {}", names(&titles))
+}
+
 /// What the board asks core next, as an answer leaves it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Next {
@@ -266,6 +293,11 @@ pub struct CallStore {
     open: Option<String>,
     /// a line to show once ("Shown in the call"), taken once by the app
     notice: Option<String>,
+    /// what this device shares in its call now, in the order each started (the Sharing pill's; call-video.md). A
+    /// share's source (the camera, the screen) stops once its share isn't here any more.
+    my_shares: Vec<pb::CallShare>,
+    /// the shares of this device's call core has said were live: one of yours it stops listing has ended
+    shares_seen: HashSet<String>,
     /// moves with every change, so the screens draw again
     changes: u64,
 }
@@ -326,6 +358,53 @@ impl CallStore {
     /// the busy agents Force Invite went for from here, still on their way in
     pub fn forced(&self) -> &BTreeSet<String> {
         &self.forced
+    }
+
+    /// what this device shares in its call now, the first started first
+    pub fn my_shares(&self) -> &[pb::CallShare] {
+        &self.my_shares
+    }
+
+    /// whether a share of this device's is on still: its source sends while it is
+    pub fn sharing(&self, share: &str) -> bool {
+        self.my_shares.iter().any(|s| s.id == share)
+    }
+
+    /// StartCallShare's answer: one of yours, on, unless the call isn't this device's any more (it's stopped then).
+    /// Whether it's kept.
+    pub fn shared(&mut self, share: pb::CallShare, call: &str) -> bool {
+        if !self.mine.as_ref().is_some_and(|m| m.id == call) {
+            return false;
+        }
+        self.my_shares.retain(|s| s.id != share.id);
+        self.my_shares.push(share);
+        self.changes += 1;
+        true
+    }
+
+    /// One of yours stops here, at once (Stop Sharing, its source failing, the node's `share {on: false}`): the share
+    /// as it was, for StopCallShare. None: not one of yours.
+    pub fn unshare(&mut self, share: &str) -> Option<pb::CallShare> {
+        let i = self.my_shares.iter().position(|s| s.id == share)?;
+        self.changes += 1;
+        Some(self.my_shares.remove(i))
+    }
+
+    /// Every one of yours, at once.
+    pub fn unshare_all(&mut self) -> Vec<pb::CallShare> {
+        if !self.my_shares.is_empty() {
+            self.changes += 1;
+        }
+        std::mem::take(&mut self.my_shares)
+    }
+
+    /// Yours of this kind, a camera or a screen (one of each a person, core's rule: a second pick replaces it). None
+    /// for a pane's: up to 4 of those a call.
+    pub fn same_kind(&self, kind: pb::call_share::Kind) -> Option<&pb::CallShare> {
+        if kind == pb::call_share::Kind::KIND_PANE {
+            return None;
+        }
+        self.my_shares.iter().find(|s| s.kind == kind)
     }
 
     /// Whether to ask core for a call by id (GetCall, for a card from before this run): once a run, unless known.
@@ -481,6 +560,16 @@ impl CallStore {
         let busy: BTreeSet<String> = busy(&call).iter().map(|w| wait_agent(w).to_string()).collect();
         // in now, or its wait gone: no longer stopping
         self.forced.retain(|a| busy.contains(a));
+        // a share of yours core had live and has no longer (the node's "no frames", your pane closing) stops here too;
+        // one core hasn't listed yet (an answer that crossed StartCallShare's) stays
+        let live: HashSet<String> = call.shares.iter().filter(|s| s.ended_at.as_option().is_none()).map(|s| s.id.clone()).collect();
+        self.shares_seen.extend(live.iter().cloned());
+        let before = self.my_shares.len();
+        let seen = &self.shares_seen;
+        self.my_shares.retain(|s| !seen.contains(&s.id) || live.contains(&s.id));
+        if self.my_shares.len() != before {
+            self.changes += 1;
+        }
         let went_live = phase(&was) == Phase::Starting && phase(&call) == Phase::Live;
         let id = call.id.clone();
         self.mine = Some(call);
@@ -574,6 +663,9 @@ impl CallStore {
     fn let_go(&mut self, id: &str) {
         self.mine = None;
         self.forced.clear();
+        // leaving, ended, switched: nothing goes on showing
+        self.my_shares.clear();
+        self.shares_seen.clear();
         self.joined_here.remove(id);
         if self.open.as_deref() == Some(id) {
             self.open = None;
@@ -794,6 +886,42 @@ mod tests {
         let mut nobody = serde_json::to_value(ended(live("call_3", "thr_3", &[]), "END_REASON_ERROR")).unwrap();
         nobody["joined"] = json!([]);
         assert_eq!(CallStore::never_started(&from(nobody)), Some("The call didn't start: no machine took it."));
+    }
+
+    fn share(id: &str, no: u32, kind: &str, title: &str) -> pb::CallShare {
+        from(json!({"id": id, "no": no, "member": {"id": "mem_2"}, "kind": kind, "title": title, "startedAt": "2026-11-12T10:01:00Z"}))
+    }
+
+    #[test]
+    fn your_shares_are_kept_until_core_stops_listing_them_and_go_when_you_leave() {
+        let mut s = CallStore::new("mem_2");
+        s.joined_call(live("call_1", "thr_1", &[("mem_2", false)]));
+        assert!(!s.shared(share("share_1", 1, "KIND_SCREEN", "Display 1"), "call_9"), "not this device's call");
+        assert!(s.shared(share("share_1", 1, "KIND_SCREEN", "Display 1"), "call_1"));
+        assert!(s.shared(share("share_2", 2, "KIND_CAMERA", "FaceTime HD Camera"), "call_1"));
+        assert_eq!(sharing_words(s.my_shares()), "Sharing Display 1 and FaceTime HD Camera");
+        assert_eq!(s.same_kind(pb::call_share::Kind::KIND_SCREEN).map(|s| s.id.as_str()), Some("share_1"));
+        assert!(s.same_kind(pb::call_share::Kind::KIND_PANE).is_none(), "panes: up to 4");
+        // core lists both live, then share_1 no more (its node had no frames): it stops here
+        let mut v = serde_json::to_value(live("call_1", "thr_1", &[("mem_2", false)])).unwrap();
+        v["shares"] = json!([serde_json::to_value(share("share_1", 1, "KIND_SCREEN", "Display 1")).unwrap(), serde_json::to_value(share("share_2", 2, "KIND_CAMERA", "c")).unwrap()]);
+        s.take(from(v.clone()));
+        v["shares"] = json!([serde_json::to_value(share("share_2", 2, "KIND_CAMERA", "c")).unwrap()]);
+        s.take(from(v.clone()));
+        assert_eq!(s.my_shares().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["share_2"]);
+        // one core hasn't listed yet stays
+        s.shared(share("share_3", 3, "KIND_PANE", "Kitchen camera"), "call_1");
+        s.take(from(v));
+        assert!(s.sharing("share_3"));
+        assert_eq!(s.unshare("share_3").map(|s| s.no), Some(3));
+        assert!(s.unshare("share_3").is_none());
+        assert_eq!(s.unshare_all().len(), 1);
+        s.shared(share("share_4", 4, "KIND_SCREEN", "Display 2"), "call_1");
+        s.leave();
+        assert!(s.my_shares().is_empty(), "leaving stops them all");
+        assert_eq!(share_title("  ", pb::call_share::Kind::KIND_CAMERA), "Camera");
+        assert_eq!(share_title(&"x".repeat(90), pb::call_share::Kind::KIND_SCREEN).len(), 80);
+        assert_eq!(sharing_words(&[]), "");
     }
 
     #[test]

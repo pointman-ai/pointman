@@ -1516,6 +1516,20 @@ pub trait Board {
     }
     /// What makes a call pane's feed from what its node answered: next-call's media, given once by the app.
     fn set_call_media(&mut self, _make: MakeFeed) {}
+    /// Share Screen or Window… in this device's call (call-video.md): macOS's own picker (one display or one window),
+    /// then StartCallShare, its frames up this device's call pane while the red Sharing pill is on. A screen of yours
+    /// shared already stops first. An Err at once: not in a call, or no sharing here (`calls::SHARE_NOT_HERE`).
+    fn share_screen(&mut self) -> Result<(), String> {
+        Err(calls::SHARE_NOT_HERE.into())
+    }
+    /// Share Camera: this Mac's camera, the same way.
+    fn share_camera(&mut self) -> Result<(), String> {
+        Err(calls::SHARE_NOT_HERE.into())
+    }
+    /// Stops one of your shares (StopCallShare): here at once.
+    fn stop_share(&mut self, _share: &str) {}
+    /// Stop Sharing: every one of yours, at once (the pill, ⇧S).
+    fn stop_sharing(&mut self) {}
 
     // dd-chips (VEL-102; secrets.rs): secrets' chips in posts, as SecretChips.swift
 
@@ -3466,6 +3480,21 @@ impl Board for FixtureBoard {
     }
     fn call_feed(&self, call: &str) -> Option<std::sync::Arc<dyn CallFeed>> {
         self.fixture_call_feed(call)
+    }
+    fn share_screen(&mut self) -> Result<(), String> {
+        self.fixture_share(pb::call_share::Kind::KIND_SCREEN, "Display 1")
+    }
+    fn share_camera(&mut self) -> Result<(), String> {
+        self.fixture_share(pb::call_share::Kind::KIND_CAMERA, "FaceTime HD Camera")
+    }
+    fn stop_share(&mut self, share: &str) {
+        self.fixture_stop_share(share)
+    }
+    fn stop_sharing(&mut self) {
+        let all: Vec<String> = self.calls.store.my_shares().iter().map(|s| s.id.clone()).collect();
+        for id in all {
+            self.fixture_stop_share(&id);
+        }
     }
 
     // dd-chips (VEL-102)
