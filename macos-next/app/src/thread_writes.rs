@@ -491,7 +491,6 @@ impl Root {
         true
     }
 
-    /// A link to a project or an epic (its board), a workflow (the Workflows screen on it), or Settings.
     /// A run's link (pointman://run/run_5611, RefLink.swift's `follow(.run)`): its thread at the post that started it.
     /// False while core is asked where it is, so the link waits as a post's does (`pending_link`).
     pub(super) fn open_run(&mut self, id: &str, link: &str, cx: &mut Context<Self>) -> bool {
@@ -519,6 +518,7 @@ impl Root {
         }
     }
 
+    /// A link to a project or an epic (its board), a workflow (the Workflows screen on it), or Settings.
     pub(super) fn open_kind(&mut self, kind: &str, id: &str, cx: &mut Context<Self>) {
         match kind {
             "project" | "epic" => {
