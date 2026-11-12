@@ -280,6 +280,8 @@ pub struct Root {
     pub machines_seen_at: i64,
     /// your sidebar's items as the last launch read them from your settings, kept beside the panels (`Store`)
     pub sidebar_kept: Option<Vec<String>>,
+    /// your keys as core last gave them on this Mac, kept beside the panels (`Store`) for the next launch to start from
+    pub keys_kept: Option<std::collections::HashMap<String, Vec<String>>>,
     /// whether a Machines panel was in the window at the last look
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
@@ -359,7 +361,8 @@ impl Root {
         keys.register(next_workflows::actions());
         keys.register(next_reply::actions());
         Terminals::register(&mut keys);
-        keys.adopt(&settings.keys);
+        // yours from core, as the Swift app's (VEL-108); none until GetConfig answers, then the board's change takes them
+        keys.adopt(&board.borrow().your_keys());
         Terminals::set_settings(&settings, cx);
         let terminal_config = board.borrow().terminal_config();
         Terminals::set_terminal_config(&terminal_config, cx);
@@ -433,6 +436,7 @@ impl Root {
             deferred: None,
             machines_seen_at: 0,
             sidebar_kept: None,
+            keys_kept: None,
             machines_shown: false,
             machine_here: None,
             banner: None,
@@ -649,6 +653,16 @@ impl Root {
             self.terminal_config = tc;
         }
         self.look = self.board.borrow().look_config();
+        // your keys, as core has them now (changed here, in the Swift app, or on another device)
+        let mine = self.board.borrow().your_keys();
+        if self.keys.adopt(&mine) {
+            self.install_menus(cx);
+        }
+        // and kept on this Mac once core has said, for the next launch to start from (offline too)
+        if self.board.borrow().config_load() == next_board::ListLoad::Loaded && self.keys_kept.as_ref() != Some(&mine) {
+            self.panels.store.set_your_keys(&mine);
+            self.keys_kept = Some(mine);
+        }
         self.today.update(cx, |t, cx| t.reload(cx));
         // Pinned and Machines panels read the board again
         for p in self.panels.held.values() {
@@ -1078,8 +1092,8 @@ impl Root {
         self.take_settings(Settings::load(), window, cx);
     }
 
-    /// What changed in the settings: your keys, the theme, the zoom, the reply box's vim keys (the open box switches,
-    /// its text kept).
+    /// What changed in the settings: the theme, the zoom, the reply box's vim keys (the open box switches, its text
+    /// kept). Your keys aren't here: they're core's (the board's `your_keys`).
     pub fn take_settings(&mut self, s: Settings, window: &mut Window, cx: &mut Context<Self>) {
         if s == self.settings {
             return;
@@ -1093,7 +1107,6 @@ impl Root {
                 }
             }
         }
-        let keys_changed = self.keys.adopt(&s.keys);
         if s.theme != self.settings.theme {
             next_theme::install(cx, &s.theme);
             // the windows' own light or dark go with it: this one's, and the Settings window's
@@ -1107,9 +1120,6 @@ impl Root {
         }
         Terminals::set_settings(&s, cx);
         self.settings = s;
-        if keys_changed {
-            self.install_menus(cx);
-        }
         cx.notify();
     }
 
@@ -4878,6 +4888,27 @@ mod tests {
         assert_eq!(mode(cx), None);
         cx.simulate_input("o");
         assert_eq!(text(cx), "ho");
+    }
+
+    /// VEL-108: your keys are core's (`app.keys.<id>`), as the Swift app's: in force at launch, and again when they
+    /// change there (another device, the Swift app's Settings), with the menus' keys; this Mac's file has no say.
+    #[gpui::test]
+    fn your_keys_come_from_core_and_follow_a_change_there(cx: &mut TestAppContext) {
+        let board = next_board::fixture_with(|f| {
+            f.your_keys.insert("app.keys.go.inbox".into(), vec!["opt+cmd+9".into()]);
+        });
+        let (root, vcx) = planning(board.clone(), cx);
+        let inbox = |vcx: &mut gpui::VisualTestContext| root.read_with(vcx, |r, _| (r.keys.label("go.inbox"), r.keys.menu_key("go.inbox").map(|k| k.gpui())));
+        assert_eq!(inbox(vcx), ("⌥⌘9".to_string(), Some("alt-cmd-9".to_string())), "from core at launch");
+        // core's config.updated, read again: the board has the new one
+        board.borrow_mut().set_config(vec![("app.keys.go.inbox".into(), serde_json::json!(["ctrl+cmd+i"]))]).unwrap();
+        root.update(vcx, |r, cx| r.sync_board(cx));
+        assert_eq!(inbox(vcx), ("⌃⌘I".to_string(), Some("ctrl-cmd-i".to_string())), "followed, no restart");
+        // back to its own keys there
+        board.borrow_mut().set_config(vec![("app.keys.go.inbox".into(), serde_json::Value::Null)]).unwrap();
+        root.update(vcx, |r, cx| r.sync_board(cx));
+        let own = root.read_with(vcx, |r, _| r.keys.action("go.inbox").unwrap().defaults.iter().map(|t| t.symbol()).collect::<Vec<_>>().join(" or "));
+        assert_eq!(inbox(vcx).0, own);
     }
 
     /// The node the window's tree says has the keys, and its role. It must be in the tree and not the window's own

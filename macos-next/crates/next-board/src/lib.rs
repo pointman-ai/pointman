@@ -344,6 +344,8 @@ pub const LINKS_KEY: &str = "app.links.open";
 pub const TODAY_KEY: &str = "app.today.sections";
 /// whether this Mac checks for a newer build by itself (settings/app.toml; MB-548): Pointman for Mac's, and Next's
 pub const MAC_UPDATES_KEY: &str = "app.mac.updates";
+/// your keys: `app.keys.<id>` is an action's keys, a list ([]: none), as the Swift app keeps them (Keys.swift)
+pub const KEYS_PREFIX: &str = "app.keys.";
 /// Today's sections when you haven't said (TodayPage.defaultOrder)
 pub const TODAY_DEFAULT: [&str; 4] = ["rings", "needs_you", "todos", "done"];
 
@@ -999,6 +1001,14 @@ pub trait Board {
     fn mac_updates(&self) -> bool {
         true
     }
+    /// your keys (`GetConfig`'s `app.keys.<id>` that are lists, by that name), as the Swift app reads them; none until
+    /// they're loaded (every action's own keys)
+    fn your_keys(&self) -> std::collections::HashMap<String, Vec<String>> {
+        Default::default()
+    }
+    /// Your keys as core last gave them on this Mac (the app keeps them between launches): `your_keys` gives them until
+    /// core has said, offline too, and core's replace them once it does. A board with no core to wait for has its own.
+    fn start_with_keys(&mut self, _kept: std::collections::HashMap<String, Vec<String>>) {}
     /// who controls this Mac's panes from another device, as core's `pane.controlled` events have said (controlled.rs)
     fn controlled(&self) -> controlled::Controlled {
         Default::default()
@@ -1116,10 +1126,10 @@ pub trait Board {
         None
     }
     /// Changes some of your settings (`UpdateConfig {version, values, on}`, as Swift's `setConfig`): `links_open`,
-    /// `today_sections`, `terminal_config` and `mac_updates` read the new values at once, and core is told after. A
-    /// value of null takes the key off (back to its default). One core turns down is put back unless it's been changed
-    /// since, and its line ("Couldn't save that: …") waits in `take_refused`. An Err: nothing changed or sent (this
-    /// Mac's own setting before core has said its name: `config_writes::NO_DEVICE`).
+    /// `today_sections`, `terminal_config`, `mac_updates` and `your_keys` read the new values at once, and core is told
+    /// after. A value of null takes the key off (back to its default). One core turns down is put back unless it's been
+    /// changed since, and its line ("Couldn't save that: …") waits in `take_refused`. An Err: nothing changed or sent
+    /// (this Mac's own setting before core has said its name: `config_writes::NO_DEVICE`).
     fn set_config(&mut self, _values: Vec<(String, Value)>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
@@ -1638,6 +1648,8 @@ pub struct FixtureBoard {
     pub look_config: LookConfig,
     /// your `app.mac.updates`
     pub mac_updates: bool,
+    /// your `app.keys.*` (`set_config` changes them)
+    pub your_keys: std::collections::HashMap<String, Vec<String>>,
     /// this Mac's name as core says it (GetConfig's `device`), whose layer `app.mac.updates` goes on; None: not said
     pub config_device: Option<String>,
     /// a test's: the first load never comes, as a live board's offline or signed out (links from outside wait: VEL-95)
@@ -1913,7 +1925,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2896,6 +2908,10 @@ impl Board for FixtureBoard {
 
     fn mac_updates(&self) -> bool {
         self.mac_updates
+    }
+
+    fn your_keys(&self) -> std::collections::HashMap<String, Vec<String>> {
+        self.your_keys.clone()
     }
 
     fn set_config(&mut self, values: Vec<(String, Value)>) -> Result<(), String> {

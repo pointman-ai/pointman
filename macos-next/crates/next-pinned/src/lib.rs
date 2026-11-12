@@ -111,11 +111,13 @@ impl EventEmitter<PinnedEvent> for PinnedView {}
 impl PinnedView {
     pub fn new(board: SharedBoard, cx: &mut Context<Self>) -> PinnedView {
         let pins = board.borrow().pins();
+        let mut keys = Keys::builtin();
+        keys.adopt(&board.borrow().your_keys());
         PinnedView {
             board,
             pins,
             selected: None,
-            keys: Keys::builtin(),
+            keys,
             focus: cx.focus_handle(),
             rects: Rects::default(),
             scroll: ScrollHandle::new(),
@@ -134,11 +136,12 @@ impl PinnedView {
         self.pins.is_some()
     }
 
-    /// Reads the pins again from the board. The selected one gone (unpinned on another device): the one now in its
-    /// place, else the last, else none.
+    /// Reads the pins again from the board, and your keys (`app.keys.*`, for `pinned.*`'s). The selected one gone
+    /// (unpinned on another device): the one now in its place, else the last, else none.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let old: Vec<String> = self.pins().iter().map(|p| p.post.clone()).collect();
         self.pins = self.board.borrow().pins();
+        self.keys.adopt(&self.board.borrow().your_keys());
         if let Some(id) = self.selected.clone()
             && !self.pins().iter().any(|p| p.post == id)
         {
@@ -147,11 +150,6 @@ impl PinnedView {
             self.selected = (!new.is_empty()).then(|| new[at.min(new.len() - 1)].post.clone());
         }
         cx.notify();
-    }
-
-    /// Your key settings (`app.keys.*`), for `pinned.*`'s keys.
-    pub fn adopt_keys(&mut self, values: &std::collections::HashMap<String, Vec<String>>) {
-        self.keys.adopt(values);
     }
 
     fn index(&self) -> Option<usize> {

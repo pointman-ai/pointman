@@ -627,8 +627,8 @@ fn in_the_posts(s: &mut harness::Smoke, n: usize) {
     assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
 }
 
-/// ⌥H and ⌥L as yours, from the settings file (the Mac app's config.updated)
-const OPT_H_L: &str = "\"panels.focus_left\" = [\"opt+h\"]\n\"panels.focus_right\" = [\"opt+l\"]";
+/// ⌥H and ⌥L as yours, from your settings in core (`app.keys.<id>`, as the Swift app keeps them)
+const OPT_H_L: [(&str, &[&str]); 2] = [("panels.focus_left", &["opt+h"]), ("panels.focus_right", &["opt+l"])];
 
 /// 3. ⌃W v adds a panel and gives it the keys; ⌃W h moves them to the panel on the left
 #[gpui::test]
@@ -666,7 +666,7 @@ fn s04_cmd_d_new_panel(cx: &mut TestAppContext) {
 fn s06_your_key_for_new_panel(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     in_the_posts(&mut s, 1);
-    s.your_keys("\"panels.new\" = [\"cmd+e\"]");
+    s.your_keys(&[("panels.new", &["cmd+e"])]);
     let n = s.panels().len();
     s.press("cmd+e");
     let with_e = s.panels().len();
@@ -680,7 +680,7 @@ fn s06_your_key_for_new_panel(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s07_your_opt_h_opt_l_move_the_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.your_keys(OPT_H_L);
+    s.your_keys(&OPT_H_L);
     assert_eq!(s.read(|r| r.keys.keys("panels.focus_left").iter().map(|k| k.text()).collect::<Vec<_>>()), ["opt+h"], "your ⌥H");
     in_the_posts(&mut s, 2);
     s.press("ctrl+w>v");
@@ -706,7 +706,7 @@ fn s07_your_opt_h_opt_l_move_the_keys(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s08_typing_goes_with_the_focus(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.your_keys(OPT_H_L);
+    s.your_keys(&OPT_H_L);
     in_the_posts(&mut s, 2);
     let (west_thread, east_thread) = s.read(|r| (r.items[0].thread.clone(), r.items[1].thread.clone()));
     s.press("ctrl+w>v");
@@ -967,7 +967,7 @@ fn s05_terminal_keeps_ctrl_w_and_ctrl_c(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s07_your_opt_h_from_a_terminal(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.your_keys(OPT_H_L);
+    s.your_keys(&OPT_H_L);
     in_the_posts(&mut s, 1);
     let thread = s.thread();
     let pane = terminal_beside(&mut s);
@@ -990,7 +990,7 @@ fn s07_your_opt_h_from_a_terminal(cx: &mut TestAppContext) {
 #[gpui::test]
 fn s08_from_a_terminal_to_the_left_reply_box(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.your_keys(OPT_H_L);
+    s.your_keys(&OPT_H_L);
     in_the_posts(&mut s, 2);
     s.press("ctrl+w>v");
     s.press("1");
@@ -3811,7 +3811,7 @@ fn g_navkeys_panels(cx: &mut TestAppContext) {
 #[gpui::test]
 fn g_panelfocus_one_mark(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
-    s.your_keys(OPT_H_L);
+    s.your_keys(&OPT_H_L);
     in_the_posts(&mut s, 1);
     s.press("ctrl+w>v");
     s.press("2");

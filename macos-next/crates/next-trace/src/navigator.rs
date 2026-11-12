@@ -130,6 +130,7 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             }
         })
         .detach();
+        let keys = crate::keys(&board);
         let mut v = NavigatorView {
             board,
             summaries: Summaries::default(),
@@ -147,7 +148,7 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             rects: Rects::default(),
             focus: cx.focus_handle(),
-            keys: crate::keys(),
+            keys,
             want_focus: None,
             focus_if_kept: false,
         };
@@ -157,8 +158,9 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
 }
 
 impl NavigatorView {
-    /// Asks the board for the list again.
+    /// Asks the board for the list again, and your keys.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.keys.adopt(&self.board.borrow().your_keys());
         self.summaries = Summaries::from_pb(&self.board.borrow().traces(7));
         self.live = self
             .summaries

@@ -98,11 +98,14 @@ fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppConte
         v.activate(None, cx);
         assert!(v.settings().vim);
         assert!(v.settings().notifications, "only its own switch");
+        // your keys are core's now (VEL-108): an old [keys] in the file isn't read
+        assert_eq!(v.keys.keys("go.inbox"), v.keys.action("go.inbox").unwrap().defaults);
     });
     let s = Settings::load_from(&file);
     assert!(s.vim);
-    assert_eq!((s.zoom, s.keys["go.inbox"].clone()), (1.5, vec!["opt+cmd+9".to_string()]));
-    assert!(std::fs::read_to_string(&file).unwrap().contains("# yours"));
+    assert_eq!(s.zoom, 1.5);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("# yours") && text.contains("go.inbox"), "the rest kept as you wrote it");
     v.update(cx, |v, cx| v.activate(None, cx));
     assert!(!Settings::load_from(&file).vim, "and off again");
     v.update(cx, |v, cx| {
@@ -112,8 +115,9 @@ fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_recorded_key_is_saved_and_a_clash_is_not(cx: &mut TestAppContext) {
+fn a_recorded_key_is_saved_in_core_and_a_clash_is_not(cx: &mut TestAppContext) {
     let (v, file) = open(cx, "keys", "");
+    let yours = |v: &Entity<SettingsView>, cx: &mut TestAppContext| v.read_with(cx, |v, _| v.board.borrow().your_keys());
     let ks = |s: &str| Keystroke::parse(s).unwrap();
     v.update(cx, |v, cx| {
         v.show(Page::Keys, cx);
@@ -128,7 +132,8 @@ fn a_recorded_key_is_saved_and_a_clash_is_not(cx: &mut TestAppContext) {
         v.finish(cx);
         assert_eq!(v.recording(), None);
     });
-    assert_eq!(Settings::load_from(&file).keys["go.inbox"], vec!["ctrl+opt+cmd+i"]);
+    assert_eq!(yours(&v, cx)["app.keys.go.inbox"], vec!["ctrl+opt+cmd+i"], "app.keys.go.inbox in core, as the Swift app's");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("go.inbox"), "not in this Mac's file");
     v.update(cx, |v, cx| {
         // the key another action has: not saved, and it says why
         let other = v.keys.keys("go.inbox")[0].text();
@@ -140,7 +145,25 @@ fn a_recorded_key_is_saved_and_a_clash_is_not(cx: &mut TestAppContext) {
         v.set_keys("go.inbox", None, cx);
         assert_eq!(v.keys.keys("go.inbox"), v.keys.action("go.inbox").unwrap().defaults);
     });
-    assert!(!Settings::load_from(&file).keys.contains_key("view.sidebar"));
+    let mine = yours(&v, cx);
+    assert!(!mine.contains_key("app.keys.view.sidebar") && !mine.contains_key("app.keys.go.inbox"), "{mine:?}");
+}
+
+#[gpui::test]
+fn a_key_changed_on_another_device_shows_here(cx: &mut TestAppContext) {
+    let (v, _) = open(cx, "keys-elsewhere", "");
+    v.update(cx, |v, cx| {
+        // core's config.updated, read again: the board has it
+        v.board.borrow_mut().set_config(vec![("app.keys.go.inbox".into(), serde_json::json!(["ctrl+cmd+9"]))]).unwrap();
+        v.reload(cx);
+        assert_eq!(v.keys.label("go.inbox"), "⌃⌘9");
+        v.show(Page::Keys, cx);
+        let shown = v.rows().iter().find_map(|r| match &r.kind {
+            Kind::Key { action, keys, .. } if action == "go.inbox" => Some(keys.clone()),
+            _ => None,
+        });
+        assert_eq!(shown, Some(vec!["⌃⌘9".to_string()]));
+    });
 }
 
 #[gpui::test]
@@ -193,7 +216,7 @@ fn the_tree_clicks_and_sets_values(cx: &mut TestAppContext) {
         assert_eq!(v.hits()[0], "general.zoom");
         assert!(!v.act(&req(42, A11yAction::Click, None), cx), "not ours");
     });
-    assert_eq!(Settings::load_from(&file).keys["go.inbox"], vec!["opt+cmd+9"]);
+    assert_eq!(v.read_with(cx, |v, _| v.board.borrow().your_keys())["app.keys.go.inbox"], vec!["opt+cmd+9"]);
     assert_eq!(Settings::load_from(&file).zoom, 2.0);
 }
 
