@@ -159,6 +159,15 @@ impl Root {
         if self.post_keys.link.is_some() {
             return self.link_task_key(ks, cx);
         }
+        // ⌘C with words selected in posts (next-posts' select.rs): copied
+        if ks.key == "c" && ks.modifiers.platform && ks.modifiers.number_of_modifiers() == 1
+            && let Some(words) = self.selected_words(cx)
+        {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+            self.status = "Copied".into();
+            cx.notify();
+            return true;
+        }
         let Some((_, post)) = self.post_keys.reacting.take() else { return false };
         self.status.clear();
         cx.notify();
@@ -173,6 +182,17 @@ impl Root {
             }
             None => false,
         }
+    }
+
+    /// The words selected in any posts here (the thread's, a thread panel's, a side thread's), by drag.
+    pub(super) fn selected_words(&self, cx: &Context<Self>) -> Option<String> {
+        let held = self.panels.held.values().filter_map(|h| match h {
+            super::panels::Panel::Thread(Some(s)) => s.posts_view.clone(),
+            super::panels::Panel::Side(s) => Some(s.posts.clone()),
+            _ => None,
+        });
+        let inside = self.panels.inside.values().map(|s| s.posts.clone());
+        self.posts_view.clone().into_iter().chain(held).chain(inside).find_map(|v| v.read(cx).selected_text())
     }
 
     /// u: the post it answers, picked and in view, as its quote's click lands there; in a side thread, there. One that
@@ -331,6 +351,23 @@ mod tests {
         assert!(run(&root, cx, "post.replied_to"));
         let ix = fixture.borrow().posts(&thread).iter().position(|p| p.id == first).unwrap();
         assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(ix), "the post it answers, picked");
+    }
+
+    /// ⌘C with words selected in the thread's posts copies them ("Copied"); with none, ⌘C isn't the posts'.
+    #[gpui::test]
+    fn cmd_c_copies_the_words_selected_in_the_posts(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let post = mine(&fixture, &thread, &root, cx, "copy these words");
+        let copy = gpui::Keystroke::parse("cmd-c").unwrap();
+        assert!(root.update(cx, |r, cx| !r.react_key(&copy, cx)), "nothing selected: not ours");
+        let v = root.read_with(cx, |r, _| r.posts_view.clone()).unwrap();
+        let region = v.read_with(cx, |v, _| v.ctx().text_regions().into_iter().find(|t| t.post == post).map(|t| t.block)).expect("its words drawn");
+        v.update(cx, |v, _| {
+            *v.ctx().selection.borrow_mut() = Some(next_posts::select::Selection { post: post.clone(), anchor: (region, 5), head: (region, 10), dragging: false });
+        });
+        assert!(root.update(cx, |r, cx| r.react_key(&copy, cx)));
+        assert_eq!(clip(cx).as_deref(), Some("these"));
+        assert_eq!(status(&root, cx), "Copied");
     }
 
     /// o on a post: its side thread inside the panel, typing (Reply in Side Thread's key).

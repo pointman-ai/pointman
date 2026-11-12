@@ -24,6 +24,7 @@ pub mod hover;
 pub mod md;
 pub mod post;
 pub mod ring;
+pub mod select;
 pub mod status;
 pub mod text;
 
@@ -151,6 +152,13 @@ impl ThreadView {
         let mut ctx = PostCtx::new(board.clone(), thread);
         // a tab or "Show all" changes a post's height: measure that row again
         let (l2, w2) = (list.clone(), weak.clone());
+        // a selection changed: drawn again (select.rs)
+        let w5 = weak.clone();
+        ctx.redraw = Rc::new(move |cx| {
+            if let Some(v) = w5.upgrade() {
+                v.update(cx, |_, cx| cx.notify());
+            }
+        });
         ctx.refresh = Rc::new(move |ix, cx| {
             l2.splice(ix..ix + 1, 1);
             if let Some(v) = w2.upgrade() {
@@ -443,6 +451,13 @@ impl ThreadView {
     /// yet, "loading older…" while older pages come
     pub fn loading_word(&self) -> Option<&'static str> {
         self.loading.then_some(if self.posts.is_empty() { "loading posts…" } else { "loading older…" })
+    }
+
+    /// dd-posts (VEL-101): the words selected in these posts by drag (select.rs), as ⌘C copies them; None: none.
+    pub fn selected_text(&self) -> Option<String> {
+        let sel = self.ctx.selection.borrow().clone()?;
+        let runs: Vec<(usize, String)> = self.ctx.runs.borrow().iter().filter(|r| r.post == sel.post).map(|r| (r.region, r.text.clone())).collect();
+        Some(select::text(&sel, &runs)).filter(|t| !t.is_empty())
     }
 
     /// dd-posts (VEL-101), z: a post's long changed files all opened, or (all open already) folded again, its row
@@ -863,6 +878,7 @@ impl Render for ThreadView {
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
+        self.ctx.runs.borrow_mut().clear();
         a11y::request(window, cx);
         let p = palette(cx);
         let me = cx.entity();
@@ -878,11 +894,19 @@ impl Render for ThreadView {
         } else {
             status::status_rows(&self.status, &self.ctx, p)
         };
+        let (c1, c2) = (self.ctx.clone(), self.ctx.clone());
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
+            // a press anywhere lets go of the selected words, before a press on words starts another (select.rs)
+            .capture_any_mouse_down(move |e, _, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    select::clear(&c1, cx);
+                }
+            })
+            .on_mouse_down_out(move |_, _, cx| select::clear(&c2, cx))
             // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
             // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs), and a panel
             // its bar (VEL-75)
@@ -1313,6 +1337,57 @@ mod tests {
             assert!(seen > 0, "posts were drawn");
             assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
         });
+    }
+
+    /// VEL-101 (VEL-62): a drag from a post's first paragraph into its second selects the words between, drawn
+    /// behind them, and `selected_text` has them a line apart; a press elsewhere lets them go.
+    #[gpui::test]
+    fn a_drag_across_a_posts_paragraphs_selects_their_words(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79201", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "alpha beta\n\ngamma delta"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let mut regions: Vec<TextRegion> = view.read_with(cx, |v, _| v.ctx().text_regions()).into_iter().filter(|r| r.post == "post_79201").collect();
+        regions.sort_by_key(|r| r.block);
+        assert_eq!(regions.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["alpha beta", "gamma delta"]);
+        // where its runs were painted last, as the pointer finds them (pressing picks the post, which can move it)
+        let painted = |cx: &mut gpui::VisualTestContext| {
+            let mut r: Vec<(usize, gpui::Bounds<gpui::Pixels>)> =
+                view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().filter(|r| r.post == "post_79201").map(|r| (r.region, r.layout.bounds())).collect());
+            r.sort_by_key(|(region, _)| *region);
+            r.dedup_by_key(|(region, _)| *region);
+            (r[0].1, r[1].1)
+        };
+        let (a, _) = painted(cx);
+        let from = gpui::point(a.left() + px(1.), a.center().y);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.ctx().selection.borrow().clone().map(|s| s.anchor)), Some((regions[0].block, 0)), "from its start");
+        let (_, b) = painted(cx);
+        let to = gpui::point(b.right() - px(1.), b.center().y);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("alpha beta\ngamma delta"));
+        // a press elsewhere in the posts (no drag): let go
+        let below = gpui::point(b.center().x, b.bottom() + px(200.));
+        cx.simulate_mouse_down(below, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None);
     }
 
     /// VEL-101: a post's line, area, scatter, pie and heatmap charts draw their marks (next-trace's chart::draw, the

@@ -79,6 +79,10 @@ pub struct PostCtx {
     pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
     pub refresh: Rc<dyn Fn(usize, &mut App)>,
+    /// dd-posts (VEL-101, select.rs): the runs of words as last painted, the words selected, and how to draw again
+    pub runs: RefCell<Vec<crate::select::Run>>,
+    pub selection: RefCell<Option<crate::select::Selection>>,
+    pub redraw: Rc<dyn Fn(&mut App)>,
 }
 
 impl PostCtx {
@@ -100,6 +104,9 @@ impl PostCtx {
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),
+            runs: RefCell::default(),
+            selection: RefCell::default(),
+            redraw: Rc::new(|_| {}),
         }
     }
 

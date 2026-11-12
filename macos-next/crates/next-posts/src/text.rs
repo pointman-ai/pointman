@@ -174,7 +174,16 @@ pub fn rich(
     let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx: &mut App| {
         c.emit(PostEvent::Open(targets[ix].clone()), cx);
     });
-    let mut el = div().relative().child(text);
+    let mut el = div().relative();
+    // a post's words select by drag (select.rs): their part of the selection behind them, a press starting one
+    if let Some((post, block)) = region {
+        let (c, at) = (ctx.clone(), post.to_string());
+        let color = hsla(with_alpha(p.accent, 0.3));
+        el = el
+            .child(crate::select::behind(ctx, post, block, layout.clone(), inl.text.clone(), color))
+            .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| crate::select::press(&c, &at, e, cx));
+    }
+    let mut el = el.child(text);
     if let Some(range) = ringed {
         let (rects, color) = (ctx.rects.clone(), p.accent);
         el = el.child(
