@@ -46,6 +46,8 @@ const A_NOTE: u64 = 300_005;
 const A_NOT_JOINED: u64 = 300_006;
 const A_INVITE_LIST: u64 = 300_007;
 const A_ASK: u64 = 300_008;
+/// the status line's dot
+const A_DOT: u64 = 300_009;
 const A_STAGE: u64 = 300_020;
 const A_PILL: u64 = 300_021;
 const A_SHARE_MENU: u64 = 300_022;
@@ -935,7 +937,7 @@ impl CallView {
                 .on_click(cx.listener(|v, _, _, cx| v.stop_sharing(cx)))
                 .tooltip(next_ui::tip::tip(help))
                 .child(track(&self.rects, A_PILL))
-                .child(div().w(pt(6.)).h(pt(6.)).rounded_full().bg(p.alert_ink))
+                .child(div().flex_none().w(pt(6.)).h(pt(6.)).rounded_full().bg(p.alert_ink))
                 .child(words)
                 .child(icon("xmark").size(9.).color(p.alert_ink))
         });
@@ -945,7 +947,8 @@ impl CallView {
             .items_center()
             .gap(pt(Space::S))
             .child(track(&self.rects, A_STATUS))
-            .child(div().w(pt(8.)).h(pt(8.)).rounded_full().bg(dot_color(dot, p)))
+            // flex_none: an empty box shrinks first, and the Sharing pill would squeeze it away
+            .child(div().relative().flex_none().w(pt(8.)).h(pt(8.)).rounded_full().bg(dot_color(dot, p)).child(track(&self.rects, A_DOT)))
             .child(div().typed(TypeStyle::Headline, p).child(word))
             .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(look.line(self.now())))
             .child(div().flex_1())
@@ -1928,5 +1931,8 @@ mod tests {
         assert!(captions.top() >= stage.bottom(), "the captions under the stage: {captions:?}");
         assert!(shown.top() >= captions.top() && shown.bottom() <= controls, "what's shown above the controls: {shown:?}, controls at {controls:?}");
         assert!(shown.right() <= root.right(), "what's shown inside the panel: {shown:?} in {root:?}");
+        // the Sharing pill in the status line leaves Live its dot, round, not squeezed to nothing
+        let dot = at(A_DOT);
+        assert!(dot.size.height > gpui::px(0.) && (dot.size.width - dot.size.height).abs() < gpui::px(0.5), "Live's dot beside the Sharing pill: {dot:?}");
     }
 }
