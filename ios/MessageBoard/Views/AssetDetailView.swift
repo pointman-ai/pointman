@@ -85,16 +85,25 @@ struct AssetDetailView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(asset?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if isCurrent { ToolbarItem(placement: .topBarTrailing) { menu } } }
+        .toolbar {
+            if isCurrent {
+                if let save = Saveable.of(version, api: model.api) {           // the file itself onto the phone (MB-915)
+                    ToolbarItem(placement: .topBarTrailing) { SaveMenu(item: save) }
+                }
+                ToolbarItem(placement: .topBarTrailing) { menu }
+            }
+        }
         .task { await load(); await loadDiscussions() }
         .refreshable { await load(); await loadDiscussions() }
         .task(id: isCurrent ? version?.id : nil) { if isCurrent { loadMedia() } }
         .onChange(of: isCurrent) { _, now in if !now { player.player.pause() } }
         .onDisappear { player.player.pause() }
         .sheet(item: $zoom) { file in
-            let images = gallery.compactMap { m in m.version?.pictureFile.map { GalleryImage(id: m.id, file: $0) } }
+            let images = gallery.compactMap { m in
+                m.version?.pictureFile.map { GalleryImage(id: m.id, file: $0, save: Saveable.of(m.version, api: model.api)) }
+            }
             let here = images.first { $0.file.sha256 == file.sha256 }
-            ZoomGallery(images: here == nil ? [GalleryImage(id: "only", file: file)] : images,
+            ZoomGallery(images: here == nil ? [GalleryImage(id: "only", file: file, save: Saveable.of(version, api: model.api))] : images,
                         start: here?.id ?? "only") { id in if id != here?.id && id != "only" { onShow(id) } }
         }
         .fullScreenCover(item: $fullPage) { url in FullScreenPage(url: url, title: asset?.title ?? "") }
