@@ -52,6 +52,9 @@ pub enum PostEvent {
     /// dd-chips (VEL-102): a secret's chip in a post (secret.rs): a click on it reveals it, its Copy copies the value
     /// shown, its eye hides it again
     Secret { post: String, name: String, act: SecretAct },
+    /// dd-calls (VEL-109): the thread title bar's Call button (call_card.rs), and where its picker goes (window points,
+    /// under the button): the app does what CallButton.tap does (pick who to bring in, join, or open the call)
+    CallButton { at: gpui::Point<gpui::Pixels> },
 }
 
 /// dd-chips (VEL-102): what a press on a secret's chip asks.
