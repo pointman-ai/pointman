@@ -47,6 +47,8 @@ pub enum PostEvent {
     /// dd-files (VEL-102): a chart post's open-in-window button: its chart (`block`) in a window of its own (Swift's
     /// ChartWindow)
     OpenChart { post: String, block: String },
+    /// dd-files (VEL-102): a secret ask's Add it: the store form for `name`, which `by` (a handle) asked for on `post`
+    AddSecret { post: String, name: String, by: String },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the

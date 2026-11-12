@@ -102,7 +102,7 @@ pub fn opens(spec: &Map<String, Value>) -> Opens {
             (Some(t), None) => own(json!({"kind": "thread", "thread": t})),
             _ => Opens::Not("a thread".into()),
         },
-        "project" if spec.get("roadmap") == Some(&Value::Bool(true)) => Opens::Not("the Roadmap".into()),
+        "project" if spec.get("roadmap") == Some(&Value::Bool(true)) => own(json!({"kind": "project", "roadmap": true})),
         "project" => match word(spec, "project") {
             Some(p) => own(json!({"kind": "project", "project": p})),
             None => own(json!({"kind": "project"})),
@@ -239,6 +239,14 @@ impl Root {
                         // its board hasn't loaded yet: it opens when it has (sync_board)
                         return Some((made, Some(p.clone()), what.clone()));
                     }
+                }
+                made
+            }
+            // dd-tasks (VEL-104): a Project panel on the Roadmap
+            What::Roadmap => {
+                let made = self.make_panel(Kind::Project, window, cx)?;
+                if let Panel::Project(v) = &made {
+                    v.update(cx, |v, cx| v.open_roadmap(cx));
                 }
                 made
             }
@@ -420,7 +428,7 @@ mod tests {
         assert_eq!(opens(&m(json!({"kind": "thread", "thread": "thr_28818"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818}))));
         assert_eq!(opens(&m(json!({"kind": "thread", "thread": "thr_28818", "root": "post_46602"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818, "root": 46602}))), "a side thread");
         assert_eq!(opens(&m(json!({"kind": "project", "project": "VEL", "state": {"view": "board"}}))), Opens::Own(m(json!({"kind": "project", "project": "VEL"}))));
-        assert_eq!(opens(&m(json!({"kind": "project", "roadmap": true}))), Opens::Not("the Roadmap".into()));
+        assert_eq!(opens(&m(json!({"kind": "project", "roadmap": true}))), Opens::Own(m(json!({"kind": "project", "roadmap": true}))), "a Project panel on the Roadmap");
         assert_eq!(opens(&m(json!({"kind": "inbox", "list": "needs_you"}))), Opens::Own(m(json!({"kind": "inbox", "list": "needs_you"}))));
         assert_eq!(opens(&m(json!({"kind": "inbox"}))), Opens::Own(m(json!({"kind": "inbox"}))));
         assert_eq!(opens(&m(json!({"kind": "inbox", "list": "usage"}))), Opens::Not("Telemetry".into()));

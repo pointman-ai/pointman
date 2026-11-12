@@ -1843,8 +1843,12 @@ impl Root {
                         d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
-                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
-                    .child(div().relative().child(slot.reply.clone()));
+                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift); an
+                    // archived thread's bar in its place (thread_writes.rs)
+                    .child(match self.archived_bar(slot.thread.as_deref(), false, cx) {
+                        Some(bar) => bar,
+                        None => div().relative().child(slot.reply.clone()).into_any_element(),
+                    });
                 (title, col.into_any_element())
             }
             Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),
@@ -2948,6 +2952,8 @@ impl Root {
             SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
+            // dd-tasks (VEL-104): a Project panel on the Roadmap
+            SidePanel::Roadmap => matches!(p, Some(Panel::Project(v)) if v.read(cx).on_roadmap()),
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -2962,8 +2968,12 @@ impl Root {
                     SidePanel::Extensions => Kind::Extensions,
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
+                    SidePanel::Roadmap => Kind::Project,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
+                if let (SidePanel::Roadmap, Panel::Project(v)) = (which, &panel) {
+                    v.update(cx, |v, cx| v.open_roadmap(cx));
+                }
                 let axis = self.room_for_new();
                 let tile = self.panels.tiles.split(axis);
                 let key = self.panels.fresh_key();
@@ -3348,6 +3358,8 @@ impl Root {
         match self.panels.held.get(key)? {
             Panel::Thread(None) => Some(What::Thread(self.current_thread())),
             Panel::Thread(Some(slot)) => Some(What::Thread(slot.thread.clone())),
+            // dd-tasks (VEL-104)
+            Panel::Project(v) if v.read(cx).on_roadmap() => Some(What::Roadmap),
             Panel::Project(v) => {
                 Some(What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(key).cloned())))
             }
@@ -3598,6 +3610,8 @@ impl Root {
         let what = match self.panels.held.get(&key)? {
             Panel::Thread(None) => What::Thread(self.current_thread()),
             Panel::Thread(Some(slot)) => What::Thread(slot.thread.clone()),
+            // dd-tasks (VEL-104)
+            Panel::Project(v) if v.read(cx).on_roadmap() => What::Roadmap,
             Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
             Panel::Workflows(_) => What::Workflows,
             Panel::Traces(_) => What::Traces,
@@ -3868,6 +3882,14 @@ impl Root {
                         }
                         made
                     }
+                    // dd-tasks (VEL-104): a Project panel on the Roadmap
+                    What::Roadmap => {
+                        let made = self.make_panel(Kind::Project, window, cx);
+                        if let Some(Panel::Project(v)) = &made {
+                            v.update(cx, |v, cx| v.open_roadmap(cx));
+                        }
+                        made
+                    }
                     What::Workflows => self.make_panel(Kind::Workflows, window, cx),
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
@@ -3930,6 +3952,11 @@ impl Root {
                     next_posts::ctx::PostEvent::OpenChart { post, block } => {
                         let thread = thread.clone();
                         let _ = root.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
+                    }
+                    // dd-files: a secret ask's Add it (secret_form.rs)
+                    next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
                     }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {

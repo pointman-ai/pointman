@@ -27,6 +27,8 @@ pub mod md;
 pub mod picture;
 pub mod post;
 pub mod ring;
+/// dd-files: an agent's ask for a secret, its card and Add it
+pub mod secret_ask;
 pub mod select;
 pub mod status;
 pub mod text;
@@ -1319,6 +1321,11 @@ impl Screen for ThreadView {
                 let Some(r) = act.and_then(|a| a.reactions.get((o - OFF_REACT) as usize).cloned()) else { return false };
                 PostEvent::React { post: post.id.clone(), emoji: r.emoji }
             }
+            // dd-files: a secret's ask: its Add it (secret_ask.rs)
+            OFF_OPTION if secret_ask::of(&post).is_some() => {
+                let Some((name, by)) = secret_ask::of(&post) else { return false };
+                PostEvent::AddSecret { post: post.id.clone(), name, by }
+            }
             o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => PostEvent::Answer { post: post.id.clone(), option: (o - OFF_OPTION) as i32 + 1 },
             OFF_APPROVE => PostEvent::Decide { post: post.id.clone(), approve: true },
             OFF_DECLINE => PostEvent::Decide { post: post.id.clone(), approve: false },
@@ -1353,6 +1360,8 @@ impl ThreadView {
                 match &a.kind {
                     Some(Kind::Choice(c)) => return c.options.get(i).cloned().unwrap_or_default(),
                     Some(Kind::Question(q)) => return q.options.get(i).map(|o| o.label.clone()).unwrap_or_default(),
+                    // dd-files: a secret's ask has one button, Add it (secret_ask.rs)
+                    Some(Kind::Secret(_)) if i == 0 => return secret_ask::ADD.into(),
                     _ => {}
                 }
             }
@@ -1440,6 +1449,42 @@ mod tests {
         cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
         draw(cx);
         assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None);
+    }
+
+    /// VEL-101: a drag across a post's fenced code selects its lines as they are written, a new line between them.
+    #[gpui::test]
+    fn a_drag_across_a_posts_code_selects_its_lines(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79501", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Try:\n\n```\nlet a = 1;\nlet b = 2;\n```"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let code = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().find(|r| r.post == "post_79501" && r.text.starts_with("let a")).map(|r| r.layout.bounds()))
+                .expect("the code's run, painted")
+        };
+        let b = code(cx);
+        let from = gpui::point(b.left() + px(1.), b.top() + px(4.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        let b = code(cx);
+        let to = gpui::point(b.right() - px(1.), b.bottom() - px(4.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("let a = 1;\nlet b = 2;"));
     }
 
     /// VEL-101 (VEL-62): a drag across a table's cells picks the block between (TablePicks), painted behind them, and
@@ -2292,6 +2337,33 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(asked.borrow().as_slice(), [("post_79001".to_string(), "block_79002".to_string())], "its chart's window asked for");
         assert_eq!(button(&view, "post_70002", cx), None, "four charts among a post's blocks: no button");
+    }
+
+    /// dd-files: Every block's ask for linear.work is the Mac's secret card: its Add it is a node of its own (the post's
+    /// first option's), and a press asks for the store form with the name and who asked.
+    #[gpui::test]
+    fn a_secret_asks_add_it_is_a_node_and_asks_for_the_form(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let asked = Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = asked.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if let PostEvent::AddSecret { post, name, by } = e {
+                    seen.borrow_mut().push((post, name, by));
+                }
+            })
+        });
+        let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == "post_70007")).expect("Every block's secret ask");
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let id = post::base_of(ix) + OFF_OPTION;
+        let label = view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.label().unwrap_or_default().to_string()));
+        assert_eq!(label.as_deref(), Some(secret_ask::ADD));
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
+        cx.run_until_parked();
+        assert_eq!(asked.borrow().as_slice(), [("post_70007".to_string(), "linear.work".to_string(), "patchbay".to_string())]);
     }
 
     fn click(id: u64) -> accesskit::ActionRequest {

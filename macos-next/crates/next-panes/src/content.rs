@@ -305,21 +305,33 @@ pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Lin
 pub enum Body {
     Board(BoardView),
     Blocks(Vec<Line>),
-    /// a page or a video: a native view's, in a slot (slot.rs)
+    /// a page: a native view's, in a slot (slot.rs)
     Native(PaneFormat),
+    /// a video: its pictures, drawn by GPUI (video.rs)
+    Video,
     /// a call or a terminal: a later wave's
     Later(&'static str),
     /// the node hasn't said what it draws, and there is no snapshot
     Nothing,
 }
 
-pub fn body(p: &PbPane) -> Body {
-    let snap = p.snapshot.as_option();
-    let fmt = if p.format == PaneFormat::PANE_FORMAT_UNSPECIFIED {
-        snap.map(|s| s.format.as_known()).unwrap_or(None).unwrap_or(PaneFormat::PANE_FORMAT_UNSPECIFIED)
+/// What a pane draws: its own format, else its snapshot's.
+fn format_of(p: &PbPane) -> PaneFormat {
+    if p.format == PaneFormat::PANE_FORMAT_UNSPECIFIED {
+        p.snapshot.as_option().map(|s| s.format.as_known()).unwrap_or(None).unwrap_or(PaneFormat::PANE_FORMAT_UNSPECIFIED)
     } else {
         p.format.as_known().unwrap_or(PaneFormat::PANE_FORMAT_UNSPECIFIED)
-    };
+    }
+}
+
+/// Whether it's a video pane (`Body::Video`), without making its body.
+pub fn is_video(p: &PbPane) -> bool {
+    format_of(p) == PaneFormat::PANE_FORMAT_VIDEO
+}
+
+pub fn body(p: &PbPane) -> Body {
+    let snap = p.snapshot.as_option();
+    let fmt = format_of(p);
     match fmt {
         PaneFormat::PANE_FORMAT_BOARD => match snap.and_then(|s| s.board.as_option()).and_then(|b| serde_json::to_value(b).ok()) {
             Some(v) => Body::Board(board_view(&v)),
@@ -329,7 +341,8 @@ pub fn body(p: &PbPane) -> Body {
             Some(s) => Body::Blocks(blocks_view(&s.blocks)),
             None => Body::Nothing,
         },
-        PaneFormat::PANE_FORMAT_PAGE | PaneFormat::PANE_FORMAT_VIDEO => Body::Native(fmt),
+        PaneFormat::PANE_FORMAT_PAGE => Body::Native(fmt),
+        PaneFormat::PANE_FORMAT_VIDEO => Body::Video,
         PaneFormat::PANE_FORMAT_CALL => Body::Later("call"),
         _ => Body::Nothing,
     }
@@ -400,7 +413,7 @@ mod tests {
         let panes = next_board::fixture().borrow().panes();
         assert!(matches!(body(&panes[1]), Body::Blocks(l) if l[0] == Line::Heading(1, "Pull requests".into(), None) && l.len() == 4));
         assert_eq!(body(&panes[2]), Body::Native(PaneFormat::PANE_FORMAT_PAGE));
-        assert_eq!(body(&panes[3]), Body::Native(PaneFormat::PANE_FORMAT_VIDEO));
+        assert_eq!(body(&panes[3]), Body::Video, "a video's pictures are GPUI's to draw, not a native view's");
         assert!(is_away(&panes[4]) && matches!(body(&panes[4]), Body::Blocks(_)), "away, drawn from its snapshot");
         assert_eq!(title(&panes[0]), "Linear");
     }

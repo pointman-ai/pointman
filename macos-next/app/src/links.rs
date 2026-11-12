@@ -123,7 +123,8 @@ pub fn not_here(kind: &str) -> String {
         "file" => "A file's page from a link",
         "project" | "epic" => "Projects from a link",
         "machine" => "Machines",
-        "run" | "workflow" => "Runs and workflows from a link",
+        // dd-tasks (VEL-104): a workflow's and a run's links open them now (thread_writes.rs)
+        "run" => "Runs from a link",
         "terminal" => "Terminals from a link",
         "settings" => "Settings from a link",
         _ => return format!("Pointman Next can't open a {kind} link yet"),

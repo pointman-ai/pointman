@@ -88,6 +88,11 @@ pub enum Kind {
     Dm,
     /// Next's sign-in to `[board] url` (VEL-44), with a pairing link
     SignIn,
+    /// a thread's new title (VEL-104; thread_writes.rs), as Swift's "Rename thread" alert: the thread in `Sheet::thread`
+    Rename,
+    /// dd-files (VEL-102): a secret's store form (secret_form.rs), as Swift's SecretSheet: its value, drawn as dots, and
+    /// who else may use it; the secret in `Sheet::secret`
+    Secret,
 }
 
 impl Kind {
@@ -107,6 +112,8 @@ impl Kind {
             Kind::Channel => "New channel",
             Kind::Dm => "Message someone",
             Kind::SignIn => "Sign in",
+            Kind::Rename => "Rename thread",
+            Kind::Secret => "Add a secret",
         }
     }
 }
@@ -159,8 +166,12 @@ pub struct Sheet {
     pub deferred: Option<Deferred>,
     /// Sign in: the board and how it's going; None for the others
     pub sign_in: Option<SignIn>,
+    /// Rename: the thread it renames
+    pub thread: Option<String>,
     /// New Thread: its files, each going up from when it was added
     pub files: Vec<SheetFile>,
+    /// dd-files: a secret's store form: the secret it stores (secret_form.rs)
+    pub secret: Option<super::secret_form::Asked>,
     /// a timer draws the chips again while one goes up
     pub watching: bool,
 }
@@ -227,6 +238,9 @@ impl Root {
             Kind::Channel => vec![field(cx, "e.g. thumbnails", 1), field(cx, "What it's for (optional)", 1)],
             Kind::Dm => vec![field(cx, "Name or @handle", 1)],
             Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
+            Kind::Rename => vec![field(cx, "Title", 1)],
+            // dd-files: its value drawn as dots (a SecureField), then who else may use it
+            Kind::Secret => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
         };
         let channel = match kind {
             Kind::Thread => self.sheet_channel(),
@@ -260,7 +274,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, files, watching: false });
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -387,7 +401,20 @@ impl Root {
     pub fn sheet_title(&self) -> String {
         match self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()) {
             Some(i) => format!("Sign in to {}", next_live::test_board::host(&i.board).unwrap_or_else(|| i.board.clone())),
-            None => self.sheet.as_ref().map(|s| s.kind.title().to_string()).unwrap_or_default(),
+            // dd-tasks: the Rename sheet names what it renames (sidebar_menu.rs)
+            None => self
+                .sheet
+                .as_ref()
+                .map(|s| match (s.kind, s.thread.as_deref()) {
+                    (Kind::Rename, Some(t)) if t.starts_with("ch_") => "Rename channel".to_string(),
+                    (Kind::Rename, Some(t)) if t.starts_with("group:") => "Rename group".to_string(),
+                    // dd-files: who asked for it (SecretSheet's title)
+                    (Kind::Secret, _) if s.secret.as_ref().is_some_and(|a| a.by.is_some()) => {
+                        format!("For @{}", s.secret.as_ref().and_then(|a| a.by.clone()).unwrap_or_default())
+                    }
+                    _ => s.kind.title().to_string(),
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -482,6 +509,8 @@ impl Root {
             Kind::Channel => !v[0].trim().is_empty(),
             Kind::Dm => self.sheet_picked(cx).is_some(),
             Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
+            Kind::Rename => !v[0].trim().is_empty(),
+            Kind::Secret => !v[0].is_empty() && !s.secret.as_ref().is_some_and(|a| a.busy),
         }
     }
 
@@ -522,6 +551,12 @@ impl Root {
         if kind == Kind::SignIn {
             return self.sign_in_go(window, cx);
         }
+        if kind == Kind::Rename {
+            return self.rename_go(window, cx);
+        }
+        if kind == Kind::Secret {
+            return self.secret_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -544,7 +579,7 @@ impl Root {
                 let made = self.board.borrow_mut().open_dm(&handle);
                 made.map(|c| (c.id, None))
             }
-            Kind::SignIn => return,
+            Kind::SignIn | Kind::Rename | Kind::Secret => return,
         };
         match made {
             Ok((channel, thread)) => {
@@ -659,6 +694,9 @@ impl Root {
         match self.sheet.as_ref()?.kind {
             Kind::Thread => Some("Post"),
             Kind::Channel => Some("Create"),
+            Kind::Rename => Some("Save"),
+            Kind::Secret if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Storing\u{2026}"),
+            Kind::Secret => Some("Store"),
             Kind::Dm => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
@@ -929,6 +967,19 @@ impl Root {
                 }
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(rows);
             }
+            Kind::Rename => {
+                body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
+            }
+            // dd-files: the name asked for, its value (dots), the footnote, then who else may use it (secret_form.rs)
+            Kind::Secret => {
+                let a = s.secret.clone().unwrap_or_default();
+                body = body
+                    .child(div().font_family(next_theme::tokens::MONO).font_weight(FontWeight::SEMIBOLD).child(a.name.clone()))
+                    .child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0))
+                    .child(caption(super::secret_form::footnote(a.by.as_deref())))
+                    .child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1))
+                    .child(caption("Who else may use it".into()));
+            }
             Kind::SignIn => {
                 body = body
                     .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::WHERE))))
@@ -982,6 +1033,8 @@ impl Root {
                 Kind::Channel => pt(420.),
                 Kind::Dm => pt(460.),
                 Kind::SignIn => rems(32.),
+                Kind::Rename => pt(420.),
+                Kind::Secret => pt(460.),
             })
             .child(track(&self.rects, A_SHEET))
             // New Thread takes files dropped anywhere on it, its edge the accent while they're over it (Swift's
@@ -1014,8 +1067,11 @@ impl Root {
             Kind::Channel => &["Name", "Topic"],
             Kind::Dm => &["Name or @handle"],
             Kind::SignIn => &["Pairing link"],
+            Kind::Rename => &["Title"],
+            Kind::Secret => &["Value", "Who else may use it"],
         };
-        let values = self.sheet_values(cx);
+        // what each field draws: a masked one's dots, never a secret's words (dd-files)
+        let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
         if s.kind == Kind::Thread {
             // Post in: a pop-up button, its channel as its value; open, its channels as menu items
             let channels = self.board.borrow().channels();
@@ -1047,7 +1103,14 @@ impl Root {
             add(A_SHEET_WHERE, n, nodes);
         }
         for (i, name) in names.iter().enumerate() {
-            let mut n = Node::new(if s.kind == Kind::Thread && i == 1 { Role::MultilineTextInput } else { Role::TextInput });
+            let masked = s.fields.get(i).is_some_and(|f| f.read(cx).is_masked());
+            let mut n = Node::new(if s.kind == Kind::Thread && i == 1 {
+                Role::MultilineTextInput
+            } else if masked {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            });
             n.set_label(*name);
             n.set_value(values.get(i).cloned().unwrap_or_default());
             n.add_action(A11yAction::SetValue);

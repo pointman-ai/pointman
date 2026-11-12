@@ -45,6 +45,8 @@ impl Root {
         }
         // and the artifact panels: a page waited for, a newer version, a layout's kept one (artifact.rs)
         self.follow_artifacts(window, cx);
+        // and a secret's store form: one an Add it asked for, and what a store came to (secret_form.rs)
+        self.follow_secrets(window, cx);
     }
 }
 

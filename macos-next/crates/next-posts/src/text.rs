@@ -291,7 +291,7 @@ pub fn markdown(
                 .child(div().flex_none().w(rems(0.18)).rounded_full().bg(p.dim))
                 .child(div().flex_1().min_w_0().child(rich(id, &inl, &base, p, ctx, region)))
                 .into_any_element(),
-            Block::Code { language, text } => crate::blocks::code_card(&text, language.as_deref(), None, None, p, id),
+            Block::Code { language, text } => crate::blocks::code_card_in(&text, language.as_deref(), p, id, region.map(|(post, r)| (ctx, post, r))),
             Block::Rule => div().h(px(1.)).my(rems(0.3)).bg(p.edge).into_any_element(),
         };
         col = col.child(el);

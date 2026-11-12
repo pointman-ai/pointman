@@ -63,6 +63,12 @@ pub mod post_menu;
 pub mod post_keys;
 #[path = "link_task.rs"]
 pub mod link_task;
+// dd-tasks: a thread's Rename…, Archive, Stop Auto-Sync and Stop the Agent, and a thread row's menu (VEL-104)
+#[path = "thread_writes.rs"]
+pub mod thread_writes;
+// dd-tasks: arranging the sidebar: a channel's and a group's menu and keys (VEL-104)
+#[path = "sidebar_menu.rs"]
+pub mod sidebar_menu;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -78,6 +84,9 @@ pub mod file_menu;
 /// dd-files: a chart post's chart in a window of its own
 #[path = "chart_window.rs"]
 pub mod chart_window;
+/// dd-files: a secret's store form, from a secret ask's Add it
+#[path = "secret_form.rs"]
+pub mod secret_form;
 /// links opened from outside the app: a browser's, a banner's (VEL-94)
 #[path = "outside.rs"]
 pub mod outside;
@@ -159,6 +168,8 @@ pub struct Root {
     settings_window: Option<AnyWindowHandle>,
     /// dd-files: the chart windows open, by their chart's block (chart_window.rs)
     chart_windows: Vec<(String, AnyWindowHandle)>,
+    /// dd-files: a secret ask's Add it, its form waiting for the frame (secret_form.rs)
+    secret_wanted: Option<secret_form::Asked>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
@@ -321,6 +332,8 @@ pub struct Root {
     post_menu_deferred: Option<post_menu::Deferred>,
     /// the selected post's keys' own state: r waiting for its number (post_keys.rs)
     post_keys: post_keys::PostKeys,
+    /// dd-tasks (VEL-104): a thread row's menu (thread_writes.rs)
+    lists: thread_writes::Lists,
 }
 
 impl Root {
@@ -360,6 +373,7 @@ impl Root {
             today_keys: false,
             settings_window: None,
             chart_windows: vec![],
+            secret_wanted: None,
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,
@@ -424,6 +438,7 @@ impl Root {
             post_menu: None,
             post_menu_deferred: None,
             post_keys: Default::default(),
+            lists: Default::default(),
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -714,6 +729,14 @@ impl Root {
     pub fn open_row(&mut self, ix: usize) {
         match self.rows.get(ix).cloned() {
             Some(Row::Heading { id, .. }) => {
+                // dd-tasks (VEL-104): a group's fold is kept in your settings, on every device of yours (sidebar_menu.rs)
+                if let Some(group) = id.strip_prefix("group:")
+                    && self.fold_group(group)
+                {
+                    self.folded.remove(&id);
+                    self.refresh_rows();
+                    return;
+                }
                 if !self.folded.remove(&id) {
                     self.folded.insert(id);
                 }
@@ -897,6 +920,10 @@ impl Root {
             Link::NotHere { kind, id } if kind == "member" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Member(id) });
             }
+            // dd-tasks (VEL-104): a run, at the post that started it once core says where (thread_writes.rs)
+            Link::NotHere { kind, id } if kind == "run" => return self.open_run(&id, link, cx),
+            // dd-tasks (VEL-104): a project's or an epic's board, a workflow, Settings (thread_writes.rs)
+            Link::NotHere { kind, id } if thread_writes::OPENS.contains(&kind.as_str()) => self.open_kind(&kind, &id, cx),
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
             Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
         }
@@ -1279,6 +1306,11 @@ impl Root {
         // the keys that only act with several panels (keys.toml's `several`)
         // (a side thread inside the one panel counts: ⌘W closes it while it has the keys, as keys.toml says)
         let several = self.panels.count() > 1 || self.panels.focused_key().is_some_and(|k| self.panels.inside.contains_key(&k));
+        // dd-tasks (VEL-104): an Inbox or Needs you panel with the keys takes the lists' keys (thread_writes.rs)
+        if in_panel && !typing && let Some(done) = self.list_panel_key(&stroke, several, now, window, cx) {
+            cx.notify();
+            return done;
+        }
         let waiting_place = self.keys.waiting(place, now) && !typing;
         let waiting_window = self.keys.waiting("window", now);
         let waiting = waiting_place || waiting_window;
@@ -1293,6 +1325,11 @@ impl Root {
         } else {
             place
         };
+        // dd-tasks (VEL-104): ⌘↩ and ⌘⌫ on a thread list's selected row are Needs you's (keys.toml's needs.*)
+        if place == "list" && !waiting && !typing && !self.shows_view() && let Some(done) = self.needs_key(&stroke, several, now, window, cx) {
+            cx.notify();
+            return done;
+        }
         // an item ringed on the selected post (h/l): ↩ opens it as a click does, Esc goes back to the post, whatever the
         // posts' own keys are (the Mac's postKey)
         if scope == "post"
@@ -1668,6 +1705,9 @@ impl Root {
             }
             // y ⇧Y r t o w p u z on the selected post (post_keys.rs)
             k if post_keys::KEYS.contains(&k) => self.run_post_key(k, window, cx),
+            // Rename…, Archive, Stop Auto-Sync, Stop the Agent, ⌘↩ ⌘⌫ on the open thread (thread_writes.rs)
+            t if thread_writes::RUNS.contains(&t) => self.run_thread_write(t, window, cx),
+            t if sidebar_menu::RUNS.contains(&t) => self.run_sidebar(t, window, cx),
             other => {
                 let name = self.keys.action(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string());
                 self.status = format!("{name}: not built yet");
@@ -1848,6 +1888,8 @@ impl Root {
             .cursor_pointer()
             .when(picked, |d| d.bg(chip))
             .child(track(&self.rects, A_SIDE_ROW + i as u64))
+            // a channel's or a group's menu where it's right-clicked (sidebar_menu.rs)
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |r, e: &gpui::MouseDownEvent, _, cx| r.open_side_menu(i, e.position, cx)))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.cursor = i;
                 r.area = Area::Sidebar;
@@ -2274,7 +2316,7 @@ impl Root {
                 .into_any_element()
         };
         let mut items = vec![];
-        for (i, (title, run, alert)) in Self::thread_menu_items(&open).into_iter().enumerate() {
+        for (i, (title, run, alert)) in self.thread_menu_items(&open).into_iter().enumerate() {
             // Stop Auto-Sync under a line, as the Mac app's Divider
             if alert {
                 items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
@@ -2315,17 +2357,10 @@ impl Root {
         )
     }
 
-    /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one.
-    fn thread_menu_items(open: &Item) -> Vec<(&'static str, &'static str, bool)> {
-        let mut items = vec![
-            ("Copy Link", "thread.copy_link", false),
-            ("Rename\u{2026}", "thread.rename", false),
-            (if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false),
-        ];
-        if open.sync.is_some() {
-            items.push(("Stop Auto-Sync", "thread.stop_sync", true));
-        }
-        items
+    /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one
+    /// (thread_writes.rs: Rename… only on yours, Archive for a person).
+    fn thread_menu_items(&self, open: &Item) -> Vec<(&'static str, &'static str, bool)> {
+        self.more_items(open)
     }
 
     /// the middle column's element (the `Column` view draws it)
@@ -2491,6 +2526,7 @@ impl Render for Root {
             self.run(run, window, cx);
         }
         self.post_menu_frame(window, cx);
+        self.row_menu_frame(window, cx);
         // the More button and its menu are drawn again below, or not at all
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
@@ -2645,8 +2681,12 @@ impl Render for Root {
                         }
                     })
             })
-            // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
-            .child(div().relative().child(self.reply.clone()));
+            // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground);
+            // an archived thread has who archived it and Unarchive there instead (thread_writes.rs, MB-638)
+            .child(match self.archived_bar(self.posts_thread.as_deref(), true, cx) {
+                Some(bar) => bar,
+                None => div().relative().child(self.reply.clone()).into_any_element(),
+            });
         // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
@@ -2772,6 +2812,7 @@ impl Render for Root {
             .children(self.toast_element(cx))
             .children(self.post_menu_element(cx))
             .children(self.link_task_element(cx))
+            .children(self.row_menu_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
             // and a web page (VEL-85)
@@ -2939,6 +2980,9 @@ impl Root {
                         }
                         next_posts::ctx::PostEvent::OpenChart { post, block } => {
                             let _ = root.update(cx, |r, cx| r.open_chart_window(r.thread_of_view(view), &post, &block, cx));
+                        }
+                        next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                            let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, r.thread_of_view(view), cx));
                         }
                         next_posts::ctx::PostEvent::Pressed => {
                             let _ = root.update(cx, |r, cx| {
@@ -3239,6 +3283,9 @@ impl Screen for Root {
             if matches!(self.rows[*i], Row::Item { .. } | Row::Panel { .. } | Row::Heading { .. }) {
                 n.add_action(A11yAction::Click);
             }
+            if matches!(&self.rows[*i], Row::Item { place: Place::Channel(_), .. } | Row::Heading { .. }) {
+                n.add_action(A11yAction::ShowContextMenu);
+            }
             // the row the keys are on when it's a panel row (Pinned, Machines: pointed at, not opened), else the open place's
             n.set_selected(if pointed { *i == self.cursor } else { self.rows[*i].place() == Some(&self.place) });
             bounds(A_SIDE_ROW + *i as u64, &mut n);
@@ -3439,6 +3486,9 @@ impl Screen for Root {
                 n.set_description(t.sub.clone());
                 n.set_selected(self.item_ix == Some(*i));
                 n.add_action(A11yAction::Click);
+                if t.thread.is_some() {
+                    n.add_action(A11yAction::ShowContextMenu);
+                }
                 bounds(A_THREAD_ROW + *i as u64, &mut n);
                 nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
             }
@@ -3476,7 +3526,7 @@ impl Screen for Root {
             nodes.push((NodeId(A_THREAD_MORE), n));
         }
         let menu_items: Vec<NodeId> = match self.open_thread_item().filter(|_| more && self.thread_menu) {
-            Some(open) => Self::thread_menu_items(open)
+            Some(open) => self.thread_menu_items(open)
                 .into_iter()
                 .enumerate()
                 .map(|(i, (title, _, _))| {
@@ -3564,6 +3614,8 @@ impl Screen for Root {
         };
         // a post's menu, over everything, its first item with the focus (post_writes.rs)
         let focus = self.post_menu_nodes(&mut nodes, &mut kids).or(focus);
+        // an archived thread's bar, and a thread row's menu the same way (thread_writes.rs)
+        let focus = self.lists_nodes(&mut nodes, &mut kids).or(focus);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -3593,8 +3645,12 @@ impl Screen for Root {
             }
             // a post menu's item: run on the next draw (post_writes.rs)
             (A11yAction::Click, i) if self.is_post_menu_item(i) => self.post_menu_press(i, cx),
+            // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
+            (A11yAction::Click, i) if self.is_lists_press(i) => self.lists_press(i, cx),
+            (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),
+            (A11yAction::ShowContextMenu, i) if (A_SIDE_ROW..A_THREADS).contains(&i) => self.show_side_menu((i - A_SIDE_ROW) as usize, cx),
             (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
-                let run = self.open_thread_item().and_then(|open| Self::thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
+                let run = self.open_thread_item().and_then(|open| self.thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
                 self.thread_menu = false;
                 self.thread_menu_deferred = run;
                 run.is_some()
@@ -5419,8 +5475,9 @@ mod tests {
     fn a_link_to_what_next_has_no_screen_for_says_so_and_opens_nothing(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // (a member's link opens their profile now: someones_profile_opens_beside_the_thread)
-        tap(&root, vcx, "pm:epic:VEL-30");
-        assert_eq!(status(&root, vcx), "Projects from a link: not in Pointman Next yet");
+        // (a project's, an epic's, a workflow's, a run's and Settings' open now: thread_writes.rs)
+        tap(&root, vcx, "pm:terminal:term_42");
+        assert_eq!(status(&root, vcx), "Terminals from a link: not in Pointman Next yet");
         tap(&root, vcx, "file:///etc/passwd");
         assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");

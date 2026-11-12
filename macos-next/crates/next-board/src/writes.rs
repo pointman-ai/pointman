@@ -27,6 +27,8 @@ pub struct WritesFixture {
     pub acts: Vec<String>,
     /// writes core has turned down, to put back at the app's next look: what to put back, and the line saying so
     turned_down: Vec<(Back, String)>,
+    /// dd-files: what the secrets stored came to, not yet taken (vault.rs)
+    pub(crate) secrets: Vec<crate::vault::SecretStored>,
 }
 
 /// How a write is put back.
@@ -42,6 +44,17 @@ pub(crate) enum Back {
     Task { was: Box<Task>, made: Box<Task> },
     /// an epic as it was before a replan, the same way
     Epic { was: Box<Epic>, made: Box<Epic> },
+    /// a thread as it was before a rename, an archive or a sync stopped, unless changed since (`made`: as the write left
+    /// it; thread_writes.rs)
+    Thread { was: Box<crate::Thread>, made: Box<crate::Thread> },
+    /// a Needs-you post marked complete or dismissed: back on Needs you and Asked of you (thread_writes.rs)
+    Needs(String),
+    /// a Needs you record taken off it: back on it (thread_writes.rs)
+    Record(String),
+    /// a task deleted, and where it was among the tasks: back there (task_close.rs)
+    Deleted { task: Box<crate::Task>, at: usize },
+    /// a project as it was before it was archived or restored, unless changed since (project_writes.rs)
+    Project { was: Box<crate::Project>, made: Box<crate::Project> },
     /// the workspace's Traces kept for as it was, unless it's been changed since (`now`: what the write made it)
     TraceDays { was: i32, now: i32 },
     /// your settings' keys as they were (config_writes.rs): (key, was, as the write made it), each put back unless
@@ -233,6 +246,31 @@ impl FixtureBoard {
                     if let Some(e) = self.epics.iter_mut().find(|e| **e == *made) {
                         *e = *was;
                         self.changes += 1;
+                        lines.push(line);
+                    }
+                }
+                Back::Thread { was, made } => {
+                    if self.put_back_thread(*was, *made) {
+                        lines.push(line);
+                    }
+                }
+                Back::Needs(post) => {
+                    if self.put_back_needs(&post) {
+                        lines.push(line);
+                    }
+                }
+                Back::Record(record) => {
+                    if self.put_back_record(&record) {
+                        lines.push(line);
+                    }
+                }
+                Back::Deleted { task, at } => {
+                    if self.put_back_deleted(*task, at) {
+                        lines.push(line);
+                    }
+                }
+                Back::Project { was, made } => {
+                    if self.put_back_project(*was, *made) {
                         lines.push(line);
                     }
                 }

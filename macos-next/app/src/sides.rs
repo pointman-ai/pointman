@@ -59,8 +59,8 @@ impl Root {
         let posts = cx.new(|cx| ThreadView::new_side(board, thread, root, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &posts);
         let me = cx.weak_entity();
-        let side_thread = thread.to_string();
         let (on, side_root) = (thread.to_string(), root.to_string());
+        let side_thread = thread.to_string();
         posts.update(cx, |v, _| {
             v.on_event(move |e, cx| match e {
                 next_posts::ctx::PostEvent::Open(link) => {
@@ -79,6 +79,11 @@ impl Root {
                 next_posts::ctx::PostEvent::OpenChart { post, block } => {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
+                }
+                // dd-files: a secret ask's Add it (secret_form.rs)
+                next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
                 }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));

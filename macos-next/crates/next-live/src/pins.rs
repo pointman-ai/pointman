@@ -7,7 +7,7 @@ use next_board::{Pin, pb};
 use pointman_client::Client;
 use serde_json::json;
 
-use crate::{Shared, call};
+use crate::Shared;
 
 /// Swift's `API.pins(most:)`: at most this many are read
 const MOST: usize = 800;
@@ -21,7 +21,14 @@ pub(crate) fn pins_of(shared: &Shared, client: &Client) -> Result<(), String> {
         if let Some(a) = &after {
             page["after"] = json!(a);
         }
-        let got: pb::ListPostPinsResponse = call(client, "ListPostPins", json!({"page": page}))?;
+        // dd-tasks (VEL-104): a failure kept as a list's is (refused, or core out of reach), for Pinned's stale banner
+        let got: pb::ListPostPinsResponse = match crate::call_as(client, "ListPostPins", json!({"page": page})) {
+            Ok(got) => got,
+            Err(e) => {
+                shared.state.lock().unwrap().pins_load = Some(crate::failed(&e));
+                return Err(e.to_string());
+            }
+        };
         all.extend(next_board::pins::pins_of(&got));
         after = got.page.as_option().and_then(|p| p.next.clone()).filter(|n| !n.is_empty());
         if after.is_none() || all.len() >= MOST {
@@ -30,7 +37,9 @@ pub(crate) fn pins_of(shared: &Shared, client: &Client) -> Result<(), String> {
     }
     // each page is newest first; together too
     all.sort_by_key(|p| std::cmp::Reverse(p.pinned_at));
-    shared.state.lock().unwrap().pins = Some(all);
+    let mut st = shared.state.lock().unwrap();
+    st.pins = Some(all);
+    st.pins_load = Some(next_board::ListLoad::Loaded);
     Ok(())
 }
 

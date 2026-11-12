@@ -7,6 +7,7 @@
 //!   - o replies in its side thread, its box ready (in a side thread: that side thread's box)
 //!   - u goes to the post it answers, as a click on its quote does
 //!   - z opens every long changed file folded in it, or folds them again (FoldKeys)
+//!
 //! With no post picked, each picks the newest first (PostKeys.picksFirst). In an archived thread, r and o say so
 //! (ThreadArchiveKeys). ⇧T opens Link to Task…'s picker (link_task.rs), whose keys come first while it's up.
 //!

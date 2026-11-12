@@ -91,20 +91,35 @@ pub fn seal_terminal_key(key: &[u8; 32], machine_key: &str, machine: &str, kind:
 }
 
 fn seal_with(key: &[u8; 32], machine_key: &str, machine: &str, kind: &str, eph: StaticSecret, nonce: [u8; 12]) -> Result<String, String> {
+    let aad = format!("{machine}\n{kind}");
+    seal_core(key, machine_key, KEY_INFO, aad.as_bytes(), eph, nonce).map_err(|e| e.unwrap_or("couldn't seal the terminal's key").to_string())
+}
+
+/// dd-files: `payload` sealed to a machine's vault key (base64) as the vault's seal is made in any domain (Swift's
+/// VaultSeal.seal): its info and what it's bound to (`aad`). A secret's: "messageboard secret v1" and its number.
+pub(crate) fn seal_bytes(payload: &[u8], machine_key: &str, info: &[u8], aad: &[u8]) -> Result<String, String> {
+    let mut nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    seal_core(payload, machine_key, info, aad, StaticSecret::random_from_rng(OsRng), nonce).map_err(|e| e.unwrap_or("couldn't seal it").to_string())
+}
+
+/// The seal: an ephemeral X25519 key agreed with the machine's, HKDF-SHA256 (salt: both public keys, `info`), then
+/// ChaCha20-Poly1305 bound to `aad`; base64 of the ephemeral key, the nonce and the box. Err(Some): the machine's key
+/// isn't one; Err(None): the box couldn't be made.
+fn seal_core(payload: &[u8], machine_key: &str, info: &[u8], aad: &[u8], eph: StaticSecret, nonce: [u8; 12]) -> Result<String, Option<&'static str>> {
     let theirs: [u8; 32] = B64
         .decode(machine_key.trim())
         .ok()
         .and_then(|raw| raw.try_into().ok())
-        .ok_or("A machine's key isn't a key the vault can seal to.")?;
+        .ok_or(Some("A machine's key isn't a key the vault can seal to."))?;
     let mine = PublicKey::from(&eph);
     let shared = eph.diffie_hellman(&PublicKey::from(theirs));
     let salt = [mine.as_bytes().as_slice(), &theirs].concat();
     let mut okm = Zeroizing::new([0u8; 32]);
-    hkdf::Hkdf::<Sha256>::new(Some(&salt), shared.as_bytes()).expand(KEY_INFO, okm.as_mut()).expect("32 bytes is HKDF-SHA256's to give");
-    let aad = format!("{machine}\n{kind}");
+    hkdf::Hkdf::<Sha256>::new(Some(&salt), shared.as_bytes()).expand(info, okm.as_mut()).expect("32 bytes is HKDF-SHA256's to give");
     let sealed = ChaCha20Poly1305::new(Key::from_slice(okm.as_ref()))
-        .encrypt(Nonce::from_slice(&nonce), Payload { msg: key, aad: aad.as_bytes() })
-        .map_err(|_| "couldn't seal the terminal's key".to_string())?;
+        .encrypt(Nonce::from_slice(&nonce), Payload { msg: payload, aad })
+        .map_err(|_| None)?;
     Ok(B64.encode([mine.as_bytes().as_slice(), &nonce, &sealed].concat()))
 }
 
