@@ -20,7 +20,7 @@ use crate::picture::{CARD_PX, Picture, TILE_PX};
 
 /// tiles to a row (`AttachmentsView.columns`)
 pub const COLUMNS: usize = 4;
-/// a tile's side, in points (`AttachmentsView.side`)
+/// a tile's side, in points (`AttachmentsView.side`), at most: in a row narrower than four of them, a quarter of it
 pub const SIDE: f32 = 118.;
 /// the most tiles drawn before the last says "+n" (`atts.prefix(8)`)
 pub const MOST: usize = 8;
@@ -313,25 +313,37 @@ fn source(ctx: &PostCtx, r: Option<&Rendition>, file: &str, max_px: u32) -> (Opt
     }
 }
 
-/// The grid: rows of four square tiles, 4 pt apart, its outer corners rounded 10 (Swift clips the whole grid).
+/// The grid: rows of four square tiles, 4 pt apart, its outer corners rounded 10 (Swift clips the whole grid). Each
+/// tile is SIDE wide, or a quarter of a row narrower than four of them, so a narrow panel shrinks them all alike and
+/// never cuts the row off at its edge (Swift's fixed frames run past it).
 fn grid(entries: &[Entry], bx: &Bx, block_ix: usize) -> AnyElement {
     let ctx = bx.ctx;
     let key = more_key(bx.post, block_ix);
     let all = ctx.state.borrow().expanded.contains(&key);
     let (count, more) = grid_count(entries.len(), all);
     let rows = count.div_ceil(COLUMNS);
-    let mut col = div().flex().flex_col().gap(pt(Space::XS));
+    let at = format!("file-grid {}-f{block_ix}", bx.post);
+    let mut col = div().debug_selector(move || at).flex().flex_col().gap(pt(Space::XS));
     for (r, chunk) in entries[..count].chunks(COLUMNS).enumerate() {
-        let mut row = div().flex().gap(pt(Space::XS));
+        let mut row = div().flex().items_start().gap(pt(Space::XS));
         for (c, e) in chunk.iter().enumerate() {
             // the grid's corners: Swift's rows are as wide as a full one, so a short last row's right corner is empty
             let corners = Corners { tl: r == 0 && c == 0, tr: r == 0 && c == COLUMNS - 1, bl: r == rows - 1 && c == 0, br: r == rows - 1 && c == COLUMNS - 1 };
             let plus = (more > 0 && r * COLUMNS + c == count - 1).then_some(more);
-            row = row.child(tile(e, bx, block_ix, corners, plus, &key));
+            row = row.child(slot().child(tile(e, bx, block_ix, corners, plus, &key)));
         }
+        // the row as wide as a full one (Swift's clear frames), so every row's tiles are the same size
+        row = row.children((chunk.len()..COLUMNS).map(|_| slot()));
         col = col.child(row);
     }
     col.into_any_element()
+}
+
+/// A tile's place in its row: a quarter of it at most SIDE wide, sharing the row with the others. The tile in it is
+/// as wide as it and as high as wide: taffy gives a box its aspect ratio only from a width of its own, so the slot
+/// takes the row's share and the tile its `w_full`.
+fn slot() -> gpui::Div {
+    div().flex().flex_col().flex_1().min_w_0().max_w(pt(SIDE))
 }
 
 #[derive(Clone, Copy)]
@@ -371,7 +383,10 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
     };
     let node = node_of(bx, e, what);
     let id = SharedString::from(format!("{}-f{block_ix}-{}", bx.post, e.ix));
-    let mut t = div().id(id).relative().flex_none().w(pt(SIDE)).h(pt(SIDE)).cursor_pointer().children(node.map(|n| track(&ctx.rects, n)));
+    let selector = format!("file-tile {id}");
+    let mut t = div().id(id).debug_selector(move || selector).relative().w_full().cursor_pointer().children(node.map(|n| track(&ctx.rects, n)));
+    // square: as high as its slot makes it wide
+    t.style().aspect_ratio = Some(1.);
     t = match plus {
         // "+n": all of them shown, here (Swift opens the post's page of them)
         Some(_) => {
@@ -434,7 +449,10 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
 
 /// A file alone in its block (AttachmentCard): its picture at its own shape (a sound's waveform, three times as wide as
 /// high; a file with no picture, a card of its sort and size), then a bar with its name and version; at most 420 pt
-/// wide, its corners rounded 12, edged.
+/// wide, its corners rounded 12, edged. It sits in a row of its own: there its 420 pt cap is on the row's main axis,
+/// which taffy clamps before it measures the card's height. As an item of the post's column, its height was measured
+/// at the column's full width (taffy 0.9 takes an item's `w_full` there without its `max_w`), so its picture's box,
+/// sized from its width, made the card taller than what it drew, and its edge ran on below its name.
 fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
     let (p, ctx) = (bx.p, bx.ctx);
     let s = &e.shown;
@@ -463,8 +481,10 @@ fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
     } else {
         media(e, bx)
     };
-    div()
+    let (card_at, bar_at) = (format!("file-card {id}"), format!("file-bar {id}"));
+    let card = div()
         .id(id)
+        .debug_selector(move || card_at)
         .relative()
         .flex()
         .flex_col()
@@ -478,9 +498,9 @@ fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
         .on_mouse_down(gpui::MouseButton::Right, menu(ctx, bx.post, e))
         .children(node.map(|n| track(&ctx.rects, n)))
         .child(media)
-        .child(title_bar(e, p))
-        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)))
-        .into_any_element()
+        .child(title_bar(e, p, bar_at))
+        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)));
+    div().flex().w_full().child(card).into_any_element()
 }
 
 /// "CSV", "PDF": a file card's sort, by its extension (Swift says the type's own name: "ZIP archive").
@@ -567,8 +587,9 @@ fn media(e: &Entry, bx: &Bx) -> AnyElement {
 }
 
 /// Its name, and its version's number from v2, with a chevron: what opens it (AttachmentCard.titleBar).
-fn title_bar(e: &Entry, p: &Palette) -> AnyElement {
+fn title_bar(e: &Entry, p: &Palette, at: String) -> AnyElement {
     div()
+        .debug_selector(move || at)
         .flex()
         .items_center()
         .gap(pt(Space::S))
