@@ -13,6 +13,7 @@ use super::panels::Panel;
 use super::post_menu::{Item, MenuCall, Run, item};
 
 /// The menu's titles, in Swift's order, for a file on this Mac (`local`) or not.
+#[cfg(test)]
 pub(crate) fn titles(local: bool) -> Vec<&'static str> {
     let mut t = vec!["Open as Panel", "Copy Link"];
     if local {
