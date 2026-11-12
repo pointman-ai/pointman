@@ -60,6 +60,8 @@ const SHARES: usize = 16;
 const A_CONTROL0: u64 = 300_010;
 /// a face: + its place
 const A_FACE0: u64 = 300_100;
+/// a busy face's words ("Busy: finishing a run"): + the face's place
+const A_BUSY0: u64 = 300_200;
 /// a caption: + its place among those shown
 const A_CAPTION0: u64 = 300_300;
 /// an invite picker's row: + its place
@@ -997,7 +999,12 @@ impl CallView {
             .flex_col()
             .items_center()
             .gap(pt(Space::XS))
-            .w(pt(size + 24.))
+            // a busy agent's words get Swift's wider line (CallBusyLine's size + 72) where the row has room, else as
+            // little as a face's own, on one line: a row of faces stays a row (loupe, VEL-109 stills)
+            .map(|d| match f.busy {
+                Some(_) => d.w(pt(size + 72.)).min_w(pt(size + 24.)).flex_shrink(),
+                None => d.w(pt(size + 24.)).flex_none(),
+            })
             .when(f.busy.is_some(), |d| d.opacity(0.45))
             .cursor_pointer()
             .on_click(cx.listener(move |v, _, window, cx| {
@@ -1007,9 +1014,19 @@ impl CallView {
             }))
             .when(i < FACES, |d| d.child(track(&self.rects, A_FACE0 + i as u64)))
             .child(disc)
-            .child(div().typed(TypeStyle::Caption, p).when(f.speaking, |d| d.font_weight(FontWeight::SEMIBOLD)).child(f.name.clone()));
+            .child(div().w_full().text_center().truncate().typed(TypeStyle::Caption, p).when(f.speaking, |d| d.font_weight(FontWeight::SEMIBOLD)).child(f.name.clone()));
         if let Some(b) = &f.busy {
-            col = col.child(div().typed(TypeStyle::Caption2, p).text_color(p.dim).child(b.words.clone()));
+            col = col.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .text_center()
+                    .truncate()
+                    .typed(TypeStyle::Caption2, p)
+                    .text_color(p.dim)
+                    .when(i < FACES, |d| d.child(track(&self.rects, A_BUSY0 + i as u64)))
+                    .child(b.words.clone()),
+            );
             if b.forceable {
                 let (agent, h) = (b.agent.clone(), f.handle.clone());
                 col = col.child(
@@ -1934,5 +1951,33 @@ mod tests {
         // the Sharing pill in the status line leaves Live its dot, round, not squeezed to nothing
         let dot = at(A_DOT);
         assert!(dot.size.height > gpui::px(0.) && (dot.size.width - dot.size.height).abs() < gpui::px(0.5), "Live's dot beside the Sharing pill: {dot:?}");
+    }
+
+    /// While sharing, the faces shrink into a row in the stage: a busy agent's "Busy: finishing a run" stays one line,
+    /// cut with an ellipsis, rather than breaking over three with Force Invite pushed under it (loupe, VEL-109 stills).
+    #[gpui::test]
+    fn a_busy_face_in_the_stage_keeps_its_words_to_one_line(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let b = joined();
+        b.borrow_mut().share_screen().unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| CallView::new(b.clone(), LIVE_CALL.into(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(350.), gpui::px(737.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let faces = view.read_with(cx, |v, _| v.look().faces());
+        let i = faces.iter().position(|f| f.busy.is_some()).expect("the fixture's busy agent") as u64;
+        let r = view.read_with(cx, |v, _| v.rects.borrow().clone());
+        let words = *r.get(&(A_BUSY0 + i)).expect("the busy words drawn");
+        let face = *r.get(&(A_FACE0 + i)).expect("the busy face drawn");
+        // one line of Caption2 is well under twice its size, two lines well over
+        assert!(f32::from(words.size.height) > 0. && f32::from(words.size.height) < 2. * TypeStyle::Caption2.size(), "one line: {words:?}");
+        assert!(words.right() <= face.right() + gpui::px(0.5) && words.left() >= face.left() - gpui::px(0.5), "inside its tile: {words:?} in {face:?}");
+        // its tile gives way to the row's width rather than running past the panel's edge
+        let row = *r.get(&A_FACES).expect("the faces' row");
+        assert!(face.right() <= row.right() + gpui::px(0.5), "the busy tile inside the row: {face:?} in {row:?}");
+        assert!(f32::from(face.size.width) >= STAGE_FACE + 24. - 0.5, "at least a face's width: {face:?}");
+        // the faces stay one row, each tile's top level with the first's
+        let tops: Vec<_> = (0..faces.len() as u64).filter_map(|j| r.get(&(A_FACE0 + j)).map(|b| b.top())).collect();
+        assert!(tops.iter().all(|t| (*t - tops[0]).abs() < gpui::px(0.5)), "one row of faces: {tops:?}");
     }
 }
