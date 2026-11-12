@@ -371,6 +371,95 @@ pub(crate) fn load(shared: &Shared, id: &str) {
     });
 }
 
+// ---- shares (call-video.md)
+
+/// A share's kind as core's JSON says it.
+fn kind_word(kind: pb::call_share::Kind) -> &'static str {
+    match kind {
+        pb::call_share::Kind::KIND_CAMERA => "KIND_CAMERA",
+        pb::call_share::Kind::KIND_SCREEN => "KIND_SCREEN",
+        _ => "KIND_PANE",
+    }
+}
+
+/// StartCallShare: one of yours on in this device's call. A share's source (the camera, the screen: call_share.rs)
+/// calls it once it has a title, off the main thread, then sends its frames while `store.sharing(id)` says it's on. A
+/// camera or a screen of yours shared already stops first (one of each a person). Left meanwhile, it's stopped at once.
+/// Its share, or why not, in Swift's words.
+// the share's source (call_share.rs, the capture: dd-calls-media's part of piece 8) calls it
+#[allow(dead_code)]
+pub(crate) fn start_share(shared: &Shared, client: &Client, kind: pb::call_share::Kind, title: &str, pane: Option<&str>) -> Result<pb::CallShare, String> {
+    let call = store(shared).mine().filter(|m| calls::phase(m) == calls::Phase::Live).map(|m| m.id.clone()).ok_or(calls::NOT_IN_CALL)?;
+    let same = store(shared).same_kind(kind).map(|s| s.id.clone());
+    if let Some(same) = same {
+        stop_share(shared, &same);
+    }
+    let mut req = call_ref(&call);
+    req["kind"] = kind_word(kind).into();
+    req["title"] = calls::share_title(title, kind).into();
+    if let Some(p) = pane {
+        req["pane"] = json!({"id": p});
+    }
+    let v: Value = crate::call_as(client, "StartCallShare", req).map_err(|e| match e {
+        E::Status { status: 404 | 405, .. } => calls::SHARE_NOT_HERE.to_string(),
+        e => line("Couldn't share it in the call", &e),
+    })?;
+    let share: pb::CallShare = serde_json::from_value(v["share"].clone()).map_err(|e| e.to_string())?;
+    let kept = store(shared).shared(share.clone(), &call);
+    if let Ok(c) = serde_json::from_value::<Call>(v["call"].clone()) {
+        store(shared).take(c);
+    }
+    shared.changed();
+    if !kept {
+        let id = share.id.clone();
+        on_writer(shared, move |_, c| {
+            let mut req = call_ref(&call);
+            req["share"] = json!({"id": id});
+            let _: Value = crate::call_as(c, "StopCallShare", req).map_err(|e| line("Couldn't stop sharing", &e))?;
+            Ok(())
+        });
+        return Err(calls::NOT_IN_CALL.into());
+    }
+    Ok(share)
+}
+
+/// The feed of this device's call, if its pane is open.
+fn my_feed(shared: &Shared, call: &str) -> Option<Arc<dyn CallFeed>> {
+    match shared.calls.panes.lock().unwrap().by_call.get(call) {
+        Some(Slot::Open { feed, .. }) => Some(feed.clone()),
+        _ => None,
+    }
+}
+
+/// Stop Sharing one of yours: its source stops here at once (it sends while the store has it), then StopCallShare.
+/// Core refusing leaves it stopped here: its node ends it after 15 s without a frame.
+pub(crate) fn stop_share(shared: &Shared, share: &str) {
+    let Some(call) = store(shared).mine().map(|m| m.id.clone()) else { return };
+    let Some(gone) = store(shared).unshare(share) else { return };
+    if let Some(f) = my_feed(shared, &call) {
+        f.end_share(u16::try_from(gone.no).unwrap_or(0));
+    }
+    shared.changed();
+    on_writer(shared, move |s, c| {
+        let mut req = call_ref(&call);
+        req["share"] = json!({"id": gone.id});
+        let v: Value = crate::call_as(c, "StopCallShare", req).map_err(|e| line("Couldn't stop sharing", &e))?;
+        if let Ok(call) = serde_json::from_value::<Call>(v["call"].clone()) {
+            store(s).take(call);
+            s.changed();
+        }
+        Ok(())
+    });
+}
+
+/// Stop Sharing: every one of yours, at once.
+pub(crate) fn stop_sharing(shared: &Shared) {
+    let all: Vec<String> = store(shared).my_shares().iter().map(|s| s.id.clone()).collect();
+    for id in all {
+        stop_share(shared, &id);
+    }
+}
+
 // ---- the pane
 
 /// The signed open's payload (TerminalSigning.callOpenPayload): `call` in place of `extension` and `open`.

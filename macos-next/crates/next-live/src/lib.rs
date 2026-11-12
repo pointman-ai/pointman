@@ -2788,6 +2788,14 @@ impl Board for LiveBoard {
     fn call_feed(&self, call: &str) -> Option<Arc<dyn next_board::CallFeed>> {
         calls::feed(&self.shared, call)
     }
+
+    fn stop_share(&mut self, share: &str) {
+        calls::stop_share(&self.shared, share)
+    }
+
+    fn stop_sharing(&mut self) {
+        calls::stop_sharing(&self.shared)
+    }
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.
