@@ -3066,7 +3066,7 @@ impl Root {
     }
 
     /// The tile of the panel showing this call (a pane panel whose spec is the call's).
-    fn call_tile(&self, call: &str, cx: &gpui::App) -> Option<TileId> {
+    pub(crate) fn call_tile(&self, call: &str, cx: &gpui::App) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
             Some(Panel::Pane(v, _)) if v.read(cx).spec().as_ref().and_then(next_panes::one::call) == Some(call) => Some(t.id),
             _ => None,
@@ -3093,6 +3093,8 @@ impl Root {
         if let Some(tile) = self.call_tile(call, cx) {
             self.panels.tiles.zoomed = None;
             self.panels.tiles.focus(tile);
+            // VEL-115's rule 2: a panel that comes forward takes the keys, and the outline with them
+            self.enter_panel(false, window, cx);
             cx.notify();
             return Some(tile);
         }
@@ -3120,6 +3122,7 @@ impl Root {
         self.panels.tiles.set_content(tile, Content::Host(key));
         self.panels.pickers.remove(&tile);
         self.panels.tiles.focus(tile);
+        self.enter_panel(false, window, cx);
         cx.notify();
         Some(tile)
     }

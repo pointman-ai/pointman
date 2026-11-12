@@ -664,10 +664,19 @@ mod tests {
     #[gpui::test]
     fn a_cards_join_and_open(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, LIVE_THREAD);
+        // the keys in the sidebar, as at launch: the call's panel takes them when it comes forward (VEL-115's rule 2)
+        root.update(cx, |r, _| r.area = Area::Sidebar);
         emit(&root, cx, next_posts::PostEvent::JoinCall { call: LIVE_CALL.into() });
         poll(&root, cx);
         assert_eq!(acts(&fixture), [format!("JoinCall {LIVE_CALL}")]);
         assert_eq!(shown(&root, cx).as_deref(), Some(LIVE_CALL));
+        let (area, marked, keys) = cx.update(|window, cx| {
+            root.read_with(cx, |r, cx| {
+                let marked = r.call_tile(LIVE_CALL, cx) == Some(r.panels.tiles.focused);
+                (r.area, marked, r.panels.focused_view(cx).is_some_and(|h| h.contains_focused(window, cx)))
+            })
+        });
+        assert_eq!((area, marked, keys), (Area::Thread, true, true), "the call's panel has the outline and the keys");
         emit(&root, cx, next_posts::PostEvent::OpenCall { call: LIVE_CALL.into() });
         assert_eq!(shown(&root, cx).as_deref(), Some(LIVE_CALL));
         assert_eq!(acts(&fixture).len(), 1, "nothing more asked");
