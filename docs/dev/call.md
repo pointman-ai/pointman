@@ -114,7 +114,9 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
   again: a new pane, with a fresh key. The app opens a call only when that device asked for one (its Call menu,
   `/voice …` sent from it, a voice post's button, Join), never one a saved layout brings back, so no mic goes on
   unasked (VOICE-10; loupe, [20398]).
-- **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on.
+- **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on. When the
+  sound can't start with it on (Bluetooth earbuds as both the microphone and the speaker: error -10875), it starts
+  once more without it, and the call goes on (VOICE-38).
 - **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh, which the node answers with
   one), and a path with nothing heard for 15 s is dropped. No path for 60 s: the node closes the pane
   (`no_viewer`).
