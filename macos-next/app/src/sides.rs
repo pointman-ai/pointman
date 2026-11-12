@@ -59,6 +59,7 @@ impl Root {
         let posts = cx.new(|cx| ThreadView::new_side(board, thread, root, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &posts);
         let me = cx.weak_entity();
+        let (on, side_root) = (thread.to_string(), root.to_string());
         posts.update(cx, |v, _| {
             v.on_event(move |e, cx| match e {
                 next_posts::ctx::PostEvent::Open(link) => {
@@ -73,6 +74,10 @@ impl Root {
                 }
                 next_posts::ctx::PostEvent::Decide { post, approve } => {
                     let _ = me.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
+                }
+                // dd-posts: a post's menu (post_menu.rs)
+                e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. }) => {
+                    let _ = me.update(cx, |r, cx| r.post_menu_event(e, Some(on.clone()), Some(side_root.clone()), cx));
                 }
                 _ => {}
             })

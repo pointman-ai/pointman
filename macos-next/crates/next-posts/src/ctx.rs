@@ -33,6 +33,8 @@ pub enum PostEvent {
     Pressed,
     /// dd-posts (VEL-83): a post right-clicked, where (window points): its menu (Swift's PostMenu)
     Menu { post: String, at: gpui::Point<gpui::Pixels> },
+    /// dd-posts (VEL-101): the ⋯ on a hovered post's corner, where: its menu without Needs You (Swift's `full: false`)
+    More { post: String, at: gpui::Point<gpui::Pixels> },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the

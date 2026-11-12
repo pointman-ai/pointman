@@ -1,0 +1,933 @@
+//! A post's menu (VEL-101; VEL-83 for its first four items), as the Mac app's PostMenuItems has it
+//! (MessageViews.swift:417), in its order:
+//!   React ▸ (its six), Reply in Side Thread (Reply, in a side thread), Quote in Thread, Follow or Unfollow Side Thread,
+//!   Open <its task> for each, Open @<its author>, Open <its machine>, Pin or Unpin and Pin with Side Thread, Needs You's
+//!   Mark Complete and Dismiss (a right-click's, on a post in your Needs you), Show in Finder, Copy Text, Copy Table(s),
+//!   Copy Link, Copy Data as CSV, and on your own posts Edit… and Delete under a line.
+//! An archived thread's posts take no reactions, replies, quotes, edits or deletes (MB-638): the rest stay.
+//!
+//! It opens on a right-click on a post (the main thread's, a thread panel's or a side thread's), on the ⋯ of a hovered
+//! post's corner (without Needs You, as Swift's `full: false`), and from VoiceOver's Show Menu. In the accessibility
+//! tree it's a Menu of MenuItems, the first with the focus; React's six are a Menu of their own once it's open. Esc
+//! closes it (React's first, when open). Not yet: Link to Task… and Unlink (they come with ⇧T), Show in Call.
+//!
+//! A child module of root.rs, so it reaches the window's own fields.
+
+use gpui::{AnyElement, Context, Pixels, Point, Window, anchored, div, point, prelude::*, px};
+use next_board::post_copy;
+use next_theme::palette;
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::{arect, forget, track};
+
+use super::Root;
+
+/// the post menu's node ids: the menu, then its items (9_611 on)
+pub const A_POST_MENU: u64 = 9_610;
+/// React's own menu, then its six (9_671 on)
+pub const A_REACT_MENU: u64 = 9_670;
+const A_POST_MENU_END: u64 = 9_700;
+
+/// The quick reactions, as Swift's MessageRow.quickReactions: React's six, R then 1 to 6 (the hover's are the first four)
+pub const REACTIONS: [&str; 6] = next_posts::hover::REACTIONS;
+
+/// What an item does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Run {
+    /// opens React's six beside it
+    React,
+    Reaction(&'static str),
+    /// its side thread, its box ready; in a side thread, that one's box
+    Reply,
+    Quote,
+    /// its side thread followed, or not
+    Follow,
+    OpenTask(String),
+    /// a handle
+    OpenAuthor(String),
+    /// a machine's id (its name when it has none)
+    OpenMachine(String),
+    /// pinned this way (Some(true): with its side thread), or unpinned
+    Pin(Option<bool>),
+    /// off your Needs you: dealt with (Mark Complete), or not (Dismiss)
+    Needs { dismissed: bool },
+    ShowInFinder,
+    CopyText,
+    CopyTables,
+    CopyLink,
+    CopyData,
+    Edit,
+    Delete,
+}
+
+/// One item: its words, what it does, the destructive one in the alert's colour, a line above it (Swift's Divider), or
+/// a section's name above it (Needs You).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub title: String,
+    pub run: Run,
+    pub alert: bool,
+    pub line: bool,
+    pub heading: Option<&'static str>,
+}
+
+fn item(title: impl Into<String>, run: Run) -> Item {
+    Item { title: title.into(), run, alert: false, line: false, heading: None }
+}
+
+/// What the menu knows of its post when it opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    /// a right-click's (Needs You too); the ⋯'s has less
+    pub full: bool,
+    pub archived: bool,
+    pub mine: bool,
+    /// in a side thread: its root
+    pub side_of: Option<String>,
+    /// it has a side thread of replies, or is the root on top of its own
+    pub has_side: bool,
+    /// its side thread followed, once your follows are known
+    pub following: Option<bool>,
+    /// Quote in Thread: a post in a thread's own stream
+    pub quote: bool,
+    /// its tasks: id, ref
+    pub tasks: Vec<(String, String)>,
+    pub author: Option<String>,
+    /// its machine: id (or name), name
+    pub machine: Option<(String, String)>,
+    /// None: your pins aren't known yet; Some(None) not pinned; Some(Some(side)) pinned, with its side thread or not
+    pub pinned: Option<Option<bool>>,
+    /// it's in your Needs you
+    pub needs: bool,
+    /// one of its files is on this Mac
+    pub local_file: bool,
+    pub tables: usize,
+    pub chart: bool,
+}
+
+/// The menu's items for a post, in Swift's PostMenuItems' order.
+pub fn items(f: &Facts) -> Vec<Item> {
+    let open = !f.archived;
+    let mut out = vec![];
+    if open {
+        out.push(item("React", Run::React));
+        out.push(item(if f.side_of.is_none() { "Reply in Side Thread" } else { "Reply" }, Run::Reply));
+        if f.quote {
+            out.push(item("Quote in Thread", Run::Quote));
+        }
+    }
+    if f.has_side && f.side_of.is_none()
+        && let Some(on) = f.following
+    {
+        out.push(item(if on { "Unfollow Side Thread" } else { "Follow Side Thread" }, Run::Follow));
+    }
+    for (id, r) in &f.tasks {
+        out.push(item(format!("Open {}", if r.is_empty() { "Its Task" } else { r.as_str() }), Run::OpenTask(id.clone())));
+    }
+    if let Some(h) = f.author.as_ref().filter(|h| !h.is_empty()) {
+        out.push(item(format!("Open @{h}"), Run::OpenAuthor(h.clone())));
+    }
+    if let Some((id, name)) = &f.machine {
+        out.push(item(format!("Open {name}"), Run::OpenMachine(id.clone())));
+    }
+    // PinMenuItems: Pin or Unpin, and Pin with Side Thread on a side thread's root not pinned that way
+    if let Some(kind) = f.pinned {
+        out.push(if kind.is_some() { item("Unpin", Run::Pin(None)) } else { item("Pin", Run::Pin(Some(false))) });
+        if f.has_side && f.side_of.is_none() && kind != Some(true) {
+            out.push(item("Pin with Side Thread", Run::Pin(Some(true))));
+        }
+    }
+    if f.full && f.needs {
+        out.push(Item { heading: Some("Needs You"), ..item("Mark Complete", Run::Needs { dismissed: false }) });
+        out.push(item("Dismiss", Run::Needs { dismissed: true }));
+    }
+    if f.local_file {
+        out.push(item("Show in Finder", Run::ShowInFinder));
+    }
+    out.push(item("Copy Text", Run::CopyText));
+    if f.tables > 0 {
+        out.push(item(post_copy::copy_tables_title(f.tables), Run::CopyTables));
+    }
+    out.push(item("Copy Link", Run::CopyLink));
+    if f.chart {
+        out.push(item("Copy Data as CSV", Run::CopyData));
+    }
+    if f.mine && open {
+        out.push(Item { line: true, ..item("Edit…", Run::Edit) });
+        out.push(Item { alert: true, ..item("Delete", Run::Delete) });
+    }
+    out
+}
+
+/// A post's menu, open where it was asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostMenu {
+    pub thread: String,
+    pub post: String,
+    /// where (window points)
+    pub at: Point<Pixels>,
+    /// yours: Edit… and Delete too
+    pub mine: bool,
+    pub items: Vec<Item>,
+    /// React's six are open beside it
+    pub react: bool,
+    /// the side thread it was opened in: its root
+    pub side: Option<String>,
+}
+
+/// An item pressed through the accessibility tree, run on the next frame (where there's a window)
+pub type Deferred = (PostMenu, Run);
+
+/// A post's link, as Swift's PostActions.link: its thread's, with the post (pointman://thread/40?post=12).
+pub fn post_link(thread: &str, post: &str) -> String {
+    format!("pointman://thread/{}?post={}", thread.trim_start_matches("thr_"), post.trim_start_matches("post_"))
+}
+
+impl Root {
+    /// A post's Menu (a right-click, VoiceOver's Show Menu) or More (its hover ⋯) from a thread's posts: its menu there.
+    /// `thread`: the posts' own (None: the window's open thread); `side`: the side thread's root, from one.
+    pub(crate) fn post_menu_event(&mut self, e: next_posts::PostEvent, thread: Option<String>, side: Option<String>, cx: &mut Context<Self>) {
+        let (post, at, full) = match e {
+            next_posts::PostEvent::Menu { post, at } => (post, at, true),
+            next_posts::PostEvent::More { post, at } => (post, at, false),
+            _ => return,
+        };
+        let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
+        self.open_post_menu(&thread, &post, at, full, side, cx);
+    }
+
+    /// A post's menu, at `at`; `full`: a right-click's.
+    pub(crate) fn open_post_menu(&mut self, thread: &str, post: &str, at: Point<Pixels>, full: bool, side: Option<String>, cx: &mut Context<Self>) {
+        let Some(f) = self.menu_facts(thread, post, full, side.as_deref(), cx) else { return };
+        self.post_menu = Some(PostMenu {
+            thread: thread.to_string(),
+            post: post.to_string(),
+            at,
+            mine: f.mine,
+            items: items(&f),
+            react: false,
+            side,
+        });
+        cx.notify();
+    }
+
+    /// What the menu needs to know of a post, from the board and the views showing it.
+    fn menu_facts(&self, thread: &str, post: &str, full: bool, side: Option<&str>, cx: &Context<Self>) -> Option<Facts> {
+        let p = self.find(thread, post)?;
+        let side_of = p.side_of.as_option().map(|r| r.id.clone());
+        let b = self.board.borrow();
+        let replies = b.activity(thread).iter().find(|a| a.post.as_option().is_some_and(|x| x.id == post)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+        let has_side = replies > 0 || side == Some(post);
+        let local_file = {
+            use next_board::pb::__buffa::oneof::block::Family as F;
+            p.blocks
+                .iter()
+                .filter_map(|bl| match &bl.family {
+                    Some(F::Files(f)) => Some(f.files.iter().filter_map(|x| x.file.as_option().map(|r| r.id.clone())).collect::<Vec<_>>()),
+                    _ => None,
+                })
+                .flatten()
+                .any(|id| b.file(&id).and_then(|f| next_files::local::find(&*b, &f)).is_some())
+        };
+        Some(Facts {
+            full,
+            archived: self.thread_archived(thread, cx),
+            mine: b.is_mine(&p),
+            has_side,
+            following: if has_side { b.following(post) } else { None },
+            quote: side.is_none() && side_of.is_none(),
+            tasks: p.tasks.iter().map(|t| (if t.id.is_empty() { t.name.clone() } else { t.id.clone() }, t.name.clone())).collect(),
+            author: p.author.as_option().map(|a| a.name.clone()),
+            machine: p.machine.as_option().map(|m| (if m.id.is_empty() { m.name.clone() } else { m.id.clone() }, if m.name.is_empty() { m.id.clone() } else { m.name.clone() })),
+            pinned: b.pins().map(|_| b.pinned(post)),
+            needs: full && b.needs_items().iter().any(|i| i.post == post),
+            local_file,
+            tables: post_copy::tables(&p).len(),
+            chart: post_copy::chart_of(&p).is_some(),
+            side_of,
+        })
+    }
+
+    /// Whether a thread is archived: as a view showing it says, else as the board's lists have it.
+    fn thread_archived(&self, thread: &str, cx: &Context<Self>) -> bool {
+        let views = self.posts_view.iter().chain(self.panels.held.values().filter_map(|p| match p {
+            super::panels::Panel::Thread(Some(s)) => s.posts_view.as_ref(),
+            _ => None,
+        }));
+        for v in views {
+            let v = v.read(cx);
+            if v.thread_id() == thread {
+                return v.archived();
+            }
+        }
+        let b = self.board.borrow();
+        b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread).is_some_and(|t| t.archived_at.as_option().is_some())
+    }
+
+    /// Esc while a post's menu is open: React's six close first, then the menu.
+    pub(super) fn post_menu_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if ks.key != "escape" || ks.modifiers.number_of_modifiers() != 0 {
+            return false;
+        }
+        let Some(m) = self.post_menu.as_mut() else { return false };
+        if m.react {
+            m.react = false;
+        } else {
+            self.post_menu = None;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Each frame: an item pressed from the accessibility tree runs now that there's a window, and the menu's rects
+    /// are drawn again below, or not at all.
+    pub(super) fn post_menu_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((menu, run)) = self.post_menu_deferred.take() {
+            self.post_menu_run(&menu, run, window, cx);
+        }
+        forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
+    }
+
+    /// An item of the open menu pressed from the accessibility tree: React opens its six (the focus on the first);
+    /// any other closes it, and runs on the next frame.
+    pub(super) fn post_menu_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.post_menu.as_mut() else { return false };
+        let run = if (A_REACT_MENU + 1..A_REACT_MENU + 1 + REACTIONS.len() as u64).contains(&id) && menu.react {
+            Run::Reaction(REACTIONS[(id - A_REACT_MENU - 1) as usize])
+        } else {
+            match menu.items.get(id.wrapping_sub(A_POST_MENU + 1) as usize).map(|i| i.run.clone()) {
+                Some(Run::React) => {
+                    menu.react = !menu.react;
+                    cx.notify();
+                    return true;
+                }
+                Some(run) if id < A_REACT_MENU => run,
+                _ => return false,
+            }
+        };
+        let Some(menu) = self.post_menu.take() else { return false };
+        self.post_menu_deferred = Some((menu, run));
+        cx.notify();
+        true
+    }
+
+    /// Whether `id` is one of the open menu's items (or React's six, open).
+    pub(super) fn is_post_menu_item(&self, id: u64) -> bool {
+        self.post_menu.as_ref().is_some_and(|m| {
+            (A_POST_MENU + 1..A_POST_MENU + 1 + m.items.len() as u64).contains(&id)
+                || (m.react && (A_REACT_MENU + 1..A_REACT_MENU + 1 + REACTIONS.len() as u64).contains(&id))
+        })
+    }
+
+    /// The open menu's nodes: a Menu of its MenuItems, as the thread's More's; the focus on its first item, or on React's
+    /// first while its six are open.
+    pub(super) fn post_menu_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+        let menu = self.post_menu.as_ref()?;
+        let rects = self.rects.borrow();
+        let node = |nodes: &mut Vec<(NodeId, Node)>, id: u64, title: &str, expanded: Option<bool>| {
+            let mut n = Node::new(Role::MenuItem);
+            n.set_label(title);
+            n.add_action(A11yAction::Click);
+            if let Some(open) = expanded {
+                n.set_expanded(open);
+            }
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(arect(*b));
+            }
+            nodes.push((NodeId(id), n));
+            NodeId(id)
+        };
+        let items: Vec<NodeId> = menu
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| node(nodes, A_POST_MENU + 1 + i as u64, &it.title, (it.run == Run::React).then_some(menu.react)))
+            .collect();
+        let mut focus = items.first().copied();
+        let mut m = Node::new(Role::Menu);
+        m.set_label("Post");
+        if let Some(b) = rects.get(&A_POST_MENU) {
+            m.set_bounds(arect(*b));
+        }
+        m.set_children(items);
+        nodes.push((NodeId(A_POST_MENU), m));
+        kids.push(NodeId(A_POST_MENU));
+        if menu.react {
+            let six: Vec<NodeId> = REACTIONS.iter().enumerate().map(|(i, e)| node(nodes, A_REACT_MENU + 1 + i as u64, &format!("React {e}"), None)).collect();
+            focus = six.first().copied();
+            let mut r = Node::new(Role::Menu);
+            r.set_label("React");
+            if let Some(b) = rects.get(&A_REACT_MENU) {
+                r.set_bounds(arect(*b));
+            }
+            r.set_children(six);
+            nodes.push((NodeId(A_REACT_MENU), r));
+            kids.push(NodeId(A_REACT_MENU));
+        }
+        focus
+    }
+
+    pub(super) fn post_menu_run(&mut self, menu: &PostMenu, run: Run, window: &mut Window, cx: &mut Context<Self>) {
+        if run == Run::React {
+            if let Some(m) = self.post_menu.as_mut() {
+                m.react = !m.react;
+            }
+            cx.notify();
+            return;
+        }
+        self.post_menu = None;
+        let (thread, post) = (menu.thread.as_str(), menu.post.as_str());
+        match run {
+            Run::React => {}
+            Run::Reaction(e) => self.react(post, e, cx),
+            Run::Reply => self.reply_in_side(thread, post, window, cx),
+            Run::Quote => self.quote_in_thread(thread, post, cx),
+            Run::Follow => {
+                self.toggle_follow(post, cx);
+            }
+            Run::OpenTask(t) => {
+                self.open_link(&format!("pm:task:{t}"), cx);
+            }
+            Run::OpenAuthor(h) => {
+                self.open_link(&format!("pm:member:{h}"), cx);
+            }
+            Run::OpenMachine(m) => {
+                self.open_link(&format!("pm:machine:{m}"), cx);
+            }
+            Run::Pin(want) => self.set_pin(post, want, true, cx),
+            Run::Needs { dismissed } => {
+                let done = self.board.borrow_mut().clear_needs_you(post, dismissed);
+                self.status = match done {
+                    Ok(()) if dismissed => "Dismissed".into(),
+                    Ok(()) => "Marked complete".into(),
+                    Err(why) => why,
+                };
+            }
+            Run::ShowInFinder => self.show_in_finder_of(thread, post),
+            Run::CopyText => {
+                if let Some(p) = self.find(thread, post) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(next_board::post_text(&p)));
+                    self.status = "Copied the post".into();
+                }
+            }
+            Run::CopyTables => {
+                if let Some((tsv, said)) = self.find(thread, post).and_then(|p| post_copy::copy_tables(&p)) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(tsv));
+                    self.status = said.into();
+                }
+            }
+            Run::CopyLink => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(post_link(thread, post)));
+                self.status = "Copied the post's link".into();
+            }
+            // Swift's says nothing
+            Run::CopyData => {
+                if let Some(csv) = self.find(thread, post).and_then(|p| post_copy::chart_of(&p).map(post_copy::chart_csv)) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(csv));
+                }
+            }
+            Run::Edit => self.edit_where_shown(thread, post, window, cx),
+            Run::Delete => self.ask_delete(thread, post, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Reply in Side Thread: its side thread inside its panel, its box ready (o, the Mac's openSide); a side thread's
+    /// post: that side thread's box, at it.
+    pub(super) fn reply_in_side(&mut self, thread: &str, post: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.find(thread, post) else { return };
+        let root = p.side_of.as_option().map(|r| r.id.clone()).unwrap_or_else(|| post.to_string());
+        let at = (root != post).then_some(post);
+        self.open_side(thread, &root, at, super::panels::SidePlace::Inside, true, window, cx);
+    }
+
+    /// Quote in Thread: the post answered in its thread itself, its quote over the reply box, which has the keys (the
+    /// Mac's quoteInThread); the panel showing the thread comes forward first.
+    pub(super) fn quote_in_thread(&mut self, thread: &str, post: &str, cx: &mut Context<Self>) {
+        if !self.show_thread(thread, cx) {
+            return;
+        }
+        self.ring_off(cx);
+        self.area = super::Area::Thread;
+        let target = next_reply::Target::answering(thread, post);
+        self.reply.update(cx, |r, cx| {
+            r.open(target, cx);
+            r.focus(cx);
+        });
+    }
+
+    /// Edit…: a side thread's post in that side thread's box (it comes forward, the keys in its box); the rest in the
+    /// thread's own (post_writes.rs).
+    fn edit_where_shown(&mut self, thread: &str, post: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.find(thread, post) else { return };
+        let Some(root) = p.side_of.as_option().map(|r| r.id.clone()) else {
+            self.edit_in_box(thread, post, cx);
+            return;
+        };
+        if !self.board.borrow().is_mine(&p) {
+            self.status = "You can only edit your own posts".into();
+            return;
+        }
+        self.open_side(thread, &root, Some(post), super::panels::SidePlace::Inside, true, window, cx);
+        let reply = self.panels.inside.values().find(|s| s.thread == thread && s.root == root).map(|s| s.reply.clone()).or_else(|| {
+            self.panels.held.values().find_map(|h| match h {
+                super::panels::Panel::Side(s) if s.thread == thread && s.root == root => Some(s.reply.clone()),
+                _ => None,
+            })
+        });
+        let words = next_board::posts::editable_text(&p);
+        match reply {
+            Some(r) => r.update(cx, |r, cx| {
+                r.edit(thread, post, &words, cx);
+                r.focus(cx);
+            }),
+            None => self.edit_in_box(thread, post, cx),
+        }
+    }
+
+    /// Show in Finder: the first of the post's files that's on this Mac (LocalFiles.swift's show(post:)).
+    fn show_in_finder_of(&mut self, thread: &str, post: &str) {
+        use next_board::pb::__buffa::oneof::block::Family as F;
+        let Some(p) = self.find(thread, post) else { return };
+        let here = {
+            let b = self.board.borrow();
+            p.blocks
+                .iter()
+                .filter_map(|bl| match &bl.family {
+                    Some(F::Files(f)) => Some(f.files.iter().filter_map(|x| x.file.as_option().map(|r| r.id.clone())).collect::<Vec<_>>()),
+                    _ => None,
+                })
+                .flatten()
+                .find_map(|id| b.file(&id).and_then(|f| next_files::local::find(&*b, &f)))
+        };
+        match here {
+            Some(path) if next_files::local::reveal(&path) => {}
+            _ => self.status = "That post's file isn't on this Mac".into(),
+        }
+    }
+
+    /// The open post menu, over everything, kept inside the window, closed by a click outside it (the thread's More
+    /// menu's way); React's six beside it once open.
+    pub(super) fn post_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.post_menu.clone()?;
+        let p = palette(cx).clone();
+        let mut kids: Vec<AnyElement> = vec![];
+        let mut react_top = None;
+        for (i, it) in menu.items.iter().enumerate() {
+            let id = A_POST_MENU + 1 + i as u64;
+            if it.line {
+                kids.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+            }
+            if let Some(h) = it.heading {
+                kids.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+                kids.push(div().px(pt(Space::S)).pt(pt(2.)).typed(TypeStyle::Caption, &p).text_color(p.dim).child(h).into_any_element());
+            }
+            let (m, run, react) = (menu.clone(), it.run.clone(), it.run == Run::React);
+            if react {
+                react_top = self.rects.borrow().get(&id).copied();
+            }
+            kids.push(
+                div()
+                    .id(("post-menu-item", i))
+                    .debug_selector(move || format!("post-menu-{id}"))
+                    .relative()
+                    .child(track(&self.rects, id))
+                    .flex()
+                    .justify_between()
+                    .gap(pt(Space::M))
+                    .px(pt(Space::S))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CHIP))
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .when(it.alert, |d| d.text_color(p.alert))
+                    .when(react && menu.react, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                    .child(it.title.clone())
+                    .when(react, |d| d.child(div().text_color(p.dim).child("›")))
+                    // React's six open while the pointer is on it, and close on another item (an NSMenu's submenu)
+                    .on_hover(cx.listener(move |r, on: &bool, _, cx| {
+                        if let Some(m) = r.post_menu.as_mut()
+                            && *on
+                            && m.react != react
+                        {
+                            m.react = react;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |r, _, window, cx| r.post_menu_run(&m, run.clone(), window, cx)))
+                    .into_any_element(),
+            );
+        }
+        let panel = |id: &'static str, at: Point<Pixels>, node: u64, kids: Vec<AnyElement>| {
+            anchored().position(at).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(
+                div()
+                    .id(id)
+                    .occlude()
+                    .relative()
+                    .child(track(&self.rects, node))
+                    .min_w(pt(160.))
+                    .p(pt(Space::XS))
+                    .rounded(pt(Radius::CONTROL))
+                    .border_1()
+                    .border_color(p.edge)
+                    .bg(p.surface)
+                    .shadow_md()
+                    .text_color(p.text)
+                    .children(kids),
+            )
+        };
+        let six = menu.react.then(|| {
+            let at = react_top.map(|b| point(b.origin.x + b.size.width + px(4.), b.origin.y - px(4.))).unwrap_or(menu.at);
+            let rows: Vec<AnyElement> = REACTIONS
+                .iter()
+                .enumerate()
+                .map(|(i, &e)| {
+                    let (m, id) = (menu.clone(), A_REACT_MENU + 1 + i as u64);
+                    div()
+                        .id(("post-react-item", i))
+                        .debug_selector(move || format!("post-menu-{id}"))
+                        .relative()
+                        .child(track(&self.rects, id))
+                        .px(pt(Space::S))
+                        .py(pt(Space::XS))
+                        .rounded(pt(Radius::CHIP))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                        .child(e)
+                        .on_click(cx.listener(move |r, _, window, cx| r.post_menu_run(&m, Run::Reaction(e), window, cx)))
+                        .into_any_element()
+                })
+                .collect();
+            panel("post-react-menu", at, A_REACT_MENU, rows)
+        });
+        Some(
+            div()
+                .id("post-menu-away")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|r, _, _, cx| {
+                    r.post_menu = None;
+                    cx.notify();
+                }))
+                .on_mouse_down(gpui::MouseButton::Right, cx.listener(|r, _, _, cx| {
+                    r.post_menu = None;
+                    cx.notify();
+                }))
+                .child(panel("post-menu", menu.at, A_POST_MENU, kids))
+                .children(six)
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::root::post_writes::tests::{Fixture, draw, emit, status, window};
+    use gpui::VisualTestContext;
+    use next_board::Board as _;
+    use next_ui::a11y::Screen;
+    use next_ui::accesskit::{ActionRequest, TreeId};
+
+    fn titles(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|i| i.title.as_str()).collect()
+    }
+
+    /// Someone else's post in a thread, as a right-click finds it: Swift's order, with none of the items it hasn't
+    /// a reason for (no side thread, files, tables, chart, task; not yours).
+    #[test]
+    fn a_right_click_on_someone_elses_post_has_swifts_items_in_order() {
+        let f = Facts {
+            full: true,
+            quote: true,
+            author: Some("scene".into()),
+            machine: Some(("machine_1".into(), "mac-m4".into())),
+            pinned: Some(None),
+            ..Default::default()
+        };
+        let items = items(&f);
+        assert_eq!(titles(&items), ["React", "Reply in Side Thread", "Quote in Thread", "Open @scene", "Open mac-m4", "Pin", "Copy Text", "Copy Link"]);
+        assert_eq!(items[3].run, Run::OpenAuthor("scene".into()));
+        assert_eq!(items[4].run, Run::OpenMachine("machine_1".into()));
+        assert_eq!(items[5].run, Run::Pin(Some(false)));
+    }
+
+    /// Your post with everything: its side thread to follow and pin with, its task, in your Needs you (a heading over
+    /// Mark Complete and Dismiss), a file here, two tables and a chart; Edit… under a line, Delete in the alert's colour.
+    #[test]
+    fn your_post_with_everything_has_every_item_in_swifts_order() {
+        let f = Facts {
+            full: true,
+            mine: true,
+            has_side: true,
+            following: Some(false),
+            quote: true,
+            tasks: vec![("task_12".into(), "VEL-12".into())],
+            author: Some("james".into()),
+            pinned: Some(None),
+            needs: true,
+            local_file: true,
+            tables: 2,
+            chart: true,
+            ..Default::default()
+        };
+        let items = items(&f);
+        assert_eq!(
+            titles(&items),
+            [
+                "React", "Reply in Side Thread", "Quote in Thread", "Follow Side Thread", "Open VEL-12", "Open @james", "Pin",
+                "Pin with Side Thread", "Mark Complete", "Dismiss", "Show in Finder", "Copy Text", "Copy Tables", "Copy Link",
+                "Copy Data as CSV", "Edit…", "Delete"
+            ]
+        );
+        let at = |t: &str| items.iter().find(|i| i.title == t).unwrap().clone();
+        assert_eq!(at("Open VEL-12").run, Run::OpenTask("task_12".into()));
+        assert_eq!(at("Pin with Side Thread").run, Run::Pin(Some(true)));
+        assert_eq!((at("Mark Complete").heading, at("Mark Complete").run), (Some("Needs You"), Run::Needs { dismissed: false }));
+        assert_eq!(at("Dismiss").run, Run::Needs { dismissed: true });
+        assert!(at("Edit…").line && !at("Edit…").alert);
+        assert!(at("Delete").alert);
+        assert_eq!(items.iter().filter(|i| i.alert).count(), 1);
+        // following already: Unfollow; one table: Copy Table
+        let items = super::items(&Facts { following: Some(true), tables: 1, ..f.clone() });
+        assert!(titles(&items).contains(&"Unfollow Side Thread") && titles(&items).contains(&"Copy Table"));
+    }
+
+    /// The ⋯'s menu has no Needs You (Swift's `full: false`); an archived thread's posts take no reactions, replies,
+    /// quotes, edits or deletes, and keep the rest; pinned: Unpin, and with its side thread no Pin with Side Thread;
+    /// pins not known yet: no pin items.
+    #[test]
+    fn the_more_menu_archived_threads_and_pins_leave_items_out() {
+        let f = Facts { full: false, mine: true, needs: true, quote: true, pinned: Some(None), ..Default::default() };
+        assert!(!titles(&items(&f)).contains(&"Mark Complete"), "the ⋯'s: no Needs You");
+        let archived = items(&Facts { archived: true, ..f.clone() });
+        assert_eq!(titles(&archived), ["Pin", "Copy Text", "Copy Link"]);
+        let side = Facts { has_side: true, pinned: Some(Some(true)), ..f.clone() };
+        let t = items(&side);
+        assert!(titles(&t).contains(&"Unpin") && !titles(&t).contains(&"Pin with Side Thread") && !titles(&t).contains(&"Pin"));
+        assert_eq!(items(&Facts { has_side: true, pinned: Some(Some(false)), ..f.clone() }).iter().filter(|i| i.run == Run::Pin(Some(true))).count(), 1);
+        let unknown = items(&Facts { pinned: None, ..f.clone() });
+        assert!(!unknown.iter().any(|i| matches!(i.run, Run::Pin(_))));
+        assert_eq!(post_link("thr_28818", "post_46595"), "pointman://thread/28818?post=46595");
+    }
+
+    /// A side thread's reply: Reply, not Reply in Side Thread, no Quote in Thread (a side thread has no thread of its
+    /// own to quote into), and no follow or side pin of its own.
+    #[test]
+    fn a_side_threads_reply_says_reply_and_has_no_quote_follow_or_side_pin() {
+        let f = Facts { full: true, side_of: Some("post_1".into()), has_side: true, following: Some(false), pinned: Some(None), ..Default::default() };
+        let t = items(&f);
+        assert_eq!(titles(&t)[..2], ["React", "Reply"]);
+        assert!(!titles(&t).iter().any(|t| ["Quote in Thread", "Follow Side Thread", "Pin with Side Thread"].contains(t)));
+    }
+
+    fn req(action: A11yAction, n: u64) -> ActionRequest {
+        ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None }
+    }
+
+    fn menu(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) -> Option<PostMenu> {
+        root.read_with(cx, |r, _| r.post_menu.clone())
+    }
+
+    /// The labels of the open menu's items in the accessibility tree, and of React's six once open.
+    fn labels(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, of: u64) -> Vec<String> {
+        let tree = root.read_with(cx, |r, cx| r.fragment(cx));
+        let Some(m) = tree.nodes.iter().find(|(id, _)| id.0 == of).map(|(_, n)| n.clone()) else { return vec![] };
+        assert_eq!(m.role(), Role::Menu);
+        m.children().iter().filter_map(|c| tree.nodes.iter().find(|(id, _)| id == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect()
+    }
+
+    /// presses an item of the open menu by its words, through the accessibility tree, and draws the frame it runs in
+    fn press(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, title: &str) {
+        let ix = labels(root, cx, A_POST_MENU).iter().position(|l| l == title).unwrap_or_else(|| panic!("{title} in the menu"));
+        assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::Click, A_POST_MENU + 1 + ix as u64), cx)));
+        draw(cx);
+    }
+
+    fn mine_post(fixture: &Fixture, thread: &str, root: &gpui::Entity<Root>, cx: &mut VisualTestContext) -> String {
+        let mine = fixture.borrow_mut().reply(thread, "mine").unwrap().id;
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        mine
+    }
+
+    /// VEL-101: Show Menu on your drawn post opens Swift's menu over it, a Menu of MenuItems with the focus on the first;
+    /// Edit… pressed puts the post in the reply box on the next frame, as a click would, and the menu leaves the tree.
+    #[gpui::test]
+    fn the_post_menu_has_swifts_items_in_the_accessibility_tree_and_they_press(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let mine = mine_post(&fixture, &thread, &root, cx);
+        let ix = fixture.borrow().posts(&thread).iter().position(|p| p.id == mine).unwrap();
+        let view = root.read_with(cx, |r, _| r.posts_view.clone()).unwrap();
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        draw(cx);
+        let base = view.read_with(cx, |v, _| v.ctx().seen.borrow().iter().find(|(_, i)| **i == ix).map(|(b, _)| *b)).expect("drawn");
+        assert!(view.update(cx, |v, cx| v.act(&req(A11yAction::ShowContextMenu, base), cx)));
+        draw(cx);
+        assert_eq!(menu(&root, cx).map(|m| (m.post, m.mine)), Some((mine.clone(), true)));
+        assert_eq!(
+            labels(&root, cx, A_POST_MENU),
+            ["React", "Reply in Side Thread", "Quote in Thread", "Open @james", "Pin", "Copy Text", "Copy Link", "Edit…", "Delete"]
+        );
+        assert_eq!(root.read_with(cx, |r, cx| r.fragment(cx)).focus, Some(NodeId(A_POST_MENU + 1)), "the focus on its first item");
+        press(&root, cx, "Edit…");
+        assert!(menu(&root, cx).is_none(), "closed");
+        let reply = root.read_with(cx, |r, _| r.reply.clone());
+        assert_eq!(reply.read_with(cx, |r, _| r.editing().map(|e| e.post.clone())), Some(mine));
+        assert!(labels(&root, cx, A_POST_MENU).is_empty(), "gone from the tree");
+    }
+
+    /// React opens its six beside it (their own Menu, the focus on the first: Swift's React submenu); 👀 pressed puts
+    /// your 👀 on the post. Esc closes the six first, then the menu.
+    #[gpui::test]
+    fn react_opens_its_six_and_one_pressed_reacts(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, decision) = window(cx);
+        let at = gpui::point(px(200.), px(150.));
+        emit(&root, cx, next_posts::PostEvent::Menu { post: decision.clone(), at });
+        press(&root, cx, "React");
+        assert_eq!(menu(&root, cx).map(|m| m.react), Some(true), "still open, its six with it");
+        assert_eq!(labels(&root, cx, A_REACT_MENU), ["React 👍", "React 👀", "React ✅", "React ❤️", "React 😂", "React 🔥"]);
+        assert_eq!(root.read_with(cx, |r, cx| r.fragment(cx)).focus, Some(NodeId(A_REACT_MENU + 1)));
+        let esc = gpui::Keystroke::parse("escape").unwrap();
+        assert!(root.update(cx, |r, cx| r.post_menu_key(&esc, cx)));
+        assert_eq!(menu(&root, cx).map(|m| m.react), Some(false), "Esc: the six closed, the menu still open");
+        press(&root, cx, "React");
+        assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::Click, A_REACT_MENU + 2), cx)));
+        draw(cx);
+        assert!(menu(&root, cx).is_none());
+        let me = next_board::pb::MemberRef { name: "james".into(), ..Default::default() };
+        assert!(next_board::reactions::mine(&fixture.borrow().activity(&thread), &decision, "👀", &me), "your 👀 on it");
+        emit(&root, cx, next_posts::PostEvent::Menu { post: decision.clone(), at });
+        assert!(root.update(cx, |r, cx| r.post_menu_key(&esc, cx)));
+        assert!(menu(&root, cx).is_none(), "Esc closed it");
+    }
+
+    /// The ⋯ on a hovered post's corner (after its four quick reactions) opens that post's menu where it was clicked;
+    /// before, it wasn't there.
+    #[gpui::test]
+    fn the_hovers_more_button_opens_the_posts_menu(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _, _, _) = window(cx);
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        root.update(cx, |r, _| r.open_thread_by_id("thr_28818"));
+        draw(cx);
+        let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
+        let (foot, newest) = posts.read_with(cx, |v, _| {
+            let vp = v.list_viewport();
+            (gpui::point(vp.center().x, vp.bottom() - px(12.)), v.posts().last().expect("posts").id.clone())
+        });
+        cx.simulate_mouse_move(foot, None, gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(posts.read_with(cx, |v, cx| v.hover_view().read(cx).row().map(|r| r.post.clone())), Some(newest.clone()));
+        let at = cx.debug_bounds("hover-more").expect("the ⋯ on its corner").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(menu(&root, cx).map(|m| m.post), Some(newest));
+        assert_eq!(labels(&root, cx, A_POST_MENU).first().map(String::as_str), Some("React"));
+    }
+
+    /// A post in your Needs you: a right-click's menu has Needs You's Mark Complete and Dismiss; the hover's ⋯ (More)
+    /// opens the menu without them, as Swift's `full: false`.
+    #[gpui::test]
+    fn needs_you_is_on_a_right_click_not_the_more_menu(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, _, _) = window(cx);
+        let need = fixture.borrow().needs_items().first().cloned().expect("a post in Needs you");
+        root.update(cx, |r, _| r.open_thread_by_id(&need.thread));
+        draw(cx);
+        let at = gpui::point(px(200.), px(150.));
+        emit(&root, cx, next_posts::PostEvent::Menu { post: need.post.clone(), at });
+        let all = labels(&root, cx, A_POST_MENU);
+        assert!(all.contains(&"Mark Complete".to_string()) && all.contains(&"Dismiss".to_string()), "{all:?}");
+        emit(&root, cx, next_posts::PostEvent::More { post: need.post.clone(), at });
+        assert_eq!(menu(&root, cx).map(|m| m.post), Some(need.post.clone()), "the ⋯ opens its menu");
+        assert!(!labels(&root, cx, A_POST_MENU).contains(&"Mark Complete".to_string()));
+    }
+
+    /// Copy Text, Copy Link: on the clipboard, the status line saying so (Swift's notices).
+    #[gpui::test]
+    fn copy_text_and_copy_link_copy_and_say_so(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let mine = mine_post(&fixture, &thread, &root, cx);
+        let at = gpui::point(px(200.), px(150.));
+        let clip = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        emit(&root, cx, next_posts::PostEvent::Menu { post: mine.clone(), at });
+        press(&root, cx, "Copy Link");
+        assert_eq!(clip(cx), Some(post_link(&thread, &mine)));
+        assert_eq!(status(&root, cx), "Copied the post's link");
+        emit(&root, cx, next_posts::PostEvent::Menu { post: mine.clone(), at });
+        press(&root, cx, "Copy Text");
+        assert_eq!(clip(cx).as_deref(), Some("mine"));
+        assert_eq!(status(&root, cx), "Copied the post");
+    }
+
+    /// Pin from the menu pins the post (with Undo, as ⇧P); Unpin then takes it off.
+    #[gpui::test]
+    fn pin_and_unpin_from_the_menu(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let mine = mine_post(&fixture, &thread, &root, cx);
+        let at = gpui::point(px(200.), px(150.));
+        emit(&root, cx, next_posts::PostEvent::Menu { post: mine.clone(), at });
+        press(&root, cx, "Pin");
+        assert_eq!(fixture.borrow().pinned(&mine), Some(false), "pinned");
+        emit(&root, cx, next_posts::PostEvent::Menu { post: mine.clone(), at });
+        press(&root, cx, "Unpin");
+        assert_eq!(fixture.borrow().pinned(&mine), None, "unpinned");
+    }
+
+    /// A right-click in a side thread's posts opens that post's menu (it went nowhere): on its root, Follow and Pin with
+    /// Side Thread, no Quote in Thread; on a reply, Reply.
+    #[gpui::test]
+    fn a_right_click_in_a_side_thread_opens_its_menu(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, decision) = window(cx);
+        fixture.borrow_mut().add_side(&thread, &decision, 2, "velocity", |i| format!("reply {i}"));
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let t = thread.clone();
+        let d = decision.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.open_side(&t, &d, None, super::super::panels::SidePlace::Inside, false, window, cx)));
+        draw(cx);
+        let side = root.read_with(cx, |r, _| r.panels.inside.values().next().map(|s| s.posts.clone())).expect("the side thread inside the panel");
+        let ctx = side.read_with(cx, |v, _| v.ctx().clone());
+        let reply = fixture.borrow().side_posts(&thread, &decision).last().map(|p| p.id.clone()).expect("a reply");
+        let at = gpui::point(px(300.), px(150.));
+        cx.update(|_, cx| ctx.emit(next_posts::PostEvent::Menu { post: decision.clone(), at }, cx));
+        draw(cx);
+        assert_eq!(menu(&root, cx).map(|m| (m.thread, m.post, m.side)), Some((thread.clone(), decision.clone(), Some(decision.clone()))));
+        let on_root = labels(&root, cx, A_POST_MENU);
+        assert!(on_root.contains(&"Follow Side Thread".to_string()) && on_root.contains(&"Pin with Side Thread".to_string()), "{on_root:?}");
+        assert!(!on_root.contains(&"Quote in Thread".to_string()));
+        cx.update(|_, cx| ctx.emit(next_posts::PostEvent::Menu { post: reply.clone(), at }, cx));
+        draw(cx);
+        let on_reply = labels(&root, cx, A_POST_MENU);
+        assert_eq!(on_reply[..2], ["React".to_string(), "Reply".to_string()], "{on_reply:?}");
+        assert!(on_reply.contains(&"Open @velocity".to_string()));
+    }
+
+    /// A right-click in a thread panel that isn't the window's opens its post's menu (it went nowhere), on that panel's
+    /// thread, and the panel takes the keys, as a click on it does.
+    #[gpui::test]
+    fn a_right_click_in_another_thread_panel_opens_its_menu_there(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _, _, _) = window(cx);
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.split_right", window, cx)));
+        draw(cx);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&gpui::Keystroke::parse("1").unwrap(), window, cx)));
+        draw(cx);
+        root.update(cx, |r, _| r.open_item(1));
+        draw(cx);
+        let (left, left_thread) = root.read_with(cx, |r, _| {
+            let key = r.panels.tiles.leaves()[0].content.key().expect("the left panel");
+            let Some(super::super::panels::Panel::Thread(Some(slot))) = r.panels.held.get(&key) else { panic!("the left panel has its own views") };
+            (slot.posts_view.clone().expect("its posts"), slot.thread.clone().expect("its thread"))
+        });
+        let post = left.read_with(cx, |v, _| v.posts().last().map(|p| p.id.clone())).expect("a post");
+        let ctx = left.read_with(cx, |v, _| v.ctx().clone());
+        cx.update(|_, cx| ctx.emit(next_posts::PostEvent::Menu { post: post.clone(), at: gpui::point(px(100.), px(100.)) }, cx));
+        draw(cx);
+        draw(cx);
+        assert_eq!(menu(&root, cx).map(|m| (m.thread, m.post)), Some((left_thread, post)));
+        assert_eq!(root.read_with(cx, |r, _| r.posts_view().map(|v| v.entity_id())), Some(left.entity_id()), "the left panel is the window's");
+    }
+}

@@ -36,6 +36,7 @@ pub mod notify;
 
 pub mod pane_input;
 pub mod pins;
+pub mod post_copy;
 pub mod posts;
 pub mod reactions;
 pub mod search;

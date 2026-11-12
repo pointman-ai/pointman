@@ -57,6 +57,8 @@ pub mod writes;
 // answering a decision, your own posts' Edit… and Delete, a post's menu (VEL-83)
 #[path = "post_writes.rs"]
 pub mod post_writes;
+#[path = "post_menu.rs"]
+pub mod post_menu;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -301,10 +303,10 @@ pub struct Root {
     thread_menu_deferred: Option<&'static str>,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
-    /// a post's menu, open where it was right-clicked (post_writes.rs)
-    post_menu: Option<post_writes::PostMenu>,
+    /// a post's menu, open where it was right-clicked (post_menu.rs)
+    post_menu: Option<post_menu::PostMenu>,
     /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
-    post_menu_deferred: Option<(post_writes::PostMenu, &'static str)>,
+    post_menu_deferred: Option<post_menu::Deferred>,
 }
 
 impl Root {
@@ -1163,6 +1165,10 @@ impl Root {
         // Esc while the thread's More menu is open: it closes
         if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && std::mem::take(&mut self.thread_menu) {
             cx.notify();
+            return true;
+        }
+        // Esc while a post's menu is open: it closes (post_menu.rs)
+        if self.post_menu_key(ks, cx) {
             return true;
         }
         // Esc while a layout's menu is open (a right-click on its button): the menu closes
@@ -2923,12 +2929,8 @@ impl Root {
                         next_posts::ctx::PostEvent::Decide { post, approve } => {
                             let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                         }
-                        next_posts::ctx::PostEvent::Menu { post, at } => {
-                            let _ = root.update(cx, |r, cx| {
-                                if let Some(t) = r.current_thread() {
-                                    r.open_post_menu(&t, &post, at, cx);
-                                }
-                            });
+                        e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. }) => {
+                            let _ = root.update(cx, |r, cx| r.post_menu_event(e, None, None, cx));
                         }
                         _ => {}
                     })
