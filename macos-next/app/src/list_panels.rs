@@ -348,6 +348,8 @@ impl Root {
         let thread = row.thread.clone();
         let (picks, item) = (row.key().to_string(), row.item.clone());
         let panel = key.to_string();
+        // dd-tasks (VEL-104): its menu where it's right-clicked (thread_writes.rs)
+        let (menu_key, menu_thread, menu_unread) = (row.key().to_string(), row.thread.clone(), row.unread);
         div()
             .id(SharedString::from(format!("{key}-row-{}", row.key())))
             .relative()
@@ -361,6 +363,9 @@ impl Root {
             .when(separator, |d| {
                 d.child(div().absolute().bottom(px(-2.)).left(pt(Space::S + FACE + FACE_GAP)).right(pt(Space::S)).h(px(1.)).bg(alpha(p.text, SEPARATOR)))
             })
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |r, e: &gpui::MouseDownEvent, _, cx| {
+                r.open_panel_row_menu(which, &menu_key, &menu_thread, menu_unread, e.position, cx)
+            }))
             .on_click(cx.listener(move |r, _, _, cx| {
                 if let Some(s) = r.list_panels.get_mut(&panel) {
                     s.picked = Some(picks.clone());

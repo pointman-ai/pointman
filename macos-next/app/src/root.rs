@@ -1259,6 +1259,11 @@ impl Root {
         // the keys that only act with several panels (keys.toml's `several`)
         // (a side thread inside the one panel counts: ⌘W closes it while it has the keys, as keys.toml says)
         let several = self.panels.count() > 1 || self.panels.focused_key().is_some_and(|k| self.panels.inside.contains_key(&k));
+        // dd-tasks (VEL-104): an Inbox or Needs you panel with the keys takes the lists' keys (thread_writes.rs)
+        if in_panel && !typing && let Some(done) = self.list_panel_key(&stroke, several, now, window, cx) {
+            cx.notify();
+            return done;
+        }
         let waiting_place = self.keys.waiting(place, now) && !typing;
         let waiting_window = self.keys.waiting("window", now);
         let waiting = waiting_place || waiting_window;

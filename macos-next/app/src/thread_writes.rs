@@ -14,6 +14,14 @@
 //!     (keys.toml's needs.*, "on a selected thread in a thread list")
 //!   - an archived thread (ThreadArchive.swift's ArchivedBar): "Archived by @james", then · Unarchive for a person,
 //!     where its reply box was, until it's unarchived (the reply box keeps what you'd typed)
+//!   - an Inbox or Needs you panel's rows (ThreadListView.swift's InboxListView and NeedsYouListView): right-clicked,
+//!     an Inbox row's menu (Mark as Read, Mark Complete and Dismiss when its post needs you, Copy Link), a Needs you
+//!     post's (Mark Complete, Dismiss), a record's (its button, then Mark Complete, Dismiss); and the list's keys while
+//!     the panel has them: J/K move, ↩ opens, E is Done (an Asked of you post, a Needs you one), ⌥E is All Done (Asked
+//!     of you's), ⌘↩ and ⌘⌫ mark the picked one complete or dismiss it, ⇧⌘U marks it read, P switches For you and
+//!     Pinned. ⌫ (Deny) is an approval's, which Next doesn't show yet
+//!   - ⇧↩ on a thread list's row with @N (Open the Mention, MB-859): its oldest unread post that names you, else
+//!     "No mentions of you left in this thread"; on a row without one, ⇧↩ is ↩
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -27,8 +35,9 @@ use next_theme::{icon, palette};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{arect, forget, track};
 
+use super::list_panels::Which;
 use super::sheets::Kind;
-use super::{A_THREAD_ROW, Item, Root};
+use super::{A_THREAD_ROW, Area, Item, Root};
 
 /// the row menu's node ids: the menu, then its items (9_630..9_640)
 pub const A_ROW_MENU: u64 = 9_630;
@@ -38,14 +47,29 @@ pub const A_ARCHIVED_BAR: u64 = 9_641;
 pub const A_UNARCHIVE: u64 = 9_642;
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 6] = ["thread.rename", "thread.archive", "thread.stop_sync", "thread.stop_agent", "needs.complete", "needs.dismiss"];
+pub const RUNS: [&str; 7] =
+    ["thread.rename", "thread.archive", "thread.stop_sync", "thread.stop_agent", "needs.complete", "needs.dismiss", "list.open_mention"];
 
-/// A thread row's menu, open where it was right-clicked.
+/// What a row's menu is on (ThreadMenuRow.Scope, NeedsTarget).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scope {
+    /// a thread's row in a thread list
+    Thread,
+    /// one post's row: the Inbox's (`inbox`: its thread's Mark as Read and Copy Link too), or a Needs you post's
+    Post { post: String, inbox: bool },
+    /// a Needs you record's row, by its id
+    Record(String),
+}
+
+/// A row's menu, open where it was right-clicked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowMenu {
     pub thread: String,
     /// where (window points)
     pub at: Point<Pixels>,
+    pub scope: Scope,
+    /// an Inbox post's row shows it new
+    pub unread: bool,
 }
 
 /// What's kept for these between frames.
@@ -55,6 +79,8 @@ pub struct Lists {
     pub menu: Option<RowMenu>,
     /// an item of it pressed through the accessibility tree: run on the next frame
     pub deferred: Option<(RowMenu, &'static str)>,
+    /// ⇧↩'s thread, while core finds its next mention of you
+    pub mention: Option<String>,
 }
 
 /// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
@@ -75,6 +101,34 @@ pub fn row_items(unread: bool, needs: usize, archived: Option<bool>) -> Vec<(&'s
     }
     let line = line && archived.is_none();
     items.push(("Copy Link", "row.copy_link", line));
+    items
+}
+
+/// A post row's menu (ThreadMenuItems for an Inbox row, NeedsMenuItems for a Needs you post): `unread`: it shows new;
+/// `needs`: its post needs you (Needs you's, Asked of you's).
+pub fn post_items(inbox: bool, unread: bool, needs: bool) -> Vec<(&'static str, &'static str, bool)> {
+    let mut items = vec![];
+    if inbox && unread {
+        items.push(("Mark as Read", "row.read", false));
+    }
+    if needs || !inbox {
+        items.push(("Mark Complete", "row.complete", false));
+        items.push(("Dismiss", "row.dismiss", false));
+    }
+    if inbox {
+        items.push(("Copy Link", "row.copy_link", !items.is_empty()));
+    }
+    items
+}
+
+/// A record row's menu (NeedsYouListView's): its button, then Mark Complete and Dismiss under a line.
+pub fn record_items(button: Option<&str>) -> Vec<(String, &'static str, bool)> {
+    let mut items = vec![];
+    if let Some(b) = button {
+        items.push((b.to_string(), "row.button", false));
+    }
+    items.push(("Mark Complete".to_string(), "row.complete", button.is_some()));
+    items.push(("Dismiss".to_string(), "row.dismiss", false));
     items
 }
 
@@ -103,6 +157,7 @@ impl Root {
             "thread.stop_sync" => self.board.borrow_mut().stop_sync(&thread),
             "thread.stop_agent" => self.board.borrow_mut().stop_agent(&thread),
             "needs.complete" | "needs.dismiss" => return self.clear_thread_needs(&thread, id == "needs.dismiss", cx),
+            "list.open_mention" => return self.open_mention(&thread, window, cx),
             _ => return false,
         };
         if let Err(why) = done {
@@ -227,11 +282,225 @@ impl Root {
         row_items(unread, needs, archived)
     }
 
+    /// A menu's items for what it's on, as the board has it now.
+    fn menu_items(&self, menu: &RowMenu) -> Vec<(String, &'static str, bool)> {
+        let own = |v: Vec<(&'static str, &'static str, bool)>| v.into_iter().map(|(t, r, l)| (t.to_string(), r, l)).collect::<Vec<_>>();
+        match &menu.scope {
+            Scope::Thread => own(self.row_menu_items(&menu.thread)),
+            Scope::Post { post, inbox } => own(post_items(*inbox, menu.unread, self.needs_post(post, false))),
+            Scope::Record(id) => {
+                let button = self.record_of(id).and_then(|r| r.button.map(|(label, _)| label));
+                record_items(button.as_deref())
+            }
+        }
+    }
+
+    /// Whether a post is one of yours that needs you (Needs you's, Asked of you's; `asked`: Asked of you's only).
+    fn needs_post(&self, post: &str, asked: bool) -> bool {
+        let b = self.board.borrow();
+        let needs = if asked { vec![] } else { b.needs_items() };
+        needs.iter().chain(&b.asked_items()).any(|i| i.post == post)
+    }
+
+    /// A Needs you record as the board has it now.
+    fn record_of(&self, id: &str) -> Option<next_board::notify::Record> {
+        self.board.borrow().need_records()?.into_iter().find(|r| r.id == id)
+    }
+
+    /// Mark Complete (or Dismiss) on one Needs-you post: said, or why not.
+    fn clear_one(&mut self, post: &str, dismissed: bool) {
+        let done = self.board.borrow_mut().clear_needs_you(post, dismissed);
+        self.status = match done {
+            Ok(()) => needs_said(dismissed, 1),
+            Err(why) => why,
+        };
+    }
+
+    /// A record's Mark Complete or Dismiss: seen if it's done, else dismissed, at the version shown.
+    fn clear_record_now(&mut self, id: &str, dismissed: bool) {
+        let Some(r) = self.record_of(id) else { return };
+        let done = r.state == next_board::notify::RecordState::Done;
+        let got = self.board.borrow_mut().clear_record(&r.id, r.version, done);
+        self.status = match got {
+            Ok(()) => needs_said(dismissed, 1),
+            Err(why) => why,
+        };
+    }
+
     /// A thread row right-clicked: its menu there.
     pub(crate) fn open_row_menu(&mut self, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(thread) = self.items.get(ix).and_then(|i| i.thread.clone()) else { return };
-        self.lists.menu = Some(RowMenu { thread, at });
+        self.lists.menu = Some(RowMenu { thread, at, scope: Scope::Thread, unread: false });
         cx.notify();
+    }
+
+    /// An Inbox or Needs you panel's row right-clicked (its key: its post's id, `record:<id>`, else its thread's): its
+    /// menu there.
+    pub(crate) fn open_panel_row_menu(&mut self, which: Which, key: &str, thread: &str, unread: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let scope = if let Some(id) = key.strip_prefix("record:") {
+            Scope::Record(id.to_string())
+        } else if key.starts_with("post_") {
+            Scope::Post { post: key.to_string(), inbox: which == Which::Inbox }
+        } else {
+            Scope::Thread
+        };
+        self.lists.menu = Some(RowMenu { thread: thread.to_string(), at, scope, unread });
+        cx.notify();
+    }
+
+    /// ⇧↩ on the open thread's row: with @N, core's oldest unread mention of you in it, opened once it comes
+    /// (`row_menu_frame`); without, as ↩.
+    fn open_mention(&mut self, thread: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mentions = self.items.iter().find(|i| i.thread.as_deref() == Some(thread)).is_some_and(|i| i.mentions > 0);
+        if !mentions {
+            return self.run("list.reply", window, cx);
+        }
+        let channel = self.board.borrow().thread_info(thread).and_then(|t| t.channel.as_option().map(|c| c.id.clone())).unwrap_or_default();
+        self.board.borrow_mut().find_mention(&channel, thread);
+        self.lists.mention = Some(thread.to_string());
+        cx.notify();
+        true
+    }
+
+    /// The keys of an Inbox or Needs you panel that has them (the lists' and Needs you's, keys.toml's list.* and
+    /// needs.*). None: the focused panel isn't one (or it's on Pinned, whose list has its own), or the key isn't theirs.
+    pub(super) fn list_panel_key(&mut self, stroke: &Stroke, several: bool, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        if self.area != Area::Thread {
+            return None;
+        }
+        let key = self.panels.focused_key()?;
+        let which = match self.panels.held.get(&key)? {
+            super::panels::Panel::Inbox => Which::Inbox,
+            super::panels::Panel::NeedsYou => Which::NeedsYou,
+            _ => return None,
+        };
+        if self.list_panels.get(&key).is_some_and(|s| s.pinned) {
+            return None;
+        }
+        if stroke.is_command()
+            && let Outcome::Act(id) = self.keys.feed(stroke, "needs", several, false, now)
+        {
+            return Some(self.panel_clear(&key, which, id == "needs.dismiss", cx));
+        }
+        let id = match self.keys.feed(stroke, "list", several, false, now) {
+            Outcome::Act(id) => id,
+            Outcome::Hold => return Some(true),
+            Outcome::Pass => return None,
+        };
+        let done = match id.as_str() {
+            "list.next" | "list.previous" | "list.first" | "list.last" => self.panel_move(&key, which, &id),
+            "list.reply" | "list.open_mention" | "list.select_post" => self.panel_open(&key, which, cx),
+            "list.done" => self.panel_clear(&key, which, false, cx),
+            "list.done_all" => which == Which::Inbox && self.panel_done_all(),
+            "list.mark_read" => self.panel_mark_read(&key, which),
+            "list.pinned" if which == Which::Inbox => {
+                if let Some(s) = self.list_panels.get_mut(&key) {
+                    s.pinned = !s.pinned;
+                }
+                true
+            }
+            // Deny is an approval's, and Next shows none yet
+            "list.deny" => false,
+            other => self.run(other, window, cx),
+        };
+        cx.notify();
+        Some(done)
+    }
+
+    /// A list panel's rows now, and where its picked one is among them.
+    fn panel_picked(&self, key: &str, which: Which) -> (Vec<super::list_panels::PanelRow>, Option<usize>) {
+        let rows = self.panel_rows(which);
+        let picked = self.list_panels.get(key).and_then(|s| s.picked.clone());
+        let at = picked.and_then(|p| rows.iter().position(|r| r.key() == p));
+        (rows, at)
+    }
+
+    fn panel_pick(&mut self, key: &str, row: Option<&super::list_panels::PanelRow>) {
+        if let Some(s) = self.list_panels.get_mut(key) {
+            s.picked = row.map(|r| r.key().to_string());
+        }
+    }
+
+    /// J, K, gg, ⇧G: another row picked, as a click picks it (↩ opens it).
+    fn panel_move(&mut self, key: &str, which: Which, id: &str) -> bool {
+        let (rows, at) = self.panel_picked(key, which);
+        let Some(last) = rows.len().checked_sub(1) else { return false };
+        let to = match (id, at) {
+            ("list.first", _) => 0,
+            ("list.last", _) | ("list.previous", None) => last,
+            ("list.next", Some(i)) => (i + 1).min(last),
+            ("list.previous", Some(i)) => i.saturating_sub(1),
+            _ => 0,
+        };
+        self.panel_pick(key, rows.get(to));
+        true
+    }
+
+    /// ↩: the picked row opens, as its click opens it.
+    fn panel_open(&mut self, key: &str, which: Which, cx: &mut Context<Self>) -> bool {
+        let (rows, at) = self.panel_picked(key, which);
+        let Some(row) = at.and_then(|i| rows.get(i)) else { return false };
+        match &row.item {
+            Some(item) => self.open_row_item(item, cx),
+            None => {
+                self.show_thread(&row.thread, cx);
+            }
+        }
+        true
+    }
+
+    /// E, ⌘↩ and ⌘⌫ on the picked row: its post (an Inbox row's only when it's Asked of you's) or its record marked
+    /// complete or dismissed; the pick goes on to the row that takes its place. False: nothing picked that needs you.
+    fn panel_clear(&mut self, key: &str, which: Which, dismissed: bool, cx: &mut Context<Self>) -> bool {
+        let (rows, at) = self.panel_picked(key, which);
+        let Some(i) = at else { return false };
+        let k = rows[i].key().to_string();
+        if let Some(id) = k.strip_prefix("record:") {
+            self.clear_record_now(id, dismissed);
+        } else if k.starts_with("post_") && self.needs_post(&k, which == Which::Inbox) {
+            self.clear_one(&k, dismissed);
+        } else {
+            return false;
+        }
+        let (now, _) = self.panel_picked(key, which);
+        let next = now.get(i.min(now.len().saturating_sub(1)));
+        self.panel_pick(key, next);
+        cx.notify();
+        true
+    }
+
+    /// ⌥E: every Asked of you post marked complete (AskedHeader's All Done). False: none.
+    fn panel_done_all(&mut self) -> bool {
+        let asked: Vec<String> = self.board.borrow().asked_items().into_iter().map(|i| i.post).collect();
+        if asked.is_empty() {
+            return false;
+        }
+        let mut n = 0;
+        for p in &asked {
+            let got = self.board.borrow_mut().clear_needs_you(p, false);
+            match got {
+                Ok(()) => n += 1,
+                Err(why) => self.status = why,
+            }
+        }
+        if n > 0 {
+            self.status = needs_said(false, n);
+        }
+        true
+    }
+
+    /// ⇧⌘U: the picked row's thread read, while it shows new.
+    fn panel_mark_read(&mut self, key: &str, which: Which) -> bool {
+        let (rows, at) = self.panel_picked(key, which);
+        let Some(row) = at.and_then(|i| rows.get(i)) else { return false };
+        if !row.unread || row.thread.is_empty() {
+            return false;
+        }
+        let thread = row.thread.clone();
+        self.board.borrow_mut().read(&thread);
+        self.refresh_rows();
+        self.status = "Marked read".into();
+        true
     }
 
     /// VoiceOver's Show Menu on a row: its menu over the row, where a right-click on its words would put it.
@@ -246,11 +515,26 @@ impl Root {
     }
 
     /// Each frame: an item pressed from the accessibility tree runs now; the menu's rects are drawn again below.
+    /// ⇧↩'s mention, once core has found it, opens (or the status line says there's none).
     pub(super) fn row_menu_frame(&mut self, cx: &mut Context<Self>) {
         if let Some((menu, run)) = self.lists.deferred.take() {
             self.row_menu_run(&menu, run, cx);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
+        if let Some(thread) = self.lists.mention.clone() {
+            let found = self.board.borrow_mut().take_mention(&thread);
+            if let Some(found) = found {
+                self.lists.mention = None;
+                match found {
+                    Ok(Some(post)) => {
+                        self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+                    }
+                    Ok(None) => self.status = tw::NO_MENTION.into(),
+                    Err(why) => self.status = why,
+                }
+                cx.notify();
+            }
+        }
     }
 
     /// Whether `id` is one of the open row menu's items, or the archived bar's Unarchive.
@@ -267,7 +551,7 @@ impl Root {
             return true;
         }
         let Some(menu) = self.lists.menu.take() else { return false };
-        let Some((_, run, _)) = self.row_menu_items(&menu.thread).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).copied() else {
+        let Some(run) = self.menu_items(&menu).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).map(|(_, r, _)| *r) else {
             self.lists.menu = Some(menu);
             return false;
         };
@@ -302,7 +586,7 @@ impl Root {
         let menu = self.lists.menu.as_ref()?;
         let rects = self.rects.borrow();
         let mut items = vec![];
-        for (i, (title, _, _)) in self.row_menu_items(&menu.thread).into_iter().enumerate() {
+        for (i, (title, _, _)) in self.menu_items(menu).into_iter().enumerate() {
             let id = A_ROW_MENU + 1 + i as u64;
             let mut n = Node::new(Role::MenuItem);
             n.set_label(title);
@@ -391,7 +675,22 @@ impl Root {
                 self.status = "Marked read".into();
             }
             "row.complete" | "row.dismiss" => {
-                self.clear_thread_needs(thread, run == "row.dismiss", cx);
+                let dismissed = run == "row.dismiss";
+                match &menu.scope {
+                    Scope::Thread => {
+                        self.clear_thread_needs(thread, dismissed, cx);
+                    }
+                    Scope::Post { post, .. } => self.clear_one(post, dismissed),
+                    Scope::Record(id) => self.clear_record_now(id, dismissed),
+                }
+            }
+            // a record's button: what it opens, as its row's click
+            "row.button" => {
+                if let Scope::Record(id) = &menu.scope
+                    && let Some((_, link)) = self.record_of(id).and_then(|r| r.button)
+                {
+                    self.open_link(&link, cx);
+                }
             }
             "row.archive" => {
                 if let Err(why) = self.archive_now(thread) {
@@ -412,7 +711,7 @@ impl Root {
         let menu = self.lists.menu.clone()?;
         let p = palette(cx).clone();
         let mut items = vec![];
-        for (i, (title, run, line)) in self.row_menu_items(&menu.thread).into_iter().enumerate() {
+        for (i, (title, run, line)) in self.menu_items(&menu).into_iter().enumerate() {
             if line {
                 items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
             }
@@ -688,6 +987,93 @@ mod tests {
         assert!(fixture.borrow().thread_info(PLANNING).is_some_and(|t| !tw::archived(&t)), "open again");
         assert_eq!(label(&root, cx, A_ARCHIVED_BAR), None, "the bar's gone");
         assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreThread thr_28818"));
+    }
+
+    /// An Inbox row's menu (ThreadMenuItems for an inbox item), a Needs you post's (NeedsMenuItems) and a record's.
+    #[test]
+    fn post_and_record_menus_are_swifts() {
+        let words = |items: Vec<(&'static str, &'static str, bool)>| items.into_iter().map(|(t, _, l)| (t, l)).collect::<Vec<_>>();
+        assert_eq!(words(post_items(true, true, true)), [("Mark as Read", false), ("Mark Complete", false), ("Dismiss", false), ("Copy Link", true)]);
+        assert_eq!(words(post_items(true, false, false)), [("Copy Link", false)]);
+        assert_eq!(words(post_items(false, true, false)), [("Mark Complete", false), ("Dismiss", false)]);
+        let record: Vec<(String, bool)> = record_items(Some("Allow")).into_iter().map(|(t, _, l)| (t, l)).collect();
+        assert_eq!(record, [("Allow".to_string(), false), ("Mark Complete".to_string(), true), ("Dismiss".to_string(), false)]);
+    }
+
+    /// A Needs you or Inbox panel beside the thread, with the keys; its panel's key.
+    fn list_panel(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, kind: crate::root::panels::Kind) -> String {
+        cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+        run(root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(kind, window, cx))));
+        root.update(cx, |r, _| r.area = Area::Thread);
+        cx.update(|window, cx| root.update(cx, |r, _| window.focus(&r.focus)));
+        draw(cx);
+        root.read_with(cx, |r, _| r.panels.focused_key()).expect("the list panel has the keys")
+    }
+
+    fn picked(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, key: &str) -> Option<String> {
+        root.read_with(cx, |r, _| r.list_panels.get(key).and_then(|s| s.picked.clone()))
+    }
+
+    /// Needs you in a panel takes the list's keys: J picks the first row, ⌘↩ marks it complete and it leaves the list.
+    #[gpui::test]
+    fn a_needs_you_panel_takes_j_and_cmd_enter(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx, PLANNING);
+        let key = list_panel(&root, cx, crate::root::panels::Kind::NeedsYou);
+        cx.simulate_keystrokes("j");
+        draw(cx);
+        let first = root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou).first().map(|r| r.key().to_string())).expect("a row");
+        assert_eq!(picked(&root, cx, &key), Some(first.clone()), "J picks the first row");
+        cx.simulate_keystrokes("cmd-enter");
+        draw(cx);
+        assert_eq!(status(&root, cx), "Marked complete");
+        assert!(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou).iter().all(|r| r.key() != first)), "off the list");
+    }
+
+    /// ⌥E in an Inbox panel marks every Asked of you post complete.
+    #[gpui::test]
+    fn opt_e_in_an_inbox_panel_is_all_done(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let n = fixture.borrow().asked_items().len();
+        assert!(n > 0, "the fixture asks you something");
+        list_panel(&root, cx, crate::root::panels::Kind::Inbox);
+        cx.simulate_keystrokes("alt-e");
+        draw(cx);
+        assert_eq!(status(&root, cx), needs_said(false, n));
+        assert!(fixture.borrow().asked_items().is_empty());
+    }
+
+    /// A record's menu: its acts take it off Needs you at the version shown (dismissed, as it isn't done).
+    #[gpui::test]
+    fn a_records_menu_dismisses_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let record = fixture.borrow().need_records().unwrap().into_iter().find(|r| r.state != next_board::notify::RecordState::Done).expect("a blocked record");
+        root.update(cx, |r, cx| r.open_panel_row_menu(Which::NeedsYou, &format!("record:{}", record.id), "", false, gpui::point(px(300.), px(200.)), cx));
+        draw(cx);
+        let menu = root.read_with(cx, |r, _| r.lists.menu.clone()).expect("open");
+        let words: Vec<String> = root.read_with(cx, |r, _| r.menu_items(&menu).into_iter().map(|(t, _, _)| t).collect());
+        assert!(words.ends_with(&["Mark Complete".to_string(), "Dismiss".to_string()]), "{words:?}");
+        root.update(cx, |r, cx| r.row_menu_run(&menu, "row.dismiss", cx));
+        draw(cx);
+        assert!(fixture.borrow().acts().iter().any(|a| *a == format!("DismissNeedRecord {} v{}", record.id, record.version)), "{:?}", fixture.borrow().acts());
+        assert!(fixture.borrow().need_records().unwrap().iter().all(|r| r.id != record.id), "off Needs you");
+    }
+
+    /// ⇧↩ on a row with @N opens its mention of you; on one without, it's ↩ (the reply box).
+    #[gpui::test]
+    fn shift_enter_opens_the_rows_mention_or_replies(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx, PLANNING);
+        run(&root, cx, "list.open_mention");
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.lists.mention.is_none()), "found and opened");
+        assert_ne!(status(&root, cx), tw::NO_MENTION);
+    }
+
+    #[gpui::test]
+    fn shift_enter_on_a_row_without_a_mention_is_return(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx, "thr_17421");
+        run(&root, cx, "list.open_mention");
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread, "no @N: the reply box");
     }
 
     /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;
