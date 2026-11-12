@@ -249,7 +249,7 @@ impl Root {
     }
 
     /// Whether a thread is archived: as a view showing it says, else as the board's lists have it.
-    fn thread_archived(&self, thread: &str, cx: &Context<Self>) -> bool {
+    pub(super) fn thread_archived(&self, thread: &str, cx: &Context<Self>) -> bool {
         let views = self.posts_view.iter().chain(self.panels.held.values().filter_map(|p| match p {
             super::panels::Panel::Thread(Some(s)) => s.posts_view.as_ref(),
             _ => None,
@@ -285,6 +285,8 @@ impl Root {
         if let Some((menu, run)) = self.post_menu_deferred.take() {
             self.post_menu_run(&menu, run, window, cx);
         }
+        // and a workflow w asked for, once its view is there (post_keys.rs)
+        self.post_keys_frame(cx);
         forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
     }
 

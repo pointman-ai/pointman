@@ -59,6 +59,8 @@ pub mod writes;
 pub mod post_writes;
 #[path = "post_menu.rs"]
 pub mod post_menu;
+#[path = "post_keys.rs"]
+pub mod post_keys;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -307,6 +309,8 @@ pub struct Root {
     post_menu: Option<post_menu::PostMenu>,
     /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
     post_menu_deferred: Option<post_menu::Deferred>,
+    /// the selected post's keys' own state: r waiting for its number (post_keys.rs)
+    post_keys: post_keys::PostKeys,
 }
 
 impl Root {
@@ -408,6 +412,7 @@ impl Root {
             pin_undo: None,
             post_menu: None,
             post_menu_deferred: None,
+            post_keys: Default::default(),
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -1171,6 +1176,10 @@ impl Root {
         if self.post_menu_key(ks, cx) {
             return true;
         }
+        // r waiting for its number: 1 to 6 react, Esc lets go (post_keys.rs)
+        if self.react_key(ks, cx) {
+            return true;
+        }
         // Esc while a layout's menu is open (a right-click on its button): the menu closes
         if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && self.panels.layout_menu.take().is_some() {
             cx.notify();
@@ -1646,6 +1655,8 @@ impl Root {
                 }
                 self.post_ix.is_some()
             }
+            // y ⇧Y r t o w p u z on the selected post (post_keys.rs)
+            k if post_keys::KEYS.contains(&k) => self.run_post_key(k, window, cx),
             other => {
                 let name = self.keys.action(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string());
                 self.status = format!("{name}: not built yet");

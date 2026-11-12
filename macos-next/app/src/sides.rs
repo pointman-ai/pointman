@@ -298,6 +298,8 @@ impl Root {
                 let reply = post != root;
                 self.pin_key(id, &post, !reply, reply, cx)
             }
+            // y ⇧Y r t o w p u z, as in the thread (post_keys.rs)
+            k if super::super::post_keys::KEYS.contains(&k) => self.run_side_post_key(key, k, window, cx),
             // h and l ring the selected reply's items, as in the thread
             "post.item_next" | "post.item_previous" => {
                 if posts.read(cx).selected().is_none() {

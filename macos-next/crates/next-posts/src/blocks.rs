@@ -434,6 +434,25 @@ fn source_view(s: &pb::code::Source, p: &Palette, key: &SharedString) -> AnyElem
     file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone())
 }
 
+/// dd-posts (VEL-101): a post's changed files over DIFF_FOLDS lines, each by the id its fold is kept under (the one
+/// `post_code_view` gives it): what z opens and folds again (CodeBoxes.swift's FoldKeys).
+pub fn long_files(post: &next_board::Post) -> Vec<String> {
+    use pb::__buffa::oneof::code::Kind;
+    let mut out = vec![];
+    for (bi, b) in post.blocks.iter().enumerate() {
+        if let Some(Family::Code(c)) = &b.family
+            && let Some(Kind::Diff(d)) = &c.kind
+        {
+            for (fi, f) in d.files.iter().enumerate() {
+                if diff_lines(&f.patch).len() > DIFF_FOLDS {
+                    out.push(format!("{}-b{bi}-f{fi}", post.id));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A code block in a post: a changed file over 20 lines starts folded to its header, and a click on a header folds or
 /// opens it (CodeBoxes.swift:290, PaneBlocksView.swift:656's PaneDiff).
 fn post_code_view(c: &Code, bx: &Bx, key: &SharedString) -> AnyElement {

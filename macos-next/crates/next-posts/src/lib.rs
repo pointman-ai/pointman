@@ -445,6 +445,30 @@ impl ThreadView {
         self.loading.then_some(if self.posts.is_empty() { "loading posts…" } else { "loading older…" })
     }
 
+    /// dd-posts (VEL-101), z: a post's long changed files all opened, or (all open already) folded again, its row
+    /// measured again. False: it has none.
+    pub fn toggle_files(&mut self, post: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.posts.iter().position(|p| p.id == post) else { return false };
+        let files = blocks::long_files(&self.posts[ix]);
+        if files.is_empty() {
+            return false;
+        }
+        {
+            let mut s = self.ctx.state.borrow_mut();
+            let open = files.iter().any(|f| !s.expanded.contains(f));
+            for f in files {
+                if open {
+                    s.expanded.insert(f);
+                } else {
+                    s.expanded.remove(&f);
+                }
+            }
+        }
+        self.list.splice(ix..ix + 1, 1);
+        cx.notify();
+        true
+    }
+
     /// whether the thread is archived (ThreadArchive.swift:188's ArchivedMark shows)
     pub fn archived(&self) -> bool {
         self.thread.as_ref().is_some_and(|t| t.archived_at.as_option().is_some())
