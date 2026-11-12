@@ -207,7 +207,7 @@ impl PostCtx {
             return shown_of(&s.kind, &s.renditions, s.number);
         }
         // a picture the board holds the bytes of (the fixture's screens; a live board holds none): drawn from them, before
-        // asking for the file (the fixture's file_3711 is another thread's .tgz there)
+        // asking for the file
         if self.image(file).is_some() {
             return shown_of("image", &[], summary.and_then(|s| s.number));
         }
