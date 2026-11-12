@@ -252,6 +252,8 @@ struct State {
     initiatives: Option<Vec<next_board::pb::Initiative>>,
     /// dd-tasks (VEL-104): runs links named, as GetRun answered (task_close.rs)
     runs_asked: HashMap<String, Result<next_board::pb::Run, String>>,
+    /// dd-tasks (VEL-104): how the last ListPostPins went, for Pinned's stale banner (pins.rs)
+    pins_load: Option<ListLoad>,
 }
 
 struct Shared {
@@ -2516,6 +2518,15 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    /// dd-tasks (VEL-104): Loading until the first read, then how the last one went
+    fn pins_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().pins_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    fn reload_pins(&mut self) {
+        self.shared.want(Want::Pins);
     }
 
     /// dd-tasks (VEL-104): one of the recent runs, else GetRun's answer, asked once

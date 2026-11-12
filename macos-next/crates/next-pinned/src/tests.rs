@@ -284,3 +284,21 @@ fn a_rows_menu_opens_or_unpins_it(cx: &mut TestAppContext) {
     assert!(v.read_with(cx, |v, _| v.menu.is_none()), "Esc closes it");
     assert_eq!(menu::items(false)[0].0, "Open Post");
 }
+
+/// dd-tasks (VEL-104): a failed read of the pins puts the stale banner over those already here; none while it's fine.
+#[gpui::test]
+fn a_failed_read_puts_the_stale_banner_over_the_pins(cx: &mut TestAppContext) {
+    let banner = |v: &Entity<PinnedView>, cx: &mut VisualTestContext| {
+        v.update(cx, |v, cx| {
+            let p = palette(cx).clone();
+            v.stale_el(&p, cx).is_some()
+        })
+    };
+    let (v, fb, _, cx) = shown(cx, |b| {
+        b.loads.insert("pins".into(), next_board::ListLoad::Failed { why: "Core is restarting".into(), offline: false });
+    });
+    assert!(v.read_with(cx, |v, _| !v.pins().is_empty()), "the pins already here stay");
+    assert!(banner(&v, cx), "the banner over them");
+    fb.borrow_mut().loads.remove("pins");
+    assert!(!banner(&v, cx), "read again: gone");
+}

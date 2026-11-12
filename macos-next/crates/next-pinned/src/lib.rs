@@ -6,7 +6,8 @@
 //!
 //! ⌫ or ⇧P (`pinned.unpin`) unpins the selected one (`PinnedEvent::Unpin`: the window does the write, at once with
 //! Undo, as it does ⇧P on a post), the selection on to the next. Not here: the row's right-click menu, the stale banner and "Pins need an
-//! update" (the board doesn't say why pins aren't read yet), and a row's references (⌥⌘L). Its title and "6 pinned" are
+//! update" (the board doesn't say why pins aren't read yet), and a row's references (⌥⌘L).
+//! dd-tasks (VEL-104): the stale banner now shows, as the board says how the last read of pins went (menu.rs). Its title and "6 pinned" are
 //! the panel's (`subtitle`), as the window's are in the Swift app.
 //!
 //! Node ids 220_000 to 229_999.
@@ -453,6 +454,8 @@ impl Render for PinnedView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(track(&self.rects, A_ROOT))
+            // dd-tasks (VEL-104): over the pins, when the last read of them failed (menu.rs)
+            .children(self.stale_el(&p, cx))
             .child(body)
             .children(self.menu_el(cx))
     }

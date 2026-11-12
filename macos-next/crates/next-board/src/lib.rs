@@ -1512,6 +1512,13 @@ pub trait Board {
     fn run_place(&self, id: &str) -> Option<Result<pb::Run, String>> {
         Some(self.recent_runs().into_iter().find(|r| r.id == id).ok_or_else(|| thread_writes::RUN_GONE.to_string()))
     }
+    /// How the last read of your pins went (ListPostPins): Failed keeps the pins already here, under Pinned's stale
+    /// banner
+    fn pins_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// Your pins read again (Pinned's Retry)
+    fn reload_pins(&mut self) {}
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -3162,6 +3169,11 @@ impl Board for FixtureBoard {
     }
     fn set_project_auto(&mut self, key: &str, on: bool) -> Result<(), String> {
         self.write_auto(key, on)
+    }
+
+    // dd-tasks (VEL-104): Pinned's stale banner, as a test sets it (`loads["pins"]`)
+    fn pins_load(&self) -> ListLoad {
+        self.load("pins")
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {

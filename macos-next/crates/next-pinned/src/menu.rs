@@ -148,3 +148,19 @@ impl PinnedView {
         )
     }
 }
+
+impl PinnedView {
+    /// The stale banner (PinnedListView.swift's StaleBanner): over the pins already here when the last read of them
+    /// failed, in core's words, with Retry, which reads them again.
+    pub(crate) fn stale_el(&self, p: &next_theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.loaded() {
+            return None;
+        }
+        let next_board::ListLoad::Failed { why, offline } = self.board.borrow().pins_load() else { return None };
+        let retry = cx.listener(|v: &mut PinnedView, _: &gpui::ClickEvent, _, cx| {
+            v.board.borrow_mut().reload_pins();
+            v.reload(cx);
+        });
+        Some(next_ui::stale_banner("pinned-stale", &why, offline, p, retry).into_any_element())
+    }
+}
