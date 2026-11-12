@@ -1315,6 +1315,45 @@ mod tests {
         });
     }
 
+    /// VEL-101: a post's line, area, scatter, pie and heatmap charts draw their marks (next-trace's chart::draw, the
+    /// telemetry board's), at the plot's height; they fell back to a table before. A bar keeps its bars, a table its
+    /// table, and one with no rows says No data in its plot.
+    #[gpui::test]
+    fn a_posts_line_area_scatter_pie_and_heatmap_charts_draw_their_marks(cx: &mut TestAppContext) {
+        use gpui::px;
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let xy = |t: &str, rows: serde_json::Value| json!({"chart": {"type": t, "title": t,
+            "data": {"columns": ["day", "runs", "size"], "rows": rows},
+            "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"},
+                "size": {"field": "size", "type": "FIELD_TYPE_QUANTITATIVE"}}}});
+        let rows = json!([["Mon", 12, 1], ["Tue", 9, 2], ["Wed", 14, 3]]);
+        let kinds = ["TYPE_LINE", "TYPE_AREA", "TYPE_SCATTER", "TYPE_PIE", "TYPE_HEATMAP"];
+        let mut blocks: Vec<serde_json::Value> = kinds.iter().map(|k| xy(k, rows.clone())).collect();
+        blocks.push(xy("TYPE_LINE", json!([])));
+        blocks.push(xy("TYPE_TABLE", rows.clone()));
+        let post: Post = serde_json::from_value(json!({"id": "post_79101", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": blocks})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2600.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        assert_eq!(view.read_with(cx, |v, _| v.posts().last().map(|p| p.id.clone())), Some("post_79101".into()));
+        let plot = |cx: &mut gpui::VisualTestContext, i: usize| cx.debug_bounds(Box::leak(format!("post_79101-b{i}-plot").into_boxed_str()));
+        for (i, k) in kinds.iter().enumerate() {
+            let b = plot(cx, i).unwrap_or_else(|| panic!("{k} drew no plot"));
+            assert!(b.size.height > px(150.) && b.size.width > px(150.), "{k}: a plot's room, {b:?}");
+            assert_ne!(next_trace::chart::form(&serde_json::from_value(xy(k, rows.clone())["chart"].clone()).unwrap()), next_trace::chart::Form::Table, "{k}");
+        }
+        assert!(plot(cx, 5).is_some(), "no rows: its plot, saying No data");
+        assert!(plot(cx, 6).is_none(), "a table stays a table");
+    }
+
     /// VEL-83: an open permission card offers Approve and Not now on a Mac that can sign, and with no key to sign with
     /// says where to approve it in their place, as Swift's PermissionCard (`buttons`, on DeviceKey.available). An open
     /// session question that names no machine says its answer goes unsigned; one that names its machine and pane, or

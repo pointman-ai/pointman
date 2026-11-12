@@ -549,9 +549,12 @@ fn cell_text(c: &Cell, fmt_: Option<&pb::chart::NumberFormat>) -> String {
 fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
     let p = bx.p;
     let t = table(c);
+    // dd-posts (VEL-101): lines, areas, scatters, pies and heatmaps as the telemetry board draws them
+    let plot = matches!(c.r#type.to_i32(), 2 | 3 | 5 | 6 | 8);
     let body = match c.r#type.to_i32() {
         7 => stat_body(c, &t, p),
         4 => bar_body(c, &t, p),
+        _ if plot => plot_body(c, p, key),
         _ => table_body(c, &t, bx, key),
     };
     let stat = c.r#type.to_i32() == 7;
@@ -586,9 +589,18 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         .border_1()
         .border_color(p.edge)
         .max_w(rems(40.0))
+        // a plot has no width of its own: the card's, up to its most
+        .when(plot, |d| d.w_full())
         .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
         .child(body)
         .into_any_element()
+}
+
+/// A line, area, scatter, pie or heatmap chart (ChartView.swift's marks): next-trace's `chart::draw`, the telemetry
+/// board's, at its plot's height (200 pt); one with no rows says "No data" there.
+fn plot_body(c: &Chart, p: &Palette, key: &SharedString) -> AnyElement {
+    let id = format!("{key}-plot");
+    div().debug_selector(move || id.clone()).w_full().h(rems(next_trace::chart::height(c))).child(next_trace::chart::draw(p, c)).into_any_element()
 }
 
 /// A stat on its own: its title, its number in its tone, what sits beneath, and against `options.max` a bar (a meter).
