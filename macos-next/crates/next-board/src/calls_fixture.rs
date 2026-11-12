@@ -22,6 +22,10 @@ pub const ENDED_CALL: &str = "call_2";
 pub const ENDED_THREAD: &str = "thr_30002";
 /// the busy agent in the live call (@vel29-reply, finishing a run in "Spike results")
 pub const BUSY_AGENT: &str = "mem_21026";
+/// dd-calls-start: each call's card, its post (Call.post): the live one's is in "VEL-29 shell", between its posts;
+/// the ended one's isn't in "Spike results" (its tests move between posts by place), so a test puts it there
+pub const LIVE_CARD: &str = "post_50100";
+pub const ENDED_CARD: &str = "post_50101";
 
 /// you, as the fixture's members have you
 const ME: &str = "mem_2";
@@ -58,7 +62,7 @@ impl CallsFixture {
             "startedBy": who("mem_3", "james-briggs"), "startedAt": iso(started),
             "members": [mem("mem_3", "james-briggs", false, started), mem("mem_20805", "velocity", true, started + 4)],
             "joined": [who("mem_3", "james-briggs"), who("mem_20805", "velocity")],
-            "agents": [who("mem_20805", "velocity"), who(BUSY_AGENT, "vel29-reply")],
+            "agents": [who("mem_20805", "velocity"), who(BUSY_AGENT, "vel29-reply")], "post": {"id": LIVE_CARD},
             "waiting": [{"agent": who(BUSY_AGENT, "vel29-reply"), "run": {"id": "run_77"}, "thread": {"id": ENDED_THREAD}, "since": iso(started)}],
         })));
         let ended = now - 7_200;
@@ -66,7 +70,7 @@ impl CallsFixture {
             "id": ENDED_CALL, "thread": {"id": ENDED_THREAD}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_ENDED",
             "startedBy": who("mem_3", "james-briggs"), "startedAt": iso(ended), "endedAt": iso(ended + 850),
             "endReason": "END_REASON_ENDED", "endedBy": who("mem_3", "james-briggs"),
-            "joined": [who("mem_3", "james-briggs"), who("mem_21", "vel23")], "agents": [who("mem_21", "vel23")],
+            "joined": [who("mem_3", "james-briggs"), who("mem_21", "vel23")], "agents": [who("mem_21", "vel23")], "post": {"id": ENDED_CARD},
         })));
         CallsFixture { store, next: 4, feeds: HashMap::new() }
     }

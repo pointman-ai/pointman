@@ -99,6 +99,13 @@ impl Root {
                 next_posts::ctx::PostEvent::Secret { post, name, act } => {
                     let _ = me.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
                 }
+                // dd-calls (VEL-109): a call card's Join and Open (calls.rs)
+                next_posts::ctx::PostEvent::JoinCall { call } => {
+                    let _ = me.update(cx, |r, cx| r.card_join(&call, cx));
+                }
+                next_posts::ctx::PostEvent::OpenCall { call } => {
+                    let _ = me.update(cx, |r, cx| r.card_open(&call, cx));
+                }
                 // dd-posts: a post's menu (post_menu.rs)
                 e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                     let _ = me.update(cx, |r, cx| r.post_menu_event(e, Some(on.clone()), Some(side_root.clone()), cx));

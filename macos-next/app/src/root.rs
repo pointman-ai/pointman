@@ -350,6 +350,8 @@ pub struct Root {
     call_open_wanted: Option<String>,
     /// dd-calls: the calls' version as last drawn, and the thread whose live call was last asked of core
     call_seen: u64,
+    /// dd-calls: while you're in a call, the bar's clock once a second
+    call_tick: Option<gpui::Task<()>>,
     call_thread: Option<String>,
 }
 
@@ -487,6 +489,7 @@ impl Root {
             call_menu_title: "Start a Call…",
             call_open_wanted: None,
             call_seen: 0,
+            call_tick: None,
             call_thread: None,
         };
         root.publish_updates(cx);
@@ -2108,6 +2111,8 @@ impl Root {
                     .flex_col()
                     .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
                     .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
+                    // dd-calls (VEL-109): the call you're in, over the foot (CallCard.swift's callBarFoot; calls.rs)
+                    .children(self.call_bar_element(false, cx))
                     .child(
                         // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
                         div()
@@ -2660,7 +2665,7 @@ impl Render for Root {
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key).as_bytes(),
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key, self.call_bar_sig()).as_bytes(),
             )
         });
         // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
@@ -2679,7 +2684,7 @@ impl Render for Root {
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words)
+                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words, if self.sidebar_shown { String::new() } else { self.call_bar_sig() })
                     .as_bytes(),
             )
         });
@@ -3059,9 +3064,15 @@ impl Root {
                         next_posts::ctx::PostEvent::Secret { post, name, act } => {
                             let _ = root.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
                         }
-                        // dd-calls (VEL-109): the title bar's Call button (calls.rs)
+                        // dd-calls (VEL-109): the title bar's Call button, a call card's Join and Open (calls.rs)
                         next_posts::ctx::PostEvent::CallButton { at } => {
                             let _ = root.update(cx, |r, cx| r.call_button(r.thread_of_view(view), at, cx));
+                        }
+                        next_posts::ctx::PostEvent::JoinCall { call } => {
+                            let _ = root.update(cx, |r, cx| r.card_join(&call, cx));
+                        }
+                        next_posts::ctx::PostEvent::OpenCall { call } => {
+                            let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));
@@ -3384,6 +3395,8 @@ impl Screen for Root {
                 nodes.push((NodeId(A_SIDE_ME), n));
                 kids.push(NodeId(A_SIDE_ME));
             }
+            // dd-calls (VEL-109): the call bar over the foot, while you're in a call (calls.rs)
+            kids.extend(self.call_bar_nodes(false, &mut nodes));
         }
         sidebar.set_children(kids);
         bounds(A_SIDE, &mut sidebar);
@@ -3604,6 +3617,10 @@ impl Screen for Root {
             kids.push(NodeId(A_SIDE));
         }
         kids.push(NodeId(search::A_SEARCH_FIELD));
+        // dd-calls (VEL-109): the call's pill in the toolbar, while the sidebar is hidden (calls.rs)
+        if !self.sidebar_shown && list_shown {
+            kids.extend(self.call_bar_nodes(true, &mut nodes));
+        }
         if list_shown {
             kids.extend(filters);
             kids.push(NodeId(A_THREADS));
@@ -3701,8 +3718,9 @@ impl Screen for Root {
             }
             // a post menu's item: run on the next draw (post_writes.rs)
             (A11yAction::Click, i) if self.is_post_menu_item(i) => self.post_menu_press(i, cx),
-            // dd-calls (VEL-109): Start a Call…'s rows, Start Call and Just Me (calls.rs)
+            // dd-calls (VEL-109): Start a Call…'s rows, Start Call and Just Me; the call bar's buttons (calls.rs)
             (A11yAction::Click, i) if self.is_call_start_node(i) => self.call_start_press(i, cx),
+            (A11yAction::Click, i) if next_call::bar::press(i).is_some() => self.call_bar_press(i, cx),
             // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
             (A11yAction::Click, i) if self.is_lists_press(i) => self.lists_press(i, cx),
             (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),

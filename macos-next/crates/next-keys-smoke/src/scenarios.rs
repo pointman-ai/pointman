@@ -5135,3 +5135,22 @@ fn g_calls_start_and_join(cx: &mut TestAppContext) {
     assert_eq!(calls_acts(&mut s)[before..], [format!("JoinCall {LIVE_CALL}")]);
     assert_eq!(calls_shown(&mut s).as_deref(), Some(LIVE_CALL));
 }
+
+/// calls (Show in Call, Calls.swift's ShowInCallKeys): C on the selected post shows it in your call, "Shown in the
+/// call" once core has it; in no call, "You're not in a call".
+#[gpui::test]
+fn g_calls_show_in_call(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    use next_board::calls_fixture::{LIVE_CALL, LIVE_THREAD};
+    let mut s = harness::open(cx);
+    calls_thread(&mut s, LIVE_THREAD);
+    s.press("g>g");
+    assert_eq!(s.read(|r| r.post_ix), Some(0), "the thread's first post");
+    s.press("c");
+    assert_eq!(s.read(|r| r.status.clone()), "You're not in a call");
+    s.fixture.borrow_mut().join_call(LIVE_CALL).expect("joined");
+    s.draw();
+    s.press("c");
+    assert_eq!(calls_acts(&mut s).last().cloned(), Some(format!("ShowCall {LIVE_CALL} 1 block")));
+    assert_eq!(s.read(|r| r.status.clone()), "Shown in the call");
+}
