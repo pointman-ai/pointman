@@ -28,14 +28,14 @@ concurrency:
 jobs:
   suite:
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           ref: ${{ env.SHA }}
       # what a few tests use when it's there (a video's renditions, a PDF's pages); without it they skip
@@ -53,7 +53,7 @@ jobs:
   # the commit's check, for whoever releases it: pointman/core-suite as a commit status, pending while this runs
   pending:
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       statuses: write
     steps:
@@ -66,7 +66,7 @@ jobs:
   result:
     if: always() && github.event.deleted != true && needs.suite.result != 'cancelled'   # an old head's cancelled run sets nothing
     needs: [suite, pending]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       statuses: write
     steps:
