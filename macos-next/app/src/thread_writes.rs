@@ -998,7 +998,8 @@ mod tests {
     /// the thread with Needs-you posts of yours (Asked of you's question), in its channel
     const PLANNING: &str = "thr_28818";
 
-    /// The window on `thread` in its channel's list, the list with the keys.
+    /// The window on `thread` in its channel's list, the list with the keys. A key pressed goes the app's way: the key
+    /// monitor (`Root::on_key`) first, then the window.
     fn window<'a>(cx: &'a mut TestAppContext, thread: &str) -> (gpui::Entity<Root>, &'a mut VisualTestContext, Fixture) {
         cx.update(|cx| {
             next_theme::install(cx, "night");
@@ -1014,6 +1015,7 @@ mod tests {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
         });
+        cx.update(|window, cx| crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach());
         let t = thread.to_string();
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel));
