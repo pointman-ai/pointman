@@ -29,7 +29,7 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, FontWeight, Pixels, Point, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Pixels, Point, PromptLevel, Window, div, prelude::*, px};
 use next_actions::{Outcome, Stroke};
 use next_board::thread_writes as tw;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -49,7 +49,7 @@ pub const A_ARCHIVED_BAR: u64 = 9_641;
 pub const A_UNARCHIVE: u64 = 9_642;
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 12] = [
+pub const RUNS: [&str; 13] = [
     "thread.rename",
     "thread.archive",
     "thread.stop_sync",
@@ -63,6 +63,8 @@ pub const RUNS: [&str; 12] = [
     "task.delete",
     "task.close_duplicate",
     "task.move_project",
+    // a project's (Archive or Restore, ⇧⌘A)
+    "project.archive",
 ];
 
 /// What a row's menu is on (ThreadMenuRow.Scope, NeedsTarget).
@@ -179,6 +181,9 @@ impl Root {
         if id.starts_with("task.") {
             return self.run_task_key(id, cx);
         }
+        if id == "project.archive" {
+            return self.archive_key(window, cx);
+        }
         let Some(thread) = self.current_thread() else { return false };
         let done = match id {
             "thread.rename" => return self.ask_rename(&thread, window, cx),
@@ -205,6 +210,63 @@ impl Root {
             return false;
         };
         v.update(cx, |v, cx| v.run_task_key(id, cx))
+    }
+
+    /// The project ⇧⌘A is on: the board the keys are on (a panel's, the Projects screen's), else the sidebar row the keys
+    /// are on, else the place open.
+    fn project_here(&self, cx: &gpui::App) -> Option<String> {
+        if let Some(k) = self.keys_projects().and_then(|v| v.read(cx).open_key().map(str::to_string)) {
+            return Some(k);
+        }
+        if self.area == Area::Sidebar
+            && let Some(crate::sidebar::Row::Item { place: crate::sidebar::Place::Project(k), .. }) = self.rows.get(self.cursor)
+        {
+            return Some(k.clone());
+        }
+        match &self.place {
+            crate::sidebar::Place::Project(k) => Some(k.clone()),
+            _ => None,
+        }
+    }
+
+    /// ⇧⌘A: an archived project restored at once; another asked first ("Archive VEL?"), then archived.
+    fn archive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use next_board::project_writes as pw;
+        let Some(key) = self.project_here(cx) else {
+            self.status = "Open a project's board first".into();
+            cx.notify();
+            return false;
+        };
+        let archived = self.board.borrow().projects().iter().any(|p| p.key == key && pw::archived(p));
+        if archived {
+            let done = self.board.borrow_mut().archive_project(&key, false);
+            self.status = match done {
+                Ok(()) => pw::restored_line(&key),
+                Err(why) => why,
+            };
+            self.refresh_rows();
+            cx.notify();
+            return true;
+        }
+        let answer = window.prompt(PromptLevel::Warning, &pw::ask(&key), Some(pw::CONFIRM), &["Archive", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |r, cx| r.archive_project_now(&key, cx));
+            }
+        })
+        .detach();
+        true
+    }
+
+    /// Archive answered yes: it leaves the lists, the status line saying Restore brings it back.
+    pub(crate) fn archive_project_now(&mut self, key: &str, cx: &mut Context<Self>) {
+        let done = self.board.borrow_mut().archive_project(key, true);
+        self.status = match done {
+            Ok(()) => next_board::project_writes::archived_line(key),
+            Err(why) => why,
+        };
+        self.refresh_rows();
+        cx.notify();
     }
 
     /// The projects screen the keys are on: the focused panel's board or task card, else the window's Projects.
@@ -1222,6 +1284,27 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Workflows);
         let v = root.read_with(cx, |r, _| r.workflows_view()).expect("the Workflows screen");
         assert_eq!(v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone())), Some(flow), "on it");
+    }
+
+    /// ⇧⌘A on a project's board asks first, then archives it: it leaves Projects for its Archived fold; ⇧⌘A again
+    /// restores it.
+    #[gpui::test]
+    fn shift_cmd_a_archives_a_board_after_asking_and_restores_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        root.update(cx, |r, _| r.open_place(Place::Project("GTM".into())));
+        draw(cx);
+        run(&root, cx, "project.archive");
+        assert!(cx.has_pending_prompt(), "it asks first");
+        cx.simulate_prompt_answer("Archive");
+        draw(cx);
+        let archived = |f: &Fixture| f.borrow().projects().iter().any(|p| p.key == "GTM" && next_board::project_writes::archived(p));
+        assert!(archived(&fixture));
+        assert_eq!(status(&root, cx), "Archived GTM. Restore brings it back.");
+        let titles: Vec<String> = root.read_with(cx, |r, _| r.rows.iter().map(|r| r.title().to_string()).collect());
+        assert!(titles.contains(&"Archived".to_string()), "its fold: {titles:?}");
+        run(&root, cx, "project.archive");
+        assert!(!archived(&fixture), "restored");
+        assert_eq!(status(&root, cx), "Restored GTM");
     }
 
     /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;

@@ -153,14 +153,24 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
 /// Projects: its heading, then each project (folding), while there are any, not indented: a `Label` row each, as the
 /// places' (MainWindow.swift:768).
 fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
-    let projects = board.projects();
-    if !projects.is_empty() {
+    // dd-tasks (VEL-104, MB-537): archived boards under their own Archived heading, folded each time the app starts
+    let (archived, projects): (Vec<_>, Vec<_>) = board.projects().into_iter().partition(next_board::project_writes::archived);
+    if !projects.is_empty() || !archived.is_empty() {
         let f = folded.contains("projects");
         out.push(Row::Heading { id: "projects".into(), title: "Projects".into(), folded: f, count: None, unread: 0, mentions: 0 });
         if !f {
-            for p in &projects {
+            let row = |p: &next_board::Project, indent: u8| {
                 let name = p.work.as_option().map(|w| w.title.clone()).unwrap_or_else(|| p.key.clone());
-                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 0, new: None, mentions: 0 });
+                Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent, new: None, mentions: 0 }
+            };
+            out.extend(projects.iter().map(|p| row(p, 0)));
+            if !archived.is_empty() {
+                // its fold is the other way about: open once you've opened it (`archived` in `folded`)
+                let open = folded.contains("archived");
+                out.push(Row::Heading { id: "archived".into(), title: "Archived".into(), folded: !open, count: Some(archived.len()), unread: 0, mentions: 0 });
+                if open {
+                    out.extend(archived.iter().map(|p| row(p, 1)));
+                }
             }
         }
     }

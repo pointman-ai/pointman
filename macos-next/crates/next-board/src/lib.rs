@@ -40,6 +40,7 @@ pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod profiles;
+pub mod project_writes;
 pub mod sidebar_groups;
 pub mod task_close;
 pub mod task_writes;
@@ -1490,6 +1491,11 @@ pub trait Board {
     }
     /// Every thread in a channel read (UpdateChannelReadState)
     fn read_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A project archived (ArchiveProject; `archive` false: RestoreProject), at once; asked first by the window
+    /// (project_writes.rs)
+    fn archive_project(&mut self, _key: &str, _archive: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
 }
@@ -3136,6 +3142,9 @@ impl Board for FixtureBoard {
     }
     fn read_channel(&mut self, channel: &str) -> Result<(), String> {
         self.fixture_read_channel(channel)
+    }
+    fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
+        self.write_archive_project(key, archive)
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {

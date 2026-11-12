@@ -130,6 +130,40 @@ pub(crate) fn move_project(shared: &Arc<Shared>, client: &Client, task: &str, pr
     Ok(())
 }
 
+/// A project archived (or restored) at once, then ArchiveProject or RestoreProject; back as it was if core turns it
+/// down.
+pub(crate) fn archive_project(shared: &Arc<Shared>, client: &Client, key: &str, archive: bool) -> Result<(), String> {
+    use next_board::project_writes as pw;
+    let (was, made) = {
+        let mut st = shared.state.lock().unwrap();
+        let p = st.projects.iter_mut().find(|p| p.key == key || p.id == key).ok_or("That project isn't loaded here")?;
+        if pw::archived(p) == archive {
+            return Ok(());
+        }
+        let was = p.clone();
+        let made = pw::with_archive(&was, archive, next_board::unix_now());
+        *p = made.clone();
+        (was, made)
+    };
+    shared.changed();
+    let (line, id, req) = (pw::refused(&was.key, archive), was.id.clone(), pw::request(&was.key));
+    send(shared, client, Job {
+        method: pw::method(archive),
+        req,
+        late: None,
+        back: Box::new(move |st, e| {
+            let p = st.projects.iter_mut().find(|p| p.id == id)?;
+            if *p != made {
+                return None;
+            }
+            *p = was;
+            Some(format!("{line}: {}", words(e)))
+        }),
+        took: Box::new(|_, _| {}),
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -207,6 +241,18 @@ mod tests {
         let (_, path, body) = sent.lock().unwrap()[0].clone();
         let said = format!("{path} {body}");
         assert!(said.contains("task_1") && said.contains("GTM") && said.contains("epic_9"), "{said}");
+    }
+
+    #[test]
+    fn archiving_a_project_shows_at_once_and_tells_core() {
+        let (url, sent) = core("");
+        let mut b = open(&url);
+        wait_for("the projects", || !b.projects().is_empty());
+        b.archive_project("VEL", true).unwrap();
+        assert!(b.projects().iter().any(|p| p.key == "VEL" && next_board::project_writes::archived(p)), "at once");
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        let (_, path, body) = sent.lock().unwrap()[0].clone();
+        assert!(format!("{path} {body}").contains("VEL") && path.to_lowercase().contains("archive"), "{path} {body}");
     }
 
     #[test]
