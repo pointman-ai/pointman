@@ -41,6 +41,8 @@ pub mod post_tasks;
 pub mod posts;
 pub mod reactions;
 pub mod search;
+// dd-chips (VEL-102): secrets' pointers in posts, and their chips
+pub mod secrets;
 pub mod profiles;
 pub mod project_writes;
 pub mod sidebar_groups;
@@ -1436,6 +1438,26 @@ pub trait Board {
         true
     }
 
+    // dd-chips (VEL-102; secrets.rs): secrets' chips in posts, as SecretChips.swift
+
+    /// The chip of secret `name` in post `post`, as it is now: hidden until it's asked for.
+    fn secret_chip(&self, _post: &str, _name: &str) -> secrets::Chip {
+        secrets::Chip::default()
+    }
+    /// Asks for its value (a click, or V on the selected post): this device signs the ask, a machine holding it seals
+    /// the value to a key made for this one reveal, and the chip shows it for 30 s, or says why not. Asking at once.
+    fn reveal_secret(&self, _post: &str, _name: &str) {}
+    /// Hidden again, its value let go: that chip, or each of the post's (`name` None).
+    fn hide_secret(&self, _post: &str, _name: Option<&str>) {}
+    /// The value that chip shows, marked Copied; None while it isn't shown.
+    fn copy_secret(&self, _post: &str, _name: &str) -> Option<String> {
+        None
+    }
+    /// Some chip is asking or showing a value: a view with chips draws again as they change by themselves.
+    fn secrets_busy(&self) -> bool {
+        false
+    }
+
     // dd-posts (VEL-101; post_tasks.rs): Link to Task… and Unlink, as LinkTask.swift
 
     /// core's tasks for a post, best first, each saying why (SuggestTasks): None while they're coming (asked the first
@@ -1693,6 +1715,10 @@ pub struct FixtureBoard {
     pub loads: std::collections::HashMap<String, ListLoad>,
     /// the words searched for, in order (`search`)
     pub searched: Vec<String>,
+    /// dd-chips (VEL-102): the secrets' chips in posts (secrets.rs); a reveal shows `stand-in value of NAME` at once,
+    /// unless `reveals_wait` (a test's: they stay Asking till it answers them itself)
+    pub reveals: secrets::Reveals,
+    pub reveals_wait: bool,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1893,7 +1919,9 @@ impl FixtureBoard {
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
             lists: Default::default(), sidebar: Default::default(),
-            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
+            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
+            // dd-chips (VEL-102)'s, on a line of their own
+            reveals: Default::default(), reveals_wait: false }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
     }
@@ -3313,6 +3341,31 @@ impl Board for FixtureBoard {
 
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         self.fixture_decide(post, approve)
+    }
+
+    // dd-chips (VEL-102)
+    fn secret_chip(&self, post: &str, name: &str) -> secrets::Chip {
+        self.reveals.chip(post, name)
+    }
+
+    fn reveal_secret(&self, post: &str, name: &str) {
+        if let Some(asked) = self.reveals.ask(post, name)
+            && !self.reveals_wait
+        {
+            self.reveals.answer(post, name, asked, Ok(format!("stand-in value of {name}")));
+        }
+    }
+
+    fn hide_secret(&self, post: &str, name: Option<&str>) {
+        self.reveals.hide(post, name);
+    }
+
+    fn copy_secret(&self, post: &str, name: &str) -> Option<String> {
+        self.reveals.copy(post, name)
+    }
+
+    fn secrets_busy(&self) -> bool {
+        self.reveals.busy()
     }
 
     fn task_suggestions(&self, post: &str) -> Option<Vec<post_tasks::Suggestion>> {

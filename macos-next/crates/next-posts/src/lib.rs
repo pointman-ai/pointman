@@ -27,6 +27,8 @@ pub mod md;
 pub mod picture;
 pub mod post;
 pub mod ring;
+// dd-chips (VEL-102): secrets' chips in a post's words
+pub mod secret;
 /// dd-files: an agent's ask for a secret, its card and Add it
 pub mod secret_ask;
 pub mod select;
@@ -108,6 +110,8 @@ pub struct ThreadView {
     /// whether it draws its own header: not in a panel, whose bar carries the title, the where-line, Archived and the
     /// loading word instead (VEL-75's panel headers, a: one bar)
     header: bool,
+    /// dd-chips (VEL-102): the posts with secrets, and how their chips were last drawn (secret.rs)
+    chips: secret::Watch,
 }
 
 /// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
@@ -224,6 +228,7 @@ impl ThreadView {
             flash: None,
             reduce_motion,
             header: true,
+            chips: Default::default(),
         };
         v.load(thread);
         v
@@ -303,6 +308,10 @@ impl ThreadView {
     /// `open`, from inside a frame's draw that draws this view afresh after it (the app's `Window::redraw_in_this_frame`):
     /// no notify, which made mid-draw would draw it once more in the next frame
     pub fn open_in_draw(&mut self, thread: &str, cx: &mut Context<Self>) {
+        // dd-chips (VEL-102): leaving a thread hides its secrets' values (SecretChip's onDisappear)
+        if thread != self.ctx.thread {
+            self.hide_chips();
+        }
         let s1 = gpui::frame_stats::span("open: fresh_ctx");
         self.ctx = Rc::new(self.fresh_ctx(thread));
         drop(s1);
@@ -868,6 +877,95 @@ impl ThreadView {
     }
 }
 
+/// dd-chips (VEL-102): its secrets' chips (secret.rs)
+impl ThreadView {
+    /// Chips that changed by themselves (a value came, one hid after 30 s) have their posts measured again; while one
+    /// is asking, every frame is drawn (its light), and while a value shows, one each half second (its countdown).
+    fn watch_chips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let looked = {
+            let b = self.board.borrow();
+            self.chips.look(&self.posts, &*b)
+        };
+        for ix in looked.changed.into_iter().filter(|ix| *ix < self.posts.len()) {
+            self.list.splice(ix..ix + 1, 1);
+        }
+        if looked.asking {
+            window.request_animation_frame();
+        } else if looked.shown && self.chips.tick.is_none() {
+            self.chips.tick = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.chips.tick = None;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// Every value shown in this thread's posts hidden again, and let go: leaving the thread.
+    fn hide_chips(&mut self) {
+        let b = self.board.borrow();
+        for post in self.chips.posts() {
+            b.hide_secret(post, None);
+        }
+    }
+
+    /// The nodes of the chips drawn in the post whose first node is `base`, added to `nodes`: hidden (or asking, or why
+    /// not), a button that reveals it, as Swift's `secret-chip`; shown, Swift's `secret-shown` with its Copy, Hide and
+    /// value.
+    fn chip_nodes(&self, base: u64, rects: &std::collections::HashMap<u64, gpui::Bounds<gpui::Pixels>>, nodes: &mut Vec<(NodeId, Node)>) -> Vec<NodeId> {
+        let drawn = self.ctx.chip_nodes.borrow();
+        let mut out = vec![];
+        for (block, j) in (0..8).flat_map(|b| (0..8).map(move |j| (b, j))) {
+            let Some(id) = secret::node(base, block, j) else { continue };
+            let (Some((post, name)), Some(b)) = (drawn.get(&id), rects.get(&id)) else { continue };
+            let chip = self.board.borrow().secret_chip(post, name);
+            let mut n = Node::new(if matches!(chip.phase, next_board::secrets::Phase::Shown { .. }) { Role::Group } else { Role::Button });
+            n.set_bounds(arect(*b));
+            n.set_label(chip.phase.spoken(name));
+            if let next_board::secrets::Phase::Shown { value, .. } = &chip.phase {
+                n.set_author_id("secret-shown");
+                let mut kids = vec![];
+                for (part, author, label) in [
+                    (secret::PART_COPY, "secret-copy", if chip.copied { "Copied".to_string() } else { "Copy".to_string() }),
+                    (secret::PART_HIDE, "secret-hide", format!("Hide {name}")),
+                ] {
+                    let Some(b) = rects.get(&(id + part)) else { continue };
+                    let mut k = Node::new(Role::Button);
+                    k.set_label(label);
+                    k.set_author_id(author);
+                    k.add_action(A11yAction::Click);
+                    k.set_bounds(arect(*b));
+                    nodes.push((NodeId(id + part), k));
+                    kids.push(NodeId(id + part));
+                }
+                // its value, as Swift's `secret-value` (accessibilityValue): VoiceOver reads it while it's shown
+                if let Some(b) = rects.get(&(id + secret::PART_VALUE)) {
+                    let mut k = Node::new(Role::Label);
+                    k.set_label(format!("secret {name}"));
+                    k.set_value(value.as_str());
+                    k.set_author_id("secret-value");
+                    k.set_bounds(arect(*b));
+                    nodes.push((NodeId(id + secret::PART_VALUE), k));
+                    kids.push(NodeId(id + secret::PART_VALUE));
+                }
+                n.set_children(kids);
+            } else {
+                n.set_author_id("secret-chip");
+                if !chip.phase.hint().is_empty() {
+                    n.set_description(chip.phase.hint());
+                }
+                if chip.phase.can_ask() {
+                    n.add_action(A11yAction::Click);
+                }
+            }
+            nodes.push((NodeId(id), n));
+            out.push(NodeId(id));
+        }
+        out
+    }
+}
+
 /// The first post you haven't read (ReadPlace.swift's firstUnread): walking back from the newest, the `unread`-th post
 /// by someone else, as the board counts unread. None when there's nothing new, or the count doesn't fit the posts.
 fn first_unread(posts: &[Post], unread: usize, mine: impl Fn(&Post) -> bool) -> Option<usize> {
@@ -897,6 +995,10 @@ impl Render for ThreadView {
             self.flash = None;
         }
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
+        // dd-chips (VEL-102): the chips' nodes as this frame draws them
+        forget(&self.ctx.rects, secret::A_SECRET0..secret::A_SECRET0 + secret::RANGE);
+        self.ctx.chip_nodes.borrow_mut().clear();
+        self.watch_chips(window, cx);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
         self.ctx.runs.borrow_mut().clear();
@@ -982,7 +1084,8 @@ impl Render for ThreadView {
 }
 
 fn text_of(p: &Post) -> String {
-    next_board::post_text(p)
+    // dd-chips (VEL-102): a secret's pointer as "🔒 NAME" (Swift's PostLinks.shorten)
+    next_board::secrets::shorten(&next_board::post_text(p))
 }
 
 /// a post's words, as the server keeps them in its body: its text blocks, with no word for its other blocks
@@ -1129,6 +1232,8 @@ impl Screen for ThreadView {
                 nodes.push((NodeId(id), k));
                 kids.push(NodeId(id));
             }
+            // dd-chips (VEL-102): its secrets' chips, as they were drawn (secret.rs)
+            kids.extend(self.chip_nodes(base, &rects, &mut nodes));
             // a long post's Show more / Show less (Swift's fold-post)
             if let Some(b) = rects.get(&fold_node(ix)) {
                 let mut k = Node::new(Role::Button);
@@ -1237,6 +1342,22 @@ impl Screen for ThreadView {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
+        // dd-chips (VEL-102): a secret's chip, its Copy or its Hide
+        if let Some((chip, part)) = secret::chip_of(id) {
+            let Some((post, name)) = self.ctx.chip_nodes.borrow().get(&chip).cloned() else { return false };
+            let act = match part {
+                0 if self.board.borrow().secret_chip(&post, &name).phase.can_ask() => ctx::SecretAct::Reveal,
+                secret::PART_COPY => ctx::SecretAct::Copy,
+                secret::PART_HIDE => ctx::SecretAct::Hide,
+                _ => return false,
+            };
+            if req.action != A11yAction::Click {
+                return false;
+            }
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(PostEvent::Secret { post, name, act }, cx));
+            return true;
+        }
         // the status pill, and a long post's Show more: before the posts' ids, whose range they're in
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
@@ -2368,6 +2489,74 @@ mod tests {
 
     fn click(id: u64) -> accesskit::ActionRequest {
         accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None }
+    }
+
+    /// dd-chips (VEL-102): a post's `pointman://secret/NAME` draws as its chip, a node of its own ("secret NAME, hidden",
+    /// Swift's `secret-chip`) whose press asks to reveal it; shown, its card's Copy and Hide and its value are nodes, and
+    /// the post was measured again for its taller card. The post's own label reads "🔒 NAME", never the pointer.
+    #[gpui::test]
+    fn a_secrets_pointer_draws_as_its_chip_with_a_node(cx: &mut TestAppContext) {
+        use gpui::px;
+        use next_board::Board as _;
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79301", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Stored as pointman://secret/GRAFANA_API_KEY; use it.\n```sh\nexport K=pointman://secret/IN_CODE\n```"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let board: next_board::SharedBoard = fixture.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let asked: std::rc::Rc<std::cell::RefCell<Vec<PostEvent>>> = Default::default();
+        let got = asked.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| got.borrow_mut().push(e)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let chips = |cx: &mut gpui::VisualTestContext, author: &str| -> Vec<(u64, String)> {
+            view.read_with(cx, |v, cx| {
+                v.fragment(cx).nodes.iter().filter(|(_, n)| n.author_id() == Some(author)).map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string())).collect()
+            })
+        };
+        let hidden = chips(cx, "secret-chip");
+        assert_eq!(hidden.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(), ["secret GRAFANA_API_KEY, hidden"], "one chip: the one in code is code");
+        let (id, _) = hidden[0].clone();
+        assert!(secret::chip_of(id).is_some(), "in the chips' range");
+        let label = view.read_with(cx, |v, cx| {
+            v.fragment(cx).nodes.iter().find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("GRAFANA"))).and_then(|(_, n)| n.label().map(str::to_string))
+        });
+        assert!(label.as_deref().is_some_and(|l| l.contains("Stored as 🔒 GRAFANA_API_KEY; use it.") && !l.contains("pointman://")), "{label:?}");
+        // its press asks for it
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
+        draw(cx);
+        assert_eq!(asked.borrow().as_slice(), [PostEvent::Secret { post: "post_79301".into(), name: "GRAFANA_API_KEY".into(), act: ctx::SecretAct::Reveal }]);
+        // shown (as the app's answer to that event makes it): a card, its Copy, Hide and value
+        let tall = view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).map(|b| b.size.height)).unwrap();
+        fixture.borrow().reveal_secret("post_79301", "GRAFANA_API_KEY");
+        view.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        draw(cx);
+        assert!(chips(cx, "secret-chip").is_empty());
+        assert_eq!(chips(cx, "secret-shown"), [(id, "secret GRAFANA_API_KEY".to_string())]);
+        assert_eq!(chips(cx, "secret-copy").len() + chips(cx, "secret-hide").len(), 2);
+        let value = view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(_, n)| n.author_id() == Some("secret-value")).and_then(|(_, n)| n.value().map(str::to_string)));
+        assert_eq!(value.as_deref(), Some("stand-in value of GRAFANA_API_KEY"), "VoiceOver reads the value shown, as Swift's");
+        let card = view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).map(|b| b.size.height)).unwrap();
+        assert!(card > tall, "the card is taller than the chip: {card:?} vs {tall:?}");
+        let (copy, _) = chips(cx, "secret-copy")[0].clone();
+        assert!(view.update(cx, |v, cx| v.act(&click(copy), cx)));
+        draw(cx);
+        assert_eq!(asked.borrow().last(), Some(&PostEvent::Secret { post: "post_79301".into(), name: "GRAFANA_API_KEY".into(), act: ctx::SecretAct::Copy }));
+        // hidden again: the chip, measured again
+        fixture.borrow().hide_secret("post_79301", None);
+        view.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        draw(cx);
+        assert_eq!(chips(cx, "secret-chip").len(), 1);
     }
 
     #[gpui::test]

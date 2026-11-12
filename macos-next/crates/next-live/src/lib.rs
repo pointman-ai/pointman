@@ -33,6 +33,8 @@ mod pins;
 mod posts;
 mod post_tasks;
 mod search;
+// dd-chips (VEL-102): a secret's value revealed to this device
+pub mod secret_reveal;
 mod settings;
 mod sidebar_writes;
 mod sides;
@@ -314,6 +316,8 @@ struct Shared {
     media: media::Media,
     /// the video panes opened from here, and their pictures (video.rs)
     videos: Mutex<video::Videos>,
+    /// dd-chips (VEL-102): secrets' chips in posts, their values in memory while shown (secret_reveal.rs)
+    reveals: next_board::secrets::Reveals,
 }
 
 impl Shared {
@@ -436,6 +440,7 @@ impl LiveBoard {
             writer: Mutex::new(None),
             media: media::Media::default(),
             videos: Mutex::default(),
+            reveals: Default::default(),
             #[cfg(test)]
             panic_once: AtomicBool::new(false),
         });
@@ -2616,6 +2621,51 @@ impl Board for LiveBoard {
     /// this Mac's device key while it's in: what `decide_permission`'s Approve signs with
     fn signs(&self) -> bool {
         posts::signer(&self.shared).is_some()
+    }
+
+    // dd-chips (VEL-102): secrets' chips (secret_reveal.rs)
+    fn secret_chip(&self, post: &str, name: &str) -> next_board::secrets::Chip {
+        self.shared.reveals.chip(post, name)
+    }
+
+    /// On a thread of its own, signed by this Mac's device key once it's in: a machine holding it answers, which can
+    /// take a moment. The chip says Asking meanwhile, and the board changes when the answer's in.
+    fn reveal_secret(&self, post: &str, name: &str) {
+        let Some(asked) = self.shared.reveals.ask(post, name) else { return };
+        self.shared.changed();
+        let refused = |why: String| next_board::secrets::Phase::CantShow(why);
+        if let Some(why) = self.withheld("revealing a secret", None) {
+            return self.shared.reveals.answer(post, name, asked, Err(refused(why)));
+        }
+        let Some(key) = posts::signer(&self.shared) else {
+            return self.shared.reveals.answer(post, name, asked, Err(refused(secret_reveal::NO_KEY.into())));
+        };
+        let (shared, client, on, secret) = (self.shared.clone(), self.client.clone(), post.to_string(), name.to_string());
+        let spawned = std::thread::Builder::new().name("live-reveal".into()).spawn(move || {
+            let got = (|| {
+                let me: Value = call_as(&client, "GetMe", json!({})).map_err(secret_reveal::Failure::of)?;
+                let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or_else(|| secret_reveal::Failure::Refused("You're in no workspace here.".into()))?;
+                secret_reveal::reveal(&client, ws, &key, &secret)
+            })();
+            shared.reveals.answer(&on, &secret, asked, got.map_err(secret_reveal::Failure::phase));
+            shared.changed();
+        });
+        if let Err(e) = spawned {
+            self.shared.reveals.answer(post, name, asked, Err(next_board::secrets::Phase::Failed(e.to_string())));
+        }
+    }
+
+    fn hide_secret(&self, post: &str, name: Option<&str>) {
+        self.shared.reveals.hide(post, name);
+        self.shared.changed();
+    }
+
+    fn copy_secret(&self, post: &str, name: &str) -> Option<String> {
+        self.shared.reveals.copy(post, name)
+    }
+
+    fn secrets_busy(&self) -> bool {
+        self.shared.reveals.busy()
     }
 
     // dd-posts (VEL-101): Link to Task… (post_tasks.rs)
