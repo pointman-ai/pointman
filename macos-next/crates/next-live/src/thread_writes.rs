@@ -216,6 +216,7 @@ pub(crate) fn find_mention(shared: &Arc<Shared>, client: &Client, channel: &str,
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -237,15 +238,29 @@ mod tests {
     /// A stand-in core with one channel and one thread of yours in it, auto-synced, that notes every write (method,
     /// path, body) and turns down those whose body has `refuse` in it.
     fn core(refuse: &'static str, runs: Value) -> (String, Sent) {
+        let (url, sent, _) = core_counted(refuse, runs);
+        (url, sent)
+    }
+
+    /// `core`, with how often the board has listed its threads. It keeps the thread as a real core does: a new title,
+    /// archived or not, and its sync gone are in its next list (the board lists them again whenever its stream
+    /// breaks, and this one has no stream, so it breaks often).
+    fn core_counted(refuse: &'static str, runs: Value) -> (String, Sent, Arc<AtomicUsize>) {
         let sent: Sent = Arc::default();
         let seen = sent.clone();
+        let listed = Arc::new(AtomicUsize::new(0));
+        let lists = listed.clone();
+        let kept = Mutex::new(json!({"id": "thr_3", "title": "Release", "channel": {"id": "ch_2"},
+            "startedBy": {"id": "mem_1", "name": "james"}, "sync": {"id": "sync_4", "path": "renders/today"}}));
         let (url, _) = next_device::stand_in::core(move |method, path, body| {
             let path = path.split('?').next().unwrap().to_string();
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
-                ("GET", r) if r.ends_with("/threads") => (200, json!({"threads": [{"id": "thr_3", "title": "Release", "channel": {"id": "ch_2"},
-                    "startedBy": {"id": "mem_1", "name": "james"}, "sync": {"id": "sync_4", "path": "renders/today"}}]})),
+                ("GET", r) if r.ends_with("/threads") => {
+                    lists.fetch_add(1, Ordering::SeqCst);
+                    (200, json!({"threads": [kept.lock().unwrap().clone()]}))
+                }
                 ("GET", r) if r.ends_with("/threads/thr_3") => (200, json!({"thread": {"id": "thr_3"}, "runs": runs.clone()})),
                 ("GET", r) if r.contains("/mentions") => (200, json!({"unreadMentions": [{"post": {"id": "post_7"}, "thread": {"id": "thr_3"}}]})),
                 ("GET", r) if r.ends_with("/needRecords") => (200, json!({"needRecords": [
@@ -253,8 +268,26 @@ mod tests {
                     {"id": "mac-m4/builds/next", "state": "STATE_DONE", "kind": "KIND_BUILD", "version": 5}]})),
                 ("GET", _) => (200, json!({})),
                 (m, p) => {
+                    let refused = !refuse.is_empty() && body.to_string().contains(refuse);
+                    // (kept before it's noted: a test that sees the write noted sees core's list with it)
+                    if !refused {
+                        let mut t = kept.lock().unwrap();
+                        let t = t.as_object_mut().unwrap();
+                        let low = p.to_lowercase();
+                        if m == "DELETE" && p.contains("sync_4") {
+                            t.remove("sync");
+                        } else if low.contains("restore") || low.contains("unarchive") {
+                            t.remove("archivedAt");
+                            t.remove("archivedBy");
+                        } else if low.contains("archive") {
+                            t.insert("archivedAt".into(), json!("2026-11-12T04:00:00Z"));
+                            t.insert("archivedBy".into(), json!({"id": "mem_1", "name": "james"}));
+                        } else if let (true, Some(title)) = (p.contains("thr_3"), body.get("title").and_then(Value::as_str)) {
+                            t.insert("title".into(), json!(title.trim()));
+                        }
+                    }
                     seen.lock().unwrap().push((m.to_string(), p.to_string(), body.clone()));
-                    if !refuse.is_empty() && body.to_string().contains(refuse) {
+                    if refused {
                         return (500, json!({"error": {"message": "core is down"}}));
                     }
                     if p.contains("archive") {
@@ -265,7 +298,7 @@ mod tests {
                 }
             }
         });
-        (url, sent)
+        (url, sent, listed)
     }
 
     fn open(url: &str) -> LiveBoard {
@@ -318,7 +351,7 @@ mod tests {
 
     #[test]
     fn stop_auto_sync_takes_its_line_off_at_once_and_deletes_the_sync() {
-        let (url, sent) = core("", json!([]));
+        let (url, sent, listed) = core_counted("", json!([]));
         let mut b = open(&url);
         b.stop_sync("thr_3").unwrap();
         assert!(thread(&b).sync.as_option().is_none());
@@ -326,6 +359,11 @@ mod tests {
         let (method, path, _) = sent.lock().unwrap()[0].clone();
         assert!(path.contains("sync_4"), "{method} {path}");
         assert_eq!(b.stop_sync("thr_3"), Err(next_board::thread_writes::NO_SYNC.into()), "none now");
+        // and still none once the board has listed its threads again, from core
+        // (twice: the board reads one list at a time, so the first is in place once core is asked for the second)
+        let n = listed.load(Ordering::SeqCst);
+        wait_for("the threads listed again", || listed.load(Ordering::SeqCst) > n + 1);
+        assert_eq!(b.stop_sync("thr_3"), Err(next_board::thread_writes::NO_SYNC.into()), "none after a list");
     }
 
     #[test]
