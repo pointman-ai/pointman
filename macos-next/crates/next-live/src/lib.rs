@@ -88,6 +88,10 @@ enum Want {
     Tasks(String),
     /// a project's epics (task_writes.rs)
     Epics(String),
+    /// dd-tasks (VEL-104): the open initiatives, for the Roadmap's headings (ListInitiatives; task_close.rs)
+    Initiatives,
+    /// dd-tasks (VEL-104): a run a link names, not among the recent ones (GetRun; task_close.rs)
+    Run(String),
     Attention,
     Read(String),
     /// your terminals open now (ListTerminals)
@@ -249,6 +253,12 @@ struct State {
     suggestions: HashMap<String, Vec<next_board::post_tasks::Suggestion>>,
     /// dd-tasks (VEL-104): Open the Mention's finds (thread_writes.rs)
     lists: thread_writes::Kept,
+    /// dd-tasks (VEL-104): the open initiatives once read, for the Roadmap (task_close.rs)
+    initiatives: Option<Vec<next_board::pb::Initiative>>,
+    /// dd-tasks (VEL-104): runs links named, as GetRun answered (task_close.rs)
+    runs_asked: HashMap<String, Result<next_board::pb::Run, String>>,
+    /// dd-tasks (VEL-104): how the last ListPostPins went, for Pinned's stale banner (pins.rs)
+    pins_load: Option<ListLoad>,
 }
 
 struct Shared {
@@ -877,6 +887,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::WorkflowEvents(n) => workflow_writes::events_of(shared, client, n),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
+        Want::Initiatives => task_close::initiatives_of(shared, client),
+        Want::Run(r) => task_close::run_of(shared, client, r),
         Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
         Want::File(f) => files::file_of(shared, client, f),
         Want::Search(q) => search::search_of(shared, client, q),
@@ -2485,6 +2497,58 @@ impl Board for LiveBoard {
             return Err(why);
         }
         sidebar_writes::read(&self.shared, &self.client, channel)
+    }
+
+    fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if archive { "archiving the project" } else { "restoring the project" }, None) {
+            return Err(why);
+        }
+        task_close::archive_project(&self.shared, &self.client, key, archive)
+    }
+
+    fn set_project_auto(&mut self, key: &str, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("a project's auto mode", None) {
+            return Err(why);
+        }
+        task_close::set_auto(&self.shared, &self.client, key, on)
+    }
+
+    /// dd-tasks (VEL-104): asked for the first time the Roadmap draws, then kept
+    fn initiatives(&self) -> Vec<next_board::pb::Initiative> {
+        let st = self.shared.state.lock().unwrap();
+        match &st.initiatives {
+            Some(got) => got.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Initiatives);
+                vec![]
+            }
+        }
+    }
+
+    /// dd-tasks (VEL-104): Loading until the first read, then how the last one went
+    fn pins_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().pins_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    fn reload_pins(&mut self) {
+        self.shared.want(Want::Pins);
+    }
+
+    /// dd-tasks (VEL-104): one of the recent runs, else GetRun's answer, asked once
+    fn run_place(&self, id: &str) -> Option<Result<next_board::pb::Run, String>> {
+        if let Some(r) = self.recent_runs().into_iter().find(|r| r.id == id) {
+            return Some(Ok(r));
+        }
+        let st = self.shared.state.lock().unwrap();
+        match st.runs_asked.get(id) {
+            Some(got) => Some(got.clone()),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Run(id.to_string()));
+                None
+            }
+        }
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)

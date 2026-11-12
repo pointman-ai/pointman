@@ -22,12 +22,14 @@
 //!     Pinned. ⌫ (Deny) is an approval's, which Next doesn't show yet
 //!   - ⇧↩ on a thread list's row with @N (Open the Mention, MB-859): its oldest unread post that names you, else
 //!     "No mentions of you left in this thread"; on a row without one, ⇧↩ is ↩
+//!   - a link to a project or an epic opens its board, to a workflow the Workflows screen on it, to Settings the
+//!     Settings window (they said "not in Pointman Next yet")
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, FontWeight, Pixels, Point, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Pixels, Point, PromptLevel, Window, div, prelude::*, px};
 use next_actions::{Outcome, Stroke};
 use next_board::thread_writes as tw;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -47,7 +49,7 @@ pub const A_ARCHIVED_BAR: u64 = 9_761;
 pub const A_UNARCHIVE: u64 = 9_762;
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 12] = [
+pub const RUNS: [&str; 14] = [
     "thread.rename",
     "thread.archive",
     "thread.stop_sync",
@@ -61,6 +63,9 @@ pub const RUNS: [&str; 12] = [
     "task.delete",
     "task.close_duplicate",
     "task.move_project",
+    // a project's (Archive or Restore, ⇧⌘A; its settings, ⌘I)
+    "project.archive",
+    "project.settings",
 ];
 
 /// What a row's menu is on (ThreadMenuRow.Scope, NeedsTarget).
@@ -100,6 +105,8 @@ pub struct Lists {
     pub mention: Option<String>,
     /// what the sidebar's U brings back (sidebar_menu.rs)
     pub undo: Option<super::sidebar_menu::Undo>,
+    /// a workflow link's workflow, opened once the Workflows screen is there
+    pub workflow: Option<String>,
 }
 
 /// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
@@ -151,6 +158,9 @@ pub fn record_items(button: Option<&str>) -> Vec<(String, &'static str, bool)> {
     items
 }
 
+/// The kinds of link this module opens (Root::open_link's `Link::NotHere`).
+pub const OPENS: [&str; 4] = ["project", "epic", "workflow", "settings"];
+
 /// What Mark Complete and Dismiss say once done (NeedsAct.said): "Marked complete", "Dismissed 2".
 pub fn needs_said(dismissed: bool, n: usize) -> String {
     match (dismissed, n) {
@@ -171,6 +181,17 @@ impl Root {
     pub(super) fn run_thread_write(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if id.starts_with("task.") {
             return self.run_task_key(id, cx);
+        }
+        if id == "project.archive" {
+            return self.archive_key(window, cx);
+        }
+        if id == "project.settings" {
+            let Some(v) = self.keys_projects() else {
+                self.status = "Open a project's board first".into();
+                cx.notify();
+                return false;
+            };
+            return v.update(cx, |v, cx| v.open_settings(cx));
         }
         let Some(thread) = self.current_thread() else { return false };
         let done = match id {
@@ -198,6 +219,63 @@ impl Root {
             return false;
         };
         v.update(cx, |v, cx| v.run_task_key(id, cx))
+    }
+
+    /// The project ⇧⌘A is on: the board the keys are on (a panel's, the Projects screen's), else the sidebar row the keys
+    /// are on, else the place open.
+    fn project_here(&self, cx: &gpui::App) -> Option<String> {
+        if let Some(k) = self.keys_projects().and_then(|v| v.read(cx).open_key().map(str::to_string)) {
+            return Some(k);
+        }
+        if self.area == Area::Sidebar
+            && let Some(crate::sidebar::Row::Item { place: crate::sidebar::Place::Project(k), .. }) = self.rows.get(self.cursor)
+        {
+            return Some(k.clone());
+        }
+        match &self.place {
+            crate::sidebar::Place::Project(k) => Some(k.clone()),
+            _ => None,
+        }
+    }
+
+    /// ⇧⌘A: an archived project restored at once; another asked first ("Archive VEL?"), then archived.
+    fn archive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use next_board::project_writes as pw;
+        let Some(key) = self.project_here(cx) else {
+            self.status = "Open a project's board first".into();
+            cx.notify();
+            return false;
+        };
+        let archived = self.board.borrow().projects().iter().any(|p| p.key == key && pw::archived(p));
+        if archived {
+            let done = self.board.borrow_mut().archive_project(&key, false);
+            self.status = match done {
+                Ok(()) => pw::restored_line(&key),
+                Err(why) => why,
+            };
+            self.refresh_rows();
+            cx.notify();
+            return true;
+        }
+        let answer = window.prompt(PromptLevel::Warning, &pw::ask(&key), Some(pw::CONFIRM), &["Archive", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |r, cx| r.archive_project_now(&key, cx));
+            }
+        })
+        .detach();
+        true
+    }
+
+    /// Archive answered yes: it leaves the lists, the status line saying Restore brings it back.
+    pub(crate) fn archive_project_now(&mut self, key: &str, cx: &mut Context<Self>) {
+        let done = self.board.borrow_mut().archive_project(key, true);
+        self.status = match done {
+            Ok(()) => next_board::project_writes::archived_line(key),
+            Err(why) => why,
+        };
+        self.refresh_rows();
+        cx.notify();
     }
 
     /// The projects screen the keys are on: the focused panel's board or task card, else the window's Projects.
@@ -413,6 +491,70 @@ impl Root {
         true
     }
 
+    /// A run's link (pointman://run/run_5611, RefLink.swift's `follow(.run)`): its thread at the post that started it.
+    /// False while core is asked where it is, so the link waits as a post's does (`pending_link`).
+    pub(super) fn open_run(&mut self, id: &str, link: &str, cx: &mut Context<Self>) -> bool {
+        let place = self.board.borrow().run_place(id);
+        match place {
+            None => {
+                self.pending_link = Some((link.to_string(), std::time::Instant::now()));
+                self.status = "Opening the run\u{2026}".into();
+                cx.notify();
+                false
+            }
+            Some(Ok(run)) => match next_board::thread_writes::run_link(&run) {
+                Some(to) => self.open_link(&to, cx),
+                None => {
+                    self.status = next_board::thread_writes::RUN_NO_THREAD.into();
+                    cx.notify();
+                    true
+                }
+            },
+            Some(Err(why)) => {
+                self.status = why;
+                cx.notify();
+                true
+            }
+        }
+    }
+
+    /// A link to a project or an epic (its board), a workflow (the Workflows screen on it), or Settings.
+    pub(super) fn open_kind(&mut self, kind: &str, id: &str, cx: &mut Context<Self>) {
+        match kind {
+            "project" | "epic" => {
+                let key = {
+                    let b = self.board.borrow();
+                    let projects = b.projects();
+                    if kind == "project" {
+                        projects.iter().find(|p| p.id == id || p.key == id).map(|p| p.key.clone())
+                    } else {
+                        projects.iter().map(|p| p.key.clone()).find(|k| b.epics(k).iter().any(|e| e.id == id || e.r#ref == id))
+                    }
+                };
+                match key {
+                    Some(key) => {
+                        let place = crate::sidebar::Place::Project(key);
+                        if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&place)) {
+                            self.cursor = ix;
+                        }
+                        self.open_place(place);
+                        self.area = Area::List;
+                    }
+                    None => self.status = format!("Couldn't find that {kind} on this board"),
+                }
+            }
+            "workflow" => {
+                self.open_place(crate::sidebar::Place::Workflows);
+                self.area = Area::List;
+                self.focus_view = true;
+                self.lists.workflow = Some(id.to_string());
+            }
+            "settings" => self.open_settings(cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
     /// The keys of an Inbox or Needs you panel that has them (the lists' and Needs you's, keys.toml's list.* and
     /// needs.*). None: the focused panel isn't one (or it's on Pinned, whose list has its own), or the key isn't theirs.
     pub(super) fn list_panel_key(&mut self, stroke: &Stroke, several: bool, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
@@ -572,13 +714,24 @@ impl Root {
             self.row_menu_run(&menu, run, &words, window, cx);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
+        // a workflow link's workflow, now that its screen is there
+        if let Some(name) = self.lists.workflow.clone()
+            && let Some(v) = self.workflows_view()
+        {
+            self.lists.workflow = None;
+            if !v.update(cx, |v, cx| v.open_by_name(&name, cx)) {
+                self.status = format!("Couldn't find the workflow {name} on this board");
+            }
+            cx.notify();
+        }
         if let Some(thread) = self.lists.mention.clone() {
             let found = self.board.borrow_mut().take_mention(&thread);
             if let Some(found) = found {
                 self.lists.mention = None;
                 match found {
+                    // by its post alone: a channel's mention (the sidebar's @) names no thread
                     Ok(Some(post)) => {
-                        self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+                        self.open_link(&format!("pm:post:{post}"), cx);
                     }
                     Ok(None) => self.status = tw::NO_MENTION.into(),
                     Err(why) => self.status = why,
@@ -1147,6 +1300,66 @@ mod tests {
         run(&root, cx, "task.close_not_needed");
         let closed = fixture.borrow().tasks("VEL").into_iter().find(|t| t.r#ref == "VEL-40").is_some_and(|t| next_board::task_close::closed(&t));
         assert!(closed, "{:?}", fixture.borrow().acts());
+    }
+
+    /// A run's link opens its thread (here a run with no trigger post); one the board hasn't got says so.
+    #[gpui::test]
+    fn a_runs_link_opens_its_thread(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let other = {
+            let b = fixture.borrow();
+            b.channels().iter().flat_map(|c| b.threads(&c.id)).map(|t| t.id.clone()).find(|t| t != PLANNING).expect("another thread")
+        };
+        let run: next_board::pb::Run = serde_json::from_value(serde_json::json!({"id": "run_77", "thread": {"id": other}})).expect("a run");
+        fixture.borrow_mut().machines.runs.insert(0, run);
+        root.update(cx, |r, cx| r.open_link("pm:run:run_77", cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other));
+        root.update(cx, |r, cx| r.open_link("pointman://run/run_5", cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), next_board::thread_writes::RUN_GONE);
+    }
+
+    /// A project's link opens its board, an epic's its project's, a workflow's the Workflows screen on it.
+    #[gpui::test]
+    fn project_epic_and_workflow_links_open_them(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let link = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, l: &str| {
+            root.update(cx, |r, cx| r.open_link(l, cx));
+            draw(cx);
+        };
+        link(&root, cx, "pm:project:GTM");
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Project("GTM".into()));
+        let epic = fixture.borrow().epics("VEL").into_iter().next().expect("one of VEL's epics");
+        link(&root, cx, &format!("pm:epic:{}", epic.id));
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Project("VEL".into()));
+        let flow = fixture.borrow().workflows().into_iter().next().expect("a workflow").name;
+        link(&root, cx, &format!("pm:workflow:{flow}"));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Workflows);
+        let v = root.read_with(cx, |r, _| r.workflows_view()).expect("the Workflows screen");
+        assert_eq!(v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone())), Some(flow), "on it");
+    }
+
+    /// ⇧⌘A on a project's board asks first, then archives it: it leaves Projects for its Archived fold; ⇧⌘A again
+    /// restores it.
+    #[gpui::test]
+    fn shift_cmd_a_archives_a_board_after_asking_and_restores_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        root.update(cx, |r, _| r.open_place(Place::Project("GTM".into())));
+        draw(cx);
+        run(&root, cx, "project.archive");
+        assert!(cx.has_pending_prompt(), "it asks first");
+        cx.simulate_prompt_answer("Archive");
+        draw(cx);
+        let archived = |f: &Fixture| f.borrow().projects().iter().any(|p| p.key == "GTM" && next_board::project_writes::archived(p));
+        assert!(archived(&fixture));
+        assert_eq!(status(&root, cx), "Archived GTM. Restore brings it back.");
+        let titles: Vec<String> = root.read_with(cx, |r, _| r.rows.iter().map(|r| r.title().to_string()).collect());
+        assert!(titles.contains(&"Archived".to_string()), "its fold: {titles:?}");
+        run(&root, cx, "project.archive");
+        assert!(!archived(&fixture), "restored");
+        assert_eq!(status(&root, cx), "Restored GTM");
     }
 
     /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;

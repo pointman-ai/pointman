@@ -51,6 +51,8 @@ pub(crate) enum Back {
     Record(String),
     /// a task deleted, and where it was among the tasks: back there (task_close.rs)
     Deleted { task: Box<crate::Task>, at: usize },
+    /// a project as it was before it was archived or restored, unless changed since (project_writes.rs)
+    Project { was: Box<crate::Project>, made: Box<crate::Project> },
     /// the workspace's Traces kept for as it was, unless it's been changed since (`now`: what the write made it)
     TraceDays { was: i32, now: i32 },
     /// your settings' keys as they were (config_writes.rs): (key, was, as the write made it), each put back unless
@@ -262,6 +264,11 @@ impl FixtureBoard {
                 }
                 Back::Deleted { task, at } => {
                     if self.put_back_deleted(*task, at) {
+                        lines.push(line);
+                    }
+                }
+                Back::Project { was, made } => {
+                    if self.put_back_project(*was, *made) {
                         lines.push(line);
                     }
                 }

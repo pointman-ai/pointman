@@ -135,6 +135,8 @@ pub enum What {
     Thread(Option<String>),
     /// a Project panel on this project's board (its key), or asking which
     Project(Option<String>),
+    /// dd-tasks (VEL-104): a Project panel on the Roadmap (`roadmap: true`)
+    Roadmap,
     Workflows,
     /// your pinned posts and side threads (an Inbox panel on its Pinned list)
     Pinned,
@@ -176,6 +178,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
             What::Side(format!("thr_{}", n("thread").unwrap_or_default()), format!("post_{}", n("root").unwrap_or_default()))
         }
         "project" if c.get("roadmap").and_then(Value::as_bool) != Some(true) => What::Project(s("project").map(str::to_string)),
+        "project" => What::Roadmap,
         "inbox" if s("list") == Some("workflows") => What::Workflows,
         "inbox" if s("list") == Some("pinned") => What::Pinned,
         "inbox" if s("list") == Some("machines") => What::Machines,
@@ -215,6 +218,7 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         },
         What::Project(Some(k)) => json!({"kind": "project", "project": k}),
         What::Project(None) => json!({"kind": "project"}),
+        What::Roadmap => json!({"kind": "project", "roadmap": true}),
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
         What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
         What::Machines => json!({"kind": "inbox", "list": "machines"}),
@@ -490,7 +494,7 @@ mod tests {
                 What::Empty
             ]
         );
-        assert_eq!(what(s.layouts[1].tree.leaves()[0].content.as_ref()), What::Kept("Roadmap".into()), "Next has no roadmap yet");
+        assert_eq!(what(s.layouts[1].tree.leaves()[0].content.as_ref()), What::Roadmap, "a Project panel on the Roadmap");
         let sides = s.sides.as_ref().expect("the side thread open in the thread panel");
         assert_eq!(sides["keyed"][0], "11111111-1111-4111-8111-111111111111");
     }
@@ -521,7 +525,7 @@ mod tests {
         assert_eq!(what(json!({"kind": "inbox", "list": "needs_you"}).as_object()), What::NeedsYou);
         assert_eq!(what(json!({"kind": "inbox", "list": "usage"}).as_object()), What::Kept("Telemetry".into()), "not in Next yet");
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
-        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Workflows, What::Inbox, What::NeedsYou, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
+        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");

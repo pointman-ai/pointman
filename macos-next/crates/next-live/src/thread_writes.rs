@@ -199,8 +199,9 @@ pub(crate) fn clear_record(shared: &Arc<Shared>, client: &Client, record: &str, 
 
 /// Asks core for the thread's oldest unread mention of you; what it comes to waits in `Kept::found`.
 pub(crate) fn find_mention(shared: &Arc<Shared>, client: &Client, channel: &str, thread: &str) {
-    shared.state.lock().unwrap().lists.found.remove(thread);
-    let (ch, th, back_th, took_th) = (channel.to_string(), thread.to_string(), thread.to_string(), thread.to_string());
+    let key = tw::mention_key(channel, thread).to_string();
+    shared.state.lock().unwrap().lists.found.remove(&key);
+    let (ch, th, back_th, took_th) = (channel.to_string(), thread.to_string(), key.clone(), key);
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| call::<Value>(c, "ListUnreadMentions", tw::mentions_request(&ch, &th))),
         back: Box::new(move |st, e| {

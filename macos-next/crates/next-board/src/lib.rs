@@ -42,6 +42,7 @@ pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod profiles;
+pub mod project_writes;
 pub mod sidebar_groups;
 pub mod task_close;
 pub mod task_writes;
@@ -1457,11 +1458,11 @@ pub trait Board {
     fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}): what it comes
-    /// to waits in `take_mention`
+    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}; `thread` empty:
+    /// the whole channel's): what it comes to waits in `take_mention`, by the thread (else the channel)
     fn find_mention(&mut self, _channel: &str, _thread: &str) {}
-    /// What a find for `thread`'s next mention came to, once: the post, none left, or core's words; None while it's
-    /// on its way (or nothing was asked)
+    /// What a find for `thread`'s (or a channel's) next mention came to, once: the post, none left, or core's words;
+    /// None while it's on its way (or nothing was asked)
     fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
         None
     }
@@ -1511,6 +1512,32 @@ pub trait Board {
     fn read_channel(&mut self, _channel: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// A project archived (ArchiveProject; `archive` false: RestoreProject), at once; asked first by the window
+    /// (project_writes.rs)
+    fn archive_project(&mut self, _key: &str, _archive: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A project's Auto mode on or off (UpdateProject `auto`), at once
+    fn set_project_auto(&mut self, _key: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The open initiatives in their order (ListInitiatives), that the Roadmap puts projects under (next-projects
+    /// roadmap.rs); none until they've come
+    fn initiatives(&self) -> Vec<pb::Initiative> {
+        vec![]
+    }
+    /// A run by its id, for its link (thread_writes::run_link): one of the recent runs, else as core says once asked
+    /// (GetRun). None while it's being asked; Err: core can't show it
+    fn run_place(&self, id: &str) -> Option<Result<pb::Run, String>> {
+        Some(self.recent_runs().into_iter().find(|r| r.id == id).ok_or_else(|| thread_writes::RUN_GONE.to_string()))
+    }
+    /// How the last read of your pins went (ListPostPins): Failed keeps the pins already here, under Pinned's stale
+    /// banner
+    fn pins_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// Your pins read again (Pinned's Retry)
+    fn reload_pins(&mut self) {}
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -3120,8 +3147,8 @@ impl Board for FixtureBoard {
     fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
         self.write_clear_record(record, version, done)
     }
-    fn find_mention(&mut self, _channel: &str, thread: &str) {
-        self.find_mention_now(thread)
+    fn find_mention(&mut self, channel: &str, thread: &str) {
+        self.find_mention_now(channel, thread)
     }
     fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
         self.take_mention_now(thread)
@@ -3155,6 +3182,17 @@ impl Board for FixtureBoard {
     }
     fn read_channel(&mut self, channel: &str) -> Result<(), String> {
         self.fixture_read_channel(channel)
+    }
+    fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
+        self.write_archive_project(key, archive)
+    }
+    fn set_project_auto(&mut self, key: &str, on: bool) -> Result<(), String> {
+        self.write_auto(key, on)
+    }
+
+    // dd-tasks (VEL-104): Pinned's stale banner, as a test sets it (`loads["pins"]`)
+    fn pins_load(&self) -> ListLoad {
+        self.load("pins")
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
