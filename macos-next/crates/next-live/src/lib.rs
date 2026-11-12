@@ -65,6 +65,7 @@ mod calls;
 // dd-calls-media (VEL-109): a call pane's direct path, its feed and its sound
 mod call_feed;
 mod call_path;
+mod call_share;
 mod call_sound;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
@@ -2795,6 +2796,15 @@ impl Board for LiveBoard {
 
     fn stop_sharing(&mut self) {
         calls::stop_sharing(&self.shared)
+    }
+
+    // dd-calls-media (VEL-109; call_share.rs): your screen, a window or the camera, up your call's pane
+    fn share_screen(&mut self) -> Result<(), String> {
+        call_share::screen(&self.shared, &self.client)
+    }
+
+    fn share_camera(&mut self) -> Result<(), String> {
+        call_share::camera(&self.shared, &self.client)
     }
 }
 

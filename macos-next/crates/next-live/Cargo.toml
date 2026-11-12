@@ -48,6 +48,12 @@ objc2-core-media = "0.3"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-audio-types", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioSourceNode", "AVAudioTime", "AVAudioTypes"] }
 objc2-core-audio-types = "0.3"
 block2 = "0.6"
+# a call's shares (call_share.rs): ScreenCaptureKit's picker and stream, the camera's frames (CoreVideo's pixel buffers,
+# on a dispatch queue), and AppKit's sleep and session notifications; all but objc2-screen-capture-kit already built
+objc2-screen-capture-kit = "0.3"
+objc2-core-video = "0.3"
+objc2-app-kit = "0.3"
+dispatch2 = "0.3"
 
 [dev-dependencies]
 next-device = { workspace = true, features = ["stand-in"] }

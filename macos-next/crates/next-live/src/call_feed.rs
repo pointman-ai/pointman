@@ -5,8 +5,14 @@
 //! - **Frames,** after `call_attached`, both ways: `nonce ‖ ciphertext ‖ tag`, ChaCha20-Poly1305 under the pane's key
 //!   with no associated data, the nonce `u32 BE direction ‖ u64 BE seq`. Each direction counts its own seq from 0, so
 //!   the one key never seals two frames under one nonce: 2 the agents' voices down, 3 the mic up, 4 the call's events
-//!   down (JSON), 5 this app's controls up (JSON); 6 and 7 are shares' (call-video.md), taken and passed over here
-//!   until the stage draws them. A sound frame seals `u64 captured_ms ‖ u64 seq ‖ one Opus packet`.
+//!   down (JSON), 5 this app's controls up (JSON), 6 your shares up and 7 someone else's down (call-video.md). A sound
+//!   frame seals `u64 captured_ms ‖ u64 seq ‖ one Opus packet`; a share frame `u64 captured_ms ‖ u64 seq ‖ u16 share_no
+//!   ‖ u16 width ‖ u16 height ‖ one whole JPEG`.
+//! - **Shares up (6):** newest wins: each share keeps one picture waiting, a newer one replacing it, and one share frame
+//!   goes per turn of the path, after the mic and the controls, so the voice is never stuck behind pictures. Until the
+//!   call's `share {on: true}` for it comes back, a share's newest goes again every 1 s.
+//! - **Shares down (7):** each share's newest is decoded off the path's thread to BGRA for the stage; one whose share
+//!   ends goes with it.
 //! - **Taken once:** the voices, the events and the shares each by seq, whichever path brings it: one at or below the
 //!   last taken is dropped before any crypto.
 //! - **What ends a path** (not the pane): a frame that doesn't open under the key with the direction and seq its nonce
@@ -20,13 +26,15 @@
 //!
 //! The key never leaves this file but sealed, and nothing here logs what a frame holds.
 
-use std::collections::VecDeque;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use next_board::VideoPicture;
 use next_board::call_room::{CallFeed, CallPane, CallRoom, Direct, FeedNow, PathState, Sound};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
@@ -53,6 +61,12 @@ pub(crate) const MOST_SHARE: usize = 256 << 10;
 pub(crate) const MOST_OPUS: usize = 4000;
 /// captured_ms, seq
 const SOUND_HEADER: usize = 8 + 8;
+/// captured_ms, seq, share_no, width, height
+const SHARE_HEADER: usize = 8 + 8 + 2 + 2 + 2;
+/// the most a share frame's JPEG can be: 256 KiB less the nonce, the header and the tag (262,094 bytes)
+pub(crate) const MOST_JPEG: usize = MOST_SHARE - 12 - SHARE_HEADER - 16;
+/// a share of yours goes again this often, until the call says it's on
+const SHARE_RESEND: Duration = Duration::from_secs(1);
 /// the mic waiting for its path, at most: 500 ms of it (call.md: "each way keeps up to 500 ms of sound per path"); past
 /// it the oldest goes
 const MIC_HELD: usize = 25;
@@ -139,6 +153,63 @@ pub(crate) fn open_json(wire: &[u8], direction: u32, key: &[u8; 32]) -> Option<(
 /// A JSON object sealed for `direction`.
 pub(crate) fn seal_json(key: &[u8; 32], direction: u32, seq: u64, v: &Value) -> Vec<u8> {
     seal(key, direction, seq, v.to_string().as_bytes())
+}
+
+/// A share frame's inside (call-video.md, "A share frame"): when it was captured (Unix ms), its seq, which share
+/// (CallShare.no), its size, and one whole JPEG.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShareFrame {
+    pub captured_ms: u64,
+    pub seq: u64,
+    pub no: u16,
+    pub width: u16,
+    pub height: u16,
+    pub jpeg: Vec<u8>,
+}
+
+/// A share frame as it goes: yours up (6), or the node's down (7) for tests.
+pub(crate) fn seal_share(key: &[u8; 32], direction: u32, f: &ShareFrame) -> Vec<u8> {
+    let plain = [
+        f.captured_ms.to_be_bytes().as_slice(),
+        &f.seq.to_be_bytes(),
+        &f.no.to_be_bytes(),
+        &f.width.to_be_bytes(),
+        &f.height.to_be_bytes(),
+        &f.jpeg,
+    ]
+    .concat();
+    seal(key, direction, f.seq, &plain)
+}
+
+/// A share frame of `direction` (7 down, 6 up): None unless it opens, its inner seq is its nonce's, its share's number
+/// isn't 0, it has a size, and it holds a JPEG's first bytes.
+pub(crate) fn open_share(wire: &[u8], direction: u32, key: &[u8; 32]) -> Option<ShareFrame> {
+    let (seq, plain) = open(wire, direction, key)?;
+    if plain.len() <= SHARE_HEADER + 2 {
+        return None;
+    }
+    let n8 = |at: usize| u64::from_be_bytes(plain[at..at + 8].try_into().unwrap());
+    let n2 = |at: usize| u16::from_be_bytes([plain[at], plain[at + 1]]);
+    let f = ShareFrame { captured_ms: n8(0), seq: n8(8), no: n2(16), width: n2(18), height: n2(20), jpeg: plain[SHARE_HEADER..].to_vec() };
+    (f.seq == seq && f.no != 0 && f.width > 0 && f.height > 0 && f.jpeg.starts_with(&[0xff, 0xd8])).then_some(f)
+}
+
+/// A JPEG to BGRA, for the stage. None: not one the image crate reads.
+fn decoded(seq: u64, jpeg: &[u8]) -> Option<VideoPicture> {
+    let mut rgba = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?.into_rgba8();
+    for px in rgba.pixels_mut() {
+        px.0.swap(0, 2);
+    }
+    let (width, height) = rgba.dimensions();
+    Some(VideoPicture { seq, width, height, bgra: rgba.into_raw() })
+}
+
+/// One picture of a share of yours, as its source handed it over.
+struct Shot {
+    jpeg: Vec<u8>,
+    width: u16,
+    height: u16,
+    captured_ms: u64,
 }
 
 /// The highest seq taken one way: a frame at or below it is dropped.
@@ -257,6 +328,14 @@ struct State {
     voices: Gate,
     events: Gate,
     shares: Gate,
+    /// your shares' way up (6): its next seq; each share's picture waiting to go (newest wins), by its number; each
+    /// one's newest and when it last went (for the resend until it's on); the share that went last, for taking turns
+    share_seq: u64,
+    share_waiting: BTreeMap<u16, Arc<Shot>>,
+    share_newest: HashMap<u16, (Arc<Shot>, Option<Instant>)>,
+    share_last: u16,
+    /// someone else's shares: the newest picture of each, by its number, decoded
+    pictures: HashMap<u16, Arc<VideoPicture>>,
     /// moves with each change the view would show
     version: u64,
 }
@@ -273,6 +352,8 @@ pub(crate) struct LiveCall {
     kit: Kit,
     state: Mutex<State>,
     stopped: AtomicBool,
+    /// someone else's share frames, to be decoded off the path's thread (the newest of each)
+    stage: Mutex<Option<Sender<ShareFrame>>>,
 }
 
 fn unix_now() -> i64 {
@@ -438,6 +519,12 @@ impl LiveCall {
                     return;
                 }
             }
+            // then one share frame, so the mic is never stuck behind pictures
+            if let Some(wire) = self.next_share()
+                && path.send(&wire).is_err()
+            {
+                return;
+            }
             if heard.elapsed() >= times.silence {
                 return;
             }
@@ -492,12 +579,15 @@ impl LiveCall {
                 self.heard(seq, &Value::Object(event));
             }
             SHARE_DOWN => {
-                // the stage draws these (call-video.md): opened, so one that doesn't still ends the path, and passed over
                 if !self.state.lock().unwrap().shares.fresh(seq) {
                     return Ok(());
                 }
-                let (seq, _share) = open(wire, SHARE_DOWN, &self.key).ok_or(())?;
-                self.state.lock().unwrap().shares.take(seq);
+                let frame = open_share(wire, SHARE_DOWN, &self.key).ok_or(())?;
+                if self.state.lock().unwrap().shares.take(frame.seq)
+                    && let Some(stage) = self.stage.lock().unwrap().as_ref()
+                {
+                    let _ = stage.send(frame);
+                }
             }
             _ => return Err(()),
         }
@@ -512,7 +602,17 @@ impl LiveCall {
             if s.stopped || !s.events.take(seq) {
                 return;
             }
+            let before = s.room.shares().to_vec();
             let flush = s.room.take(event);
+            // a share that ended (its `share {on: false}`, its person leaving, the call ending) takes its picture with it;
+            // a replay's `members` clears them only for its `share {on: true}`s to follow
+            if event["kind"] != "members" {
+                for gone in before {
+                    if !s.room.shares().iter().any(|r| r.id == gone.id || r.no == gone.no) {
+                        s.pictures.remove(&gone.no);
+                    }
+                }
+            }
             if event["kind"] == "floor"
                 && !self.me.is_empty()
                 && let Some(hands) = event["hands"].as_array()
@@ -528,6 +628,67 @@ impl LiveCall {
         }
         if let Some(c) = ended {
             c.stop();
+        }
+    }
+}
+
+impl LiveCall {
+    /// The next share frame to go on the path, sealed with the next share seq: the waiting picture of the share after
+    /// the one that went last (so two shares take turns). A share of yours the call hasn't said is on goes again 1 s
+    /// after it last went, its newest picture (call-video.md, "A still screen").
+    fn next_share(&self) -> Option<Vec<u8>> {
+        let mut s = self.state.lock().unwrap();
+        if s.stopped || s.link.is_none() || s.room.ended().is_some() {
+            return None;
+        }
+        let on: Vec<u16> = s.room.shares().iter().map(|r| r.no).collect();
+        let again: Vec<(u16, Arc<Shot>)> = s
+            .share_newest
+            .iter()
+            .filter(|(no, (_, went))| !on.contains(*no) && went.is_some_and(|t| t.elapsed() >= SHARE_RESEND))
+            .map(|(no, (shot, _))| (*no, shot.clone()))
+            .collect();
+        for (no, shot) in again {
+            s.share_waiting.entry(no).or_insert(shot);
+        }
+        let last = s.share_last;
+        let no = s.share_waiting.range(last.saturating_add(1)..).next().map(|(n, _)| *n).or_else(|| s.share_waiting.keys().next().copied())?;
+        let shot = s.share_waiting.remove(&no)?;
+        let seq = s.share_seq;
+        s.share_seq += 1;
+        s.share_last = no;
+        if let Some((_, went)) = s.share_newest.get_mut(&no) {
+            *went = Some(Instant::now());
+        }
+        drop(s);
+        let f = ShareFrame { captured_ms: shot.captured_ms, seq, no, width: shot.width, height: shot.height, jpeg: shot.jpeg.clone() };
+        Some(seal_share(&self.key, SHARE_UP, &f))
+    }
+
+    /// A share's newest picture, decoded: the stage's now, unless a newer one came first or the share's gone.
+    fn pictured(&self, no: u16, picture: VideoPicture) {
+        let mut s = self.state.lock().unwrap();
+        if s.stopped || s.pictures.get(&no).is_some_and(|p| p.seq >= picture.seq) {
+            return;
+        }
+        s.pictures.insert(no, Arc::new(picture));
+        s.version += 1;
+    }
+}
+
+/// Someone else's share frames, decoded one share's newest at a time, until the call goes.
+fn stage(call: Weak<LiveCall>, rx: std::sync::mpsc::Receiver<ShareFrame>) {
+    while let Ok(first) = rx.recv() {
+        // what came meanwhile: the newest of each share only
+        let mut newest: BTreeMap<u16, ShareFrame> = BTreeMap::new();
+        newest.insert(first.no, first);
+        while let Ok(more) = rx.try_recv() {
+            newest.insert(more.no, more);
+        }
+        for (no, f) in newest {
+            let Some(picture) = decoded(f.seq, &f.jpeg) else { continue };
+            let Some(c) = call.upgrade() else { return };
+            c.pictured(no, picture);
         }
     }
 }
@@ -648,6 +809,33 @@ impl CallFeed for Handle {
     fn closed(&self, reason: &str) {
         self.stop(Some(reason));
     }
+
+    fn picture(&self, no: u16) -> Option<Arc<VideoPicture>> {
+        self.state.lock().unwrap().pictures.get(&no).cloned()
+    }
+
+    /// A picture of one of your shares, to go up (6): it waits for its turn on the path, and a newer one replaces it.
+    /// One that can't be a share frame (share 0, no size, over 256 KiB) goes nowhere.
+    fn send_share(&self, no: u16, jpeg: Vec<u8>, width: u16, height: u16, captured_ms: u64) {
+        if no == 0 || width == 0 || height == 0 || jpeg.len() > MOST_JPEG || !jpeg.starts_with(&[0xff, 0xd8]) {
+            return;
+        }
+        let mut s = self.state.lock().unwrap();
+        if s.stopped || s.room.ended().is_some() {
+            return;
+        }
+        let shot = Arc::new(Shot { jpeg, width, height, captured_ms });
+        s.share_waiting.insert(no, shot.clone());
+        let went = s.share_newest.get(&no).and_then(|(_, w)| *w);
+        s.share_newest.insert(no, (shot, went));
+    }
+
+    /// One of your shares ended here: nothing more of it goes up.
+    fn end_share(&self, no: u16) {
+        let mut s = self.state.lock().unwrap();
+        s.share_waiting.remove(&no);
+        s.share_newest.remove(&no);
+    }
 }
 
 /// A call pane's feed, from what its node answered: its sound starts (when it's one this app plays), then its paths.
@@ -675,7 +863,13 @@ pub(crate) fn feed_with(pane: &CallPane, kit: Kit) -> Arc<Handle> {
         kit,
         state: Mutex::new(state),
         stopped: AtomicBool::new(false),
+        stage: Mutex::new(None),
     });
+    let (tx, rx) = channel::<ShareFrame>();
+    let weak = Arc::downgrade(&call);
+    if std::thread::Builder::new().name("live-call-stage".into()).spawn(move || stage(weak, rx)).is_ok() {
+        *call.stage.lock().unwrap() = Some(tx);
+    }
     if playable {
         start_sound(&call, &pane.down, &pane.up);
     }
@@ -769,6 +963,21 @@ mod tests {
         assert_eq!(place(&share), None);
         assert_eq!(place(&[0; 27]), None, "shorter than a nonce and a tag");
         assert_eq!(open_json(&seal(&KEY, EVENTS, 0, b"[1]"), EVENTS, &KEY), None, "an event is an object");
+    }
+
+    /// call-video.md, "Known answers": key bytes 0…31, captured_ms 1760576400123, 2 × 1, the JPEG ffd8ffd9
+    #[test]
+    fn share_frames_are_call_video_mds_known_answers() {
+        let f = |seq: u64, no: u16| ShareFrame { captured_ms: CAPTURED, seq, no, width: 2, height: 1, jpeg: vec![0xff, 0xd8, 0xff, 0xd9] };
+        let up = seal_share(&KEY, SHARE_UP, &f(0, 1));
+        assert_eq!(hex(&up), "0000000600000000000000003713e4c9e898a1a96be704fb2125d275e42527b66d121ac67fd8d6c58b9ad6f48f6ba9f69c4aeb6a0b64");
+        let down = seal_share(&KEY, SHARE_DOWN, &f(3, 2));
+        assert_eq!(hex(&down), "0000000700000000000000031e1f670304210a10fe0481d96b209d0cc61e6b6fa74e9333c0c0270f1a720eccb78be04af3def0a056da");
+        assert_eq!(open_share(&down, SHARE_DOWN, &KEY), Some(f(3, 2)));
+        assert_eq!(open_share(&up, SHARE_DOWN, &KEY), None, "not the direction asked for");
+        assert_eq!(open_share(&seal_share(&KEY, SHARE_DOWN, &f(4, 0)), SHARE_DOWN, &KEY), None, "share 0 is no share");
+        assert_eq!(open_share(&seal_share(&KEY, SHARE_DOWN, &ShareFrame { jpeg: vec![1, 2, 3], ..f(5, 2) }), SHARE_DOWN, &KEY), None, "not a JPEG");
+        assert_eq!(MOST_JPEG, 262_094);
     }
 
     #[test]
@@ -1095,6 +1304,8 @@ mod tests {
             Down::Frame(seal_voice(&KEY, MIC, &Voice { captured_ms: 1, seq: 0, opus: PACKET.to_vec() })),
             Down::Frame(seal_json(&KEY, CONTROLS, 0, &json!({"kind": "mute", "on": true}))),
             Down::Frame(vec![0; MOST + 1]),
+            Down::Frame(seal_share(&KEY, SHARE_DOWN, &ShareFrame { captured_ms: 1, seq: 0, no: 0, width: 2, height: 1, jpeg: vec![0xff, 0xd8, 0xff, 0xd9] })),
+            Down::Frame(seal_share(&KEY, SHARE_UP, &ShareFrame { captured_ms: 1, seq: 0, no: 1, width: 2, height: 1, jpeg: vec![0xff, 0xd8, 0xff, 0xd9] })),
             Down::Text("{}".into()),
         ];
         let n = bad.len();
@@ -1105,6 +1316,56 @@ mod tests {
         }
         until("attached again", || node.attached() == n + 1 && attached(&feed));
         assert!(feed.now().room.ended().is_none(), "the pane stays");
+    }
+
+    /// A JPEG of `w` × `h`, all one colour
+    fn jpeg(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(w, h, image::Rgb([200, 10, 10]));
+        let mut out = std::io::Cursor::new(vec![]);
+        img.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    }
+
+    /// Your share's pictures go up newest first, one waiting at a time, and again every 1 s until the call says it's on;
+    /// someone else's come down to the stage, and go with their share.
+    #[test]
+    fn shares_go_up_newest_first_and_again_until_on_and_others_come_down_to_the_stage() {
+        let node = Node::new();
+        let cards = Cards::default();
+        let feed = feed_with(&pane(Direct::default()), kit(Arc::new(WsDial), &cards, times()));
+        let (older, newer) = (jpeg(4, 2), jpeg(8, 4));
+        feed.send_share(1, older, 4, 2, 10);
+        feed.send_share(1, newer.clone(), 8, 4, 20);
+        feed.send_share(0, newer.clone(), 8, 4, 30);
+        feed.send_share(2, vec![0; MOST_JPEG + 1], 8, 4, 40);
+        feed.direct(at(node.port));
+        until("attached", || attached(&feed));
+        until("the share's picture up", || !node.up(1).is_empty());
+        std::thread::sleep(Duration::from_millis(300));
+        let shares = |no: usize| -> Vec<ShareFrame> { node.up(no).iter().filter_map(|w| open_share(w, SHARE_UP, &KEY)).collect() };
+        let first = shares(1);
+        assert_eq!(first.len(), 1, "newest wins: one waiting, the newer took the older's place");
+        assert_eq!((first[0].seq, first[0].no, first[0].width, first[0].height, first[0].captured_ms), (0, 1, 8, 4, 20));
+        assert_eq!(first[0].jpeg, newer);
+        until("again after a second", || shares(1).len() == 2);
+        assert_eq!(shares(1)[1].seq, 1, "the same picture, with the next seq");
+        node.event(0, json!({"kind": "share", "id": "share_1", "no": 1, "handle": "james", "share": "screen", "title": "Display 1", "on": true}));
+        until("the stage has it", || feed.now().room.shares().len() == 1);
+        let sent = shares(1).len();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(shares(1).len(), sent, "on: it isn't sent again");
+
+        // someone else's, down to the stage
+        node.event(1, json!({"kind": "share", "id": "share_2", "no": 2, "handle": "loupe", "share": "camera", "title": "Camera", "on": true}));
+        node.send(Down::Frame(seal_share(&KEY, SHARE_DOWN, &ShareFrame { captured_ms: 1, seq: 0, no: 2, width: 6, height: 2, jpeg: jpeg(6, 2) })));
+        until("its picture", || feed.picture(2).is_some());
+        let p = feed.picture(2).unwrap();
+        assert_eq!((p.width, p.height, p.bgra.len()), (6, 2, 6 * 2 * 4));
+        assert!(p.bgra[2] > 150 && p.bgra[0] < 60, "red, in BGRA: {:?}", &p.bgra[..4]);
+        node.event(2, json!({"kind": "share", "id": "share_2", "no": 2, "handle": "loupe", "share": "camera", "on": false}));
+        until("its picture goes with it", || feed.picture(2).is_none());
+        feed.end_share(1);
+        assert!(feed.state.lock().unwrap().share_newest.is_empty(), "ended here: nothing more of it goes up");
     }
 
     #[test]
