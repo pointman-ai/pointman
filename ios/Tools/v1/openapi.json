@@ -13361,6 +13361,13 @@
    "NodeCredential": {
     "description": "A form for one of an extension's accounts: what the apps draw its sheet from.",
     "properties": {
+     "fields": {
+      "description": "The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {\"kind\":\"env\",\"vars\":{name: value}}.",
+      "items": {
+       "$ref": "#/components/schemas/NodeCredentialField"
+      },
+      "type": "array"
+     },
      "have": {
       "format": "int32",
       "type": "integer"
@@ -13391,6 +13398,33 @@
       "type": "string"
      },
      "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "NodeCredentialField": {
+    "properties": {
+     "name": {
+      "description": "The variable it's kept as in the record: URL.",
+      "type": "string"
+     },
+     "optional": {
+      "description": "May be left empty, and an empty one isn't stored.",
+      "type": "boolean"
+     },
+     "placeholder": {
+      "type": "string"
+     },
+     "plain": {
+      "description": "Shown as it's typed (a URL, an email); hidden otherwise.",
+      "type": "boolean"
+     },
+     "title": {
+      "type": "string"
+     },
+     "value": {
+      "description": "The pattern the whole entry must match.",
       "type": "string"
      }
     },

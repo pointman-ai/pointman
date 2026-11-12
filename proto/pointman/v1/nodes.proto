@@ -82,6 +82,21 @@ message Node {
     int32 have = 8;
     // The extension signs the person in itself: the sheet offers Sign in.
     bool sign_in = 9;
+    // The values it asks for one by one, in place of one value (MB-912): sealed together as the item's
+    // record, {"kind":"env","vars":{name: value}}.
+    repeated Field fields = 10;
+    message Field {
+      // The variable it's kept as in the record: URL.
+      string name = 1;
+      optional string title = 2;
+      // The pattern the whole entry must match.
+      optional string value = 3;
+      optional string placeholder = 4;
+      // Shown as it's typed (a URL, an email); hidden otherwise.
+      bool plain = 5;
+      // May be left empty, and an empty one isn't stored.
+      bool optional = 6;
+    }
   }
   message Publishing {
     // The folder it watches.
