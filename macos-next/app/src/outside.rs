@@ -332,6 +332,38 @@ mod tests {
         assert_eq!(side(&root, cx), [(root_id, 4, Some(reply))], "at the reply once they're in");
     }
 
+    /// A post's side thread opened with its replies button (PostEvent::OpenSide, as the chip's click sends it) while
+    /// its replies are still loading: its first post alone meanwhile, then all of them once they come and the board's
+    /// poll sees it. In Pointman Next it showed no replies at all (VEL-96).
+    #[gpui::test]
+    fn a_side_thread_opened_with_its_button_shows_its_replies_once_they_come(cx: &mut TestAppContext) {
+        use next_board::Board as _;
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let root_id = fixture.borrow().posts("thr_28818")[1].id.clone();
+        fixture.borrow_mut().add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        fixture.borrow_mut().sides_later = true;
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = window_on(board, cx);
+        from_outside(&root, cx, &["pointman://thread/28818"]);
+        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
+        cx.update(|_, cx| {
+            let ctx = posts.read(cx).ctx().clone();
+            ctx.emit(next_posts::ctx::PostEvent::OpenSide(root_id.clone()), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                r.panels.inside.values().map(|s| (s.root.clone(), s.posts.read(cx).posts().len())).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(shown(&root, cx), [(root_id.clone(), 1)], "inside its thread's panel, its first post alone");
+        fixture.borrow_mut().sides_come();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(shown(&root, cx), [(root_id, 4)], "its replies once they're in");
+    }
+
     #[test]
     fn the_inbox_keeps_links_in_order_until_taken() {
         let inbox = Inbox::default();

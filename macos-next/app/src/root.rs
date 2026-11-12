@@ -626,6 +626,7 @@ impl Root {
         self.sides_board_changed(cx);
         self.refresh_rows();
         let open = self.current_thread();
+        let open_item = self.open_thread_item().cloned();
         // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,
         // it stays at the top, where new threads come in
         let top = self.items_list.logical_scroll_top();
@@ -643,6 +644,10 @@ impl Root {
         // a thread Today kept beside its list is picked in it once it's there; else it stays kept
         if self.item_ix.is_some() {
             self.kept = None;
+        } else if self.kept.is_none() && matches!(self.place, Place::Today | Place::Channel(_)) {
+            // the open thread has left the list (read, it's no longer one of Today's): it stays open beside it, as a
+            // place opened on it keeps it (open_place). It closed, and a side thread inside its panel with it (VEL-95)
+            self.kept = open_item;
         }
         if let Some(id) = open {
             let before = self.posts.len();
@@ -4027,6 +4032,27 @@ mod tests {
         root.read_with(cx, |r, _| {
             assert!(r.items.iter().all(|i| i.thread.as_deref() != Some(picked.as_str())), "read, it isn't one of Today's now");
             assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open beside Today");
+            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
+        });
+    }
+
+    /// The thread open in Today's list stays open when a board change takes it out of the list (opening it read it, so
+    /// it's no longer one of the threads that mention you): beside the list, nothing picked, as Today keeps a thread
+    /// opened elsewhere. It closed, and a side thread inside its panel with it (VEL-95).
+    #[gpui::test]
+    fn the_open_thread_stays_when_the_board_takes_it_out_of_todays_list(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.current_thread(), r.item_ix)), (Place::Today, Some("thr_28818".into()), Some(0)));
+        board.borrow_mut().start_thread("ch_3", "the newest", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "read, it isn't one of Today's now");
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "it stays open beside Today");
             assert_eq!(r.item_ix, None, "nothing picked in Today's list");
             assert!(!r.posts.is_empty(), "its posts stay");
         });
