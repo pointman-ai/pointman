@@ -27,6 +27,7 @@ pub mod post;
 pub mod ring;
 pub mod status;
 pub mod text;
+pub mod tiles;
 
 use std::rc::Rc;
 
@@ -721,6 +722,15 @@ impl ThreadView {
     pub fn ring_open(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = self.ringed() else { return false };
         self.ring_off(cx);
+        // a grid's "+n": all its files, here, as a click on it shows them (tiles.rs)
+        if let ring::Kind::More(key) = &item.kind {
+            self.ctx.state.borrow_mut().expanded.insert(key.clone());
+            if let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) {
+                self.list.splice(ix..ix + 1, 1);
+            }
+            cx.notify();
+            return true;
+        }
         let on = self.ctx.on_event.clone();
         cx.defer(move |cx| on(item.opens, cx));
         true

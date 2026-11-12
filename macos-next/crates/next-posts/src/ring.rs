@@ -25,6 +25,9 @@ pub enum Kind {
     Author,
     Chip,
     File,
+    /// a grid's "+n" tile: ↩ shows all its files, as a click on it does; the key the posts keep once it has
+    /// (tiles.rs `more_key`)
+    More(String),
     Words,
 }
 
@@ -70,13 +73,19 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
     for l in &post.links {
         out.push(Item { id: format!("link {l}"), kind: Kind::Chip, opens: PostEvent::Open(l.clone()), label: format!("Link: {}", place(l)) });
     }
-    for b in &post.blocks {
+    for (block_ix, b) in post.blocks.iter().enumerate() {
         if let Some(Family::Files(f)) = &b.family {
-            for fr in &f.files {
-                let Some(file) = fr.file.as_option().map(|x| x.id.clone()) else { continue };
-                let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
-                let version = fr.version.as_option().map(|v| v.id.clone());
-                out.push(Item { id: format!("file {file}"), kind: Kind::File, opens: PostEvent::OpenFile { file, version }, label: format!("File: {name}") });
+            // the tiles its grid draws: the first eight, the last "+n" for the rest, until that's clicked (PostKeys.swift)
+            let files: Vec<_> = f.files.iter().filter_map(|fr| Some((fr.file.as_option()?.id.clone(), fr.version.as_option().map(|v| v.id.clone())))).collect();
+            let key = crate::tiles::more_key(&post.id, block_ix);
+            let (count, more) = crate::tiles::grid_count(files.len(), ctx.state.borrow().expanded.contains(&key));
+            for (i, (file, version)) in files.into_iter().take(count).enumerate() {
+                let (kind, label) = if more > 0 && i == count - 1 {
+                    (Kind::More(key.clone()), format!("{more} more files"))
+                } else {
+                    (Kind::File, format!("File: {}", ctx.file_name(&file).unwrap_or_else(|| file.clone())))
+                };
+                out.push(Item { id: format!("file {file}"), kind, opens: PostEvent::OpenFile { file, version }, label });
             }
         }
     }

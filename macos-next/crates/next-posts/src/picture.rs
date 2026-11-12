@@ -36,14 +36,24 @@ impl PostCtx {
     /// `file`'s picture for a tile at most `max_px` on its long side, at the version its post attached (none: the
     /// latest).
     pub fn picture(&self, file: &str, version: Option<&str>, max_px: u32) -> Picture {
-        if let Some(i) = self.image(file) {
+        match self.picture_rendition(file, version) {
+            Some(r) => self.picture_of_rendition(file, &r, max_px),
+            None => self.image(file).map(Picture::Image).unwrap_or(Picture::Nothing),
+        }
+    }
+
+    /// `r` drawn for `file`'s tile, at most `max_px` on its long side: the board's own bytes for the file where it holds
+    /// them (the fixture's), else its copy fetched at that size. A waveform's file is "" (its bytes aren't the file's).
+    pub fn picture_of_rendition(&self, file: &str, r: &Rendition, max_px: u32) -> Picture {
+        if !file.is_empty()
+            && let Some(i) = self.image(file)
+        {
             return Picture::Image(i);
         }
-        let Some(r) = self.picture_rendition(file, version) else { return Picture::Nothing };
         let board = self.board.borrow();
-        match board.media_sized(&r, max_px) {
+        match board.media_sized(r, max_px) {
             Some(path) => Picture::Path(path),
-            None if board.media_problem(&r).is_some() => Picture::Nothing,
+            None if board.media_problem(r).is_some() => Picture::Nothing,
             None => Picture::Waiting,
         }
     }
@@ -57,21 +67,11 @@ impl PostCtx {
         }
     }
 
-    /// The rendition its tile draws: from the thread's linked summary of that version (none named: its newest summary),
-    /// else from the file as the board has it at that version (no such summary, or one with no renditions).
+    /// The rendition its tile draws, as `shown` finds it (tiles.rs): from the thread's linked summary of that version
+    /// (none named: its newest summary), else from the file as the board has it at that version (no such summary, or
+    /// one with no renditions); for an image shared as it is, the image itself.
     fn picture_rendition(&self, file: &str, version: Option<&str>) -> Option<Rendition> {
-        let mut of = self.linked.files.iter().filter(|f| f.id == file);
-        let summary = match version {
-            Some(v) => of.find(|f| f.version.as_option().is_some_and(|x| x.id == v)),
-            None => of.max_by_key(|f| f.number.unwrap_or(0)),
-        };
-        match summary {
-            Some(s) if !s.renditions.is_empty() => next_board::files::picture_of(&s.renditions).cloned(),
-            _ => {
-                let f = self.board.borrow().file(file)?;
-                next_board::files::version(&f, version).and_then(next_board::files::picture).cloned()
-            }
-        }
+        self.shown(file, version).picture
     }
 }
 
