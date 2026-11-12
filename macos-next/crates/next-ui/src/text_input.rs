@@ -93,7 +93,13 @@ pub struct TextInput {
     plain: bool,
     /// the prompt's colour, where it isn't the theme's tertiary (`prompt`)
     prompt: Option<fn(&next_theme::Palette) -> gpui::Rgba>,
+    /// dd-files: a secret's value (Swift's SecureField, `masked`): drawn as a dot a character, never copied, cut or
+    /// handed to the input method
+    masked: bool,
 }
+
+/// what a masked field draws for each character
+const DOT: char = '•';
 
 /// What a key meant for the open suggestion list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,8 +130,40 @@ impl TextInput {
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None, plain: false, prompt: None,
+            file_paste: None, plain: false, prompt: None, masked: false,
         }
+    }
+
+    /// dd-files: a secret's value: a dot for each character, and its words stay in it (no copy, no cut, nothing for
+    /// the input method to read). One line.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
+    }
+
+    /// What it draws: its words, or a masked field's dots.
+    pub fn shown(&self) -> SharedString {
+        if self.masked { DOT.to_string().repeat(self.content.chars().count()).into() } else { self.content.clone() }
+    }
+
+    /// An offset in its words, in what it draws.
+    fn to_shown(&self, offset: usize) -> usize {
+        if !self.masked {
+            return offset;
+        }
+        self.content[..offset.min(self.content.len())].chars().count() * DOT.len_utf8()
+    }
+
+    /// An offset in what it draws, in its words.
+    fn from_shown(&self, offset: usize) -> usize {
+        if !self.masked {
+            return offset;
+        }
+        self.content.char_indices().nth(offset / DOT.len_utf8()).map_or(self.content.len(), |(i, _)| i)
     }
 
     /// Drawn plain, as a SwiftUI `.plain` field: no box of its own, the text in its parent's size, for a parent that
@@ -237,11 +275,11 @@ impl TextInput {
     }
 
     fn position_of(&self, offset: usize) -> Option<Point<Pixels>> {
-        position_in(&self.layout, self.line_height, offset)
+        position_in(&self.layout, self.line_height, self.to_shown(offset))
     }
 
     fn offset_at(&self, p: Point<Pixels>) -> usize {
-        offset_in(&self.layout, self.line_height, p)
+        self.from_shown(offset_in(&self.layout, self.line_height, p))
     }
 
     fn vertical(&mut self, dir: f32, extend: bool, cx: &mut Context<Self>) {
@@ -421,14 +459,14 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -565,6 +603,10 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
+        // a secret's words aren't the input method's to read
+        if self.masked {
+            return None;
+        }
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
         Some(self.content[range].to_string())
@@ -829,10 +871,11 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let p = next_theme::palette(cx);
-        let content = input.content.clone();
-        let selected = input.selected_range.clone();
-        let cursor = input.cursor_offset();
-        let marked = input.marked_range.clone();
+        // a masked field lays out its dots, its offsets in them (dd-files)
+        let content = input.shown();
+        let selected = input.to_shown(input.selected_range.start)..input.to_shown(input.selected_range.end);
+        let cursor = input.to_shown(input.cursor_offset());
+        let marked = input.marked_range.clone().map(|r| input.to_shown(r.start)..input.to_shown(r.end));
         let multiline = input.multiline;
         let scroll_before = input.scroll_y;
         let placeholder_text = input.placeholder.clone();
@@ -1010,6 +1053,30 @@ mod tests {
         let w = cx.add_window(|_, cx| TextInput::new(cx, "Reply..."));
         let e = w.root(cx).unwrap();
         (w, e)
+    }
+
+    /// dd-files: a masked field (a secret's value) draws a dot a character, its offsets kept apart from the dots'; its
+    /// words aren't copied, cut or read by the input method, and its value is still its words.
+    #[gpui::test]
+    fn a_masked_field_draws_dots_and_keeps_its_words_to_itself(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let w = cx.add_window(|_, cx| TextInput::new(cx, "Value").masked());
+        w.update(cx, |t, win, cx| {
+            t.replace_text_in_range(None, "ab日", win, cx);
+            assert_eq!((t.value(), t.shown().as_ref()), ("ab日", "•••"));
+            // a, b and 日 at 0, 1 and 2..5; their dots at 0, 3 and 6..9
+            assert_eq!((t.to_shown(2), t.to_shown(5)), (6, 9));
+            assert_eq!((t.from_shown(6), t.from_shown(9), t.from_shown(4)), (2, 5, 1));
+            assert_eq!(t.text_for_range(0..3, &mut None, win, cx), None, "nothing for the input method to read");
+            cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+            t.selected_range = 0..5;
+            t.copy(&Copy, win, cx);
+            t.cut(&Cut, win, cx);
+            assert_eq!(t.value(), "ab日", "not cut");
+        })
+        .unwrap();
+        let clip = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(clip.as_deref(), Some("before"), "not copied");
     }
 
     #[gpui::test]

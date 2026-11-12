@@ -54,6 +54,8 @@ pub mod today;
 pub mod trace_pages;
 pub mod workflow_writes;
 pub mod writes;
+/// dd-files: a secret stored from the app (VaultWrite)
+pub mod vault;
 // dd-files
 pub mod uploads;
 pub use uploads::UploadState;
@@ -1102,6 +1104,15 @@ pub trait Board {
     fn take_refused(&mut self) -> Vec<String> {
         vec![]
     }
+    /// dd-files: a secret sealed on this Mac to each machine core names, and stored (vault.rs, Swift's VaultWrite);
+    /// what it came to waits for `take_secret_stored`. Err: it couldn't start.
+    fn store_secret(&mut self, _draft: vault::SecretDraft) -> Result<(), String> {
+        Err(vault::NO_SECRETS.into())
+    }
+    /// what a store came to, the first not yet taken
+    fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
+        None
+    }
     /// Changes some of your settings (`UpdateConfig {version, values, on}`, as Swift's `setConfig`): `links_open`,
     /// `today_sections`, `terminal_config` and `mac_updates` read the new values at once, and core is told after. A
     /// value of null takes the key off (back to its default). One core turns down is put back unless it's been changed
@@ -1222,6 +1233,9 @@ pub trait Board {
     fn file(&self, _id: &str) -> Option<File> {
         None
     }
+    /// dd-files: one file read again, so a later `file` has a version made since (an artifact panel's look every 30 s,
+    /// ArtifactPanel.swift). A board whose files don't change by themselves has nothing to read.
+    fn file_again(&self, _id: &str) {}
     /// a file's notes, in time order, those without a timecode last (ListNotes)
     fn notes(&self, _file: &str) -> Vec<Note> {
         vec![]
@@ -2790,6 +2804,14 @@ impl Board for FixtureBoard {
 
     fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
         self.write_remove_mcp_server(name)
+    }
+
+    fn store_secret(&mut self, draft: vault::SecretDraft) -> Result<(), String> {
+        self.fixture_store_secret(draft)
+    }
+
+    fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
+        self.fixture_take_secret()
     }
 
     fn take_refused(&mut self) -> Vec<String> {

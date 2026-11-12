@@ -81,6 +81,12 @@ pub mod asset_links;
 // dd-files: a file tile's own menu (VEL-102)
 #[path = "file_menu.rs"]
 pub mod file_menu;
+/// dd-files: a chart post's chart in a window of its own
+#[path = "chart_window.rs"]
+pub mod chart_window;
+/// dd-files: a secret's store form, from a secret ask's Add it
+#[path = "secret_form.rs"]
+pub mod secret_form;
 /// links opened from outside the app: a browser's, a banner's (VEL-94)
 #[path = "outside.rs"]
 pub mod outside;
@@ -160,6 +166,10 @@ pub struct Root {
     /// `app.vignette`), as the window draws them
     pub(crate) look: next_board::LookConfig,
     settings_window: Option<AnyWindowHandle>,
+    /// dd-files: the chart windows open, by their chart's block (chart_window.rs)
+    chart_windows: Vec<(String, AnyWindowHandle)>,
+    /// dd-files: a secret ask's Add it, its form waiting for the frame (secret_form.rs)
+    secret_wanted: Option<secret_form::Asked>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
@@ -362,6 +372,8 @@ impl Root {
             today,
             today_keys: false,
             settings_window: None,
+            chart_windows: vec![],
+            secret_wanted: None,
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,
@@ -2965,6 +2977,12 @@ impl Root {
                         }
                         e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
                             let _ = root.update(cx, |r, cx| r.file_menu_event(e, r.thread_of_view(view), cx));
+                        }
+                        next_posts::ctx::PostEvent::OpenChart { post, block } => {
+                            let _ = root.update(cx, |r, cx| r.open_chart_window(r.thread_of_view(view), &post, &block, cx));
+                        }
+                        next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                            let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, r.thread_of_view(view), cx));
                         }
                         next_posts::ctx::PostEvent::Pressed => {
                             let _ = root.update(cx, |r, cx| {

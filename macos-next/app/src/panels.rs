@@ -38,6 +38,9 @@ pub mod arranged;
 /// dd-tasks: task and file panels (a child of this module)
 #[path = "task_panels.rs"]
 pub mod task_panels;
+/// dd-files: a page that's a file, live in a panel and following its newest version (a child of this module)
+#[path = "artifact.rs"]
+pub mod artifact;
 pub use sides::{Side, SidePlace};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
@@ -642,6 +645,8 @@ pub struct Panels {
     pub near_top: Option<TileId>,
     /// each panel's bounds as last laid out, kept before the window's rects are forgotten for the next draw
     pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
+    /// dd-files: the page panels that are artifacts, and what each follows (artifact.rs)
+    pub artifacts: artifact::Artifacts,
     next: u64,
 }
 
@@ -680,6 +685,7 @@ impl Panels {
             lifted: None,
             near_top: None,
             laid: HashMap::new(),
+            artifacts: Default::default(),
             next: 2,
         }
     }
@@ -3614,7 +3620,8 @@ impl Root {
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
-            Panel::Page(v) => What::Page(v.read(cx).content()),
+            // dd-files: an artifact's page is kept as Swift's artifact (artifact.rs)
+            Panel::Page(v) => What::Page(self.artifact_content(v).unwrap_or_else(|| v.read(cx).content())),
             Panel::Inbox => What::Inbox,
             Panel::NeedsYou => What::NeedsYou,
             Panel::Side(s) => What::Side(s.thread.clone(), s.root.clone()),
@@ -3940,6 +3947,16 @@ impl Root {
                             r.press_wanted = Some(view);
                             r.file_menu_event(e, Some(thread.clone()), cx)
                         });
+                    }
+                    // dd-files: a chart post's chart in its window (chart_window.rs)
+                    next_posts::ctx::PostEvent::OpenChart { post, block } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
+                    }
+                    // dd-files: a secret ask's Add it (secret_form.rs)
+                    next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
                     }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {
