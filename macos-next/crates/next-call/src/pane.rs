@@ -1497,6 +1497,9 @@ impl Focusable for CallView {
 
 impl Render for CallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the view's size as it was last drawn, read before its rects go (before its first frame: a Mac panel's
+        // usual), for where the stage goes
+        let size = self.rects.borrow().get(&A_ROOT).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((360., 720.));
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -1507,8 +1510,6 @@ impl Render for CallView {
         if !look.joined_here() && look.phase() != Phase::Ended {
             return root.child(self.not_joined_el(&p, cx));
         }
-        // the view's size as it was last drawn (before its first: a Mac panel's usual), for where the stage goes
-        let size = self.rects.borrow().get(&A_ROOT).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((360., 720.));
         let fit = stage_fit(size.0, size.1, None);
         let staged = look.feed.as_ref().is_some_and(|f| !f.room.shares().is_empty()) && look.phase() != Phase::Ended;
         let faces = look.faces();
