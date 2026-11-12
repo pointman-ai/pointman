@@ -53,6 +53,8 @@ const A_PILL: u64 = 300_021;
 const A_SHARE_MENU: u64 = 300_022;
 const A_EXPLAIN: u64 = 300_023;
 const A_STAGE_STOP: u64 = 300_024;
+/// the header's Transcribed tag
+const A_BADGE: u64 = 300_025;
 /// a share on the stage: + its place (the large one first)
 const A_SHARE0: u64 = 300_030;
 const SHARES: usize = 16;
@@ -66,6 +68,8 @@ const A_BUSY0: u64 = 300_200;
 const A_CAPTION0: u64 = 300_300;
 /// an invite picker's row: + its place
 const A_INVITE0: u64 = 300_600;
+/// a face's name: + the face's place
+const A_NAME0: u64 = 300_800;
 const A_END: u64 = 310_000;
 const FACES: usize = 100;
 const CAPTIONS: usize = 200;
@@ -883,6 +887,9 @@ const CAPTIONS_LEAST: f32 = 120.;
 const CAPTIONS_WIDTH: f32 = 280.;
 /// a face on the stage (PaneCallStage.swift's `CallFace(size: 40)`)
 const STAGE_FACE: f32 = 40.;
+/// a face's tile on the stage: as wide as a full face's (68 + 24), so its name stays whole and the faces wrap as the
+/// full stage's do, three to a row in a narrow panel (loupe, VEL-119)
+const STAGE_TILE: f32 = 68. + 24.;
 /// from this wide, what's shown sits beside the captions, not under them (PaneCallView.swift's `wide`)
 const SHOWN_BESIDE: f32 = 640.;
 
@@ -925,6 +932,7 @@ impl CallView {
             div()
                 .id("call-sharing")
                 .relative()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(pt(Space::XS))
@@ -943,32 +951,40 @@ impl CallView {
                 .child(words)
                 .child(icon("xmark").size(9.).color(p.alert_ink))
         });
+        // one line while it all fits; else it wraps, and as the Transcribed tag comes before the pill, the pill goes
+        // under on a line of its own, whole (CallStatus.swift's ViewThatFits), before anything reaches the panel's
+        // edge; the line itself is cut last (loupe, VEL-119)
         div()
             .relative()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(pt(Space::S))
+            .gap_x(pt(Space::S))
+            .gap_y(pt(Space::XS))
             .child(track(&self.rects, A_STATUS))
             // flex_none: an empty box shrinks first, and the Sharing pill would squeeze it away
             .child(div().relative().flex_none().w(pt(8.)).h(pt(8.)).rounded_full().bg(dot_color(dot, p)).child(track(&self.rects, A_DOT)))
-            .child(div().typed(TypeStyle::Headline, p).child(word))
-            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(look.line(self.now())))
+            .child(div().flex_none().typed(TypeStyle::Headline, p).child(word))
+            .child(div().min_w_0().truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(look.line(self.now())))
             .child(div().flex_1())
-            .children(pill)
             .child(
                 div()
+                    .relative()
+                    .flex_none()
                     .px(pt(Space::S))
                     .py(pt(Space::XXS))
                     .rounded(pt(Radius::CHIP))
                     .bg(alpha(p.alert, Fill::CHIP))
                     .typed(TypeStyle::Caption2, p)
                     .text_color(p.alert)
+                    .child(track(&self.rects, A_BADGE))
                     .child("Transcribed"),
             )
+            .children(pill)
             .into_any_element()
     }
 
-    fn face_el(&self, i: usize, f: &Face, size: f32, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn face_el(&self, i: usize, f: &Face, size: f32, staged: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let picked = self.picked.as_deref() == Some(f.handle.as_str());
         let handle = f.handle.clone();
         let ring = if f.speaking { Some((p.done, 3.)) } else if picked { Some((p.accent, 2.)) } else { None };
@@ -999,11 +1015,12 @@ impl CallView {
             .flex_col()
             .items_center()
             .gap(pt(Space::XS))
-            // a busy agent's words get Swift's wider line (CallBusyLine's size + 72) where the row has room, else as
-            // little as a face's own, on one line: a row of faces stays a row (loupe, VEL-109 stills)
-            .map(|d| match f.busy {
-                Some(_) => d.w(pt(size + 72.)).min_w(pt(size + 24.)).flex_shrink(),
-                None => d.w(pt(size + 24.)).flex_none(),
+            // on the stage, every tile one width (the faces wrap, three to a row in a narrow panel); else a busy agent's
+            // words get Swift's wider line (CallBusyLine's size + 72) where the row has room
+            .map(|d| match (staged, &f.busy) {
+                (true, _) => d.w(pt(STAGE_TILE)).flex_none(),
+                (false, Some(_)) => d.w(pt(size + 72.)).min_w(pt(size + 24.)).flex_shrink(),
+                (false, None) => d.w(pt(size + 24.)).flex_none(),
             })
             .when(f.busy.is_some(), |d| d.opacity(0.45))
             .cursor_pointer()
@@ -1014,14 +1031,25 @@ impl CallView {
             }))
             .when(i < FACES, |d| d.child(track(&self.rects, A_FACE0 + i as u64)))
             .child(disc)
-            .child(div().w_full().text_center().truncate().typed(TypeStyle::Caption, p).when(f.speaking, |d| d.font_weight(FontWeight::SEMIBOLD)).child(f.name.clone()));
+            // as wide as it is, at most the tile: a name cut short fills it
+            .child(
+                div()
+                    .relative()
+                    .max_w_full()
+                    .truncate()
+                    .typed(TypeStyle::Caption, p)
+                    .when(f.speaking, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(i < FACES, |d| d.child(track(&self.rects, A_NAME0 + i as u64)))
+                    .child(f.name.clone()),
+            );
         if let Some(b) = &f.busy {
             col = col.child(
+                // at most two lines under its tile, cut with an ellipsis after that
                 div()
                     .relative()
                     .w_full()
                     .text_center()
-                    .truncate()
+                    .line_clamp(2)
                     .typed(TypeStyle::Caption2, p)
                     .text_color(p.dim)
                     .when(i < FACES, |d| d.child(track(&self.rects, A_BUSY0 + i as u64)))
@@ -1372,7 +1400,8 @@ impl CallView {
                 .gap(pt(Space::S))
                 .child(div().flex_1().min_h_0().w_full().child(big))
                 .when(!others.is_empty(), |d| d.child(div().id("call-stage-others").flex().flex_none().gap(pt(Space::S)).overflow_x_scroll().children(others)))
-                .child(faces.flex_none().justify_center().overflow_x_scroll())
+                // wrapped as the full stage's faces are; many of them scroll rather than take the share's room
+                .child(faces.flex_none().flex_wrap().justify_center().max_h(pt(fit.height * 0.5)).overflow_y_scroll())
                 .into_any_element()
         })
     }
@@ -1534,7 +1563,7 @@ impl Render for CallView {
         let staged = look.feed.as_ref().is_some_and(|f| !f.room.shares().is_empty()) && look.phase() != Phase::Ended;
         let faces = look.faces();
         let face = if staged { STAGE_FACE } else { face_size(faces.len()) };
-        let mut face_els: Vec<AnyElement> = faces.iter().enumerate().map(|(i, f)| self.face_el(i, f, face, &p, cx)).collect();
+        let mut face_els: Vec<AnyElement> = faces.iter().enumerate().map(|(i, f)| self.face_el(i, f, face, staged, &p, cx)).collect();
         let note = self.said.clone().or_else(|| look.note());
         // something's shared: the stage, with the faces small in it, and the captions get the rest (CallStageFit)
         let stage = if staged { self.stage_el(&look, feed.as_ref(), fit, &mut face_els, window, &p, cx) } else { None };
@@ -1953,31 +1982,66 @@ mod tests {
         assert!(dot.size.height > gpui::px(0.) && (dot.size.width - dot.size.height).abs() < gpui::px(0.5), "Live's dot beside the Sharing pill: {dot:?}");
     }
 
-    /// While sharing, the faces shrink into a row in the stage: a busy agent's "Busy: finishing a run" stays one line,
-    /// cut with an ellipsis, rather than breaking over three with Force Invite pushed under it (loupe, VEL-109 stills).
-    #[gpui::test]
-    fn a_busy_face_in_the_stage_keeps_its_words_to_one_line(cx: &mut gpui::TestAppContext) {
+    /// The call view `w` by `h` while this device shares its screen, drawn twice (the second frame lays out by the
+    /// first one's size): where everything went, and the faces.
+    fn sharing_at(cx: &mut gpui::TestAppContext, w: f32, h: f32) -> (HashMap<u64, gpui::Bounds<gpui::Pixels>>, Vec<Face>) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let b = joined();
         b.borrow_mut().share_screen().unwrap();
         let (view, cx) = cx.add_window_view(|_, cx| CallView::new(b.clone(), LIVE_CALL.into(), cx));
-        cx.simulate_resize(gpui::size(gpui::px(350.), gpui::px(737.)));
+        cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
         cx.update(|window, cx| window.draw(cx).clear());
         cx.update(|window, cx| window.draw(cx).clear());
-        let faces = view.read_with(cx, |v, _| v.look().faces());
-        let i = faces.iter().position(|f| f.busy.is_some()).expect("the fixture's busy agent") as u64;
-        let r = view.read_with(cx, |v, _| v.rects.borrow().clone());
-        let words = *r.get(&(A_BUSY0 + i)).expect("the busy words drawn");
-        let face = *r.get(&(A_FACE0 + i)).expect("the busy face drawn");
-        // one line of Caption2 is well under twice its size, two lines well over
-        assert!(f32::from(words.size.height) > 0. && f32::from(words.size.height) < 2. * TypeStyle::Caption2.size(), "one line: {words:?}");
-        assert!(words.right() <= face.right() + gpui::px(0.5) && words.left() >= face.left() - gpui::px(0.5), "inside its tile: {words:?} in {face:?}");
-        // its tile gives way to the row's width rather than running past the panel's edge
-        let row = *r.get(&A_FACES).expect("the faces' row");
-        assert!(face.right() <= row.right() + gpui::px(0.5), "the busy tile inside the row: {face:?} in {row:?}");
-        assert!(f32::from(face.size.width) >= STAGE_FACE + 24. - 0.5, "at least a face's width: {face:?}");
-        // the faces stay one row, each tile's top level with the first's
-        let tops: Vec<_> = (0..faces.len() as u64).filter_map(|j| r.get(&(A_FACE0 + j)).map(|b| b.top())).collect();
-        assert!(tops.iter().all(|t| (*t - tops[0]).abs() < gpui::px(0.5)), "one row of faces: {tops:?}");
+        view.read_with(cx, |v, _| (v.rects.borrow().clone(), v.look().faces()))
+    }
+
+    /// While sharing, the small faces wrap as the full stage's do (loupe, VEL-119): every tile one width, three to a row
+    /// in a panel as narrow as the stills' with the fourth centred under them, names whole, and the busy agent's words
+    /// (two lines at most) and Force Invite under its own tile, inside the panel's padding.
+    #[gpui::test]
+    fn sharing_wraps_the_faces_as_the_full_stage_does(cx: &mut gpui::TestAppContext) {
+        let (r, faces) = sharing_at(cx, 350., 737.);
+        let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn: {:?}", r.keys().collect::<Vec<_>>()));
+        assert_eq!(faces.len(), 4, "the fixture's three in the call and its busy agent");
+        let tiles: Vec<_> = (0..4).map(|j| at(A_FACE0 + j)).collect();
+        assert!(tiles.iter().all(|t| (t.size.width - tiles[0].size.width).abs() < gpui::px(0.5)), "one width: {tiles:?}");
+        assert!(tiles[..3].iter().all(|t| (t.top() - tiles[0].top()).abs() < gpui::px(0.5)), "three in the first row: {tiles:?}");
+        assert!(tiles[3].top() > tiles[0].bottom(), "the fourth under them: {tiles:?}");
+        let (row_mid, fourth_mid) = ((tiles[0].left() + tiles[2].right()) / 2., tiles[3].left() + tiles[3].size.width / 2.);
+        assert!((row_mid - fourth_mid).abs() < gpui::px(1.), "the fourth centred under the three: {row_mid:?} {fourth_mid:?}");
+        for (j, f) in faces.iter().enumerate() {
+            let (name, tile) = (at(A_NAME0 + j as u64), tiles[j]);
+            assert!(name.size.width + gpui::px(0.5) < tile.size.width, "{}'s name whole, narrower than its tile: {name:?} in {tile:?}", f.name);
+        }
+        let root = at(A_ROOT);
+        let inside = root.right() - gpui::px(Space::M) + gpui::px(0.5);
+        assert!(tiles.iter().all(|t| t.right() <= inside), "every tile inside the panel's padding: {tiles:?} in {root:?}");
+        let i = faces.iter().position(|f| f.busy.is_some()).expect("the busy agent") as u64;
+        let (words, tile) = (at(A_BUSY0 + i), tiles[i as usize]);
+        let line = f32::from(words.size.height);
+        assert!(line > 0. && line < 3. * TypeStyle::Caption2.size(), "the busy words two lines at most: {words:?}");
+        assert!(words.left() >= tile.left() - gpui::px(0.5) && words.right() <= tile.right() + gpui::px(0.5), "under its own tile: {words:?} in {tile:?}");
+        assert!(words.top() >= at(A_NAME0 + i).bottom(), "under its name: {words:?}");
+    }
+
+    /// The header while sharing (loupe, VEL-119): nothing reaches past the panel's padding. In a panel as narrow as the
+    /// stills' the Sharing pill goes under, whole, on a line of its own (CallStatus.swift); in a wide one it's one line.
+    #[gpui::test]
+    fn the_header_puts_the_sharing_pill_under_before_anything_reaches_the_edge(cx: &mut gpui::TestAppContext) {
+        for (w, one_line) in [(350., false), (900., true)] {
+            let (r, _) = sharing_at(cx, w, 737.);
+            let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn at {w}: {:?}", r.keys().collect::<Vec<_>>()));
+            let (root, dot, badge, pill) = (at(A_ROOT), at(A_DOT), at(A_BADGE), at(A_PILL));
+            let inside = root.right() - gpui::px(Space::M) + gpui::px(0.5);
+            assert!(badge.right() <= inside && pill.right() <= inside, "at {w}: Transcribed {badge:?} and the pill {pill:?} inside {root:?}");
+            let mid = |b: gpui::Bounds<gpui::Pixels>| b.top() + b.size.height / 2.;
+            assert!((mid(badge) - mid(dot)).abs() < gpui::px(2.), "at {w}: Transcribed on Live's line: {badge:?} {dot:?}");
+            if one_line {
+                assert!((mid(pill) - mid(dot)).abs() < gpui::px(2.), "at {w}: one line: {pill:?} {dot:?}");
+            } else {
+                assert!(pill.top() > badge.bottom(), "at {w}: the pill under, on its own line: {pill:?} {badge:?}");
+                assert!(pill.size.width > pill.size.height * 3., "at {w}: the pill whole: {pill:?}");
+            }
+        }
     }
 }
