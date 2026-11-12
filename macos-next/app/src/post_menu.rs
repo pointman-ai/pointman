@@ -370,16 +370,10 @@ impl Root {
         true
     }
 
-    /// Each frame: an item pressed from the accessibility tree runs now that there's a window, and the menu's rects
-    /// are drawn again below, or not at all.
-    pub(super) fn post_menu_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((menu, run)) = self.post_menu_deferred.take() {
-            self.post_menu_run(&menu, run, window, cx);
-        }
-        // and a workflow w asked for once its view is there, a decision's Other… (post_keys.rs)
-        self.post_keys_frame(window, cx);
-        // React's six beside its row as it was drawn last frame, read before its rect is forgotten; a menu not drawn
-        // yet draws its six on the next frame (a sixtieth of a second on)
+    /// Each frame, first thing in Root's render, before it forgets the rects it draws (A_REPLY on, this menu's with
+    /// them): React's six beside its row as it was drawn last frame. A menu not drawn yet draws its six on the next
+    /// frame (a sixtieth of a second on).
+    pub(super) fn post_menu_place(&mut self, window: &mut Window) {
         let row = self.post_menu.as_ref().and_then(|m| m.items.iter().position(|i| i.run == Run::React));
         let drawn = row.and_then(|i| self.rects.borrow().get(&(A_POST_MENU + 1 + i as u64)).copied());
         if let Some(m) = self.post_menu.as_mut() {
@@ -388,6 +382,16 @@ impl Root {
                 window.request_animation_frame();
             }
         }
+    }
+
+    /// Each frame: an item pressed from the accessibility tree runs now that there's a window, and the menu's rects
+    /// are drawn again below, or not at all.
+    pub(super) fn post_menu_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((menu, run)) = self.post_menu_deferred.take() {
+            self.post_menu_run(&menu, run, window, cx);
+        }
+        // and a workflow w asked for once its view is there, a decision's Other… (post_keys.rs)
+        self.post_keys_frame(window, cx);
         forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
     }
 
