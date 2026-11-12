@@ -888,6 +888,8 @@ impl Root {
             Link::NotHere { kind, id } if kind == "member" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Member(id) });
             }
+            // dd-tasks (VEL-104): a project's or an epic's board, a workflow, Settings (thread_writes.rs)
+            Link::NotHere { kind, id } if thread_writes::OPENS.contains(&kind.as_str()) => self.open_kind(&kind, &id, cx),
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
             Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
         }
@@ -5416,8 +5418,9 @@ mod tests {
     fn a_link_to_what_next_has_no_screen_for_says_so_and_opens_nothing(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // (a member's link opens their profile now: someones_profile_opens_beside_the_thread)
-        tap(&root, vcx, "pm:epic:VEL-30");
-        assert_eq!(status(&root, vcx), "Projects from a link: not in Pointman Next yet");
+        // (a project's, an epic's, a workflow's and Settings' open now: thread_writes.rs)
+        tap(&root, vcx, "pm:run:run_9");
+        assert_eq!(status(&root, vcx), "Runs from a link: not in Pointman Next yet");
         tap(&root, vcx, "file:///etc/passwd");
         assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");

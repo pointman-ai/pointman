@@ -22,6 +22,8 @@
 //!     Pinned. ⌫ (Deny) is an approval's, which Next doesn't show yet
 //!   - ⇧↩ on a thread list's row with @N (Open the Mention, MB-859): its oldest unread post that names you, else
 //!     "No mentions of you left in this thread"; on a row without one, ⇧↩ is ↩
+//!   - a link to a project or an epic opens its board, to a workflow the Workflows screen on it, to Settings the
+//!     Settings window (they said "not in Pointman Next yet")
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -100,6 +102,8 @@ pub struct Lists {
     pub mention: Option<String>,
     /// what the sidebar's U brings back (sidebar_menu.rs)
     pub undo: Option<super::sidebar_menu::Undo>,
+    /// a workflow link's workflow, opened once the Workflows screen is there
+    pub workflow: Option<String>,
 }
 
 /// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
@@ -150,6 +154,9 @@ pub fn record_items(button: Option<&str>) -> Vec<(String, &'static str, bool)> {
     items.push(("Dismiss".to_string(), "row.dismiss", false));
     items
 }
+
+/// The kinds of link this module opens (Root::open_link's `Link::NotHere`).
+pub const OPENS: [&str; 4] = ["project", "epic", "workflow", "settings"];
 
 /// What Mark Complete and Dismiss say once done (NeedsAct.said): "Marked complete", "Dismissed 2".
 pub fn needs_said(dismissed: bool, n: usize) -> String {
@@ -413,6 +420,43 @@ impl Root {
         true
     }
 
+    /// A link to a project or an epic (its board), a workflow (the Workflows screen on it), or Settings.
+    pub(super) fn open_kind(&mut self, kind: &str, id: &str, cx: &mut Context<Self>) {
+        match kind {
+            "project" | "epic" => {
+                let key = {
+                    let b = self.board.borrow();
+                    let projects = b.projects();
+                    if kind == "project" {
+                        projects.iter().find(|p| p.id == id || p.key == id).map(|p| p.key.clone())
+                    } else {
+                        projects.iter().map(|p| p.key.clone()).find(|k| b.epics(k).iter().any(|e| e.id == id || e.r#ref == id))
+                    }
+                };
+                match key {
+                    Some(key) => {
+                        let place = crate::sidebar::Place::Project(key);
+                        if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&place)) {
+                            self.cursor = ix;
+                        }
+                        self.open_place(place);
+                        self.area = Area::List;
+                    }
+                    None => self.status = format!("Couldn't find that {kind} on this board"),
+                }
+            }
+            "workflow" => {
+                self.open_place(crate::sidebar::Place::Workflows);
+                self.area = Area::List;
+                self.focus_view = true;
+                self.lists.workflow = Some(id.to_string());
+            }
+            "settings" => self.open_settings(cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
     /// The keys of an Inbox or Needs you panel that has them (the lists' and Needs you's, keys.toml's list.* and
     /// needs.*). None: the focused panel isn't one (or it's on Pinned, whose list has its own), or the key isn't theirs.
     pub(super) fn list_panel_key(&mut self, stroke: &Stroke, several: bool, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
@@ -572,6 +616,16 @@ impl Root {
             self.row_menu_run(&menu, run, &words, window, cx);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
+        // a workflow link's workflow, now that its screen is there
+        if let Some(name) = self.lists.workflow.clone()
+            && let Some(v) = self.workflows_view()
+        {
+            self.lists.workflow = None;
+            if !v.update(cx, |v, cx| v.open_named(&name, cx)) {
+                self.status = format!("Couldn't find the workflow {name} on this board");
+            }
+            cx.notify();
+        }
         if let Some(thread) = self.lists.mention.clone() {
             let found = self.board.borrow_mut().take_mention(&thread);
             if let Some(found) = found {
@@ -1147,6 +1201,27 @@ mod tests {
         run(&root, cx, "task.close_not_needed");
         let closed = fixture.borrow().tasks("VEL").into_iter().find(|t| t.r#ref == "VEL-40").is_some_and(|t| next_board::task_close::closed(&t));
         assert!(closed, "{:?}", fixture.borrow().acts());
+    }
+
+    /// A project's link opens its board, an epic's its project's, a workflow's the Workflows screen on it.
+    #[gpui::test]
+    fn project_epic_and_workflow_links_open_them(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let link = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, l: &str| {
+            root.update(cx, |r, cx| r.open_link(l, cx));
+            draw(cx);
+        };
+        link(&root, cx, "pm:project:GTM");
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Project("GTM".into()));
+        let epic = fixture.borrow().epics("VEL").into_iter().next().expect("one of VEL's epics");
+        link(&root, cx, &format!("pm:epic:{}", epic.id));
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Project("VEL".into()));
+        let flow = fixture.borrow().workflows().into_iter().next().expect("a workflow").name;
+        link(&root, cx, &format!("pm:workflow:{flow}"));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Workflows);
+        let v = root.read_with(cx, |r, _| r.workflows_view()).expect("the Workflows screen");
+        assert_eq!(v.read_with(cx, |v, _| v.selected().map(|w| w.name.clone())), Some(flow), "on it");
     }
 
     /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;
