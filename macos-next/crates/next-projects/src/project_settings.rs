@@ -92,7 +92,8 @@ impl ProjectsView {
         let heading = self.node(A_PSET, Role::Heading, title.clone(), false, false);
         let switch_node = self.node(A_PSET_AUTO, Role::Switch, "Auto mode".into(), on, true);
         let done_node = self.node(A_PSET_DONE, Role::Button, "Done".into(), false, true);
-        // a switch as macOS draws one: a capsule in the accent while on, its knob at that end
+        // a switch as macOS draws one: a capsule in the accent while on, its knob at that end, white in both themes
+        // (the track and knob as Settings' and Workflows' switches draw theirs)
         let switch = div()
             .id("project-auto")
             .relative()
@@ -102,11 +103,11 @@ impl ProjectsView {
             .p(pt(2.))
             .rounded_full()
             .cursor_pointer()
-            .bg(if on { p.accent } else { tokens::alpha(p.text, 0.15) })
+            .bg(if on { p.accent } else { tokens::alpha(p.quaternary, 2.) })
             .flex()
             .when(on, |d| d.justify_end())
             .child(switch_node)
-            .child(div().size(pt(18.)).rounded_full().bg(p.top).shadow_sm())
+            .child(div().size(pt(18.)).rounded_full().bg(gpui::white()).shadow_sm())
             .on_click(cx.listener(|v, _, _, cx| v.flip_auto(cx)));
         let failed = self.settings_failed.clone();
         Some(

@@ -1244,6 +1244,44 @@ mod tests {
         assert!(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou).iter().all(|r| r.key() != first)), "off the list");
     }
 
+    /// A record's row in a Needs you panel (NeedsYou.swift:169): wide, its button at the right beside where it is; narrow
+    /// (the window the stills have, 1280 pt and less), the button under the words at their start, never over the
+    /// machine chip.
+    #[gpui::test]
+    fn a_narrow_needs_you_panel_puts_a_records_button_under_its_machine_chip(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx, PLANNING);
+        list_panel(&root, cx, crate::root::panels::Kind::NeedsYou);
+        let id = root
+            .read_with(cx, |r, _| {
+                let rows = r.panel_rows(Which::NeedsYou);
+                rows.into_iter().find(|row| row.record().is_some_and(|b| b.machine.is_some() && b.button.is_some())).and_then(|row| row.item.map(|i| i.id))
+            })
+            .expect("a record with its machine and its button");
+        let at = |cx: &mut VisualTestContext, what: &str| {
+            let s: &'static str = Box::leak(format!("record-{id}-{what}").into_boxed_str());
+            cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
+        };
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+
+        cx.simulate_resize(gpui::size(px(2000.), px(900.)));
+        draw(cx);
+        let (chip, button, foot) = (at(cx, "chip"), at(cx, "button"), at(cx, "foot"));
+        assert!(button.left() >= chip.right(), "wide: the button after the chip: {chip:?} {button:?}");
+        assert!(button.top() < chip.bottom() && chip.top() < button.bottom(), "wide: on the chip's line: {chip:?} {button:?}");
+        assert!(near(button.right(), foot.right()), "wide: at the right: {button:?} in {foot:?}");
+
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        draw(cx);
+        let (chip, button, foot) = (at(cx, "chip"), at(cx, "button"), at(cx, "foot"));
+        assert!(
+            chip.right() - foot.left() + px(8.) + button.size.width > foot.size.width,
+            "the panel too narrow for the place and the button side by side: {chip:?} {button:?} in {foot:?}"
+        );
+        assert!(!chip.intersects(&button), "narrow: the button never over the chip: {chip:?} {button:?}");
+        assert!(button.top() >= chip.bottom(), "narrow: under it: {chip:?} {button:?}");
+        assert!(near(button.left(), foot.left()) && button.right() <= foot.right() + px(1.), "narrow: at the start, inside the row: {button:?} in {foot:?}");
+    }
+
     /// ⌥E in an Inbox panel marks every Asked of you post complete.
     #[gpui::test]
     fn opt_e_in_an_inbox_panel_is_all_done(cx: &mut TestAppContext) {
