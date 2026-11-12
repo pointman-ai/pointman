@@ -7,11 +7,12 @@ check is the one that counts.
 
 A device a signed-in person registers is in at once, in every workspace they're in (VEL-100; James, thread
 1018 [52385], [52585]: signing in is the one check). A node asks core for a device it hasn't pinned
-(`GET /v1/node/devices/{fingerprint}`, `vouch`), checks that the key core gives is the fingerprint's and that
-the signature verifies under it, so core's word is enough. Each machine still pins its roots itself
-(`pointman init`), its heartbeat names them (`devices`, fingerprints only), and they work there with core
-away. A `device.leave` takes one device out (`left_at`) until a device that's in lets it in again, or it's
-signed in again; DeleteDevice forgets it.
+(`GET /v1/node/devices/{fingerprint}`, `vouch`: the workspace owners' devices only, as chains are), checks that
+the key core gives is the fingerprint's and that the signature verifies under it, so core's word is enough. Each
+machine still pins its roots itself (`pointman init`), its heartbeat names them (`devices`, fingerprints only),
+and they work there with core away. A `device.leave` takes one device out (`left_at`) until a device that's in
+lets it in again, or it's signed in again; DeleteDevice forgets it, and it's out in the same way when its app
+registers it again on that sign-in (`forget`).
 
 Joins (`device.join`, N2) are kept as they were: signed by a device that's in, for one that's out (a removed
 one, back) or for a key an app replaces on the same sign-in. Nodes from before VEL-100 still ask for a
@@ -78,9 +79,9 @@ MACHINE = "machine"                 # a machine's own key, registered by its nod
 def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: str | None = None) -> tuple[dict, bool]:
     """A person's device, in at once: (it, whether it's new). The same key again is the same device, now on
     the token that sent it (an app signed in again), since that's how core knows which device a call is from
-    (its panes, panes.py); one that was taken out (`leave`) is in again only from a new sign-in, not the one
-    it had. Its `kind`, `mobile` (iOS, iPadOS) or `desktop` (the Mac), is the built-in group its settings read
-    (person_config); a device registering again without one keeps the kind it has."""
+    (its panes, panes.py); one that was taken out (`leave`) or forgotten (`forget`) is in again only from a new
+    sign-in, not the one it had. Its `kind`, `mobile` (iOS, iPadOS) or `desktop` (the Mac), is the built-in group
+    its settings read (person_config); a device registering again without one keeps the kind it has."""
     public_key(key)
     fp = fingerprint(key)
     if kind is not None and kind not in KINDS:
@@ -99,18 +100,20 @@ def add(conn, member_id: int, token_id: int | None, name: str, key: str, kind: s
         raise Refused("kind: a new device says whether it's mobile (iOS, iPadOS) or desktop (the Mac)")
     if conn.execute("SELECT COUNT(*) FROM devices WHERE member_id = ?", (member_id,)).fetchone()[0] >= MAX_DEVICES:
         raise Refused(f"at most {MAX_DEVICES} devices: remove one first", 409)
-    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind)
-                          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *""",
-                       (member_id, token_id, name, key, fp, db.now(), kind)).fetchone()
+    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind,
+                                               left_at)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                       (member_id, token_id, name, key, fp, db.now(), kind, forgotten(conn, member_id, fp, token_id))
+                       ).fetchone()
     return dict(row), True
 
 
 def add_machine(conn, member_id: int, token_id: int, machine: str, key: str) -> tuple[dict, bool]:
     """A machine's own key, registered by its node: one of its owner's devices, kind machine, named after the
-    machine and on the node's token, so core knows which node's key it is ((it, whether it's new); it waits until
-    a device that's in lets it in). The same key again is the same device, named as the machine is now. An app's
-    key isn't a machine's, and another machine's key stays that machine's: a node can read every key core
-    lists."""
+    machine and on the node's token, so core knows which node's key it is ((it, whether it's new); it's in at once,
+    unless it was forgotten on this token, `forget`). The same key again is the same device, named as the machine
+    is now. An app's key isn't a machine's, and another machine's key stays that machine's: a node can read every
+    key core lists."""
     public_key(key)
     fp = fingerprint(key)
     row = conn.execute("SELECT * FROM devices WHERE member_id = ? AND fingerprint = ?", (member_id, fp)).fetchone()
@@ -125,9 +128,11 @@ def add_machine(conn, member_id: int, token_id: int, machine: str, key: str) -> 
         return dict(row), False
     if conn.execute("SELECT COUNT(*) FROM devices WHERE member_id = ?", (member_id,)).fetchone()[0] >= MAX_DEVICES:
         raise Refused(f"at most {MAX_DEVICES} devices: remove one first", 409)
-    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind)
-                          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *""",
-                       (member_id, token_id, machine, key, fp, db.now(), MACHINE)).fetchone()
+    row = conn.execute("""INSERT INTO devices (member_id, token_id, name, public_key, fingerprint, created_at, kind,
+                                               left_at)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                       (member_id, token_id, machine, key, fp, db.now(), MACHINE,
+                        forgotten(conn, member_id, fp, token_id))).fetchone()
     return dict(row), True
 
 
@@ -137,6 +142,32 @@ def machine_key(conn, token_id: int, fp) -> dict | None:
     row = conn.execute("SELECT * FROM devices WHERE token_id = ? AND kind = ? AND fingerprint = ?",
                        (token_id, MACHINE, normalized(fp))).fetchone()
     return dict(row) if row is not None else None
+
+
+def forget(conn, member_id: int, device_id: int) -> dict | None:
+    """DeleteDevice: one of this person's devices forgotten here (its row, or None when it isn't one of theirs). It's
+    out at once on every machine that didn't pin it, and nothing else leaves with it. Its sign-in is remembered: an
+    app registers its key at every launch, so one forgotten comes back on that sign-in out (waiting), as one that
+    left does, until it's let in or signed in again (shipwright, thread 1018 [52845]). A sign-in that's gone
+    (signed out) takes its memory with it."""
+    row = conn.execute("DELETE FROM devices WHERE id = ? AND member_id = ? RETURNING *", (device_id, member_id)
+                       ).fetchone()
+    if row is None:
+        return None
+    conn.execute("""INSERT INTO device_removals (member_id, fingerprint, token_id, removed_at)
+                    SELECT ?, ?, id, ? FROM tokens WHERE id = ?
+                    ON CONFLICT (member_id, fingerprint) DO UPDATE SET token_id = excluded.token_id,
+                                                                       removed_at = excluded.removed_at""",
+                 (member_id, row["fingerprint"], db.now(), row["token_id"]))
+    return dict(row)
+
+
+def forgotten(conn, member_id: int, fp: str, token_id: int | None) -> float | None:
+    """A key registered again, as new: now (its `left_at`) when it was forgotten on this same sign-in (`forget`),
+    else None (in). Taken once: from here its row says it."""
+    row = conn.execute("DELETE FROM device_removals WHERE member_id = ? AND fingerprint = ? RETURNING token_id",
+                       (member_id, fp)).fetchone()
+    return db.now() if row is not None and token_id is not None and row["token_id"] == token_id else None
 
 
 def of(conn, member_ids: list[int]) -> list[dict]:
@@ -360,13 +391,17 @@ def leave(conn, member_id: int, target: dict, signed, ws: str, ws_id: int) -> tu
     return signer, [target]
 
 
-def vouch(conn, ws_id: int, fp) -> dict | None:
-    """The device with this fingerprint of a person in this workspace, as a node trusts it (VEL-100): any of theirs
-    that isn't taken out, or None. Its key is the node's to check against the fingerprint."""
+def vouch(conn, member_ids: list[int], fp) -> dict | None:
+    """The device with this fingerprint of one of these people (the workspace's owners, as `chain` takes them: a
+    guest's or another member's device is trusted by no node; shipwright, thread 1018 [52845]), as a node trusts it
+    (VEL-100): any of theirs that isn't taken out, or None. Its key is the node's to check against the
+    fingerprint."""
     fp = normalized(fp)
-    row = fp and conn.execute("""SELECT d.* FROM devices d JOIN workspace_members wm ON wm.member_id = d.member_id
-                                 WHERE wm.workspace_id = ? AND d.fingerprint = ? AND d.left_at IS NULL
-                                 ORDER BY d.id LIMIT 1""", (ws_id, fp)).fetchone()
+    if not fp or not member_ids:
+        return None
+    row = conn.execute(f"""SELECT * FROM devices WHERE fingerprint = ? AND left_at IS NULL
+                           AND member_id IN ({','.join('?' * len(member_ids))}) ORDER BY id LIMIT 1""",
+                       (fp, *member_ids)).fetchone()
     return dict(row) if row else None
 
 

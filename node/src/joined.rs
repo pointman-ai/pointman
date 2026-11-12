@@ -124,7 +124,7 @@ impl Joined {
             }
         };
         if reply.status == 404 {
-            debug!("{fp} isn't in: core has no such device of this workspace's people");
+            debug!("{fp} isn't in: core has no such device of this workspace's owners");
             self.kept.lock().unwrap().remove(fp);
             return None;
         }

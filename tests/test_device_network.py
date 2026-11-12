@@ -113,15 +113,21 @@ def test_a_device_is_in_at_once_and_a_node_gets_its_key(core):
     pin(c, studio, mac.fp)
     assert states(c, james)["James's Mac"] == ("root", None, ["studio"])
     assert vouched(c, studio, mac.fp)["key"] == mac.key                            # a root too, for other machines
-    # a member who isn't an owner: theirs too (core decides what each may ask)
+    # a member who isn't an owner (a guest, a second person): no node trusts theirs, as no chain had it
+    # (shipwright, thread 1018 [52845]); once they're an owner, every node does
     device(core["data"], "editor")
     theirs = register(c, core["editor"], "Editor's iPhone")
-    assert vouched(c, studio, theirs.fp)["key"] == theirs.key and vouched(c, second_machine(core), theirs.fp)
+    nixos = second_machine(core)
+    assert vouched(c, studio, theirs.fp) is None and vouched(c, nixos, theirs.fp) is None
+    r = c.get(f"/v1/node/devices/{theirs.fp}", headers=studio)
+    assert r.status_code == 404 and "owners" in r.json()["error"]["message"], r.text
+    write(core, "UPDATE workspace_members SET role = 'owner' WHERE member_id = (SELECT id FROM members WHERE handle = 'editor')")
+    assert vouched(c, studio, theirs.fp)["key"] == theirs.key and vouched(c, nixos, theirs.fp)
     # one that's nobody's, anything that isn't a fingerprint, a token that isn't a node's
     for fp in ("0000-0000-0000-0001", "not-a-fingerprint"):
         assert vouched(c, studio, fp) is None
     assert c.get(f"/v1/node/devices/{phone.fp}", headers=james).status_code == 403
-    # a person who left the workspace, and a node of another workspace
+    # an owner who left the workspace, and a node of another workspace
     write(core, "DELETE FROM workspace_members WHERE member_id = (SELECT id FROM members WHERE handle = 'editor')")
     assert vouched(c, studio, theirs.fp) is None
     write(core, "INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'other', 'Other', 0)")
@@ -328,15 +334,63 @@ def test_a_leave_takes_only_that_device_out_until_its_let_in_or_signed_in_again(
     assert json.loads(removed[-1]["detail"]) == {"name": "iPad", "fingerprint": ipad.fp}
 
 
+def test_a_removed_device_stays_out_on_its_sign_in_until_its_let_in_or_signed_in_again(core, monkeypatch):
+    """DeleteDevice as a leave is, for the same sign-in (shipwright, thread 1018 [52845]): its app registers its key at
+    every launch, and that brings it back out, with no "is in" push, until a device that's in lets it in or it's
+    signed in again. A removal is remembered once: the key it comes back as carries it from there."""
+    c, james, studio = core["c"], core["james"], core["mac"]
+    sent = []
+    monkeypatch.setattr(c.app.state.ctx.notifier, "send_async", lambda **kw: sent.append(kw))
+    mac, ipad = register(c, james, "Mac", "desktop"), register(c, james, "iPad")
+    sent.clear()
+
+    def again(headers):
+        r = c.post("/v1/me/devices", headers=headers, json={"device": {"label": "iPad", "key": ipad.key, "kind": "KIND_MOBILE"}})
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+
+    # removed, then its app (still signed in) registers it again at launch: a new record, out, quiet
+    assert c.delete(f"/v1/me/devices/{ipad.id}", headers=james).status_code == 200
+    assert rows(core, "SELECT fingerprint FROM device_removals") == [{"fingerprint": ipad.fp}]
+    back = again(ipad.headers)
+    assert not back.get("existed") and back["device"]["id"] != ipad.id, back
+    assert back["device"]["state"] == "STATE_WAITING" and vouched(c, studio, ipad.fp) is None
+    assert sent == [] and rows(core, "SELECT fingerprint FROM device_removals") == []
+    assert again(ipad.headers)["device"]["state"] == "STATE_WAITING"             # every launch after: still out
+    assert states(c, james)["iPad"] == ("waiting", None, [])
+    # let in from one that's in
+    target = SimpleNamespace(**{**vars(ipad), "id": back["device"]["id"]})
+    assert join(c, james, target, mac).status_code == 200
+    assert states(c, james)["iPad"] == ("joined", mac.fp, []) and vouched(c, studio, ipad.fp)["key"] == ipad.key
+
+    # removed again, then signed in again on it (a new sign-in): in, and a push
+    assert c.delete(f"/v1/me/devices/{target.id}", headers=james).status_code == 200
+    signed_in = pair_from(c, james, "iPad, signed in again")
+    assert again(signed_in)["device"]["state"] == "STATE_JOINED" and vouched(c, studio, ipad.fp)["key"] == ipad.key
+    assert [s["title"] for s in sent] == ["iPad is in"]
+
+    # removed, and its app signed out: nothing kept; a sign-in later is a new one, in
+    gone = mine(c, james)
+    now = next(d for d in gone if d["label"] == "iPad")
+    assert c.delete(f"/v1/me/devices/{now['id']}", headers=james).status_code == 200
+    assert len(rows(core, "SELECT 1 FROM device_removals")) == 1
+    apps = {a["name"]: a["id"] for a in c.get("/v1/me/apps", headers=james).json()["apps"]}
+    assert c.delete(f"/v1/me/apps/{apps['iPad, signed in again']}", headers=james).status_code == 200
+    assert rows(core, "SELECT 1 FROM device_removals") == []
+
+
 def test_devices_taken_out_before_stay_out_once_every_device_is_in(core):
     """The one migration (pg.py, left_at): a device a leave, a removed device or a removed machine took out before
-    VEL-100, and not let in since, stays out; one that was only waiting is in; it runs once."""
+    VEL-100, or a removed one registered again, and not let in since, stays out; one that was only waiting is in;
+    it runs once."""
     c, james = core["c"], core["james"]
     gone, waited = register(c, james, "Lost iPhone"), register(c, james, "iPad")
     back, hung = register(c, james, "Mac", "desktop"), register(c, james, "iPad mini")
+    readded = register(c, james, "Old iPhone")                    # removed, then its app registered it again
     for action, detail in (("device.left", {"name": "Lost iPhone", "fingerprint": gone.fp, "by": back.fp,
                                             "left": [gone.fp, back.fp]}),
-                           ("node.token.revoke", {"app": "app_1", "name": "x", "left": [hung.fp]})):
+                           ("node.token.revoke", {"app": "app_1", "name": "x", "left": [hung.fp]}),
+                           ("device.removed", {"name": "Old iPhone", "fingerprint": readded.fp})):
         write(core, """INSERT INTO audit (at, workspace_id, member_id, action, target, detail)
                        VALUES (0, 1, 1, ?, 'x', ?)""", (action, json.dumps(detail)))
     write(core, "UPDATE devices SET join_signed = '{}', approved_by = ? WHERE fingerprint = ?", (gone.fp, back.fp))
@@ -349,7 +403,8 @@ def test_devices_taken_out_before_stay_out_once_every_device_is_in(core):
     finally:
         cx.close()
     assert {k: v[0] for k, v in states(c, james).items()} == {"Lost iPhone": "waiting", "iPad": "joined",
-                                                              "Mac": "joined", "iPad mini": "joined"}
+                                                              "Mac": "joined", "iPad mini": "joined",
+                                                              "Old iPhone": "waiting"}
     assert {waited.fp, back.fp, hung.fp} <= {d["fingerprint"] for d in mine(c, james)}
 
 

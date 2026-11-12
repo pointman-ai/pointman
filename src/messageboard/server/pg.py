@@ -3262,9 +3262,10 @@ ALTER TABLE devices ADD COLUMN IF NOT EXISTS joined_at double precision;
 -- an old key that let its replacement in on the same sign-in (devices.replace):
 -- the new record took its place, so pane addresses and settings leave it out (pane_agents.devices_of)
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS replaced_by bigint REFERENCES devices(id) ON DELETE SET NULL;
--- a device taken out (devices.leave; VEL-100): since then every device its person registers is in at once, so a
--- removed one is the only one that isn't. Once, when the column comes: the devices a leave, a removed device or a
--- removed machine took out before (their audit's `left`) and never let in since stay out
+-- a device taken out (devices.leave, or removed and registered again on its sign-in; VEL-100): since then every
+-- device its person registers is in at once, so a removed one is the only one that isn't. Once, when the column
+-- comes: the devices a leave, a removed device or a removed machine took out before (their audit's `left`), and
+-- removed devices registered again since (`device.removed`'s own fingerprint), never let in since, stay out
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
                    AND table_name = 'devices' AND column_name = 'left_at') THEN
@@ -3272,9 +3273,20 @@ DO $$ BEGIN
         UPDATE devices SET left_at = extract(epoch FROM clock_timestamp())
         WHERE join_signed IS NULL AND fingerprint IN (
             SELECT jsonb_array_elements_text(a.detail::jsonb -> 'left') FROM audit a
-            WHERE a.action IN ('device.left', 'device.removed', 'node.token.revoke') AND a.detail LIKE '%"left"%');
+            WHERE a.action IN ('device.left', 'device.removed', 'node.token.revoke') AND a.detail LIKE '%"left"%'
+            UNION SELECT a.detail::jsonb ->> 'fingerprint' FROM audit a WHERE a.action = 'device.removed');
     END IF;
 END $$;
+-- a device removed (DELETE /v1/me/devices/{device}; devices.forget): its fingerprint and the sign-in it was on, so
+-- its app registering it again there finds it out, as one that left is, until it's let in or signed in again
+-- (shipwright, thread 1018 [52845]). Taken when it registers again; gone with its sign-in
+CREATE TABLE IF NOT EXISTS device_removals (
+    member_id bigint NOT NULL REFERENCES members(id),
+    fingerprint text NOT NULL,
+    token_id bigint NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+    removed_at double precision NOT NULL,
+    PRIMARY KEY (member_id, fingerprint)
+);
 -- the nonces of the joins and leaves core took lately: each one once
 CREATE TABLE IF NOT EXISTS device_nonces (
     nonce text PRIMARY KEY,

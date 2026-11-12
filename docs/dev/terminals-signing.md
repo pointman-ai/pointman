@@ -135,19 +135,21 @@ couldn't approve a card. That second step is gone; what a broken-into core can d
 
 ### In at once
 - **A device a signed-in person registers is in** (`POST /v1/me/devices`, CreateDevice), in every workspace
-  they're in. `state` is `root` (pinned on a machine) or `joined` (in); it's `waiting` only for one that was
-  taken out. A machine's own key, registered by its node, is in at once too.
+  they're in; nodes trust only the workspace owners' devices, as chains did. `state` is `root` (pinned on a
+  machine) or `joined` (in); it's `waiting` only for one that was taken out. A machine's own key, registered
+  by its node, is in at once too.
 - **A new device is a push** to your others, "James's iPad is in", so one you don't know shows. Tapping it
   opens the device (`{"device": "dev_7"}`), where Remove takes it out.
 - **Remove takes one device out at once** (`device.leave`, signed by any of yours that's in, or DeleteDevice).
   Nothing else leaves with it: a device is in by its own sign-in, not by who let it in. Its app, still signed
-  in, registering the same key again stays out. It's back in once a device that's in lets it in (Let in,
+  in, registering the same key again stays out, after a leave or a DeleteDevice alike (core remembers a removed
+  key's sign-in, `device_removals`, until it registers again). It's back in once a device that's in lets it in (Let in,
   `device.join`) or it's signed in again (a new sign-in). The apps' Remove also signs its app out
   (`DELETE /v1/me/apps/{app}`): that's what stops a stolen, unlocked phone, whose sign-in could otherwise
   register a new key.
 - **Devices taken out before VEL-100 stay out:** once, when `left_at` comes, those a leave, a removed device or
-  a removed machine took out (their audit's `left`), and never let in since. Every other device that was
-  waiting is in.
+  a removed machine took out (their audit's `left`), and removed devices registered again since, never let in
+  since. Every other device that was waiting is in.
 
 The rest of this section is how joins work. They're still signed and kept: Let in brings a removed device
 back, an app replacing its key is let in by the old one (below), and nodes from before VEL-100 still check
@@ -179,8 +181,9 @@ chains of them until every node is upgraded.
 A signed request from device X (§4, check 1):
 1. **X is a root here:** checked against its pinned key, as before, with core away too.
 2. **Otherwise** the node asks core for X's key: `GET /v1/node/devices/{fingerprint}` (node token) answers
-   `{"device": {"fingerprint", "key", "name"}}` when X is a device of a person in the node's workspace and
-   isn't taken out, else 404.
+   `{"device": {"fingerprint", "key", "name"}}` when X is a device of one of the node's workspace owners (the
+   same people the chain route has) and isn't taken out, else 404. A guest's or another member's device is
+   trusted by no node.
 3. **The node checks** that the key hashes to X's fingerprint, then that the request's signature verifies
    under it. So core can't swap in a key of its own under a device's name.
 4. **X is trusted** with that key for 60 s, then asked about again, so a removal reaches every machine

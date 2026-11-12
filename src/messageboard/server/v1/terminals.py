@@ -334,9 +334,10 @@ def add_device(body: NewDevice, request: Request, response: Response, p=Depends(
                c: sqlite3.Connection = Depends(conn)):
     """This app's own key, made in its Secure Enclave (only its public half comes here): it's in at once, on
     every machine of every workspace you're in (VEL-100; James, thread 1018 [52585]). The same key again is the
-    same device; one you took out (…/leave) is in again only from a new sign-in. A new one is a push to your
-    devices, so a device you don't know shows (James, thread 1018 [8594]), unless it's a key this sign-in already
-    has a device for (an app replacing its key). A device's app only; audited."""
+    same device; one you took out (…/leave) or removed (DELETE …) is in again only from a new sign-in, or once a
+    device that's in lets it in. A new one that's in is a push to your devices, so a device you don't know shows
+    (James, thread 1018 [8594]), unless it's a key this sign-in already has a device for (an app replacing its
+    key). A device's app only; audited."""
     a_device(c, p)
     try:
         with core_db.transaction(c):
@@ -348,7 +349,7 @@ def add_device(body: NewDevice, request: Request, response: Response, p=Depends(
     replacing = p.token_id is not None and c.execute(
         "SELECT 1 FROM devices WHERE member_id = ? AND token_id = ? AND id <> ?", (p.member_id, p.token_id, d["id"])
     ).fetchone() is not None
-    if new and not replacing:
+    if new and not replacing and d["left_at"] is None:
         # the name only: a push goes through Apple
         ctx = request.app.state.ctx
         ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{d['name']} is in",
@@ -370,13 +371,12 @@ def list_devices(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 @router.delete("/me/devices/{device}", status_code=204, tags=["you"])
 def remove_device(device: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Forget one of your devices' keys here: it's out at once on every machine that didn't pin it, and nothing
-    else leaves with it. Nodes that pinned it keep it until it's unpinned there (`pointman devices remove`). Its
-    app, while it's signed in, registers it again as new: sign that out too (DELETE /v1/me/apps/{app}). A
-    device's app only; audited."""
+    else leaves with it. Its app, while it's still signed in, registers it again, out (waiting), as a device you
+    took out is: in again only once one that's in lets it in, or it's signed in again (devices.forget). Nodes that
+    pinned it keep it until it's unpinned there (`pointman devices remove`). A device's app only; audited."""
     a_device(c, p)
     with core_db.transaction(c):
-        row = c.execute("DELETE FROM devices WHERE id = ? AND member_id = ? RETURNING name, fingerprint",
-                        (decode("device", device), p.member_id)).fetchone()
+        row = devices.forget(c, p.member_id, decode("device", device))
         if row is None:
             raise not_found("device")
         audit.by(c, p, "device.removed", device, {"name": row["name"], "fingerprint": row["fingerprint"]})
@@ -415,7 +415,8 @@ def register_machine(body: NewMachineKey, request: Request, response: Response, 
     """This machine's own key, made by `sudo pointman machine key` (only its public half comes here): one of the
     workspace owner's devices (the first owner's, when there are several), kind machine, named after the machine
     this node's token speaks for (so a node can't ask to join under another device's name). It's in at once, as
-    any device registered (VEL-100), and a new one is a push to the owner's devices ("studio is in"). The same
+    any device registered (VEL-100), unless it was removed on this token, and a new one that's in is a push to the
+    owner's devices ("studio is in"). The same
     key again is the same device (200). The device as GET /v1/node/devices lists it; audited."""
     machine = sessions.clean_machine(body.name)
     if machine is None:
@@ -433,7 +434,7 @@ def register_machine(body: NewMachineKey, request: Request, response: Response, 
                          {"name": machine, "fingerprint": d["fingerprint"], "kind": devices.MACHINE}, ws)
     except devices.Refused as e:
         raise refused_device(e) from None
-    if new:
+    if new and d["left_at"] is None:
         # the name only: a push goes through Apple
         ctx = request.app.state.ctx
         ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{machine} is in",
@@ -545,11 +546,11 @@ def leave_device(device: str, body: DeviceSigned, p=Depends(person), c: sqlite3.
 @router.get("/node/devices/{fingerprint}", include_in_schema=False)
 def node_device_key(fingerprint: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
     """A device a node hasn't pinned, as it trusts it (VEL-100): `{"device": {fingerprint, key, name}}` when it's
-    one of a person in the node's workspace and isn't taken out, else 404. The node checks that the key is the
-    fingerprint's and that what it signed verifies under it, and asks again after a minute."""
-    d = devices.vouch(c, audit.workspace_of(c, p.member_id), fingerprint)
+    one of the node's workspace owners' (as the chain route has them) and isn't taken out, else 404. The node checks
+    that the key is the fingerprint's and that what it signed verifies under it, and asks again after a minute."""
+    d = devices.vouch(c, terminals.owners(c, audit.workspace_of(c, p.member_id)), fingerprint)
     if d is None:
-        raise ApiError(404, "not_found", f"{fingerprint} isn't a device of anyone in this workspace")
+        raise ApiError(404, "not_found", f"{fingerprint} isn't a device of this workspace's owners that's in")
     return {"device": {"fingerprint": d["fingerprint"], "key": d["public_key"], "name": d["name"]}}
 
 
