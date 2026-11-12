@@ -61,6 +61,9 @@ pub mod post_writes;
 pub mod post_menu;
 #[path = "post_keys.rs"]
 pub mod post_keys;
+// dd-chips (VEL-102): secrets' chips in posts: V and C on the selected post, a chip's presses
+#[path = "secret_keys.rs"]
+pub mod secret_keys;
 #[path = "link_task.rs"]
 pub mod link_task;
 // dd-tasks: a thread's Rename…, Archive, Stop Auto-Sync and Stop the Agent, and a thread row's menu (VEL-104)
@@ -1334,6 +1337,11 @@ impl Root {
                 v.update(cx, |v, cx| v.ring_off(cx));
                 "Back to the post".into()
             };
+            cx.notify();
+            return true;
+        }
+        // dd-chips (VEL-102): V or C on a selected post with secrets, the chip's before keys.toml's (secret_keys.rs)
+        if scope == "post" && !waiting && self.secret_key(ks, cx) {
             cx.notify();
             return true;
         }
@@ -2990,6 +2998,10 @@ impl Root {
                         }
                         next_posts::ctx::PostEvent::Decide { post, approve } => {
                             let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
+                        }
+                        // dd-chips (VEL-102): a secret's chip (secret_keys.rs)
+                        next_posts::ctx::PostEvent::Secret { post, name, act } => {
+                            let _ = root.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));

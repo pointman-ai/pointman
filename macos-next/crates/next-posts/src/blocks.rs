@@ -95,7 +95,8 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Text(t)) => {
             let refs = refs_in(&b.id, bx);
             let heading = t.heading.as_option().map(|h| h.level.clamp(1, 3) as u8);
-            let el = crate::text::markdown(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading);
+            // dd-chips (VEL-102): its secrets' chips take nodes from the post's
+            let el = crate::text::markdown_at(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading, Some(bx.base));
             // PaneHeading's subtitle: subheadline, secondary, 2 pt under it (PaneBlocksView.swift:456)
             match t.heading.as_option().and_then(|h| h.subtitle.clone()) {
                 Some(sub) => div()

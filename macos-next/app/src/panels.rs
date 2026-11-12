@@ -3964,6 +3964,10 @@ impl Root {
                     next_posts::ctx::PostEvent::Decide { post, approve } => {
                         let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                     }
+                    // dd-chips (VEL-102): a secret's chip (secret_keys.rs)
+                    next_posts::ctx::PostEvent::Secret { post, name, act } => {
+                        let _ = root.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
+                    }
                     // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
                     e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                         let _ = root.update(cx, |r, cx| {
