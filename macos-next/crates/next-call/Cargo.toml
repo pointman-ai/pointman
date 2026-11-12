@@ -14,6 +14,8 @@ next-actions.workspace = true
 next-ui.workspace = true
 # a member's face, and the call words the card and the bar share (next-posts' post.rs, call_card.rs)
 next-posts.workspace = true
+# a share's picture on the stage as a RenderImage: gpui's own image, so nothing new is built (as next-panes' video)
+image = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

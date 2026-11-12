@@ -3695,6 +3695,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui-a11y",
+ "image",
  "next-actions",
  "next-board",
  "next-posts",

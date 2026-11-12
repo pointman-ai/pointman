@@ -8,20 +8,27 @@
 //! path, who's in, the captions, your mute and hand there. A panel for a call this device didn't start or join here
 //! (a saved layout brought it back) opens nothing and offers Join, so no mic goes on unasked.
 //!
-//! Not here yet: shares on the stage, the Share… menu and its keys (piece 8), and what's shown drawn as its blocks
-//! (its words only for now).
+//! Shares (call-video.md): what's shared is on the stage above the faces, the one picked by ] large; yours is a card
+//! saying everyone sees it, with Stop Sharing, and the red Sharing pill is in the status line while any is on. Share…
+//! offers the screen or a window (S) and the camera (C), each saying what happens first, as Swift's first-use alerts do.
+//!
+//! Not here yet: what's shown drawn as its blocks (its words only for now), a video pane's share, your camera's own
+//! preview (a card for now).
 //!
 //! Node ids 300_000 to 309_999.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, SharedString, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ImageSource, IntoElement, KeyDownEvent, ObjectFit, Render,
+    RenderImage, SharedString, Window, div, img, prelude::*,
 };
 use next_actions::{Keys, Outcome, Stroke};
-use next_board::call_room::{FeedNow, PathState, RoomMember, Shown};
+use next_board::call_room::{FeedNow, PathState, RoomMember, RoomShare, ShareKind, Shown};
 use next_board::calls::{self, Call, CallStore, Phase};
 use next_board::{CallFeed, SharedBoard, pb};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -39,6 +46,14 @@ const A_NOTE: u64 = 300_005;
 const A_NOT_JOINED: u64 = 300_006;
 const A_INVITE_LIST: u64 = 300_007;
 const A_ASK: u64 = 300_008;
+const A_STAGE: u64 = 300_020;
+const A_PILL: u64 = 300_021;
+const A_SHARE_MENU: u64 = 300_022;
+const A_EXPLAIN: u64 = 300_023;
+const A_STAGE_STOP: u64 = 300_024;
+/// a share on the stage: + its place (the large one first)
+const A_SHARE0: u64 = 300_030;
+const SHARES: usize = 16;
 /// the controls, in `CONTROLS`' order
 const A_CONTROL0: u64 = 300_010;
 /// a face: + its place
@@ -55,7 +70,20 @@ const INVITES: usize = 200;
 /// keys.toml's place for these keys
 pub const PLACE: &str = "call";
 /// the `call.*` actions this panel does (share's are piece 8's)
-pub const RUNS: [&str; 8] = ["call.mute", "call.hand", "call.leave", "call.end", "call.invite", "call.next_face", "call.previous_face", "call.force_invite"];
+pub const RUNS: [&str; 12] = [
+    "call.mute",
+    "call.hand",
+    "call.leave",
+    "call.end",
+    "call.invite",
+    "call.next_face",
+    "call.previous_face",
+    "call.force_invite",
+    "call.share_screen",
+    "call.share_camera",
+    "call.stop_sharing",
+    "call.next_share",
+];
 
 /// How often it looks at the call again: the faces' rings and the captions come this often, the clock each second.
 const LOOK: Duration = Duration::from_millis(150);
@@ -69,6 +97,29 @@ pub const NOBODY_TO_INVITE: &str = "Every agent here is in the call or asked alr
 pub const INVITE_TITLE: &str = "Invite an agent";
 pub const FORCE_NOTE: &str = "Its run stops as your Stop would, and its thread says why. It joins as soon as the run has ended.";
 pub const TRANSCRIBED_HELP: &str = "Its words are kept in the thread when it ends. No sound is kept.";
+
+pub const SHARE_TITLE: &str = "Share in the call";
+pub const SHARE_SCREEN: &str = "Screen or Window…";
+pub const SHARE_CAMERA: &str = "Camera";
+pub const SHARE_NOTE: &str = "Everyone in the call sees what you share, and so do its agents. Nothing is kept.";
+pub const WAITING_PICTURE: &str = "Waiting for the picture…";
+/// what Share asks first (CallScreenShare.swift's alerts), the screen's and the camera's
+pub const EXPLAIN_SCREEN: (&str, &str) = (
+    "Share your screen or a window",
+    "macOS shows its picker next: choose one display or one window. Everyone in the call sees it, and so do its agents, while the red Sharing pill is on. Nothing is recorded or kept. If macOS asks to let Pointman record the screen, that's for this.",
+);
+pub const EXPLAIN_CAMERA: (&str, &str) = (
+    "Share your camera",
+    "macOS asks next whether Pointman may use the camera. Everyone in the call sees it, and so do its agents, while the red Sharing pill is on. Nothing is recorded or kept.",
+);
+/// each is said once a run, the first time it's picked
+static TOLD_SCREEN: AtomicBool = AtomicBool::new(false);
+static TOLD_CAMERA: AtomicBool = AtomicBool::new(false);
+
+/// "Everyone in the call sees Display 1": your own share on the stage
+pub fn sees(title: &str) -> String {
+    if title.is_empty() { "Everyone in the call sees it".into() } else { format!("Everyone in the call sees {title}") }
+}
 
 /// The question Force Invite asks first.
 pub fn force_title(handle: &str) -> String {
@@ -322,17 +373,46 @@ pub fn shown_by(look: &Look, s: &Shown) -> String {
     }
 }
 
+/// A share's caption on the stage (PaneCallStage.swift): "Your camera", "James's screen · Display 1", "Loupe's video ·
+/// Kitchen camera".
+pub fn share_caption(look: &Look, s: &RoomShare) -> String {
+    let owner = if s.handle == look.me { "Your".to_string() } else { format!("{}'s", look.name(&s.handle)) };
+    let what = match s.kind {
+        ShareKind::Camera => return format!("{owner} camera"),
+        ShareKind::Screen => "screen",
+        ShareKind::Pane => "video",
+    };
+    if s.title.is_empty() { format!("{owner} {what}") } else { format!("{owner} {what} · {}", s.title) }
+}
+
+/// The share drawn large: the one picked by ] while it's on, else the newest.
+pub fn on_stage<'a>(shares: &'a [RoomShare], picked: Option<&str>) -> Option<&'a RoomShare> {
+    picked.and_then(|id| shares.iter().find(|s| s.id == id)).or_else(|| shares.last())
+}
+
+/// ]: the next share large, round the end; None with fewer than two.
+pub fn next_share(shares: &[RoomShare], picked: Option<&str>) -> Option<String> {
+    if shares.len() < 2 {
+        return None;
+    }
+    let now = on_stage(shares, picked)?;
+    let i = shares.iter().position(|s| s.id == now.id)?;
+    Some(shares[(i + 1) % shares.len()].id.clone())
+}
+
 /// A control under the call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Mute,
     Hand,
+    Share,
+    StopSharing,
     Invite,
     Leave,
     End,
 }
 
-const CONTROLS: [Control; 5] = [Control::Mute, Control::Hand, Control::Invite, Control::Leave, Control::End];
+const CONTROLS: [Control; 7] = [Control::Mute, Control::Hand, Control::Share, Control::StopSharing, Control::Invite, Control::Leave, Control::End];
 
 impl Control {
     /// its words now, its symbol, its identifier, and its key's action
@@ -344,6 +424,8 @@ impl Control {
             Control::Mute => ("Mute", "mic.fill", "call-mute", "call.mute"),
             Control::Hand if hand => ("Lower Hand", "hand.raised.slash", "call-hand", "call.hand"),
             Control::Hand => ("Raise Hand", "hand.raised", "call-hand", "call.hand"),
+            Control::Share => ("Share…", "rectangle.on.rectangle", "call-share", "call.share_screen"),
+            Control::StopSharing => ("Stop Sharing", "stop.circle", "call-stop-sharing", "call.stop_sharing"),
             Control::Invite => ("Invite", "person.badge.plus", "call-invite", "call.invite"),
             Control::Leave if ended => ("Close", "xmark", "call-close", "call.leave"),
             Control::Leave => ("Leave", "phone.down.fill", "call-leave", "call.leave"),
@@ -351,9 +433,13 @@ impl Control {
         }
     }
 
-    /// shown now: once it has ended, only Close
+    /// shown now: once it has ended, only Close; Stop Sharing while you share
     fn shown(self, look: &Look) -> bool {
-        look.phase() != Phase::Ended || self == Control::Leave
+        match self {
+            Control::Leave => true,
+            Control::StopSharing => look.phase() != Phase::Ended && !look.store.my_shares().is_empty(),
+            _ => look.phase() != Phase::Ended,
+        }
     }
 
     /// pressable now: all but Leave only while it's live
@@ -379,6 +465,14 @@ pub struct CallView {
     pub asking: Option<(String, String)>,
     /// a line under the controls: what didn't go, or why F did nothing
     pub said: Option<String>,
+    /// Share…'s menu is open
+    pub share_menu: bool,
+    /// what Share asks first is up, for this kind
+    pub explaining: Option<ShareKind>,
+    /// the share picked by ] to show large, by id
+    pub staged: Option<String>,
+    /// each share's newest picture as drawn, by its `no`: the picture's seq and its image
+    pictures: RefCell<HashMap<u16, (u64, Arc<RenderImage>)>>,
     /// the time the clock counts to (unix seconds); None: the clock's
     pub now: Option<i64>,
     /// the board's and the pane's counts as last drawn, and the second the clock last showed
@@ -414,7 +508,24 @@ impl CallView {
                 };
             }
         });
-        CallView { board, call, keys, focus: cx.focus_handle(), rects: Rects::default(), picked: None, inviting: false, asking: None, said: None, now: None, seen: (0, 0, 0), _look: look }
+        CallView {
+            board,
+            call,
+            keys,
+            focus: cx.focus_handle(),
+            rects: Rects::default(),
+            picked: None,
+            inviting: false,
+            asking: None,
+            said: None,
+            share_menu: false,
+            explaining: None,
+            staged: None,
+            pictures: RefCell::default(),
+            now: None,
+            seen: (0, 0, 0),
+            _look: look,
+        }
     }
 
     /// Whether anything it draws has moved since it last drew: the board's calls, the pane's, the clock's second.
@@ -575,12 +686,82 @@ impl CallView {
         cx.notify();
     }
 
-    /// keys.toml's `call.*` it does. False: not one of its own, or the question's open.
+    /// Share…'s menu, open or shut.
+    pub fn toggle_share_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.look().live() {
+            return;
+        }
+        self.share_menu = !self.share_menu;
+        cx.notify();
+    }
+
+    /// A screen or the camera, picked: said first the first time in a run, then shared.
+    pub fn share(&mut self, kind: ShareKind, cx: &mut Context<Self>) {
+        self.share_menu = false;
+        if !self.look().live() {
+            return;
+        }
+        let told = match kind {
+            ShareKind::Camera => &TOLD_CAMERA,
+            _ => &TOLD_SCREEN,
+        };
+        if told.load(Ordering::Relaxed) {
+            self.share_now(kind, cx);
+        } else {
+            self.explaining = Some(kind);
+            cx.notify();
+        }
+    }
+
+    /// What Share says first, answered: Continue shares, Cancel doesn't.
+    pub fn answer_explain(&mut self, go: bool, cx: &mut Context<Self>) {
+        let Some(kind) = self.explaining.take() else { return };
+        if go {
+            match kind {
+                ShareKind::Camera => TOLD_CAMERA.store(true, Ordering::Relaxed),
+                _ => TOLD_SCREEN.store(true, Ordering::Relaxed),
+            }
+            self.share_now(kind, cx);
+        }
+        cx.notify();
+    }
+
+    fn share_now(&mut self, kind: ShareKind, cx: &mut Context<Self>) {
+        let done = match kind {
+            ShareKind::Camera => self.board.borrow_mut().share_camera(),
+            _ => self.board.borrow_mut().share_screen(),
+        };
+        if let Err(e) = done {
+            self.say(e, cx);
+        }
+        cx.notify();
+    }
+
+    /// Stop Sharing: every one of yours, at once.
+    pub fn stop_sharing(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().stop_sharing();
+        cx.notify();
+    }
+
+    /// ]: the next share large.
+    pub fn next_share(&mut self, cx: &mut Context<Self>) {
+        let shares = self.look().feed.map(|f| f.room.shares().to_vec()).unwrap_or_default();
+        if let Some(id) = next_share(&shares, self.staged.as_deref()) {
+            self.staged = Some(id);
+            cx.notify();
+        }
+    }
+
+    /// keys.toml's `call.*` it does. False: not one of its own, or a question's open.
     pub fn run(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.asking.is_some() {
+        if self.asking.is_some() || self.explaining.is_some() {
             return false;
         }
         match id {
+            "call.share_screen" => self.share(ShareKind::Screen, cx),
+            "call.share_camera" => self.share(ShareKind::Camera, cx),
+            "call.stop_sharing" if !self.look().store.my_shares().is_empty() => self.stop_sharing(cx),
+            "call.next_share" => self.next_share(cx),
             "call.mute" => self.mute(cx),
             "call.hand" => self.hand(cx),
             "call.leave" => self.leave(cx),
@@ -605,8 +786,19 @@ impl CallView {
             cx.stop_propagation();
             return;
         }
-        if self.inviting && e.keystroke.key == "escape" {
+        // what Share says first: ↩ Continue, Esc Cancel
+        if self.explaining.is_some() {
+            match e.keystroke.key.as_str() {
+                "enter" => self.answer_explain(true, cx),
+                "escape" => self.answer_explain(false, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if (self.inviting || self.share_menu) && e.keystroke.key == "escape" {
             self.inviting = false;
+            self.share_menu = false;
             cx.notify();
             cx.stop_propagation();
             return;
@@ -630,7 +822,8 @@ pub fn owns(ks: &gpui::Keystroke, v: &CallView, window: &Window, cx: &App) -> bo
     if !v.has_keys(window, cx) {
         return false;
     }
-    if (v.asking.is_some() || v.inviting) && (ks.key == "escape" || (v.asking.is_some() && ks.key == "enter")) {
+    let asks = v.asking.is_some() || v.explaining.is_some();
+    if (asks || v.inviting || v.share_menu) && (ks.key == "escape" || (asks && ks.key == "enter")) {
         return true;
     }
     let Some(stroke) = Stroke::from_gpui(ks) else { return false };
@@ -659,8 +852,33 @@ fn initials(name: &str) -> String {
 }
 
 impl CallView {
-    fn status_el(&self, look: &Look, p: &Palette) -> AnyElement {
+    fn status_el(&self, look: &Look, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (word, dot) = look.status();
+        let mine = look.store.my_shares();
+        let pill = (!mine.is_empty() && look.phase() != Phase::Ended).then(|| {
+            let words = calls::sharing_words(mine);
+            let help: SharedString = format!("{words}: click to stop").into();
+            div()
+                .id("call-sharing")
+                .relative()
+                .flex()
+                .items_center()
+                .gap(pt(Space::XS))
+                .px(pt(Space::S))
+                .py(pt(Space::XXS))
+                .rounded_full()
+                .bg(p.alert)
+                .text_color(p.alert_ink)
+                .typed(TypeStyle::Caption, p)
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .on_click(cx.listener(|v, _, _, cx| v.stop_sharing(cx)))
+                .tooltip(next_ui::tip::tip(help))
+                .child(track(&self.rects, A_PILL))
+                .child(div().w(pt(6.)).h(pt(6.)).rounded_full().bg(p.alert_ink))
+                .child(words)
+                .child(icon("xmark").size(9.).color(p.alert_ink))
+        });
         div()
             .relative()
             .flex()
@@ -671,6 +889,7 @@ impl CallView {
             .child(div().typed(TypeStyle::Headline, p).child(word))
             .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(look.line(self.now())))
             .child(div().flex_1())
+            .children(pill)
             .child(
                 div()
                     .px(pt(Space::S))
@@ -801,7 +1020,7 @@ impl CallView {
                 Control::Hand => look.feed.as_ref().is_some_and(|f| f.hand),
                 _ => false,
             };
-            let red = matches!(c, Control::Leave | Control::End) && look.phase() != Phase::Ended;
+            let red = matches!(c, Control::Leave | Control::End | Control::StopSharing) && look.phase() != Phase::Ended;
             let tint = if red { p.alert } else { p.accent };
             let key = self.keys.label(action);
             let help: SharedString = if key.is_empty() { words.into() } else { format!("{words} ({key})").into() };
@@ -825,6 +1044,8 @@ impl CallView {
                             match c {
                                 Control::Mute => v.mute(cx),
                                 Control::Hand => v.hand(cx),
+                                Control::Share => v.toggle_share_menu(cx),
+                                Control::StopSharing => v.stop_sharing(cx),
                                 Control::Invite => v.invite(cx),
                                 Control::Leave => v.leave(cx),
                                 Control::End => v.end(cx),
@@ -947,6 +1168,188 @@ impl CallView {
             .into_any_element()
     }
 
+    /// A share's newest picture as an image to draw: made again only when a newer one has come; the one it replaces
+    /// leaves GPUI's atlas at once.
+    fn picture_of(&self, feed: Option<&Arc<dyn CallFeed>>, no: u16, window: &mut Window) -> Option<Arc<RenderImage>> {
+        let pic = feed?.picture(no)?;
+        let mut cache = self.pictures.borrow_mut();
+        if let Some((seq, made)) = cache.get(&no)
+            && *seq == pic.seq
+        {
+            return Some(made.clone());
+        }
+        let buffer = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(pic.width, pic.height, pic.bgra.clone())?;
+        let made = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+        if let Some((_, old)) = cache.insert(no, (pic.seq, made.clone())) {
+            let _ = window.drop_image(old);
+        }
+        Some(made)
+    }
+
+    /// One share on the stage: yours a card with Stop Sharing; someone else's its newest picture, or a wait for it.
+    #[allow(clippy::too_many_arguments)]
+    fn share_el(&self, i: usize, s: &RoomShare, large: bool, look: &Look, feed: Option<&Arc<dyn CallFeed>>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (w, h) = if large { (None, 220.) } else { (Some(112.), 63.) };
+        let id = s.id.clone();
+        let mut frame = div()
+            .id(SharedString::from(format!("call-share-{}", s.no)))
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(pt(h))
+            .rounded(pt(Radius::CARD))
+            .bg(alpha(p.text, 0.06))
+            .overflow_hidden()
+            .when(!large, |d| d.cursor_pointer().on_click(cx.listener(move |v, _, _, cx| {
+                v.staged = Some(id.clone());
+                cx.notify();
+            })));
+        frame = match w {
+            Some(w) => frame.w(pt(w)),
+            None => frame.w_full(),
+        };
+        if i < SHARES {
+            frame = frame.child(track(&self.rects, A_SHARE0 + i as u64));
+        }
+        let inner: AnyElement = if s.handle == look.me {
+            let mut card = div().flex().flex_col().items_center().gap(pt(Space::S)).p(pt(Space::S)).child(div().typed(TypeStyle::Callout, p).text_center().child(sees(&s.title)));
+            if large {
+                let share = s.id.clone();
+                card = card.child(
+                    div()
+                        .id("call-stage-stop")
+                        .relative()
+                        .px(pt(Space::M))
+                        .py(pt(Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .bg(alpha(p.alert, Fill::CHIP * 1.6))
+                        .text_color(p.alert)
+                        .typed(TypeStyle::Callout, p)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.board.borrow_mut().stop_share(&share);
+                            cx.notify();
+                        }))
+                        .child(track(&self.rects, A_STAGE_STOP))
+                        .child("Stop Sharing"),
+                );
+            }
+            card.into_any_element()
+        } else {
+            match self.picture_of(feed, s.no, window) {
+                Some(image) => img(ImageSource::Render(image)).size_full().object_fit(ObjectFit::Contain).into_any_element(),
+                None => div().typed(TypeStyle::Caption, p).text_color(p.dim).child(WAITING_PICTURE).into_any_element(),
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::XXS))
+            .when(large, |d| d.w_full())
+            .child(frame.child(inner))
+            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(share_caption(look, s)))
+            .into_any_element()
+    }
+
+    /// The stage (PaneCallStage.swift): the share picked by ] (else the newest) large, the others small under it.
+    fn stage_el(&self, look: &Look, feed: Option<&Arc<dyn CallFeed>>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shares = look.feed.as_ref().map(|f| f.room.shares().to_vec()).unwrap_or_default();
+        if shares.is_empty() || look.phase() == Phase::Ended {
+            return None;
+        }
+        let big = on_stage(&shares, self.staged.as_deref())?.clone();
+        let mut small = div().flex().flex_wrap().gap(pt(Space::S));
+        let mut i = 1;
+        for s in shares.iter().filter(|s| s.id != big.id) {
+            small = small.child(self.share_el(i, s, false, look, feed, window, p, cx));
+            i += 1;
+        }
+        Some(
+            div()
+                .id("call-stage")
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(pt(Space::S))
+                .child(track(&self.rects, A_STAGE))
+                .child(self.share_el(0, &big, true, look, feed, window, p, cx))
+                .when(shares.len() > 1, |d| d.child(small))
+                .into_any_element(),
+        )
+    }
+
+    /// Share…'s menu (CallScreenShare.swift's picker): the screen or a window, the camera, and what's kept.
+    fn share_menu_el(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let row = |id: &'static str, words: &'static str, key: String, kind: ShareKind, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(pt(Space::S))
+                .px(pt(Space::S))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .typed(TypeStyle::Callout, p)
+                .cursor_pointer()
+                .on_click(cx.listener(move |v, _, _, cx| v.share(kind, cx)))
+                .child(words)
+                .child(div().flex_1())
+                .child(div().text_color(p.dim).child(key))
+        };
+        let (s_key, c_key) = (self.keys.label("call.share_screen"), self.keys.label("call.share_camera"));
+        div()
+            .id("call-share-picker")
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::XXS))
+            .p(pt(Space::S))
+            .rounded(pt(Radius::CARD))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_SHARE_MENU))
+            .child(div().typed(TypeStyle::Headline, p).child(SHARE_TITLE))
+            .child(row("call-share-screen", SHARE_SCREEN, s_key, ShareKind::Screen, cx))
+            .child(row("call-share-camera", SHARE_CAMERA, c_key, ShareKind::Camera, cx))
+            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(SHARE_NOTE))
+            .into_any_element()
+    }
+
+    /// What Share says first: what macOS asks next, and that nothing is kept.
+    fn explain_el(&self, kind: ShareKind, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (title, words) = if kind == ShareKind::Camera { EXPLAIN_CAMERA } else { EXPLAIN_SCREEN };
+        let button = |id: &'static str, label: &'static str, go: bool, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px(pt(Space::M))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .bg(if go { p.accent } else { alpha(p.accent, Fill::CHIP) })
+                .text_color(if go { p.ink } else { p.text })
+                .typed(TypeStyle::Callout, p)
+                .cursor_pointer()
+                .on_click(cx.listener(move |v, _, _, cx| v.answer_explain(go, cx)))
+                .child(label)
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::S))
+            .p(pt(Space::M))
+            .rounded(pt(Radius::CARD))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_EXPLAIN))
+            .child(div().typed(TypeStyle::Headline, p).child(title))
+            .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(words))
+            .child(div().flex().justify_end().gap(pt(Space::S)).child(button("call-share-cancel", "Cancel", false, cx)).child(button("call-share-continue", "Continue", true, cx)))
+            .into_any_element()
+    }
+
     fn not_joined_el(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let action = |id: &'static str, words: &'static str, join: bool, cx: &mut Context<Self>| {
             div()
@@ -1001,7 +1404,9 @@ impl Render for CallView {
         let size = face_size(faces.len());
         let face_els: Vec<AnyElement> = faces.iter().enumerate().map(|(i, f)| self.face_el(i, f, size, &p, cx)).collect();
         let note = self.said.clone().or_else(|| look.note());
-        root.child(self.status_el(&look, &p))
+        let stage = self.stage_el(&look, feed.as_ref(), window, &p, cx);
+        root.child(self.status_el(&look, &p, cx))
+            .children(stage)
             .child(
                 div()
                     .id("call-faces")
@@ -1017,6 +1422,8 @@ impl Render for CallView {
             .child(div().flex().flex_1().min_h_0().gap(pt(Space::M)).child(self.captions_el(&look, &p)).children(self.shown_el(&look, &p).map(|s| div().w(pt(260.)).child(s))))
             .children(note.map(|n| div().relative().child(track(&self.rects, A_NOTE)).typed(TypeStyle::Caption, &p).text_color(p.dim).child(n)))
             .children(self.inviting.then(|| self.invite_el(&look, &p, cx)))
+            .children(self.share_menu.then(|| self.share_menu_el(&p, cx)))
+            .children(self.explaining.map(|k| self.explain_el(k, &p, cx)))
             .children(self.asking.clone().map(|(_, h)| self.ask_el(&h, &p, cx)))
             .child(self.controls_el(&look, &p, cx))
     }
@@ -1088,6 +1495,35 @@ impl Screen for CallView {
             let mut fs = label(Role::Group, "Faces".into(), "call-faces");
             fs.set_children(face_ids);
             kids.extend(put(&mut nodes, A_FACES, fs));
+            let mine = look.store.my_shares();
+            if !mine.is_empty() && look.phase() != Phase::Ended {
+                let mut n = label(Role::Button, calls::sharing_words(mine), "call-sharing");
+                n.set_description("Stops sharing");
+                n.add_action(A11yAction::Click);
+                kids.extend(put(&mut nodes, A_PILL, n));
+            }
+            let shares = look.feed.as_ref().map(|f| f.room.shares().to_vec()).unwrap_or_default();
+            if !shares.is_empty() && look.phase() != Phase::Ended {
+                let mut ids = vec![];
+                if let Some(big) = on_stage(&shares, self.staged.as_deref()) {
+                    let order: Vec<&RoomShare> = std::iter::once(big).chain(shares.iter().filter(|s| s.id != big.id)).collect();
+                    for (i, s) in order.iter().enumerate().take(SHARES) {
+                        let mut n = label(Role::Image, share_caption(&look, s), &format!("call-share-{}", s.no));
+                        if i > 0 {
+                            n.add_action(A11yAction::Click);
+                        }
+                        ids.extend(put(&mut nodes, A_SHARE0 + i as u64, n));
+                    }
+                    if big.handle == look.me {
+                        let mut stop = label(Role::Button, "Stop Sharing".into(), "call-stage-stop");
+                        stop.add_action(A11yAction::Click);
+                        ids.extend(put(&mut nodes, A_STAGE_STOP, stop));
+                    }
+                }
+                let mut st = label(Role::Group, "Stage".into(), "call-stage");
+                st.set_children(ids);
+                kids.extend(put(&mut nodes, A_STAGE, st));
+            }
             let caps = look.feed.as_ref().map(|f| f.room.captions().to_vec()).unwrap_or_default();
             let skip = caps.len().saturating_sub(CAPTIONS);
             let mut cap_ids = vec![];
@@ -1120,6 +1556,15 @@ impl Screen for CallView {
             }
             if self.inviting {
                 kids.extend(put(&mut nodes, A_INVITE_LIST, label(Role::List, INVITE_TITLE.into(), "call-invite-list")));
+            }
+            if self.share_menu {
+                kids.extend(put(&mut nodes, A_SHARE_MENU, label(Role::Menu, SHARE_TITLE.into(), "call-share-picker")));
+            }
+            if let Some(k) = self.explaining {
+                let (title, words) = if k == ShareKind::Camera { EXPLAIN_CAMERA } else { EXPLAIN_SCREEN };
+                let mut n = label(Role::Dialog, title.into(), "call-share-explain");
+                n.set_description(words);
+                kids.extend(put(&mut nodes, A_EXPLAIN, n));
             }
             if let Some((_, h)) = &self.asking {
                 let mut n = label(Role::Dialog, force_title(h), "call-force-ask");
@@ -1157,10 +1602,36 @@ impl Screen for CallView {
             match c {
                 Control::Mute => self.mute(cx),
                 Control::Hand => self.hand(cx),
+                Control::Share => self.toggle_share_menu(cx),
+                Control::StopSharing => self.stop_sharing(cx),
                 Control::Invite => self.invite(cx),
                 Control::Leave => self.leave(cx),
                 Control::End => self.end(cx),
             }
+            return true;
+        }
+        if id == A_PILL {
+            self.stop_sharing(cx);
+            return true;
+        }
+        if id == A_STAGE_STOP {
+            let mine: Vec<String> = self.look().store.my_shares().iter().map(|s| s.id.clone()).collect();
+            let shares = self.look().feed.map(|f| f.room.shares().to_vec()).unwrap_or_default();
+            if let Some(big) = on_stage(&shares, self.staged.as_deref()).filter(|b| mine.contains(&b.id)) {
+                let id = big.id.clone();
+                self.board.borrow_mut().stop_share(&id);
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if (A_SHARE0 + 1..A_SHARE0 + SHARES as u64).contains(&id) {
+            let shares = self.look().feed.map(|f| f.room.shares().to_vec()).unwrap_or_default();
+            let Some(big) = on_stage(&shares, self.staged.as_deref()).map(|b| b.id.clone()) else { return false };
+            let others: Vec<String> = shares.iter().filter(|s| s.id != big).map(|s| s.id.clone()).collect();
+            let Some(pick) = others.get((id - A_SHARE0 - 1) as usize) else { return false };
+            self.staged = Some(pick.clone());
+            cx.notify();
             return true;
         }
         if (A_FACE0..A_FACE0 + FACES as u64).contains(&id) {
@@ -1254,6 +1725,34 @@ mod tests {
         let shown: Vec<Control> = CONTROLS.iter().copied().filter(|c| c.shown(&look)).collect();
         assert_eq!(shown, [Control::Leave]);
         assert_eq!(Control::Leave.face(&look).0, "Close");
+    }
+
+    #[test]
+    fn your_share_is_on_the_stage_with_its_pill_and_stop_sharing() {
+        let b = joined();
+        b.borrow_mut().share_screen().unwrap();
+        let (look, _) = Look::of(&b, LIVE_CALL);
+        let shares = look.feed.as_ref().unwrap().room.shares().to_vec();
+        assert_eq!(shares.len(), 1);
+        assert_eq!(share_caption(&look, &shares[0]), "Your screen · Display 1");
+        assert_eq!(on_stage(&shares, None).map(|s| s.id.as_str()), Some("share_1"));
+        assert_eq!(next_share(&shares, None), None, "one share: nothing to go round");
+        assert!(Control::StopSharing.shown(&look) && Control::Share.shown(&look));
+        assert_eq!(calls::sharing_words(look.store.my_shares()), "Sharing Display 1");
+        b.borrow_mut().share_camera().unwrap();
+        let (look, _) = Look::of(&b, LIVE_CALL);
+        let shares = look.feed.as_ref().unwrap().room.shares().to_vec();
+        assert_eq!(on_stage(&shares, None).map(|s| s.title.as_str()), Some("FaceTime HD Camera"), "the newest large");
+        assert_eq!(share_caption(&look, &shares[1]), "Your camera");
+        assert_eq!(next_share(&shares, None).as_deref(), Some("share_1"), "] goes round to the first");
+        assert_eq!(on_stage(&shares, Some("share_1")).map(|s| s.title.as_str()), Some("Display 1"));
+        b.borrow_mut().stop_sharing();
+        let (look, _) = Look::of(&b, LIVE_CALL);
+        assert!(!Control::StopSharing.shown(&look));
+        // someone else's: their name, what and its title
+        let other = RoomShare { id: "share_9".into(), no: 9, handle: "velocity".into(), kind: ShareKind::Pane, title: "Kitchen camera".into() };
+        assert_eq!(share_caption(&look, &other), "Velocity's video · Kitchen camera");
+        assert_eq!(sees("Display 1"), "Everyone in the call sees Display 1");
     }
 
     #[test]
