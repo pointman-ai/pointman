@@ -726,6 +726,27 @@ mod tests {
         assert!(got.iter().any(|i| i == "call-bar") && !got.iter().any(|i| i == "call-bar-mute"), "the pill: open and leave, {got:?}");
     }
 
+    /// With the sidebar hidden, the pill gives way to the list's title in a narrow toolbar: the title keeps the width its
+    /// words have alone, and what's left of the pill starts after it (VEL-109: "#pm-velocity" was cut to "…").
+    #[gpui::test]
+    fn the_pill_gives_way_to_the_lists_title(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, LIVE_THREAD);
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(784.)));
+        draw(cx);
+        draw(cx);
+        let at = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
+        let alone = at(&root, cx, crate::root::list::A_LIST_TITLE).expect("the list's title");
+        fixture.borrow_mut().join_call(LIVE_CALL).unwrap();
+        assert!(run(&root, cx, "view.sidebar"));
+        draw(cx);
+        draw(cx);
+        let title = at(&root, cx, crate::root::list::A_LIST_TITLE).expect("the list's title, the sidebar hidden");
+        let pill = at(&root, cx, bar::A_PILL).expect("the pill");
+        assert!(title.size.width >= alone.size.width - gpui::px(0.5), "the title keeps its width: {title:?}, alone {alone:?}");
+        // the toolbar's gap, and the title's slack (columns.rs TITLE_SLACK): its words aren't cut to "…"
+        assert!(pill.left() >= title.right() + gpui::px(10.), "the pill starts after the title and its room: {pill:?} after {title:?}");
+    }
+
     /// The bar's Open brings the call's panel forward; its Leave leaves and closes that panel, as the panel's own Leave
     /// does (its pane, and the mic, stop at once).
     #[gpui::test]

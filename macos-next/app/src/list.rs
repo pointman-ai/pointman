@@ -34,6 +34,8 @@ const TOOL_SYMBOL: f32 = 17.;
 const LIST_TOP: f32 = 10.;
 /// the separator between rows: the text's colour this faint (NSColor.separatorColor is black at 10%, white at 10%)
 const SEPARATOR: f32 = 0.1;
+/// where the toolbar's title words end (their own width): the call's pill gives way to them (in its 2050 band)
+pub const A_LIST_TITLE: u64 = 2059;
 
 impl Root {
     /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
@@ -60,13 +62,14 @@ impl Root {
                 .into_any_element(),
             );
         }
-        crate::columns::toolbar(
+        crate::columns::toolbar_measured(
             "list-toolbar",
             p,
             Some(SharedString::from(self.list_title())),
             self.list_subtitle().map(SharedString::from),
             trailing,
             !self.sidebar_shown,
+            Some((&self.rects, A_LIST_TITLE)),
         )
     }
 

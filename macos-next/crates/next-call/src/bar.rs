@@ -12,11 +12,12 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*};
+use gpui::{AnyElement, App, Bounds, FontWeight, Pixels, Window, div, prelude::*, px};
 use next_board::calls::{self, Call, Phase};
 use next_board::SharedBoard;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon};
+use next_posts::call_card::{CardFace, face_row};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, track};
 
@@ -35,6 +36,17 @@ pub const A_BAR_BUSY: u64 = 165;
 pub const A_PILL: u64 = 2050;
 pub const A_PILL_OPEN: u64 = 2051;
 pub const A_PILL_LEAVE: u64 = 2052;
+/// only to lay out by: the pill's faces and its clock
+pub const A_PILL_FACES: u64 = 2053;
+pub const A_PILL_CLOCK: u64 = 2054;
+
+/// the pill's faces, 18 points across (CallBar's `CallFaceRow(size: 18, most: 3)`)
+pub const PILL_FACE: f32 = 18.;
+/// the pill's height: a face in its room, 2 points over and under
+const PILL_H: f32 = PILL_FACE + 6. + 4.;
+/// how much sooner than the list's title the pill gives way in a narrow toolbar: all of it first, as a toolbar item
+/// moves to its overflow before the title is cut
+const GIVE_WAY: f32 = 1000.;
 
 /// What a click on the bar asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,46 +192,15 @@ pub fn act(board: &SharedBoard, bar: &Bar, a: BarAct) {
 }
 
 /// A call's faces in a row, overlapping a little (CallFaceRow): at most `most`, then "+3"; a ring while one's heard,
-/// a raised hand or your mic off on its corner, a clock on a busy agent's.
-pub fn faces(list: &[Face], size: f32, most: usize, p: &Palette) -> AnyElement {
-    let mut row = div().flex().items_center();
-    for (i, f) in list.iter().take(most).enumerate() {
-        let badge = if f.hand {
-            Some(("hand.raised.fill", p.warm))
-        } else if f.muted {
-            Some(("mic.slash.fill", p.dim))
-        } else if f.busy.is_some() {
-            Some(("clock.fill", p.dim))
-        } else {
-            None
-        };
-        row = row.child(
-            div()
-                .relative()
-                .flex_none()
-                .p(pt(3.))
-                .when(i > 0, |d| d.ml(pt(-size * 0.22)))
-                .when(f.busy.is_some(), |d| d.opacity(0.45))
-                .child(next_posts::post::face(&f.handle, &f.name, f.agent, size, p))
-                .when(f.speaking, |d| d.child(div().absolute().inset_0().rounded_full().border_2().border_color(p.done)))
-                .when_some(badge, |d, (symbol, tint)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right_0()
-                            .bottom_0()
-                            .p(pt(2.))
-                            .rounded_full()
-                            .bg(p.surface)
-                            .child(icon(symbol).size(size * 0.32).weight(FontWeight::BOLD).color(tint)),
-                    )
-                }),
-        );
-    }
-    if list.len() > most {
-        row = row.child(div().pl(pt(size * 0.3)).typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(format!("+{}", list.len() - most)));
-    }
-    row.into_any_element()
+/// a raised hand or your mic off on its corner, a busy agent's dimmed with a clock. The card's row
+/// (`next_posts::call_card::face_row`): its faces in a box as wide as they are together, so what's beside them starts
+/// after the last.
+pub fn faces(list: &[Face], size: f32, most: usize, p: &Palette) -> gpui::Div {
+    let dots: Vec<CardFace> = list
+        .iter()
+        .map(|f| CardFace { handle: f.handle.clone(), name: f.name.clone(), agent: f.agent, waiting: f.busy.is_some(), busy: f.busy.is_some(), speaking: f.speaking, hand: f.hand, muted: f.muted })
+        .collect();
+    face_row(&dots, size, most, p)
 }
 
 fn click(on: &Rc<dyn Fn(BarAct, &mut Window, &mut App)>, a: BarAct) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
@@ -344,33 +325,45 @@ pub fn sidebar(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(Ba
 }
 
 /// The toolbar's pill, while the sidebar is hidden: the faces and the clock (a click opens the call), then Leave.
+/// In a toolbar too narrow for it and the list's title, the pill gives way first (GIVE_WAY), a part at a time and never
+/// half of one: its faces and clock go, then Leave. They're laid from the right in a row that wraps, and what wraps
+/// is under its one line, cut off (as a toolbar item goes to the overflow before the title is cut).
 pub fn pill(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(BarAct, &mut Window, &mut App)>) -> AnyElement {
-    div()
-        .id("call-bar")
+    let open = div()
+        .id("call-bar-open")
         .relative()
+        .flex_none()
+        .h(pt(PILL_H))
+        .mr(pt(Space::XS))
         .flex()
         .items_center()
         .gap(pt(Space::XS))
+        .px(pt(Space::S))
+        .rounded(pt(Radius::CONTROL))
+        .cursor_pointer()
+        .bg(alpha(p.done, Fill::CHIP))
+        .child(track(rects, A_PILL_OPEN))
+        .child(faces(&bar.faces(), PILL_FACE, 3, p).child(track(rects, A_PILL_FACES)))
+        .child(div().relative().flex_none().typed(TypeStyle::Callout, p).text_color(p.text).child(track(rects, A_PILL_CLOCK)).child(bar.clock(now)))
+        .tooltip(next_ui::tip("Open the call (⌥⌘3)"))
+        .on_click(click(&on, BarAct::Open));
+    let mut root = div();
+    root.style().flex_shrink = Some(GIVE_WAY);
+    root.id("call-bar")
+        .relative()
+        .min_w_0()
+        .h(pt(PILL_H))
+        .overflow_hidden()
+        .flex()
+        .flex_row_reverse()
+        .flex_wrap()
+        .content_start()
+        .items_center()
         .child(track(rects, A_PILL))
-        .child(
-            div()
-                .id("call-bar-open")
-                .relative()
-                .flex()
-                .items_center()
-                .gap(pt(Space::XS))
-                .px(pt(Space::S))
-                .py(pt(2.))
-                .rounded(pt(Radius::CONTROL))
-                .cursor_pointer()
-                .bg(alpha(p.done, Fill::CHIP))
-                .child(track(rects, A_PILL_OPEN))
-                .child(faces(&bar.faces(), 18., 3, p))
-                .child(div().typed(TypeStyle::Callout, p).text_color(p.text).child(bar.clock(now)))
-                .tooltip(next_ui::tip("Open the call (⌥⌘3)"))
-                .on_click(click(&on, BarAct::Open)),
-        )
-        .child(leave("call-bar-leave", A_PILL_LEAVE, false, p, rects, click(&on, BarAct::Leave)))
+        // first on the line and 0 wide, so Leave can wrap away too rather than show half of itself
+        .child(div().flex_none().w(px(0.)).h(pt(PILL_H)))
+        .child(leave("call-bar-leave", A_PILL_LEAVE, false, p, rects, click(&on, BarAct::Leave)).flex_none())
+        .child(open)
         .into_any_element()
 }
 
@@ -379,10 +372,15 @@ pub fn pill(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(BarAc
 pub fn nodes(bar: &Bar, rects: &Rects, now: i64, pill: bool, nodes: &mut Vec<(NodeId, Node)>) -> Vec<NodeId> {
     let rects = rects.borrow();
     let (root, open, leave) = if pill { (A_PILL, A_PILL_OPEN, A_PILL_LEAVE) } else { (A_BAR, A_BAR_OPEN, A_BAR_LEAVE) };
-    let Some(b) = rects.get(&root) else { return vec![] };
+    let Some(b) = rects.get(&root).copied() else { return vec![] };
     let mut kids = vec![];
     let mut add = |id: u64, role: Role, author: &str, label: String, click: bool, toggled: Option<bool>, nodes: &mut Vec<(NodeId, Node)>| {
-        let Some(b) = rects.get(&id) else { return };
+        let Some(at) = rects.get(&id) else { return };
+        // a part of the pill that gave way to the list's title is cut off: not on screen, not in the tree
+        if pill && !shown(&b, at) {
+            return;
+        }
+        let b = at;
         let mut n = Node::new(role);
         n.set_label(label);
         n.set_author_id(author);
@@ -408,10 +406,15 @@ pub fn nodes(bar: &Bar, rects: &Rects, now: i64, pill: bool, nodes: &mut Vec<(No
     let mut g = Node::new(Role::Group);
     g.set_label(format!("In a call: {}", bar.title));
     g.set_author_id("call-bar");
-    g.set_bounds(arect(*b));
+    g.set_bounds(arect(b));
     g.set_children(kids);
     nodes.push((NodeId(root), g));
     vec![NodeId(root)]
+}
+
+/// Whether a part's rect is inside the pill's, as drawn: else it wrapped away, under the pill's one line.
+fn shown(pill: &Bounds<Pixels>, part: &Bounds<Pixels>) -> bool {
+    part.size.width > px(0.) && pill.contains(&part.center())
 }
 
 /// A press on one of the bar's nodes: what a click on it is. None: not one of its.
@@ -455,6 +458,67 @@ mod tests {
         assert!(calls::busy(&bar.call).iter().any(|w| calls::wait_agent(w) == BUSY_AGENT));
         let me: Option<&pb::CallMember> = calls::member(&bar.call, "mem_2");
         assert!(me.is_some(), "you're in it");
+    }
+
+    /// The pill alone in a row `width` points wide, its rects in `rects`.
+    struct Host {
+        board: SharedBoard,
+        rects: Rects,
+        width: f32,
+    }
+
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let p = next_theme::palette(cx).clone();
+            let bar = Bar::of(&self.board).expect("in the call");
+            let on: Rc<dyn Fn(BarAct, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
+            div().flex().items_center().w(pt(self.width)).child(pill(&bar, &p, &self.rects, next_board::unix_now(), on))
+        }
+    }
+
+    fn pill_ids(b: &SharedBoard, rects: &Rects) -> Vec<String> {
+        let mut out = vec![];
+        nodes(&Bar::of(b).unwrap(), rects, next_board::unix_now(), true, &mut out);
+        out.iter().filter_map(|(_, n)| n.author_id().map(str::to_string)).collect()
+    }
+
+    /// The pill's faces sit in a box as wide as they are together, its clock after them and Leave after that, none
+    /// over another (VEL-109). Narrower than it, it gives way a part at a time, never half of one: the
+    /// faces and clock go first, then Leave; what's gone isn't in the tree.
+    #[gpui::test]
+    fn the_pills_clock_follows_its_faces_and_it_gives_way_a_part_at_a_time(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (f, b) = board();
+        f.borrow_mut().join_call(LIVE_CALL).unwrap();
+        let rects = Rects::default();
+        let (host, cx) = cx.add_window_view(|_, _| Host { board: b.clone(), rects: rects.clone(), width: 400. });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let at = |id: u64| rects.borrow().get(&id).copied().unwrap_or_else(|| panic!("{id} drawn"));
+        let (root, open, faces, clock, leave) = (at(A_PILL), at(A_PILL_OPEN), at(A_PILL_FACES), at(A_PILL_CLOCK), at(A_PILL_LEAVE));
+        let n = Bar::of(&b).unwrap().faces().len().min(3);
+        assert!(n >= 2, "faces to overlap: {n}");
+        let want = next_posts::call_card::faces_width(n, PILL_FACE);
+        assert!(f32::from(faces.size.width) >= want - 0.5, "{n} faces, {want} pt together: {faces:?}");
+        assert!(clock.left() >= faces.right(), "the clock starts after the faces end: {clock:?} after {faces:?}");
+        assert!(clock.size.width > px(0.) && clock.right() <= open.right(), "the clock inside Open: {clock:?} in {open:?}");
+        assert!(leave.left() >= open.right(), "Leave after Open, not over it: {leave:?} after {open:?}");
+        assert!(root.size.height < px(40.), "on one line: {root:?}");
+        assert_eq!(pill_ids(&b, &rects), ["call-bar-open", "call-bar-leave", "call-bar"]);
+        // room for Leave only: Open wraps away, under the pill's line
+        host.update(cx, |h, cx| {
+            h.width = f32::from(leave.size.width) + 4.;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(pill_ids(&b, &rects), ["call-bar-leave", "call-bar"], "Leave stays the longest");
+        assert!(at(A_PILL).size.width <= leave.size.width + px(4.5), "the pill gave way: {:?}", at(A_PILL));
+        // room for none of it
+        host.update(cx, |h, cx| {
+            h.width = 4.;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(pill_ids(&b, &rects), ["call-bar"], "nothing of it half shown");
     }
 
     /// Mute, Hand and Leave go to the board as the panel's buttons send them.

@@ -136,11 +136,14 @@ pub struct Watch {
 pub const A_CARD0: u64 = 60_000_000;
 pub const PER_CARD: u64 = 8;
 pub const CARD_RANGE: u64 = crate::post::WRAP as u64 * PER_CARD;
-/// the card's parts: the card, Join or Open, the waiting line, the sharing line, "Shown in the call"
+/// the card's parts: the card, Join or Open, the waiting line, the sharing line, "Shown in the call", and (only to
+/// lay out by) the faces and the words beside them
 pub const PART_BUTTON: u64 = 1;
 pub const PART_WAITING: u64 = 2;
 pub const PART_SHARING: u64 = 3;
 pub const PART_SHOWN: u64 = 4;
+pub const PART_FACES: u64 = 5;
+pub const PART_WORDS: u64 = 6;
 
 /// The first node of the card on the post drawn at `index`.
 pub fn card_node(index: usize) -> u64 {
@@ -342,11 +345,27 @@ pub fn card_look(ctx: &PostCtx, post: &Post) -> Option<(CardLook, bool)> {
     Some((look, own))
 }
 
-/// A call's faces in a row, overlapping a little (CallFaceRow), at most 6, then "+3".
-fn face_row(faces: &[CardFace], size: f32, p: &Palette) -> AnyElement {
-    let most = 6;
-    let mut row = div().flex().flex_none().items_center();
-    for (i, f) in faces.iter().take(most).enumerate() {
+/// a face's room round it on a call's row (CallFaceDot's `.padding(3)`): its speaking ring and its corner badge
+const DOT_PAD: f32 = 3.;
+
+/// How wide `n` faces `size` points across are on a call's row: each in its room, the next `size × 0.22` over it.
+pub fn faces_width(n: usize, size: f32) -> f32 {
+    if n == 0 {
+        return 0.;
+    }
+    let dot = size + 2. * DOT_PAD;
+    dot + (dot - size * 0.22) * (n - 1) as f32
+}
+
+/// A call's faces in a row, overlapping a little (CallFaceRow, `HStack(spacing: -size × 0.22)`): at most `most`, then
+/// "+3". The faces sit in a box as wide as they are together, each placed in it, so what comes after starts where the
+/// last one ends (a flex row pulled together with negative margins laid out 0 wide, and the words beside it were drawn
+/// over the faces). The card and the call bar draw theirs with it; a caller can track the row (it's `relative`).
+pub fn face_row(faces: &[CardFace], size: f32, most: usize, p: &Palette) -> gpui::Div {
+    let shown = &faces[..faces.len().min(most)];
+    let dot = size + 2. * DOT_PAD;
+    let step = dot - size * 0.22;
+    let row = div().relative().flex().flex_none().items_center().child(div().relative().flex_none().w(pt(faces_width(shown.len(), size))).h(pt(dot)).children(shown.iter().enumerate().map(|(i, f)| {
         let badge = if f.hand {
             Some(("hand.raised.fill", p.warm))
         } else if f.muted {
@@ -356,24 +375,20 @@ fn face_row(faces: &[CardFace], size: f32, p: &Palette) -> AnyElement {
         } else {
             None
         };
-        row = row.child(
-            div()
-                .relative()
-                .flex_none()
-                .p(pt(3.))
-                .when(i > 0, |d| d.ml(pt(-size * 0.22)))
-                .when(f.waiting, |d| d.opacity(0.45))
-                .child(crate::post::face(&f.handle, &f.name, f.agent, size, p))
-                .when(f.speaking, |d| d.child(div().absolute().inset_0().rounded_full().border_2().border_color(p.done)))
-                .when_some(badge, |d, (symbol, tint)| {
-                    d.child(div().absolute().right_0().bottom_0().p(pt(2.)).rounded_full().bg(p.surface).child(icon(symbol).size(size * 0.32).weight(FontWeight::BOLD).color(tint)))
-                }),
-        );
-    }
-    if faces.len() > most {
-        row = row.child(div().pl(pt(size * 0.3)).typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(format!("+{}", faces.len() - most)));
-    }
-    row.into_any_element()
+        div()
+            .absolute()
+            .top_0()
+            .left(pt(step * i as f32))
+            .size(pt(dot))
+            .p(pt(DOT_PAD))
+            .when(f.waiting, |d| d.opacity(0.45))
+            .child(crate::post::face(&f.handle, &f.name, f.agent, size, p))
+            .when(f.speaking, |d| d.child(div().absolute().inset_0().rounded_full().border_2().border_color(p.done)))
+            .when_some(badge, |d, (symbol, tint)| {
+                d.child(div().absolute().right_0().bottom_0().p(pt(2.)).rounded_full().bg(p.surface).child(icon(symbol).size(size * 0.32).weight(FontWeight::BOLD).color(tint)))
+            })
+    })));
+    row.when(faces.len() > most, |d| d.child(div().pl(pt(size * 0.3)).typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(format!("+{}", faces.len() - most))))
 }
 
 /// A post's call card, or its "Shown in the call" line: None for a post without `call`, or while its call is coming.
@@ -436,12 +451,23 @@ pub fn card(post: &Post, ctx: &Rc<PostCtx>, p: &Palette, index: usize, now: i64)
     let faces = look.faces();
     let people = if live {
         let line = if look.waiting() { Some((look.waiting_words(), true)) } else if look.call.members.is_empty() { None } else { Some((look.speaking_words(), false)) };
-        div().flex().items_center().gap(pt(Space::S)).child(face_row(&faces, 26., p)).when_some(line, |d, (words, waiting)| {
-            d.child(div().relative().min_w_0().line_clamp(2).typed(TypeStyle::Caption, p).text_color(p.dim).when(waiting, |d| d.child(track(&ctx.rects, at + PART_WAITING))).child(words))
+        div().flex().items_center().gap(pt(Space::S)).child(face_row(&faces, 26., 6, p).child(track(&ctx.rects, at + PART_FACES))).when_some(line, |d, (words, waiting)| {
+            d.child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .line_clamp(2)
+                    .typed(TypeStyle::Caption, p)
+                    .text_color(p.dim)
+                    .child(track(&ctx.rects, at + PART_WORDS))
+                    .when(waiting, |d| d.child(track(&ctx.rects, at + PART_WAITING)))
+                    .child(words),
+            )
         })
     } else {
         div().flex().items_center().gap(pt(Space::S)).when(!faces.is_empty(), |d| {
-            d.child(face_row(&faces, 22., p)).child(div().min_w_0().line_clamp(2).typed(TypeStyle::Caption, p).text_color(p.dim).child(look.were_in()))
+            d.child(face_row(&faces, 22., 6, p).child(track(&ctx.rects, at + PART_FACES)))
+                .child(div().relative().min_w_0().line_clamp(2).typed(TypeStyle::Caption, p).text_color(p.dim).child(track(&ctx.rects, at + PART_WORDS)).child(look.were_in()))
         })
     };
     let sharing = look.sharing().map(|words| {
@@ -669,6 +695,27 @@ mod tests {
         assert_eq!(look.were_in(), "James Briggs and Vel23 were in");
         assert_eq!(look.spoken(0), "Call ended, 14 min, ended by James Briggs");
         assert_eq!(look.faces().len(), 2, "who was ever in it");
+    }
+
+    /// The live card's faces sit in a box as wide as they are together, and "2 in the call" starts after the last
+    /// one: not over them (VEL-109).
+    #[gpui::test]
+    fn the_live_cards_words_start_after_its_faces(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (_, b) = board();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(b.clone(), LIVE_THREAD, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (faces, words) = view.read_with(cx, |v, _| {
+            let r = v.ctx().rects.borrow();
+            let slot = r.keys().copied().find(|id| (A_CARD0..A_CARD0 + CARD_RANGE).contains(id) && (id - A_CARD0) % PER_CARD == PART_FACES).expect("the card's faces");
+            (r[&slot], r.get(&(slot - PART_FACES + PART_WORDS)).copied().expect("the words beside them"))
+        });
+        // james-briggs, velocity, and vel29-reply asked in: three faces 26 pt across
+        let want = faces_width(3, 26.);
+        assert!((f32::from(faces.size.width) - want).abs() < 0.5, "three faces, {want} pt together: {faces:?}");
+        assert!(words.left() >= faces.right(), "the words start after the faces end: {words:?} after {faces:?}");
+        assert!(words.size.width > gpui::px(0.), "the words have room: {words:?}");
     }
 
     fn author_ids(view: &gpui::Entity<ThreadView>, cx: &mut gpui::VisualTestContext) -> Vec<(u64, String)> {
