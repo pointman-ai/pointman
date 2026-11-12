@@ -738,6 +738,8 @@ impl Root {
                     }
                     Scope::Post { post, .. } => self.clear_one(post, dismissed),
                     Scope::Record(id) => self.clear_record_now(id, dismissed),
+                    // a sidebar row's menu has no Mark Complete (its runs are side.*)
+                    Scope::Channel(_) | Scope::Group(_) => {}
                 }
             }
             // a record's button: what it opens, as its row's click

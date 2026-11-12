@@ -299,7 +299,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use gpui::{Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window, div, prelude::*};
+    use gpui::{Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
     use next_board::{Board, FixtureBoard, SharedBoard};
 
     use super::*;
