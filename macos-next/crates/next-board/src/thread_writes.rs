@@ -8,6 +8,10 @@
 //!   - Stop the Agent Working Here (⌘., ⌃C): StopRun on the run at work in it (the first running one, as Swift's
 //!     `runs.first { $0.status == "running" }`), else "No agent is working here"
 //!   - a row's Mark Complete and Dismiss: ClearNeedsYou on each of its Needs-you and Asked-of-you posts (MB-623)
+//!   - a Needs you record's Mark Complete or Dismiss (NeedsActions.swift's NeedsTarget.record): AcknowledgeNeedRecord
+//!     {record, version} for a done one (seen), else DismissNeedRecord, at the version shown; off Needs you at once
+//!   - ⇧↩ on a thread's row with @N (Open the Mention, MB-859): the oldest post in it that @mentions you and you haven't
+//!     read (ListUnreadMentions {channel, thread}), or "No mentions of you left in this thread"
 //!
 //! Each shows at once and core is told after; one core turns down is put back unless it's been changed since, its line
 //! in `take_refused` (writes.rs). An Err: nothing changed, nothing sent.
@@ -129,6 +133,32 @@ pub fn needs_posts(needs: &[crate::notify::Item], asked: &[crate::notify::Item],
     out
 }
 
+pub const NO_MENTION: &str = "No mentions of you left in this thread";
+pub const MENTION_REFUSED: &str = "Couldn't find your mentions";
+
+/// A record's act (NeedsTarget.record): a done one is seen (AcknowledgeNeedRecord), a blocked or failed one dismissed
+/// (DismissNeedRecord), whichever of Mark Complete or Dismiss asked.
+pub fn record_method(done: bool) -> &'static str {
+    if done { "AcknowledgeNeedRecord" } else { "DismissNeedRecord" }
+}
+
+pub fn record_request(record: &str, version: i64) -> serde_json::Value {
+    serde_json::json!({"record": {"id": record}, "version": version.max(1)})
+}
+
+/// ListUnreadMentions' request for one thread: its oldest first, one is enough.
+pub fn mentions_request(channel: &str, thread: &str) -> serde_json::Value {
+    serde_json::json!({"channel": {"id": channel}, "thread": {"id": thread}, "page": {"limit": 1}})
+}
+
+/// The first post ListUnreadMentions answered (None: none left).
+pub fn first_mention(v: &serde_json::Value) -> Option<String> {
+    v.pointer("/unreadMentions/0/post/id").and_then(serde_json::Value::as_str).filter(|p| !p.is_empty()).map(str::to_string)
+}
+
+/// What a find for a thread's next mention came to: the post, none left, or core's words.
+pub type Found = Result<Option<String>, String>;
+
 /// What the fixture keeps of these writes.
 #[derive(Debug, Default)]
 pub struct ListsFixture {
@@ -136,6 +166,10 @@ pub struct ListsFixture {
     pub cleared: Vec<String>,
     /// the runs stopped here
     pub stopped: Vec<String>,
+    /// the records taken off Needs you here
+    pub cleared_records: Vec<String>,
+    /// a thread's next mention, as a find came to it, until it's taken
+    pub mentions: Vec<(String, Found)>,
 }
 
 impl FixtureBoard {
@@ -256,6 +290,49 @@ impl FixtureBoard {
     /// Whether a Needs-you post is still there (not cleared here).
     pub(crate) fn needs_shown(&self, post: &str) -> bool {
         !self.lists.cleared.iter().any(|p| p == post)
+    }
+
+    pub(crate) fn write_clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        if self.lists.cleared_records.iter().any(|r| r == record) {
+            return Ok(());
+        }
+        self.lists.cleared_records.push(record.to_string());
+        self.changes += 1;
+        let line = if done { COMPLETE_REFUSED } else { DISMISS_REFUSED };
+        self.answer(format!("{} {record} v{version}", record_method(done)), Some(Back::Record(record.to_string())), line);
+        Ok(())
+    }
+
+    /// A record cleared here back on Needs you.
+    pub(crate) fn put_back_record(&mut self, record: &str) -> bool {
+        let n = self.lists.cleared_records.len();
+        self.lists.cleared_records.retain(|r| r != record);
+        if self.lists.cleared_records.len() == n {
+            return false;
+        }
+        self.changes += 1;
+        true
+    }
+
+    /// Whether a record is still on Needs you (not cleared here).
+    pub(crate) fn record_shown(&self, record: &str) -> bool {
+        !self.lists.cleared_records.iter().any(|r| r == record)
+    }
+
+    /// The fixture's unread mentions of you in a thread: its posts that @mention you, while it shows @N; the oldest.
+    pub(crate) fn find_mention_now(&mut self, thread: &str) {
+        let me = format!("@{}", crate::Board::me(self));
+        let shows = self.threads.iter().any(|(_, t)| t.id == thread && t.mentions > 0);
+        let posts = crate::Board::posts(self, thread);
+        let found = posts.iter().filter(|_| shows).find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone());
+        self.lists.mentions.retain(|(t, _)| t != thread);
+        self.lists.mentions.push((thread.to_string(), Ok(found)));
+        self.changes += 1;
+    }
+
+    pub(crate) fn take_mention_now(&mut self, thread: &str) -> Option<Found> {
+        let at = self.lists.mentions.iter().position(|(t, _)| t == thread)?;
+        Some(self.lists.mentions.remove(at).1)
     }
 }
 
@@ -393,6 +470,44 @@ mod tests {
         assert!(b.asked_items().is_empty());
         assert_eq!(b.take_refused(), ["It wasn't dismissed: down"]);
         assert_eq!(b.asked_items()[0].post, asked, "back");
+    }
+
+    #[test]
+    fn a_done_record_is_seen_and_a_blocked_one_dismissed_and_a_refusal_puts_it_back() {
+        let mut b = board();
+        let records = b.need_records().unwrap();
+        let blocked = records.iter().find(|r| r.state != crate::notify::RecordState::Done).expect("a blocked record").clone();
+        b.clear_record(&blocked.id, blocked.version, false).unwrap();
+        assert!(b.need_records().unwrap().iter().all(|r| r.id != blocked.id), "off at once");
+        assert_eq!(b.acts(), [format!("DismissNeedRecord {} v{}", blocked.id, blocked.version)]);
+        b.refuse_writes(Some("no"));
+        let other = b.need_records().unwrap()[0].clone();
+        b.clear_record(&other.id, other.version, true).unwrap();
+        assert_eq!(b.take_refused(), ["It wasn't marked complete: no"]);
+        assert!(b.need_records().unwrap().iter().any(|r| r.id == other.id), "back");
+        assert_eq!(record_method(true), "AcknowledgeNeedRecord");
+        assert_eq!(record_request("mac-m4/x", 3), serde_json::json!({"record": {"id": "mac-m4/x"}, "version": 3}));
+    }
+
+    #[test]
+    fn the_next_mention_is_the_oldest_post_that_names_you_while_it_shows_at_n() {
+        let mut b = board();
+        let thread = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions > 0).expect("a thread with @N");
+        b.find_mention(&thread.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), &thread.id);
+        let me = format!("@{}", b.me());
+        match b.take_mention(&thread.id) {
+            Some(Ok(Some(post))) => {
+                let p = b.posts(&thread.id).into_iter().find(|p| p.id == post).unwrap();
+                assert!(crate::post_text(&p).contains(&me));
+            }
+            other => panic!("its mention: {other:?}"),
+        }
+        assert_eq!(b.take_mention(&thread.id), None, "taken");
+        let quiet = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions == 0).unwrap();
+        b.find_mention("", &quiet.id);
+        assert_eq!(b.take_mention(&quiet.id), Some(Ok(None)), "none left");
+        assert_eq!(first_mention(&serde_json::json!({"unreadMentions": [{"post": {"id": "post_4"}}]})).as_deref(), Some("post_4"));
+        assert_eq!(first_mention(&serde_json::json!({})), None);
     }
 
     #[test]

@@ -7,7 +7,13 @@
 //! goes on the writer (writes.rs) in order. One core turns down is put back, unless it's been changed again since, and
 //! its line waits for the app ("Couldn't archive it: …", core's words). Core's answer to a rename or an archive is the
 //! thread as core has it: its title and its archive, kept in place of ours.
+//!
+//! A Needs you record's Mark Complete or Dismiss takes it off at once, then AcknowledgeNeedRecord (a done one) or
+//! DismissNeedRecord {record, version}; back where it was if core turns it down. Open the Mention asks core for the
+//! thread's oldest unread mention of you (ListUnreadMentions {channel, thread}) on the writer, after the writes before
+//! it; what it comes to waits for the app (`take_mention`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use next_board::thread_writes::{self as tw, NO_AGENT, STOP_REFUSED};
@@ -17,6 +23,13 @@ use serde_json::{Value, json};
 
 use crate::writes::{Job, Work, send, send_work, words};
 use crate::{Shared, State, call, find};
+
+/// What's kept here for the app.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// a thread's next mention, as a find came to it, until the app takes it
+    pub(crate) found: HashMap<String, tw::Found>,
+}
 
 /// Each copy of a thread kept here; whether there was one.
 fn each(st: &mut State, thread: &str, mut f: impl FnMut(&mut Thread)) -> bool {
@@ -152,6 +165,54 @@ pub(crate) fn stop_agent(shared: &Arc<Shared>, client: &Client, thread: &str) ->
     Ok(())
 }
 
+/// A record off Needs you at once, then AcknowledgeNeedRecord or DismissNeedRecord at the version shown; one core turns
+/// down is back where it was (one core says isn't there is off all the same).
+pub(crate) fn clear_record(shared: &Arc<Shared>, client: &Client, record: &str, version: i64, done: bool) -> Result<(), String> {
+    let (at, was) = {
+        let mut st = shared.state.lock().unwrap();
+        let Some(list) = st.attention.records.as_mut() else { return Err("Needs you isn't loaded yet".into()) };
+        let Some(at) = list.iter().position(|r| r.id == record) else { return Ok(()) };
+        (at, list.remove(at))
+    };
+    shared.changed();
+    let line = if done { tw::COMPLETE_REFUSED } else { tw::DISMISS_REFUSED };
+    send(shared, client, Job {
+        method: tw::record_method(done),
+        req: tw::record_request(record, version),
+        late: None,
+        back: Box::new(move |st, e| {
+            if crate::writes::not_found(e) {
+                return None;
+            }
+            let list = st.attention.records.get_or_insert_with(Vec::new);
+            if list.iter().any(|r| r.id == was.id) {
+                return None;
+            }
+            let at = at.min(list.len());
+            list.insert(at, was);
+            Some(format!("{line}: {}", words(e)))
+        }),
+        took: Box::new(|_, _| {}),
+    });
+    Ok(())
+}
+
+/// Asks core for the thread's oldest unread mention of you; what it comes to waits in `Kept::found`.
+pub(crate) fn find_mention(shared: &Arc<Shared>, client: &Client, channel: &str, thread: &str) {
+    shared.state.lock().unwrap().lists.found.remove(thread);
+    let (ch, th, back_th, took_th) = (channel.to_string(), thread.to_string(), thread.to_string(), thread.to_string());
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |_, c| call::<Value>(c, "ListUnreadMentions", tw::mentions_request(&ch, &th))),
+        back: Box::new(move |st, e| {
+            st.lists.found.insert(back_th, Err(format!("{}: {}", tw::MENTION_REFUSED, words(e))));
+            None
+        }),
+        took: Box::new(move |st, v| {
+            st.lists.found.insert(took_th, Ok(tw::first_mention(&v)));
+        }),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -185,6 +246,10 @@ mod tests {
                 ("GET", r) if r.ends_with("/threads") => (200, json!({"threads": [{"id": "thr_3", "title": "Release", "channel": {"id": "ch_2"},
                     "startedBy": {"id": "mem_1", "name": "james"}, "sync": {"id": "sync_4", "path": "renders/today"}}]})),
                 ("GET", r) if r.ends_with("/threads/thr_3") => (200, json!({"thread": {"id": "thr_3"}, "runs": runs.clone()})),
+                ("GET", r) if r.contains("/mentions") => (200, json!({"unreadMentions": [{"post": {"id": "post_7"}, "thread": {"id": "thr_3"}}]})),
+                ("GET", r) if r.ends_with("/needRecords") => (200, json!({"needRecords": [
+                    {"id": "mac-m4/sessions/scene/perm", "state": "STATE_BLOCKED", "kind": "KIND_PERMISSION", "alert": true, "version": 2},
+                    {"id": "mac-m4/builds/next", "state": "STATE_DONE", "kind": "KIND_BUILD", "version": 5}]})),
                 ("GET", _) => (200, json!({})),
                 (m, p) => {
                     seen.lock().unwrap().push((m.to_string(), p.to_string(), body.clone()));
@@ -274,6 +339,38 @@ mod tests {
         b.stop_agent("thr_3").unwrap();
         wait_for("its line", || b.take_refused().iter().any(|l| l == next_board::thread_writes::NO_AGENT));
         assert!(sent.lock().unwrap().is_empty(), "nothing stopped");
+    }
+
+    #[test]
+    fn a_record_leaves_needs_you_at_once_and_a_refusal_puts_it_back() {
+        let (url, sent) = core("mac-m4/builds/next", json!([]));
+        let mut b = open(&url);
+        wait_for("the records", || b.need_records().is_some_and(|r| r.len() == 2));
+        b.clear_record("mac-m4/sessions/scene/perm", 2, false).unwrap();
+        assert_eq!(b.need_records().unwrap().len(), 1, "off at once");
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        let (_, path, body) = sent.lock().unwrap()[0].clone();
+        assert!(path.to_lowercase().contains("dismiss") && body.to_string().contains("scene/perm"), "{path} {body}");
+        // core turns the done one's down: back where it was, saying so
+        b.clear_record("mac-m4/builds/next", 5, true).unwrap();
+        wait_for("put back", || b.need_records().is_some_and(|r| r.iter().any(|r| r.id == "mac-m4/builds/next")));
+        assert!(b.take_refused().iter().any(|l| l == "It wasn't marked complete: core is down"));
+        assert!(sent.lock().unwrap()[1].1.to_lowercase().contains("acknowledge"), "{:?}", sent.lock().unwrap()[1]);
+    }
+
+    #[test]
+    fn open_the_mention_finds_the_threads_oldest_unread_mention() {
+        let (url, _) = core("", json!([]));
+        let mut b = open(&url);
+        assert_eq!(b.take_mention("thr_3"), None, "nothing asked");
+        b.find_mention("ch_2", "thr_3");
+        wait_for("its mention", || {
+            let got = b.take_mention("thr_3");
+            if got.is_some() {
+                assert_eq!(got, Some(Ok(Some("post_7".to_string()))));
+            }
+            got.is_some()
+        });
     }
 
     #[test]

@@ -240,6 +240,8 @@ struct State {
     layout: layout::Layout,
     /// answers and your posts' edits and deletes on their way, and the "/" list (posts.rs)
     post_writes: posts::PostWrites,
+    /// dd-tasks (VEL-104): Open the Mention's finds (thread_writes.rs)
+    lists: thread_writes::Kept,
 }
 
 struct Shared {
@@ -2403,6 +2405,21 @@ impl Board for LiveBoard {
             return Err(why);
         }
         thread_writes::stop_agent(&self.shared, &self.client, thread)
+    }
+
+    fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking it off Needs you", None) {
+            return Err(why);
+        }
+        thread_writes::clear_record(&self.shared, &self.client, record, version, done)
+    }
+
+    fn find_mention(&mut self, channel: &str, thread: &str) {
+        thread_writes::find_mention(&self.shared, &self.client, channel, thread)
+    }
+
+    fn take_mention(&mut self, thread: &str) -> Option<next_board::thread_writes::Found> {
+        self.shared.state.lock().unwrap().lists.found.remove(thread)
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)

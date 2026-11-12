@@ -47,6 +47,8 @@ pub(crate) enum Back {
     Thread { was: Box<crate::Thread>, made: Box<crate::Thread> },
     /// a Needs-you post marked complete or dismissed: back on Needs you and Asked of you (thread_writes.rs)
     Needs(String),
+    /// a Needs you record taken off it: back on it (thread_writes.rs)
+    Record(String),
     /// the workspace's Traces kept for as it was, unless it's been changed since (`now`: what the write made it)
     TraceDays { was: i32, now: i32 },
     /// your settings' keys as they were (config_writes.rs): (key, was, as the write made it), each put back unless
@@ -248,6 +250,11 @@ impl FixtureBoard {
                 }
                 Back::Needs(post) => {
                     if self.put_back_needs(&post) {
+                        lines.push(line);
+                    }
+                }
+                Back::Record(record) => {
+                    if self.put_back_record(&record) {
                         lines.push(line);
                     }
                 }

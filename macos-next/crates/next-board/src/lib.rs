@@ -1431,6 +1431,19 @@ pub trait Board {
     fn stop_agent(&mut self, _thread: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// A Needs you record off it at the version shown (Mark Complete or Dismiss on its row): a done one seen
+    /// (AcknowledgeNeedRecord), else dismissed (DismissNeedRecord); off `need_records` at once
+    fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}): what it comes
+    /// to waits in `take_mention`
+    fn find_mention(&mut self, _channel: &str, _thread: &str) {}
+    /// What a find for `thread`'s next mention came to, once: the post, none left, or core's words; None while it's
+    /// on its way (or nothing was asked)
+    fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
+        None
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -3035,6 +3048,15 @@ impl Board for FixtureBoard {
     fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
         self.write_clear_needs(post, dismissed)
     }
+    fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        self.write_clear_record(record, version, done)
+    }
+    fn find_mention(&mut self, _channel: &str, thread: &str) {
+        self.find_mention_now(thread)
+    }
+    fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
+        self.take_mention_now(thread)
+    }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
         Some(self.notify_inbox())
@@ -3049,7 +3071,7 @@ impl Board for FixtureBoard {
     }
 
     fn need_records(&self) -> Option<Vec<notify::Record>> {
-        Some(self.notify_records())
+        Some(self.notify_records().into_iter().filter(|r| self.record_shown(&r.id)).collect())
     }
 
     // dd-files: staged by the file's name (uploads.rs)
