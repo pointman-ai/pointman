@@ -34,6 +34,13 @@ pub enum PostEvent {
     Pressed,
     /// dd-posts (VEL-83): a post right-clicked, where (window points): its menu (Swift's PostMenu)
     Menu { post: String, at: gpui::Point<gpui::Pixels> },
+    /// dd-posts (VEL-101): the ⋯ on a hovered post's corner, where: its menu without Needs You (Swift's `full: false`)
+    More { post: String, at: gpui::Point<gpui::Pixels> },
+    /// dd-posts (VEL-101): a reaction right-clicked, where, and who put it there (their handles): each one's profile
+    /// to open (ReactionsRow's menu)
+    Reactors { post: String, at: gpui::Point<gpui::Pixels>, who: Vec<String> },
+    /// dd-posts (VEL-101): a decision's Other…: your own words as its answer (DecisionCard.swift)
+    Other { post: String },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the
@@ -99,6 +106,13 @@ pub struct PostCtx {
     pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
     pub refresh: Rc<dyn Fn(usize, &mut App)>,
+    /// dd-posts (VEL-101, select.rs): the runs of words as last painted, the words selected, and how to draw again
+    pub runs: RefCell<Vec<crate::select::Run>>,
+    pub selection: RefCell<Option<crate::select::Selection>>,
+    /// a table's picked cells, and each table's cells as last painted, by its key
+    pub pick: RefCell<Option<crate::select::Pick>>,
+    pub tables: RefCell<HashMap<String, crate::select::TableMap>>,
+    pub redraw: Rc<dyn Fn(&mut App)>,
 }
 
 impl PostCtx {
@@ -121,6 +135,11 @@ impl PostCtx {
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),
+            runs: RefCell::default(),
+            selection: RefCell::default(),
+            pick: RefCell::default(),
+            tables: RefCell::default(),
+            redraw: Rc::new(|_| {}),
         }
     }
 

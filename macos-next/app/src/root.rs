@@ -57,6 +57,12 @@ pub mod writes;
 // answering a decision, your own posts' Edit… and Delete, a post's menu (VEL-83)
 #[path = "post_writes.rs"]
 pub mod post_writes;
+#[path = "post_menu.rs"]
+pub mod post_menu;
+#[path = "post_keys.rs"]
+pub mod post_keys;
+#[path = "link_task.rs"]
+pub mod link_task;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -301,10 +307,12 @@ pub struct Root {
     thread_menu_deferred: Option<&'static str>,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
-    /// a post's menu, open where it was right-clicked (post_writes.rs)
-    post_menu: Option<post_writes::PostMenu>,
+    /// a post's menu, open where it was right-clicked (post_menu.rs)
+    post_menu: Option<post_menu::PostMenu>,
     /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
-    post_menu_deferred: Option<(post_writes::PostMenu, &'static str)>,
+    post_menu_deferred: Option<post_menu::Deferred>,
+    /// the selected post's keys' own state: r waiting for its number (post_keys.rs)
+    post_keys: post_keys::PostKeys,
 }
 
 impl Root {
@@ -406,6 +414,7 @@ impl Root {
             pin_undo: None,
             post_menu: None,
             post_menu_deferred: None,
+            post_keys: Default::default(),
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -1165,6 +1174,14 @@ impl Root {
             cx.notify();
             return true;
         }
+        // Esc while a post's menu is open: it closes (post_menu.rs)
+        if self.post_menu_key(ks, cx) {
+            return true;
+        }
+        // r waiting for its number: 1 to 6 react, Esc lets go (post_keys.rs)
+        if self.react_key(ks, cx) {
+            return true;
+        }
         // Esc while a layout's menu is open (a right-click on its button): the menu closes
         if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && self.panels.layout_menu.take().is_some() {
             cx.notify();
@@ -1640,6 +1657,8 @@ impl Root {
                 }
                 self.post_ix.is_some()
             }
+            // y ⇧Y r t o w p u z on the selected post (post_keys.rs)
+            k if post_keys::KEYS.contains(&k) => self.run_post_key(k, window, cx),
             other => {
                 let name = self.keys.action(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string());
                 self.status = format!("{name}: not built yet");
@@ -2743,6 +2762,7 @@ impl Render for Root {
             .children(self.update_element(cx))
             .children(self.toast_element(cx))
             .children(self.post_menu_element(cx))
+            .children(self.link_task_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
             // and a web page (VEL-85)
@@ -2930,12 +2950,8 @@ impl Root {
                         next_posts::ctx::PostEvent::Decide { post, approve } => {
                             let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                         }
-                        next_posts::ctx::PostEvent::Menu { post, at } => {
-                            let _ = root.update(cx, |r, cx| {
-                                if let Some(t) = r.current_thread() {
-                                    r.open_post_menu(&t, &post, at, cx);
-                                }
-                            });
+                        e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
+                            let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));
                         }
                         _ => {}
                     })

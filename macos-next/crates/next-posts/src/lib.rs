@@ -25,6 +25,7 @@ pub mod md;
 pub mod picture;
 pub mod post;
 pub mod ring;
+pub mod select;
 pub mod status;
 pub mod text;
 pub mod tiles;
@@ -153,6 +154,13 @@ impl ThreadView {
         let mut ctx = PostCtx::new(board.clone(), thread);
         // a tab or "Show all" changes a post's height: measure that row again
         let (l2, w2) = (list.clone(), weak.clone());
+        // a selection changed: drawn again (select.rs)
+        let w5 = weak.clone();
+        ctx.redraw = Rc::new(move |cx| {
+            if let Some(v) = w5.upgrade() {
+                v.update(cx, |_, cx| cx.notify());
+            }
+        });
         ctx.refresh = Rc::new(move |ix, cx| {
             l2.splice(ix..ix + 1, 1);
             if let Some(v) = w2.upgrade() {
@@ -445,6 +453,43 @@ impl ThreadView {
     /// yet, "loading older…" while older pages come
     pub fn loading_word(&self) -> Option<&'static str> {
         self.loading.then_some(if self.posts.is_empty() { "loading posts…" } else { "loading older…" })
+    }
+
+    /// dd-posts (VEL-101): the words selected in these posts by drag (select.rs), as ⌘C copies them; None: none.
+    pub fn selected_text(&self) -> Option<String> {
+        // a table's picked cells, as tab-separated rows
+        if let Some(p) = self.ctx.pick.borrow().clone().filter(|p| p.moved)
+            && let Some(t) = self.ctx.tables.borrow().get(&p.table)
+        {
+            return Some(select::tsv(&t.words, &p));
+        }
+        let sel = self.ctx.selection.borrow().clone()?;
+        let runs: Vec<(usize, String)> = self.ctx.runs.borrow().iter().filter(|r| r.post == sel.post).map(|r| (r.region, r.text.clone())).collect();
+        Some(select::text(&sel, &runs)).filter(|t| !t.is_empty())
+    }
+
+    /// dd-posts (VEL-101), z: a post's long changed files all opened, or (all open already) folded again, its row
+    /// measured again. False: it has none.
+    pub fn toggle_files(&mut self, post: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.posts.iter().position(|p| p.id == post) else { return false };
+        let files = blocks::long_files(&self.posts[ix]);
+        if files.is_empty() {
+            return false;
+        }
+        {
+            let mut s = self.ctx.state.borrow_mut();
+            let open = files.iter().any(|f| !s.expanded.contains(f));
+            for f in files {
+                if open {
+                    s.expanded.insert(f);
+                } else {
+                    s.expanded.remove(&f);
+                }
+            }
+        }
+        self.list.splice(ix..ix + 1, 1);
+        cx.notify();
+        true
     }
 
     /// whether the thread is archived (ThreadArchive.swift:188's ArchivedMark shows)
@@ -850,6 +895,7 @@ impl Render for ThreadView {
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
+        self.ctx.runs.borrow_mut().clear();
         a11y::request(window, cx);
         let p = palette(cx);
         let me = cx.entity();
@@ -865,11 +911,19 @@ impl Render for ThreadView {
         } else {
             status::status_rows(&self.status, &self.ctx, p)
         };
+        let (c1, c2) = (self.ctx.clone(), self.ctx.clone());
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
+            // a press anywhere lets go of the selected words, before a press on words starts another (select.rs)
+            .capture_any_mouse_down(move |e, _, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    select::clear(&c1, cx);
+                }
+            })
+            .on_mouse_down_out(move |_, _, cx| select::clear(&c2, cx))
             // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
             // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs), and a panel
             // its bar (VEL-75)
@@ -1085,6 +1139,39 @@ impl Screen for ThreadView {
                 nodes.push((NodeId(ring::A_RING), k));
                 kids.push(NodeId(ring::A_RING));
             }
+            // its tables, for VoiceOver: a Table of Rows of Cells, where they were painted (VEL-62; select.rs)
+            let prefix = format!("{}-b", post.id);
+            let mut tables: Vec<(String, select::TableMap)> =
+                self.ctx.tables.borrow().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, t)| (k.clone(), t.clone())).collect();
+            tables.sort_by(|a, b| a.0.cmp(&b.0));
+            for (t, (_, map)) in tables.iter().enumerate().take(10) {
+                let mut rows = vec![];
+                for (r, (cells, words)) in map.cells.iter().zip(&map.words).enumerate().take(49) {
+                    let mut kids_r = vec![];
+                    for (c, (b, w)) in cells.iter().zip(words).enumerate().take(39) {
+                        let id = select::table_node(ix, t, Some((r, Some(c))));
+                        let mut cell = Node::new(Role::Cell);
+                        cell.set_label(w.clone());
+                        cell.set_bounds(arect(*b));
+                        nodes.push((NodeId(id), cell));
+                        kids_r.push(NodeId(id));
+                    }
+                    let id = select::table_node(ix, t, Some((r, None)));
+                    let mut row = Node::new(Role::Row);
+                    if let (Some(a), Some(z)) = (cells.first(), cells.last()) {
+                        row.set_bounds(arect(a.union(z)));
+                    }
+                    row.set_children(kids_r);
+                    nodes.push((NodeId(id), row));
+                    rows.push(NodeId(id));
+                }
+                let id = select::table_node(ix, t, None);
+                let mut table = Node::new(Role::Table);
+                table.set_label("Table");
+                table.set_children(rows);
+                nodes.push((NodeId(id), table));
+                kids.push(NodeId(id));
+            }
             n.set_children(kids);
             nodes.push((NodeId(base), n));
             top.push(NodeId(base));
@@ -1274,6 +1361,191 @@ mod tests {
             assert!(seen > 0, "posts were drawn");
             assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
         });
+    }
+
+    /// VEL-101 (VEL-62): a drag from a post's first paragraph into its second selects the words between, drawn
+    /// behind them, and `selected_text` has them a line apart; a press elsewhere lets them go.
+    #[gpui::test]
+    fn a_drag_across_a_posts_paragraphs_selects_their_words(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79201", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "alpha beta\n\ngamma delta"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let mut regions: Vec<TextRegion> = view.read_with(cx, |v, _| v.ctx().text_regions()).into_iter().filter(|r| r.post == "post_79201").collect();
+        regions.sort_by_key(|r| r.block);
+        assert_eq!(regions.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["alpha beta", "gamma delta"]);
+        // where its runs were painted last, as the pointer finds them (pressing picks the post, which can move it)
+        let painted = |cx: &mut gpui::VisualTestContext| {
+            let mut r: Vec<(usize, gpui::Bounds<gpui::Pixels>)> =
+                view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().filter(|r| r.post == "post_79201").map(|r| (r.region, r.layout.bounds())).collect());
+            r.sort_by_key(|(region, _)| *region);
+            r.dedup_by_key(|(region, _)| *region);
+            (r[0].1, r[1].1)
+        };
+        let (a, _) = painted(cx);
+        let from = gpui::point(a.left() + px(1.), a.center().y);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.ctx().selection.borrow().clone().map(|s| s.anchor)), Some((regions[0].block, 0)), "from its start");
+        let (_, b) = painted(cx);
+        let to = gpui::point(b.right() - px(1.), b.center().y);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("alpha beta\ngamma delta"));
+        // a press elsewhere in the posts (no drag): let go
+        let below = gpui::point(b.center().x, b.bottom() + px(200.));
+        cx.simulate_mouse_down(below, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None);
+    }
+
+    /// VEL-101 (VEL-62): a drag across a table's cells picks the block between (TablePicks), painted behind them, and
+    /// `selected_text` has it as tab-separated rows; a press on a cell with no drag picks nothing.
+    #[gpui::test]
+    fn a_drag_across_a_tables_cells_picks_them_and_copies_tab_separated(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79301", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"chart": {"type": "TYPE_TABLE", "title": "Checks",
+                "data": {"columns": ["Check", "Result", "Note"], "rows": [["iOS", "pass", "ok"], ["Mac", "fail", "flaky"]]}}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let cell = |cx: &mut gpui::VisualTestContext, r: usize, c: usize| {
+            view.read_with(cx, |v, _| v.ctx().tables.borrow().get("post_79301-b0").map(|t| t.cells[r][c].center())).expect("the table painted")
+        };
+        // a press alone: nothing picked
+        let at = cell(cx, 1, 0);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None, "a press picks nothing");
+        // iOS·pass to Mac·fail
+        let from = cell(cx, 1, 0);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        let to = cell(cx, 2, 1);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("iOS\tpass\nMac\tfail"));
+        // for VoiceOver: a Table of Rows of Cells, the header's first (VEL-62)
+        let tree = view.read_with(cx, |v, cx| v.fragment(cx));
+        let id = |ix: usize, at| tree.nodes.iter().find(|(n, _)| n.0 == select::table_node(ix, 0, at)).map(|(_, n)| n.clone());
+        let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == "post_79301")).unwrap();
+        let table = id(ix, None).expect("its table's node");
+        assert_eq!((table.role(), table.children().len()), (Role::Table, 3), "a header and two rows");
+        let row = id(ix, Some((1, None))).expect("its first row");
+        assert_eq!(row.role(), Role::Row);
+        let cells: Vec<String> = row.children().iter().filter_map(|c| tree.nodes.iter().find(|(n, _)| n == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
+        assert_eq!(cells, ["iOS", "pass", "ok"]);
+    }
+
+    /// VEL-101: a reaction says who put it there (its help tag, and its right-click: Reactors with their handles, not
+    /// the post's menu); an open decision you decide has Other…, which asks for your own words; an extension's block
+    /// draws its fallback blocks.
+    #[gpui::test]
+    fn who_reacted_other_and_an_extensions_fallback(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let custom: Post = serde_json::from_value(json!({"id": "post_79401", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"custom": {"type": "resolve.timeline", "fallback": [{"text": {"markdown": "Timeline: 3 clips"}}]}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        let (thread, decision) = f.first_open_decision().unwrap();
+        f.arrive(custom);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, &thread, cx));
+        let seen: Rc<std::cell::RefCell<Vec<PostEvent>>> = Rc::default();
+        let s2 = seen.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| s2.borrow_mut().push(e)));
+        cx.simulate_resize(gpui::size(px(900.), px(2400.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        let words: Vec<String> = view.read_with(cx, |v, _| v.ctx().text_regions().into_iter().filter(|r| r.post == "post_79401").map(|r| r.text).collect());
+        assert_eq!(words, ["Timeline: 3 clips"], "the extension's fallback, drawn");
+        let chip = cx.debug_bounds(Box::leak(format!("reaction {decision} ✅").into_boxed_str())).expect("its ✅").center();
+        cx.simulate_mouse_down(chip, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        let got = seen.borrow().clone();
+        assert!(got.iter().any(|e| matches!(e, PostEvent::Reactors { post, who, .. } if *post == decision && who == &vec!["velocity".to_string()])), "{got:?}");
+        assert!(!got.iter().any(|e| matches!(e, PostEvent::Menu { .. })), "not the post's menu");
+        let key = view.read_with(cx, |v, _| {
+            let p = v.posts().iter().find(|p| p.id == decision).unwrap();
+            let ix = p.blocks.iter().position(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Ask(_)))).unwrap();
+            format!("{}-b{ix}", p.id)
+        });
+        let other = cx.debug_bounds(Box::leak(format!("decision-other {key}").into_boxed_str())).expect("Other…").center();
+        cx.simulate_click(other, Modifiers::none());
+        cx.run_until_parked();
+        assert!(seen.borrow().iter().any(|e| *e == PostEvent::Other { post: decision.clone() }));
+    }
+
+    /// VEL-101: a post's line, area, scatter, pie and heatmap charts draw their marks (next-trace's chart::draw, the
+    /// telemetry board's), at the plot's height; they fell back to a table before. A bar keeps its bars, a table its
+    /// table, and one with no rows says No data in its plot.
+    #[gpui::test]
+    fn a_posts_line_area_scatter_pie_and_heatmap_charts_draw_their_marks(cx: &mut TestAppContext) {
+        use gpui::px;
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let xy = |t: &str, rows: serde_json::Value| json!({"chart": {"type": t, "title": t,
+            "data": {"columns": ["day", "runs", "size"], "rows": rows},
+            "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"},
+                "size": {"field": "size", "type": "FIELD_TYPE_QUANTITATIVE"}}}});
+        let rows = json!([["Mon", 12, 1], ["Tue", 9, 2], ["Wed", 14, 3]]);
+        let kinds = ["TYPE_LINE", "TYPE_AREA", "TYPE_SCATTER", "TYPE_PIE", "TYPE_HEATMAP"];
+        let mut blocks: Vec<serde_json::Value> = kinds.iter().map(|k| xy(k, rows.clone())).collect();
+        blocks.push(xy("TYPE_LINE", json!([])));
+        blocks.push(xy("TYPE_TABLE", rows.clone()));
+        let post: Post = serde_json::from_value(json!({"id": "post_79101", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": blocks})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2600.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        assert_eq!(view.read_with(cx, |v, _| v.posts().last().map(|p| p.id.clone())), Some("post_79101".into()));
+        let plot = |cx: &mut gpui::VisualTestContext, i: usize| cx.debug_bounds(Box::leak(format!("post_79101-b{i}-plot").into_boxed_str()));
+        for (i, k) in kinds.iter().enumerate() {
+            let b = plot(cx, i).unwrap_or_else(|| panic!("{k} drew no plot"));
+            assert!(b.size.height > px(150.) && b.size.width > px(150.), "{k}: a plot's room, {b:?}");
+            assert_ne!(next_trace::chart::form(&serde_json::from_value(xy(k, rows.clone())["chart"].clone()).unwrap()), next_trace::chart::Form::Table, "{k}");
+        }
+        assert!(plot(cx, 5).is_some(), "no rows: its plot, saying No data");
+        assert!(plot(cx, 6).is_none(), "a table stays a table");
     }
 
     /// VEL-83: an open permission card offers Approve and Not now on a Mac that can sign, and with no key to sign with

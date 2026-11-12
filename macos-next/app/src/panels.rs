@@ -3936,6 +3936,13 @@ impl Root {
                     next_posts::ctx::PostEvent::Decide { post, approve } => {
                         let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                     }
+                    // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
+                    e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
+                        let _ = root.update(cx, |r, cx| {
+                            r.press_wanted = Some(view);
+                            r.post_menu_event(e, Some(thread.clone()), None, cx)
+                        });
+                    }
                     _ => {}
                 })
             });

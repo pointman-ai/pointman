@@ -31,6 +31,7 @@ mod pane_edits;
 mod panes;
 mod pins;
 mod posts;
+mod post_tasks;
 mod search;
 mod settings;
 mod sides;
@@ -134,6 +135,8 @@ enum Want {
     Profile(String),
     /// dd-tasks: the posts about a task outside its thread (ListPosts {task, elsewhere}; tasks.rs)
     TaskPosts(String),
+    /// dd-posts (VEL-101): core's tasks for a post's Link to Task… (SuggestTasks; post_tasks.rs)
+    Suggest(String),
     Stop,
 }
 
@@ -239,6 +242,8 @@ struct State {
     layout: layout::Layout,
     /// answers and your posts' edits and deletes on their way, and the "/" list (posts.rs)
     post_writes: posts::PostWrites,
+    /// dd-posts (VEL-101): post id -> core's tasks for its Link to Task…, best first (post_tasks.rs)
+    suggestions: HashMap<String, Vec<next_board::post_tasks::Suggestion>>,
 }
 
 struct Shared {
@@ -872,6 +877,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Search(q) => search::search_of(shared, client, q),
         Want::Profile(h) => profiles::profile_of(shared, client, h),
         Want::TaskPosts(t) => tasks::posts_about(shared, client, t),
+        Want::Suggest(p) => post_tasks::suggest_of(shared, client, p),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -2392,6 +2398,29 @@ impl Board for LiveBoard {
     /// this Mac's device key while it's in: what `decide_permission`'s Approve signs with
     fn signs(&self) -> bool {
         posts::signer(&self.shared).is_some()
+    }
+
+    // dd-posts (VEL-101): Link to Task… (post_tasks.rs)
+    fn task_suggestions(&self, post: &str) -> Option<Vec<next_board::post_tasks::Suggestion>> {
+        if let Some(s) = self.shared.state.lock().unwrap().suggestions.get(post) {
+            return Some(s.clone());
+        }
+        self.shared.want_once(Want::Suggest(post.to_string()));
+        None
+    }
+
+    fn link_post(&mut self, post: &str, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("the task", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        post_tasks::link(&self.shared, &self.client, post, task, true)
+    }
+
+    fn unlink_post(&mut self, post: &str, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("the task", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        post_tasks::link(&self.shared, &self.client, post, task, false)
     }
 }
 

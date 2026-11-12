@@ -82,12 +82,15 @@ pub const READS: &[&str] = &[
     "ListWorkflowEvents",
     "ListWorkflows",
     "SearchPosts",
+    // Link to Task…'s suggestions (VEL-101): core's typed/posts.py `SuggestTasks` and server/post_tasks.py `suggest`
+    // only SELECT (the post, its thread, the tasks near it) and ask the search service for meaning
+    "SuggestTasks",
 ];
 
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
 /// post's thread (asked of core first, with GetPost).
 const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
-const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision"];
+const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision", "LinkPost", "UnlinkPost"];
 
 /// The writes that make a reply's files (VEL-84; upload.rs): they name no thread, so [`Writes::Thread`] lets them through
 /// only for a post in its thread ([`For::Thread`], [`crate::Client::call_for`]). `UploadBytes` is the plain PUT of an
@@ -258,7 +261,9 @@ mod tests {
             // answering a decision (VEL-83)
             "AnswerDecision", "SettleDecision",
             // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
-            "ClearNeedsYou", "AcknowledgeNeedRecord", "DismissNeedRecord", "UpdateInboxReadState"] {
+            "ClearNeedsYou", "AcknowledgeNeedRecord", "DismissNeedRecord", "UpdateInboxReadState",
+            // a post's task given or taken off (VEL-101)
+            "LinkPost", "UnlinkPost"] {
             assert!(!READS.contains(&w), "{w} writes");
         }
     }
@@ -432,6 +437,25 @@ mod tests {
             assert!(is_withheld(check(&none, "AnswerDecision", &answer("post_in"), "tok", &no_ask)), "read-only");
             assert!(check(&none, "ListCommands", &json!({}), "tok", &no_ask).is_ok(), "the / list is a read");
         }
+    }
+
+    /// VEL-101: a post's task given or taken off (LinkPost, UnlinkPost) from a client held to one thread goes only for
+    /// that thread's posts (asked of core with GetPost); read-only, neither goes; core's suggestions are a read.
+    #[test]
+    fn a_scratch_client_links_a_posts_task_only_in_its_thread() {
+        let w = Writes::Thread("thr_43983".into());
+        let ask = |_: &str, req: Value| -> Result<Value, Error> {
+            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_28818" };
+            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+        };
+        let link = |post: &str| json!({"post": {"id": post}, "task": {"name": "VEL-12"}});
+        for m in ["LinkPost", "UnlinkPost"] {
+            assert!(check(&w, m, &link("post_in"), "tok", &ask).is_ok(), "{m} in the scratch thread");
+            assert!(is_withheld(check(&w, m, &link("post_out"), "tok", &ask)), "{m} in another thread");
+            assert!(is_withheld(check(&Writes::None, m, &link("post_in"), "tok", &no_ask)), "{m} read-only");
+        }
+        assert_eq!(check(&w, "LinkPost", &link("post_out"), "tok", &ask).unwrap_err().to_string(), "LinkPost not sent: Next writes only in thr_43983");
+        assert!(check(&Writes::None, "SuggestTasks", &json!({"post": {"id": "post_out"}}), "tok", &no_ask).is_ok(), "a read");
     }
 
     #[test]

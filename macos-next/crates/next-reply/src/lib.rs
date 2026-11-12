@@ -396,8 +396,8 @@ impl ReplyBox {
 
     /// the box says what it answers
     pub fn placeholder(&self) -> String {
-        if self.editing.is_some() {
-            return editing::EDITING.into();
+        if let Some(e) = self.editing.as_ref() {
+            return if e.answer { editing::ANSWERING } else { editing::EDITING }.into();
         }
         if let Some(c) = self.called.as_ref().filter(|_| self.quote.is_none() && self.target.side_of.is_none()) {
             return c.clone();

@@ -116,6 +116,14 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
         Some(Family::ExtensionAnswer(a)) => extension_view(a, p),
+        // an extension's own block: its standard fallback blocks, as the apps draw it where its page doesn't fit
+        // (blocks.proto's Custom); none to fall back on, a word for it
+        Some(Family::Custom(c)) if !c.fallback.is_empty() => div()
+            .flex()
+            .flex_col()
+            .gap(rems(0.5))
+            .children(c.fallback.iter().enumerate().map(|(j, f)| block_view(f, bx, block_ix * 100 + 50 + j)))
+            .into_any_element(),
         Some(Family::Custom(_)) => small(p, "[an extension's block]").into_any_element(),
         _ => div().into_any_element(),
     }
@@ -438,6 +446,25 @@ fn source_view(s: &pb::code::Source, p: &Palette, key: &SharedString) -> AnyElem
     file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone())
 }
 
+/// dd-posts (VEL-101): a post's changed files over DIFF_FOLDS lines, each by the id its fold is kept under (the one
+/// `post_code_view` gives it): what z opens and folds again (CodeBoxes.swift's FoldKeys).
+pub fn long_files(post: &next_board::Post) -> Vec<String> {
+    use pb::__buffa::oneof::code::Kind;
+    let mut out = vec![];
+    for (bi, b) in post.blocks.iter().enumerate() {
+        if let Some(Family::Code(c)) = &b.family
+            && let Some(Kind::Diff(d)) = &c.kind
+        {
+            for (fi, f) in d.files.iter().enumerate() {
+                if diff_lines(&f.patch).len() > DIFF_FOLDS {
+                    out.push(format!("{}-b{bi}-f{fi}", post.id));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A code block in a post: a changed file over 20 lines starts folded to its header, and a click on a header folds or
 /// opens it (CodeBoxes.swift:290, PaneBlocksView.swift:656's PaneDiff).
 fn post_code_view(c: &Code, bx: &Bx, key: &SharedString) -> AnyElement {
@@ -534,9 +561,12 @@ fn cell_text(c: &Cell, fmt_: Option<&pb::chart::NumberFormat>) -> String {
 fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
     let p = bx.p;
     let t = table(c);
+    // dd-posts (VEL-101): lines, areas, scatters, pies and heatmaps as the telemetry board draws them
+    let plot = matches!(c.r#type.to_i32(), 2 | 3 | 5 | 6 | 8);
     let body = match c.r#type.to_i32() {
         7 => stat_body(c, &t, p),
         4 => bar_body(c, &t, p),
+        _ if plot => plot_body(c, p, key),
         _ => table_body(c, &t, bx, key),
     };
     let stat = c.r#type.to_i32() == 7;
@@ -571,9 +601,18 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         .border_1()
         .border_color(p.edge)
         .max_w(rems(40.0))
+        // a plot has no width of its own: the card's, up to its most
+        .when(plot, |d| d.w_full())
         .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
         .child(body)
         .into_any_element()
+}
+
+/// A line, area, scatter, pie or heatmap chart (ChartView.swift's marks): next-trace's `chart::draw`, the telemetry
+/// board's, at its plot's height (200 pt); one with no rows says "No data" there.
+fn plot_body(c: &Chart, p: &Palette, key: &SharedString) -> AnyElement {
+    let id = format!("{key}-plot");
+    div().debug_selector(move || id.clone()).w_full().h(rems(next_trace::chart::height(c))).child(next_trace::chart::draw(p, c)).into_any_element()
 }
 
 /// A stat on its own: its title, its number in its tone, what sits beneath, and against `options.max` a bar (a meter).
@@ -649,7 +688,9 @@ fn table_body(c: &Chart, t: &Table, bx: &Bx, key: &SharedString) -> AnyElement {
         })
         .collect();
     let mut col = div().flex().flex_col().text_size(rems(0.8125));
-    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()));
+    // its cells pick by drag, ⌘C copying them (select.rs)
+    let tint: gpui::Hsla = with_alpha(p.accent, 0.25).into();
+    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()).picks(bx.ctx.clone(), key.to_string(), tint));
     if t.rows.len() > SHOWN {
         let (ctx, index) = (bx.ctx.clone(), bx.index);
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", t.rows.len()) };
@@ -1001,6 +1042,25 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     false,
                     move |cx| c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx),
                 ));
+            }
+            // Other…: your own words as the answer, in the reply box (DecisionCard.swift's yourWords)
+            if open && me_decides {
+                let (c3, post) = (ctx.clone(), bx.post.to_string());
+                col = col.child(
+                    div()
+                        .id(SharedString::from(format!("{key}-other")))
+                        .debug_selector({
+                            let k = key.clone();
+                            move || format!("decision-other {k}")
+                        })
+                        .pl(pt(8.))
+                        .text_size(rems(0.8125))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.accent)
+                        .cursor_pointer()
+                        .child("Other…")
+                        .on_click(move |_, _, cx| c3.emit(PostEvent::Other { post: post.clone() }, cx)),
+                );
             }
             if let Some(text) = a.answer.as_option().and_then(|x| x.text.clone()).filter(|_| chosen.is_none()) {
                 col = col.child(small(p, format!("“{text}”")));
