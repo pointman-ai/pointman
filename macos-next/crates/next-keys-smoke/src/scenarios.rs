@@ -5064,9 +5064,17 @@ fn calls_mine(s: &mut harness::Smoke<'_>) -> Option<String> {
     s.fixture.borrow().calls().and_then(|c| c.mine().map(|m| m.id.clone()))
 }
 
-/// the call whose panel is up (call_panel.rs)
+/// the call whose panel is up (panels.rs)
 fn calls_shown(s: &mut harness::Smoke<'_>) -> Option<String> {
     s.update(|r, cx| r.call_panel_shown(cx))
+}
+
+/// main's twice-a-second poll: the board read again, and a call started or joined here brought forward
+fn calls_poll(s: &mut harness::Smoke<'_>) {
+    s.with_window(|r, window, cx| {
+        r.sync_board(cx);
+        r.bring_calls_forward(window, cx);
+    });
 }
 
 /// calls: on "Spike results" (no live call), ⇧⌘H opens Start a Call…'s picker, the thread's agents ticked; j, space and
@@ -5090,6 +5098,7 @@ fn g_calls_start_and_join(cx: &mut TestAppContext) {
         assert!(expect.contains(&k.rows[1].member), "space ticked the second row: {expect:?}");
     }
     s.press("enter");
+    calls_poll(&mut s);
     let call = calls_mine(&mut s).expect("this device's call");
     assert!(s.read(|r| r.call_start.is_none()), "the picker closes once the call is there");
     assert_eq!(calls_acts(&mut s), [format!("StartCall {ENDED_THREAD} {}", expect.join(",")).trim_end().to_string(), format!("JoinCall {call}")]);
@@ -5121,6 +5130,7 @@ fn g_calls_start_and_join(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.call_toggle_title()), "Join the Call");
     let before = calls_acts(&mut s).len();
     s.press("shift+cmd+h");
+    calls_poll(&mut s);
     assert!(s.read(|r| r.call_start.is_none()));
     assert_eq!(calls_acts(&mut s)[before..], [format!("JoinCall {LIVE_CALL}")]);
     assert_eq!(calls_shown(&mut s).as_deref(), Some(LIVE_CALL));

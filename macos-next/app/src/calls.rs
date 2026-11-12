@@ -375,7 +375,18 @@ mod tests {
         fixture.borrow().calls().and_then(|s| s.mine().map(|m| m.id.clone()))
     }
 
-    /// the call whose panel is up (call_panel.rs)
+    /// main's twice-a-second poll: the board read again, and a call started or joined here brought forward
+    fn poll(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.sync_board(cx);
+                r.bring_calls_forward(window, cx);
+            })
+        });
+        draw(cx);
+    }
+
+    /// the call whose panel is up (panels.rs)
     fn shown(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         root.update(cx, |r, cx| r.call_panel_shown(cx))
     }
@@ -399,6 +410,7 @@ mod tests {
         assert!(key(&root, cx, "j"));
         assert!(key(&root, cx, "space"));
         assert!(key(&root, cx, "enter"));
+        poll(&root, cx);
         assert!(picker(&root, cx).is_none(), "closed: the call is there");
         let call = mine(&fixture).expect("this device's call");
         assert_eq!(acts(&fixture), [format!("StartCall {ENDED_THREAD} {}", expect.join(",")).trim_end().to_string(), format!("JoinCall {call}")]);
@@ -435,6 +447,7 @@ mod tests {
         let s = fixture.borrow().calls().unwrap();
         assert_eq!(s.button(LIVE_THREAD), board_calls::Button::Join(LIVE_CALL.into()));
         assert!(run(&root, cx, "thread.start_call"));
+        poll(&root, cx);
         assert!(picker(&root, cx).is_none(), "no picker: joined");
         assert_eq!(acts(&fixture), [format!("JoinCall {LIVE_CALL}")]);
         assert_eq!(shown(&root, cx).as_deref(), Some(LIVE_CALL));
