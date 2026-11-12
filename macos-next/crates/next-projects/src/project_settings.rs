@@ -4,6 +4,7 @@
 
 use gpui::{AnyElement, Context, KeyDownEvent, div, prelude::*};
 use next_board::project_writes as pw;
+use next_reply::looks;
 use next_theme::Palette;
 use next_theme::tokens::{self, Radius, Space, TypeStyle, Typed, pt};
 use next_ui::accesskit::Role;
@@ -109,6 +110,8 @@ impl ProjectsView {
             .on_click(cx.listener(|v, _, _, cx| v.flip_auto(cx)));
         let failed = self.settings_failed.clone();
         Some(
+            // a `.sheet` (ProjectBoard.swift:177), as the other sheets draw one: the board dimmed, the sheet in its
+            // middle as tall as its rows, 440 wide (Projects.swift:791)
             div()
                 .id("project-settings")
                 .absolute()
@@ -117,7 +120,8 @@ impl ProjectsView {
                 .size_full()
                 .flex()
                 .justify_center()
-                .pt(pt(Space::XL))
+                .items_center()
+                .bg(looks::sheet_scrim(p))
                 .occlude()
                 .child(
                     div()
@@ -126,10 +130,8 @@ impl ProjectsView {
                         .gap(pt(Space::L))
                         .w(pt(440.))
                         .p(pt(Space::XL))
-                        .rounded(pt(Radius::CONTROL))
-                        .border_1()
-                        .border_color(p.edge)
-                        .bg(p.top)
+                        .rounded(pt(looks::SHEET_RADIUS))
+                        .bg(looks::sheet_fill(p))
                         .shadow_lg()
                         .text_color(p.text)
                         .child(div().relative().typed(TypeStyle::Title3, p).font_weight(gpui::FontWeight::SEMIBOLD).child(heading).child(title))
@@ -138,9 +140,11 @@ impl ProjectsView {
                                 .flex()
                                 .items_start()
                                 .gap(pt(Space::M))
+                                // min_w_0: its words wrap in the sheet, the switch beside them, rather than both past its edge
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .gap(pt(3.))
@@ -214,5 +218,29 @@ mod tests {
         assert!(v.read_with(cx, |v, _| v.settings_open), "still up");
         cx.simulate_keystrokes("enter");
         assert!(!v.read_with(cx, |v, _| v.settings_open), "put away");
+    }
+
+    /// The settings sheet in the board's middle, as tall as its rows, its switch beside Auto mode's words inside it, not
+    /// past its edge (the words don't wrap without min_w_0, and push the switch out), Done under them at its right.
+    #[gpui::test]
+    fn the_settings_sheet_holds_its_switch_and_words(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let shared: SharedBoard = Rc::new(RefCell::new(FixtureBoard::new()));
+        let (host, cx): (_, &mut VisualTestContext) = cx.add_window_view(|_, cx| Host(crate::view(shared, cx)));
+        cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(900.)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        assert!(v.update(cx, |v, cx| v.open_settings(cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let at = |id: u64| v.read_with(cx, |v, _| v.rects.borrow().get(&id).copied()).expect("its box");
+        let (heading, switch, done) = (at(A_PSET), at(A_PSET_AUTO), at(A_PSET_DONE));
+        let right = |b: gpui::Bounds<gpui::Pixels>| b.origin.x + b.size.width;
+        assert!(right(switch) <= right(done) + gpui::px(1.), "the switch inside the sheet, over Done: {switch:?} {done:?}");
+        assert!(right(done) - heading.origin.x <= gpui::px(440.), "one sheet's width: {heading:?} {done:?}");
+        assert!(done.origin.y > switch.origin.y + switch.size.height, "Done under the switch");
+        let tall = done.origin.y + done.size.height - heading.origin.y;
+        assert!(tall < gpui::px(250.), "as tall as its rows: {tall:?}");
+        assert!(heading.origin.y > gpui::px(250.), "in the middle of the 900 pt board: {heading:?}");
     }
 }
