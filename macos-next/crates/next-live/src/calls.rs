@@ -101,10 +101,10 @@ fn call_ref(id: &str) -> Value {
     json!({"call": {"id": id}})
 }
 
-/// One of the CallsService's calls, its answer's Call.
-fn ask(c: &Client, method: &str, req: Value) -> Result<Call, E> {
+/// One of the CallsService's calls, its answer's Call. Core's error boxed: it's large (clippy's result_large_err).
+fn ask(c: &Client, method: &str, req: Value) -> Result<Call, Box<E>> {
     let v: Value = crate::call_as(c, method, req)?;
-    serde_json::from_value(v["call"].clone()).map_err(|e| E::Decode(e.to_string()))
+    serde_json::from_value(v["call"].clone()).map_err(|e| Box::new(E::Decode(e.to_string())))
 }
 
 /// A refusal's line: what didn't go, in core's words.
@@ -178,7 +178,7 @@ fn left(s: &Shared, c: &Client, id: &str) {
 }
 
 /// The thread's live call as core has it now (ListCalls {thread, live}).
-fn live_in(c: &Client, thread: &str) -> Result<Vec<Call>, E> {
+fn live_in(c: &Client, thread: &str) -> Result<Vec<Call>, Box<E>> {
     let v: Value = crate::call_as(c, "ListCalls", json!({"thread": {"id": thread}, "live": true}))?;
     Ok(v["calls"].as_array().into_iter().flatten().filter_map(|c| serde_json::from_value(c.clone()).ok()).collect())
 }
@@ -199,7 +199,7 @@ pub(crate) fn start(shared: &Shared, thread: &str, agents: &[String]) {
                 let started = match ask(c, "StartCall", req) {
                     Ok(call) => call,
                     // one live call a thread: that one, as core has it now
-                    Err(E::Status { status: 409, .. }) => {
+                    Err(e) if matches!(*e, E::Status { status: 409, .. }) => {
                         let live = live_in(c, &thread).map_err(|e| line("Couldn't start the call", &e))?;
                         let Some(call) = live.into_iter().find(calls::is_live) else { return Err("Couldn't start the call: the thread's call has ended".into()) };
                         let id = call.id.clone();

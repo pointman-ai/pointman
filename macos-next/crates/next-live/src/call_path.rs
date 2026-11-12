@@ -116,7 +116,7 @@ fn left(end: Instant) -> Duration {
 /// "no answer in 3 s", "no answer in 150 ms"
 pub(crate) fn no_answer(within: Duration) -> String {
     let ms = within.as_millis();
-    if ms % 1000 == 0 { format!("no answer in {} s", ms / 1000) } else { format!("no answer in {ms} ms") }
+    if ms.is_multiple_of(1000) { format!("no answer in {} s", ms / 1000) } else { format!("no answer in {ms} ms") }
 }
 
 /// An I/O error in a few words: the system's, without its code.
@@ -383,9 +383,12 @@ impl Default for PlaceTimes {
     }
 }
 
+/// The path that won the race, and how it went.
+pub(crate) type Won = (Box<dyn CallPath>, Via);
+
 /// The race (TermAttach.race): this Mac's listener first, then every other place together. The path that attached and
 /// how, or None, with each place's reason.
-pub(crate) fn race(d: &Direct, this_mac: bool, dial: &Arc<dyn Dial>, id: &str, key: &[u8; 32], times: &PlaceTimes) -> (Option<(Box<dyn CallPath>, Via)>, Vec<String>) {
+pub(crate) fn race(d: &Direct, this_mac: bool, dial: &Arc<dyn Dial>, id: &str, key: &[u8; 32], times: &PlaceTimes) -> (Option<Won>, Vec<String>) {
     let mut why = vec![];
     let (here, rest) = places(d, this_mac, dial.iroh(), times);
     if let Some(here) = here
