@@ -8,7 +8,7 @@
 //!   `pointman-sig-v1\n` + payload, ECDSA P-256, raw r‖s) over [`attach_payload`], which names this machine, its
 //!   workspace and both challenges, so no signed request made for anything else attaches, and no attach is
 //!   replayed (the node's challenge is fresh). The device is trusted here when it's pinned (node-allow.toml, no
-//!   core), or has joined (joined.rs: a chain core gave, checked here, kept for a minute, and for an hour while
+//!   core), or core gives its key (joined.rs: the fingerprint's key, kept for a minute, and for an hour while
 //!   core can't be asked).
 //! - **The connection is the session:** no signature per call. It ends at [`MAX_SESSION`], on close, after 15 s
 //!   of silence (the app pings every 5 s), when the device is no longer trusted here, or when this node's own
