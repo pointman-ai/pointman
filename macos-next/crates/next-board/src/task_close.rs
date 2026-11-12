@@ -4,6 +4,8 @@
 //!     shown closed at once ("VEL-40 closed: not needed"); only an open task
 //!   - Delete…: DeleteTask {task}, asked first ("Delete VEL-40?"), gone at once; only for the workspace's owners and
 //!     admins (core refuses others, and one with items under it)
+//!   - Move to Project…, then an epic there or none (MB-627): MoveTask {task, to, epic, revision}; it leaves its board
+//!     at once, keeps its thread, posts and links, gets a ref in its new project, and its old one still opens it
 //!
 //! One core turns down is put back, unless it's been changed since, its line in `take_refused` ("Couldn't close VEL-40:
 //! …", core's words).
@@ -85,6 +87,45 @@ pub const ALREADY_CLOSED: &str = "It's closed already: move it to open it again"
 pub const OWNERS_ONLY: &str = "Only the workspace's owners and admins can delete tasks";
 pub const NO_TASK: &str = "Pick a task first";
 
+/// MoveTask's request: to the project by its key, under an epic of it or none, at the revision it was read at.
+pub fn move_request(task: &str, project: &str, epic: Option<&str>, revision: i64) -> Value {
+    let mut v = json!({"task": {"id": task}, "to": {"name": project}});
+    if let Some(e) = epic {
+        v["epic"] = json!({"id": e});
+    }
+    if revision > 0 {
+        v["revision"] = json!(revision);
+    }
+    v
+}
+
+/// "VEL-40 moved to GTM"
+pub fn moved_line(r: &str, project: &str) -> String {
+    format!("{r} moved to {project}")
+}
+
+pub fn move_refused(r: &str) -> String {
+    format!("Couldn't move {r}")
+}
+
+pub const SAME_PROJECT: &str = "It's in that project already";
+
+/// A task as it is once moved to `project` (by key), under `epic` or none, as `r` there; its old ref among its past.
+pub fn moved_task(t: &Task, project: &str, r: &str, epic: Option<&str>) -> Option<Task> {
+    let mut v = serde_json::to_value(t).ok()?;
+    let o = v.as_object_mut()?;
+    o.insert("project".into(), json!({"name": project}));
+    let mut past: Vec<Value> = o.get("pastRefs").and_then(Value::as_array).cloned().unwrap_or_default();
+    past.push(json!(t.r#ref));
+    o.insert("pastRefs".into(), Value::Array(past));
+    o.insert("ref".into(), json!(r));
+    match epic {
+        Some(e) => o.insert("epic".into(), json!({"id": e})),
+        None => o.remove("epic"),
+    };
+    serde_json::from_value(v).ok()
+}
+
 /// Whether a task is closed: its state's category done or dropped (Swift's `closed`).
 pub fn closed(t: &Task) -> bool {
     t.work.as_option().and_then(|w| w.state.as_option()).is_some_and(|s| s.category == pb::Category::CATEGORY_DONE || s.category == pb::Category::CATEGORY_DROPPED)
@@ -129,6 +170,22 @@ impl FixtureBoard {
         self.changes += 1;
         let line = delete_refused(&gone.r#ref);
         self.answer(format!("DeleteTask {}", gone.r#ref), Some(Back::Deleted { task: Box::new(gone), at }), &line);
+        Ok(())
+    }
+
+    pub(crate) fn write_move_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+        let at = self.tasks.iter().position(|t| t.id == task || t.r#ref == task).ok_or(NO_TASK)?;
+        let was = self.tasks[at].clone();
+        if was.project.as_option().is_some_and(|p| p.name == project) {
+            return Err(SAME_PROJECT.into());
+        }
+        let n = self.tasks.iter().filter_map(|t| t.r#ref.strip_prefix(&format!("{project}-")).and_then(|n| n.parse::<u32>().ok())).max().unwrap_or(0) + 1;
+        let made = moved_task(&was, project, &format!("{project}-{n}"), epic).ok_or(NO_TASK)?;
+        self.tasks[at] = made.clone();
+        self.changes += 1;
+        let line = move_refused(&was.r#ref);
+        let under = epic.map(|e| format!(" epic={e}")).unwrap_or_default();
+        self.answer(format!("MoveTask {} to={project}{under}", was.r#ref), Some(Back::Task { was: Box::new(was), made: Box::new(made) }), &line);
         Ok(())
     }
 
@@ -189,6 +246,20 @@ mod tests {
         b.close_task(&t.id, TaskClose::Done).unwrap();
         assert_eq!(b.take_refused(), [format!("Couldn't close {}: it has open items under it", t.r#ref)]);
         assert!(!closed(&b.tasks("VEL").into_iter().find(|x| x.id == t.id).unwrap()), "open again");
+    }
+
+    #[test]
+    fn move_to_project_gives_it_a_ref_there_and_keeps_its_old_one() {
+        let mut b = FixtureBoard::new();
+        let t = first_open(&b);
+        let other = b.projects().into_iter().map(|p| p.key).find(|k| k != "VEL").expect("another project");
+        assert_eq!(b.move_to_project(&t.id, "VEL", None), Err(SAME_PROJECT.into()));
+        b.move_to_project(&t.id, &other, None).unwrap();
+        assert!(b.tasks("VEL").iter().all(|x| x.id != t.id), "off VEL's board");
+        let moved = b.tasks(&other).into_iter().find(|x| x.id == t.id).expect("on its new board");
+        assert!(moved.r#ref.starts_with(&format!("{other}-")) && moved.past_refs.contains(&t.r#ref), "{} {:?}", moved.r#ref, moved.past_refs);
+        assert_eq!(b.acts(), [format!("MoveTask {} to={other}", t.r#ref)]);
+        assert_eq!(move_request("task_1", "GTM", Some("epic_2"), 3), json!({"task": {"id": "task_1"}, "to": {"name": "GTM"}, "epic": {"id": "epic_2"}, "revision": 3}));
     }
 
     #[test]

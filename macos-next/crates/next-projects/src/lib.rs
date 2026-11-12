@@ -14,6 +14,8 @@ pub mod gantt;
 pub mod model;
 // dd-tasks: a task's Close as and Delete… (VEL-104)
 pub mod task_close;
+// dd-tasks: Duplicate of… and Move to Project…'s picker (VEL-104)
+pub mod task_pick;
 
 use std::collections::HashMap;
 
@@ -279,6 +281,8 @@ pub struct ProjectsView {
     card_scroll: gpui::ScrollHandle,
     /// dd-tasks: Delete… asked for this task: its question shows on the next draw (task_close.rs)
     delete_asked: Option<String>,
+    /// dd-tasks: Duplicate of… or Move to Project…'s picker, while it's up (task_pick.rs)
+    pick: Option<task_pick::Pick>,
 }
 
 /// The screen: the projects list.
@@ -320,6 +324,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             keys_back: false,
             card_scroll: gpui::ScrollHandle::new(),
             delete_asked: None,
+            pick: None,
         }
     })
 }
@@ -1665,6 +1670,10 @@ impl ProjectsView {
         if self.waiting() {
             return;
         }
+        // dd-tasks: the picker's keys first while it's up (task_pick.rs)
+        if self.pick.is_some() && self.pick_key(e, cx) {
+            return;
+        }
         if self.choosing() && self.choosing_key(e, cx) {
             return;
         }
@@ -1886,6 +1895,8 @@ impl Render for ProjectsView {
             .children(head)
             .child(div().flex_1().min_h_0().child(body))
             .children(toast)
+            // dd-tasks: Duplicate of… and Move to Project…'s picker over it all (task_pick.rs)
+            .children(self.pick_el(&p, cx))
     }
 }
 
@@ -1999,6 +2010,7 @@ impl Screen for ProjectsView {
             card::A_STATE => self.toggle_card_menu(card::CardMenu::State, cx),
             card::A_CARD_MORE => self.toggle_card_menu(card::CardMenu::More, cx),
             i if card::clicks(i) => return self.card_click(i, cx),
+            i if task_pick::clicks(i) => return self.pick_click(i, cx),
             i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
                 let rows = self.plan().timeline(self.today, self.unscheduled);
                 if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {

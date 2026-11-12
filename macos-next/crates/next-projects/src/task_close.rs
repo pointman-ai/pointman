@@ -17,9 +17,13 @@ impl ProjectsView {
     /// Close as Done or Not needed: closed at once, the notice saying so; why not, else.
     pub fn close_task(&mut self, id: &str, how: TaskClose, cx: &mut Context<Self>) {
         let Some(r) = self.tasks.iter().find(|t| t.id == id).map(|t| t.r#ref.clone()) else { return };
+        let of = match &how {
+            TaskClose::Duplicate(of) => self.tasks.iter().find(|t| &t.id == of).map(|t| t.r#ref.clone()).unwrap_or_else(|| of.clone()),
+            _ => String::new(),
+        };
         let done = self.board.borrow_mut().close_task(id, how.clone());
         self.notice = Some(match done {
-            Ok(()) => tc::closed_line(&r, &how, ""),
+            Ok(()) => tc::closed_line(&r, &how, &of),
             Err(why) => why,
         });
         self.card_menu = None;
@@ -83,6 +87,8 @@ impl ProjectsView {
             "task.close_done" => self.close_task(&t.id, TaskClose::Done, cx),
             "task.close_not_needed" => self.close_task(&t.id, TaskClose::NotNeeded, cx),
             "task.delete" => self.want_delete(&t.id, cx),
+            "task.close_duplicate" => self.open_pick(crate::task_pick::PickFor::Duplicate(t.id.clone()), cx),
+            "task.move_project" => self.open_pick(crate::task_pick::PickFor::Project(t.id.clone()), cx),
             _ => return false,
         }
         true

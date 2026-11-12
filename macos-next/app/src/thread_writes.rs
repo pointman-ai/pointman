@@ -47,7 +47,7 @@ pub const A_ARCHIVED_BAR: u64 = 9_641;
 pub const A_UNARCHIVE: u64 = 9_642;
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 10] = [
+pub const RUNS: [&str; 12] = [
     "thread.rename",
     "thread.archive",
     "thread.stop_sync",
@@ -59,6 +59,8 @@ pub const RUNS: [&str; 10] = [
     "task.close_done",
     "task.close_not_needed",
     "task.delete",
+    "task.close_duplicate",
+    "task.move_project",
 ];
 
 /// What a row's menu is on (ThreadMenuRow.Scope, NeedsTarget).

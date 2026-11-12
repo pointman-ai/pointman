@@ -1458,6 +1458,11 @@ pub trait Board {
     fn can_delete_tasks(&self) -> bool {
         false
     }
+    /// Moves a task to another project (by key), under one of its epics or none (MoveTask; task_close.rs): off its
+    /// board at once
+    fn move_to_project(&mut self, _task: &str, _project: &str, _epic: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -3079,6 +3084,9 @@ impl Board for FixtureBoard {
     }
     fn can_delete_tasks(&self) -> bool {
         self.workspace.owns()
+    }
+    fn move_to_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+        self.write_move_project(task, project, epic)
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {

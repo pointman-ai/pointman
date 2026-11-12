@@ -88,6 +88,48 @@ pub(crate) fn delete(shared: &Arc<Shared>, client: &Client, task: &str) -> Resul
     Ok(())
 }
 
+/// Off its board at once, then MoveTask at the revision it was read at; its new project's tasks are read again the
+/// next time they're shown (it's there, with its new ref); back where it was if core turns it down.
+pub(crate) fn move_project(shared: &Arc<Shared>, client: &Client, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+    let (id, r, gone, revision) = {
+        let mut st = shared.state.lock().unwrap();
+        let first = st.tasks.values().flatten().find(|t| t.id == task || t.r#ref == task).cloned().ok_or(tc::NO_TASK)?;
+        if first.project.as_option().is_some_and(|p| p.name == project) {
+            return Err(tc::SAME_PROJECT.into());
+        }
+        let revision = next_board::task_writes::revision(&first);
+        let mut gone: Vec<(String, usize, Task)> = vec![];
+        for (key, list) in st.tasks.iter_mut() {
+            if let Some(at) = list.iter().position(|t| t.id == first.id) {
+                gone.push((key.clone(), at, list.remove(at)));
+            }
+        }
+        (first.id.clone(), first.r#ref.clone(), gone, revision)
+    };
+    shared.changed();
+    let line = tc::move_refused(&r);
+    let to = project.to_string();
+    send(shared, client, Job {
+        method: "MoveTask",
+        req: tc::move_request(&id, project, epic, revision),
+        late: None,
+        back: Box::new(move |st, e| {
+            for (key, at, t) in gone {
+                let list = st.tasks.entry(key).or_default();
+                if !list.iter().any(|x| x.id == t.id) {
+                    let at = at.min(list.len());
+                    list.insert(at, t);
+                }
+            }
+            Some(format!("{line}: {}", words(e)))
+        }),
+        took: Box::new(move |st, _| {
+            st.tasks.remove(&to);
+        }),
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -153,6 +195,18 @@ mod tests {
         let (_, path, body) = sent.lock().unwrap()[0].clone();
         assert!(path.contains("task_1") && body.to_string().contains("OUTCOME_NOT_PLANNED"), "{path} {body}");
         assert!(b.close_task("task_1", TaskClose::Done).is_err(), "closed already");
+    }
+
+    #[test]
+    fn move_to_project_takes_it_off_its_board_and_tells_core_where() {
+        let (url, sent) = core("");
+        let mut b = open(&url);
+        b.move_to_project("task_1", "GTM", Some("epic_9")).unwrap();
+        assert!(b.tasks("VEL").iter().all(|t| t.id != "task_1"), "off VEL's board at once");
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        let (_, path, body) = sent.lock().unwrap()[0].clone();
+        let said = format!("{path} {body}");
+        assert!(said.contains("task_1") && said.contains("GTM") && said.contains("epic_9"), "{said}");
     }
 
     #[test]

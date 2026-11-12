@@ -2441,6 +2441,13 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().owns_workspace.unwrap_or(false)
     }
 
+    fn move_to_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("moving the task", None) {
+            return Err(why);
+        }
+        task_close::move_project(&self.shared, &self.client, task, project, epic)
+    }
+
     /// a machine's settings change: never from a client held to one thread (it names no thread)
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         if let Some(why) = self.withheld(if approve { "approving it" } else { "declining it" }, None) {
