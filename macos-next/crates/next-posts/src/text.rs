@@ -245,12 +245,38 @@ pub fn markdown(
     block_ix: usize,
     heading: Option<u8>,
 ) -> AnyElement {
+    markdown_at(src, refs, p, ctx, post, block_ix, heading, None)
+}
+
+/// dd-chips (VEL-102): `markdown`, its secrets' pointers drawn as chips (secret.rs); `node` is the post's first
+/// accessibility node, which its chips' nodes are numbered from (none: chips with no node, as the reply box's preview).
+#[allow(clippy::too_many_arguments)]
+pub fn markdown_at(
+    src: &str,
+    refs: &[md::Ref],
+    p: &Palette,
+    ctx: &Rc<PostCtx>,
+    post: &str,
+    block_ix: usize,
+    heading: Option<u8>,
+    node: Option<u64>,
+) -> AnyElement {
     let src = md::link_refs(src, refs);
+    if next_board::secrets::has(&src) {
+        return crate::secret::words(&src, p, ctx, post, block_ix, heading, node);
+    }
+    md_blocks(&src, p, ctx, post, block_ix, heading, 0)
+}
+
+/// A text's markdown blocks, one under the other; `first`: the number of its first in the text map's regions (a
+/// secret's line takes a number of its own between them).
+pub(crate) fn md_blocks(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, block_ix: usize, heading: Option<u8>, first: usize) -> AnyElement {
     let base = Base::new(p);
     // body: 14 pt on 1.55 (MessageViews.swift:327, Type.swift's body)
     let mut col = div().flex().flex_col().gap(rems(0.4)).typed(TypeStyle::Body, p);
     let key = format!("{post}-{block_ix}");
-    for (i, b) in md::blocks(&src).into_iter().enumerate() {
+    for (i, b) in md::blocks(src).into_iter().enumerate() {
+        let i = first + i;
         let region = Some((post, block_ix * 1000 + i));
         let id = SharedString::from(format!("{key}-{i}"));
         let el: AnyElement = match b {

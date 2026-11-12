@@ -49,6 +49,17 @@ pub enum PostEvent {
     OpenChart { post: String, block: String },
     /// dd-files (VEL-102): a secret ask's Add it: the store form for `name`, which `by` (a handle) asked for on `post`
     AddSecret { post: String, name: String, by: String },
+    /// dd-chips (VEL-102): a secret's chip in a post (secret.rs): a click on it reveals it, its Copy copies the value
+    /// shown, its eye hides it again
+    Secret { post: String, name: String, act: SecretAct },
+}
+
+/// dd-chips (VEL-102): what a press on a secret's chip asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretAct {
+    Reveal,
+    Copy,
+    Hide,
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the
@@ -110,6 +121,8 @@ pub struct PostCtx {
     pub ring: RefCell<Option<(String, String)>>,
     /// each file tile's node (a post's base + OFF_FILE + its place among the post's files) and what it is
     pub file_nodes: RefCell<HashMap<u64, FileNode>>,
+    /// dd-chips (VEL-102): each secret chip's node as it was drawn (secret.rs's `node`): its post and the secret's name
+    pub chip_nodes: RefCell<HashMap<u64, (String, String)>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
     pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
@@ -140,6 +153,7 @@ impl PostCtx {
             state: RefCell::default(),
             ring: RefCell::default(),
             file_nodes: RefCell::default(),
+            chip_nodes: RefCell::default(),
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),
