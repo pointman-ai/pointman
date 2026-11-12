@@ -39,12 +39,12 @@ use super::list_panels::Which;
 use super::sheets::Kind;
 use super::{A_THREAD_ROW, Area, Item, Root};
 
-/// the row menu's node ids: the menu, then its items (9_630..9_640)
-pub const A_ROW_MENU: u64 = 9_630;
-const A_ROW_MENU_END: u64 = 9_640;
+/// the row menu's node ids: the menu, then its items (9_750..9_760; the post menu has 9_610..9_700, Link to Task 9_700..9_740)
+pub const A_ROW_MENU: u64 = 9_750;
+const A_ROW_MENU_END: u64 = 9_760;
 /// the window's thread's archived bar, and its Unarchive
-pub const A_ARCHIVED_BAR: u64 = 9_641;
-pub const A_UNARCHIVE: u64 = 9_642;
+pub const A_ARCHIVED_BAR: u64 = 9_761;
+pub const A_UNARCHIVE: u64 = 9_762;
 
 /// The actions this module does for Root::run.
 pub const RUNS: [&str; 12] = [
