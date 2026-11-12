@@ -250,8 +250,10 @@ impl Root {
                 place = place.child(sep());
             }
             let tone = if on { p.done } else { p.dim };
+            let id = item.id.clone();
             place = place.child(
                 div()
+                    .debug_selector(move || format!("record-{id}-chip"))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -273,8 +275,10 @@ impl Root {
         let button = r.button.clone().map(|label| {
             let symbol = if matches!(&item.open, Open::Link(l) if l.contains("terminal")) { "apple.terminal" } else { "arrow.up.right.square" };
             let open = item.clone();
+            let id = item.id.clone();
             div()
                 .id(SharedString::from(format!("{key}-row-{}-button", item.id)))
+                .debug_selector(move || format!("record-{id}-button"))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -296,7 +300,18 @@ impl Root {
                     cx.notify();
                 }))
         });
-        let foot = div().flex().items_center().gap(pt(Space::S)).child(div().flex_1().min_w_0().child(place)).children(button);
+        // where it is, and its button whole beside it at the right; under it, at the start, when the two don't fit side by
+        // side (NeedsYou.swift:169's ViewThatFits), so a narrow panel's button is never over the machine chip. The
+        // place grows and shrinks from its own width (not flex_1's none), which is what decides when the button wraps.
+        let id = item.id.clone();
+        let foot = div()
+            .debug_selector(move || format!("record-{id}-foot"))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(pt(Space::S))
+            .child(div().flex_grow().flex_shrink().min_w_0().child(place))
+            .children(button);
         Some(div().flex().flex_col().gap(pt(Space::XS)).children(said).children(bar).child(foot).into_any_element())
     }
 }
