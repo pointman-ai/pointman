@@ -12,16 +12,18 @@
 //!     pressed as a click on the next frame
 //!   - ⌘↩ and ⌘⌫ on a thread list's selected row: Mark Complete and Dismiss on all of its Needs-you posts of yours
 //!     (keys.toml's needs.*, "on a selected thread in a thread list")
+//!   - an archived thread (ThreadArchive.swift's ArchivedBar): "Archived by @james", then · Unarchive for a person,
+//!     where its reply box was, until it's unarchived (the reply box keeps what you'd typed)
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, Pixels, Point, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Pixels, Point, Window, div, prelude::*, px};
 use next_actions::{Outcome, Stroke};
 use next_board::thread_writes as tw;
-use next_theme::palette;
-use next_theme::tokens::{Fill, Radius, Space, alpha, pt};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{icon, palette};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{arect, forget, track};
 
@@ -31,6 +33,9 @@ use super::{A_THREAD_ROW, Item, Root};
 /// the row menu's node ids: the menu, then its items (9_630..9_640)
 pub const A_ROW_MENU: u64 = 9_630;
 const A_ROW_MENU_END: u64 = 9_640;
+/// the window's thread's archived bar, and its Unarchive
+pub const A_ARCHIVED_BAR: u64 = 9_641;
+pub const A_UNARCHIVE: u64 = 9_642;
 
 /// The actions this module does for Root::run.
 pub const RUNS: [&str; 6] = ["thread.rename", "thread.archive", "thread.stop_sync", "thread.stop_agent", "needs.complete", "needs.dismiss"];
@@ -248,13 +253,19 @@ impl Root {
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
     }
 
-    /// Whether `id` is one of the open row menu's items.
-    pub(super) fn is_row_menu_item(&self, id: u64) -> bool {
-        self.lists.menu.is_some() && (A_ROW_MENU + 1..A_ROW_MENU_END).contains(&id)
+    /// Whether `id` is one of the open row menu's items, or the archived bar's Unarchive.
+    pub(super) fn is_lists_press(&self, id: u64) -> bool {
+        (self.lists.menu.is_some() && (A_ROW_MENU + 1..A_ROW_MENU_END).contains(&id)) || id == A_UNARCHIVE
     }
 
     /// An item of the open row menu pressed from the accessibility tree: it closes, and the item runs on the next frame.
-    pub(super) fn row_menu_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+    /// The archived bar's Unarchive: at once, as its click.
+    pub(super) fn lists_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        if id == A_UNARCHIVE {
+            let Some(thread) = self.posts_thread.clone().filter(|t| self.archived_line(t).is_some_and(|(_, can)| can)) else { return false };
+            self.unarchive(&thread, cx);
+            return true;
+        }
         let Some(menu) = self.lists.menu.take() else { return false };
         let Some((_, run, _)) = self.row_menu_items(&menu.thread).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).copied() else {
             self.lists.menu = Some(menu);
@@ -265,8 +276,29 @@ impl Root {
         true
     }
 
-    /// The open row menu's nodes: a Menu of its MenuItems, as the post menu's; the focus on its first item.
-    pub(super) fn row_menu_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+    /// The window's archived bar's nodes (its words, and Unarchive), and the open row menu's: a Menu of its MenuItems,
+    /// as the post menu's, the focus on its first item.
+    pub(super) fn lists_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+        if let Some((line, can)) = self.posts_thread.as_deref().and_then(|t| self.archived_line(t)) {
+            let rects = self.rects.borrow();
+            let mut bar = Node::new(Role::Label);
+            bar.set_label(line);
+            if let Some(b) = rects.get(&A_ARCHIVED_BAR) {
+                bar.set_bounds(arect(*b));
+            }
+            nodes.push((NodeId(A_ARCHIVED_BAR), bar));
+            kids.push(NodeId(A_ARCHIVED_BAR));
+            if can {
+                let mut b = Node::new(Role::Button);
+                b.set_label("Unarchive");
+                b.add_action(A11yAction::Click);
+                if let Some(r) = rects.get(&A_UNARCHIVE) {
+                    b.set_bounds(arect(*r));
+                }
+                nodes.push((NodeId(A_UNARCHIVE), b));
+                kids.push(NodeId(A_UNARCHIVE));
+            }
+        }
         let menu = self.lists.menu.as_ref()?;
         let rects = self.rects.borrow();
         let mut items = vec![];
@@ -291,6 +323,62 @@ impl Root {
         nodes.push((NodeId(A_ROW_MENU), m));
         kids.push(NodeId(A_ROW_MENU));
         first
+    }
+
+    /// A thread's archived line and whether you may unarchive it; None while it's open.
+    fn archived_line(&self, thread: &str) -> Option<(String, bool)> {
+        let b = self.board.borrow();
+        let t = b.thread_info(thread).filter(tw::archived)?;
+        Some((tw::archived_line(&t, &b.me()), b.can_archive()))
+    }
+
+    /// Unarchive, from the archived bar: open again on the board, or why not on the status line.
+    fn unarchive(&mut self, thread: &str, cx: &mut Context<Self>) {
+        let done = self.board.borrow_mut().archive_thread(thread, false);
+        if let Err(why) = done {
+            self.status = why;
+        }
+        cx.notify();
+    }
+
+    /// Where an archived thread's reply box goes (ArchivedBar): an archive box, "Archived by @james" in the callout's
+    /// dim, then · Unarchive in the accent for a person, centred on the bar's tint, a line over it, at least 44 pt tall.
+    /// None while it's open. `main`: the window's own thread, whose bar is in the accessibility tree.
+    pub(super) fn archived_bar(&self, thread: Option<&str>, main: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = thread?;
+        let (line, can) = self.archived_line(thread)?;
+        let p = palette(cx).clone();
+        let id = thread.to_string();
+        let unarchive = div()
+            .id(("unarchive", main as usize))
+            .relative()
+            .when(main, |d| d.child(track(&self.rects, A_UNARCHIVE)))
+            .cursor_pointer()
+            .text_color(p.accent)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Unarchive")
+            .on_click(cx.listener(move |r, _, _, cx| r.unarchive(&id, cx)));
+        Some(
+            div()
+                .relative()
+                .w_full()
+                .min_h(pt(44.))
+                .px(pt(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(pt(6.))
+                .border_t_1()
+                .border_color(p.edge)
+                .bg(alpha(p.highlight, Fill::BAR.of(&p)))
+                .typed(TypeStyle::Callout, &p)
+                .text_color(p.dim)
+                .when(main, |d| d.child(track(&self.rects, A_ARCHIVED_BAR)))
+                .child(icon("archivebox").size(TypeStyle::Callout.size()).color(p.dim))
+                .child(div().min_w_0().truncate().child(line))
+                .when(can, |d| d.child("\u{b7}").child(unarchive))
+                .into_any_element(),
+        )
     }
 
     fn row_menu_run(&mut self, menu: &RowMenu, run: &str, cx: &mut Context<Self>) {
@@ -577,6 +665,29 @@ mod tests {
         draw(cx);
         assert_eq!(status(&root, cx), needs_said(true, n));
         assert!(fixture.borrow().acts().iter().any(|a| a.ends_with("REASON_DISMISSED")));
+    }
+
+    /// An archived thread has "Archived by you" and Unarchive where its reply box was; Unarchive opens it again and the
+    /// bar goes.
+    #[gpui::test]
+    fn an_archived_thread_has_its_bar_and_unarchive_opens_it_again(cx: &mut TestAppContext) {
+        use next_ui::a11y::Screen;
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let label = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: u64| {
+            let tree = root.read_with(cx, |r, cx| r.fragment(cx));
+            tree.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.label().unwrap_or_default().to_string())
+        };
+        assert_eq!(label(&root, cx, A_ARCHIVED_BAR), None, "open: no bar");
+        run(&root, cx, "thread.archive");
+        sync(&root, cx);
+        assert_eq!(label(&root, cx, A_ARCHIVED_BAR).as_deref(), Some("Archived by you"));
+        assert_eq!(label(&root, cx, A_UNARCHIVE).as_deref(), Some("Unarchive"));
+        let req = ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(A_UNARCHIVE), data: None };
+        assert!(root.update(cx, |r, cx| Screen::act(r, &req, cx)));
+        sync(&root, cx);
+        assert!(fixture.borrow().thread_info(PLANNING).is_some_and(|t| !tw::archived(&t)), "open again");
+        assert_eq!(label(&root, cx, A_ARCHIVED_BAR), None, "the bar's gone");
+        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreThread thr_28818"));
     }
 
     /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;

@@ -2624,8 +2624,12 @@ impl Render for Root {
                         }
                     })
             })
-            // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
-            .child(div().relative().child(self.reply.clone()));
+            // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground);
+            // an archived thread has who archived it and Unarchive there instead (thread_writes.rs, MB-638)
+            .child(match self.archived_bar(self.posts_thread.as_deref(), true, cx) {
+                Some(bar) => bar,
+                None => div().relative().child(self.reply.clone()).into_any_element(),
+            });
         // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
@@ -3537,8 +3541,8 @@ impl Screen for Root {
         };
         // a post's menu, over everything, its first item with the focus (post_writes.rs)
         let focus = self.post_menu_nodes(&mut nodes, &mut kids).or(focus);
-        // a thread row's menu, the same way (thread_writes.rs)
-        let focus = self.row_menu_nodes(&mut nodes, &mut kids).or(focus);
+        // an archived thread's bar, and a thread row's menu the same way (thread_writes.rs)
+        let focus = self.lists_nodes(&mut nodes, &mut kids).or(focus);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -3569,7 +3573,7 @@ impl Screen for Root {
             // a post menu's item: run on the next draw (post_writes.rs)
             (A11yAction::Click, i) if self.is_post_menu_item(i) => self.post_menu_press(i, cx),
             // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
-            (A11yAction::Click, i) if self.is_row_menu_item(i) => self.row_menu_press(i, cx),
+            (A11yAction::Click, i) if self.is_lists_press(i) => self.lists_press(i, cx),
             (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),
             (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
                 let run = self.open_thread_item().and_then(|open| self.thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
