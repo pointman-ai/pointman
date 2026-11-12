@@ -3868,6 +3868,7 @@ dependencies = [
  "next-actions",
  "next-board",
  "next-theme",
+ "next-trace",
  "next-ui",
  "objc2-app-kit 0.3.2",
  "serde_json",

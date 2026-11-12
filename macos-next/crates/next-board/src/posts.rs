@@ -261,12 +261,12 @@ impl crate::FixtureBoard {
     }
 
     /// a post wherever the fixture has it: a thread's main stream, a side thread
-    fn post_anywhere(&self, post: &str) -> Option<Post> {
+    pub(crate) fn post_anywhere(&self, post: &str) -> Option<Post> {
         self.posts.iter().flat_map(|(_, l)| l.iter()).chain(self.sides.iter().flat_map(|(_, _, l)| l.iter())).find(|p| p.id == post).cloned()
     }
 
     /// Each post the fixture has, wherever it is (a thread's main stream, a side thread), to change in place.
-    fn each_post(&mut self, mut f: impl FnMut(&mut Vec<Post>)) {
+    pub(crate) fn each_post(&mut self, mut f: impl FnMut(&mut Vec<Post>)) {
         for (_, list) in self.posts.iter_mut() {
             f(std::sync::Arc::make_mut(list));
         }

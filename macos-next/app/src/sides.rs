@@ -59,6 +59,7 @@ impl Root {
         let posts = cx.new(|cx| ThreadView::new_side(board, thread, root, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &posts);
         let me = cx.weak_entity();
+        let (on, side_root) = (thread.to_string(), root.to_string());
         posts.update(cx, |v, _| {
             v.on_event(move |e, cx| match e {
                 next_posts::ctx::PostEvent::Open(link) => {
@@ -73,6 +74,10 @@ impl Root {
                 }
                 next_posts::ctx::PostEvent::Decide { post, approve } => {
                     let _ = me.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
+                }
+                // dd-posts: a post's menu (post_menu.rs)
+                e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. }) => {
+                    let _ = me.update(cx, |r, cx| r.post_menu_event(e, Some(on.clone()), Some(side_root.clone()), cx));
                 }
                 _ => {}
             })
@@ -293,6 +298,8 @@ impl Root {
                 let reply = post != root;
                 self.pin_key(id, &post, !reply, reply, cx)
             }
+            // y ⇧Y r t o w p u z, as in the thread (post_keys.rs)
+            k if super::super::post_keys::KEYS.contains(&k) => self.run_side_post_key(key, k, window, cx),
             // h and l ring the selected reply's items, as in the thread
             "post.item_next" | "post.item_previous" => {
                 if posts.read(cx).selected().is_none() {

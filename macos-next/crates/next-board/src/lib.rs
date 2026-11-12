@@ -36,6 +36,8 @@ pub mod notify;
 
 pub mod pane_input;
 pub mod pins;
+pub mod post_copy;
+pub mod post_tasks;
 pub mod posts;
 pub mod reactions;
 pub mod search;
@@ -1395,6 +1397,23 @@ pub trait Board {
     /// Approve and Not now (`posts::NO_KEY`), as Swift's PermissionCard. A board that signs nothing (the fixture): true.
     fn signs(&self) -> bool {
         true
+    }
+
+    // dd-posts (VEL-101; post_tasks.rs): Link to Task… and Unlink, as LinkTask.swift
+
+    /// core's tasks for a post, best first, each saying why (SuggestTasks): None while they're coming (asked the first
+    /// time). A board that can't suggest: none.
+    fn task_suggestions(&self, _post: &str) -> Option<Vec<post_tasks::Suggestion>> {
+        Some(vec![])
+    }
+    /// Gives the post a task, by its id or ref (LinkPost): its chip shows with core's answer; one core turns down says
+    /// so in `take_refused` ("Couldn't link to VEL-12: …"). An Err: not sent, and why.
+    fn link_post(&mut self, _post: &str, _task: &str) -> Result<(), String> {
+        Err(post_tasks::NOT_HERE.into())
+    }
+    /// Takes a task the post was given off it (UnlinkPost); its words' own stay (`post_tasks::unlinkable`).
+    fn unlink_post(&mut self, _post: &str, _task: &str) -> Result<(), String> {
+        Err(post_tasks::NOT_HERE.into())
     }
 }
 
@@ -3023,6 +3042,18 @@ impl Board for FixtureBoard {
 
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         self.fixture_decide(post, approve)
+    }
+
+    fn task_suggestions(&self, post: &str) -> Option<Vec<post_tasks::Suggestion>> {
+        self.fixture_suggestions(post)
+    }
+
+    fn link_post(&mut self, post: &str, task: &str) -> Result<(), String> {
+        self.fixture_link(post, task, true)
+    }
+
+    fn unlink_post(&mut self, post: &str, task: &str) -> Result<(), String> {
+        self.fixture_link(post, task, false)
     }
 }
 

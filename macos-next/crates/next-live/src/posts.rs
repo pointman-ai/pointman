@@ -85,7 +85,7 @@ pub(crate) fn find(st: &State, post: &str) -> Option<(String, Post)> {
 }
 
 /// `post` shown as `now` (None: gone) wherever it's shown: the main stream, the side threads it's in.
-fn show(st: &mut State, post: &str, now: Option<&Post>) {
+pub(crate) fn show(st: &mut State, post: &str, now: Option<&Post>) {
     let st = &mut *st;
     for list in st.posts.values_mut().chain(st.sides.values_mut().map(|s| &mut s.posts)) {
         if let Some(i) = list.iter().position(|p| p.id == post) {
