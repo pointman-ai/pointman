@@ -165,6 +165,37 @@ impl TodayView {
     }
 }
 
+/// A todo being dragged to another's place (PaneChecklist's .onMove): its id, and its words for the ghost.
+#[derive(Clone)]
+pub struct TodoDrag {
+    pub id: String,
+    pub text: String,
+}
+
+/// What follows the pointer while a todo is dragged.
+pub struct TodoGhost(pub String);
+
+impl gpui::Render for TodoGhost {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx).clone();
+        div().px_2().py_1().rounded_md().bg(p.surface).border_1().border_color(p.accent).text_color(p.text).child(self.0.clone())
+    }
+}
+
+impl TodayView {
+    /// A todo dropped on another's row takes its place: before it when it came from below, after it when from above,
+    /// the same write as ⌥⌘↑ ⌥⌘↓ (`today::reorder`). Dropped on itself, it stays.
+    pub fn drop_todo(&mut self, id: &str, on: &str, cx: &mut Context<Self>) {
+        let items = self.todos();
+        let (Some(from), Some(to)) = (items.iter().position(|i| i.id == id), items.iter().position(|i| i.id == on)) else { return };
+        if from == to {
+            return;
+        }
+        self.send(crate::TODOS, crate::TODOS, next_board::today::reorder(id, on, to < from), cx);
+        self.at = Some(crate::At::Row(id.to_string()));
+    }
+}
+
 #[cfg(test)]
 mod menu_tests {
     use super::*;

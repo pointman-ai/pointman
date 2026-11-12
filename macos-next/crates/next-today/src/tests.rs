@@ -369,3 +369,17 @@ fn a_todos_menu_ticks_edits_and_deletes_it(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert!(v.read_with(cx, |v, _| v.menu.is_none()), "Esc closes it");
 }
+
+/// dd-tasks (VEL-104): a todo dragged onto another's row takes its place: before it from below, after it from above,
+/// as ⌥⌘↑ ⌥⌘↓ write it; dropped on itself, nothing goes.
+#[gpui::test]
+fn a_todo_dropped_on_another_takes_its_place(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |_| {});
+    v.update(cx, |v, cx| v.drop_todo("todo_3", "todo_1", cx));
+    cx.run_until_parked();
+    assert_eq!(texts(&v, cx)[0].0, "Answer the Planning thread", "on top now");
+    v.update(cx, |v, cx| v.drop_todo("todo_3", "todo_3", cx));
+    v.update(cx, |v, cx| v.drop_todo("todo_3", "todo_2", cx));
+    cx.run_until_parked();
+    assert_eq!(sent(&fb), ["todos/todos move todo_3 before todo_1", "todos/todos move todo_3 after todo_2"]);
+}

@@ -10,8 +10,8 @@
 //!
 //! Keys on a todo, as the Swift app's: Space ticks it, ↩ edits it, ⌘⌫ deletes it, ↑↓ (k j) move through the rows and
 //! on to Add a todo, ⌥⌘↑ ⌥⌘↓ move it, ← (h) back to the sidebar. A todo's right-click menu does the same (menu.rs,
-//! VEL-104). Not here yet: an extension's section (a pane its node draws: VEL-44), drag to reorder, and keeping the
-//! page on disk for an offline launch.
+//! VEL-104), and dragging one onto another's row puts it there (menu.rs). Not here yet: an extension's section (a pane
+//! its node draws: VEL-44), and keeping the page on disk for an offline launch.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -902,9 +902,16 @@ impl TodayView {
             let (tick_id, text_id, menu_id) = (id.clone(), id.clone(), id.clone());
             let link = item.link.clone();
             let editing = self.editing.as_deref() == Some(item.id.as_str());
+            // dd-tasks (VEL-104): dragged onto another todo, it takes that one's place (menu.rs)
+            let drag = menu::TodoDrag { id: id.clone(), text: item.text.clone() };
+            let drop_on = id.clone();
+            let hi = tokens::alpha(p.accent, tokens::Fill::CHIP);
             col = col.child(
                 row(on)
                     .id(SharedString::from(format!("todo-{id}")))
+                    .when(!editing, |d| d.on_drag(drag, |d, _, _, cx| cx.new(|_| menu::TodoGhost(d.text.clone()))))
+                    .drag_over::<menu::TodoDrag>(move |s, _, _, _| s.bg(hi))
+                    .on_drop(cx.listener(move |v, d: &menu::TodoDrag, _, cx| v.drop_todo(&d.id, &drop_on, cx)))
                     .child(track(&self.rects, A_ROW0 + n as u64))
                     // dd-tasks: its menu where it's right-clicked (menu.rs)
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| v.open_menu(&menu_id, e.position, cx)))
