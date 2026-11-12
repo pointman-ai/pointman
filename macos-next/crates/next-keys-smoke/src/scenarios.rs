@@ -200,6 +200,23 @@ fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
             .find(|(id, n)| kids.contains(id) && n.author_id() == Some("fold-post"))
             .map(|(id, n)| (*id, n.label().unwrap_or_default().to_string()))
     };
+    // from the post's top down to its decision's last option: answering takes the card's Other… row away under that
+    // (Swift draws it only while the card is yours to answer, DecisionCard.swift:75, so its 1c's post shrinks too, made up
+    // there by the 👀 its edit adds), and leaves all of this as tall while the post stays open
+    let to_options = |s: &mut harness::Smoke| -> f64 {
+        let nodes = s.nodes();
+        let Some((_, plan)) = nodes.iter().find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("Plan: Text to Image node")))
+        else {
+            return -1.0;
+        };
+        let Some(top) = plan.bounds().map(|b| b.y0) else { return -1.0 };
+        let kids: Vec<u64> = plan.children().iter().map(|k| k.0).collect();
+        nodes
+            .iter()
+            .find(|(id, n)| kids.contains(id) && n.label() == Some("Skip RunPod for now"))
+            .and_then(|(_, n)| n.bounds())
+            .map_or(-1.0, |b| b.y1 - top)
+    };
     let fold_label = |s: &mut harness::Smoke| plan_fold(s).map(|f| f.1);
     // a click on it, as agent-desktop's (AXPress)
     let press_fold = |s: &mut harness::Smoke| {
@@ -224,6 +241,8 @@ fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
     assert_eq!(fold_label(&mut s).as_deref(), Some("Show less"));
     let steps = opened - folded;
     assert!(steps > 150.0, "opening it added its steps: {folded} → {opened}");
+    let options = to_options(&mut s);
+    assert!(options > 0.0, "its decision's options are in the tree");
 
     // its decision answered: the post edited in place
     s.fixture.borrow_mut().edit(plan("STATE_ANSWERED", serde_json::json!({"by": {"id": james.0, "name": james.1}, "choice": 1})));
@@ -231,7 +250,10 @@ fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
     s.draw();
     let after_edit = height(&mut s);
     assert!(shows(&mut s), "still open after the edit");
-    assert!(after_edit >= opened - 1.0, "and as tall: {opened} → {after_edit}");
+    let options_after = to_options(&mut s);
+    assert!(options_after >= options - 1.0, "and as tall down to its options: {options} → {options_after}");
+    // only the Other… row went, no more: the card's 0.4 rem gap and one callout line, never a fold's steps
+    assert!(after_edit >= opened - 30.0, "and the post as tall, less its Other… row: {opened} → {after_edit}");
 
     // the agent's status and its next post arriving
     let working: next_board::StatusLine = serde_json::from_value(serde_json::json!({"member": {"id": agent.0, "name": agent.1},
