@@ -1872,6 +1872,68 @@ mod tests {
         }
     }
 
+    /// The fixture's pictures post (post_70008: three pictures in a grid, then two files alone in their blocks) landed
+    /// at in a window `width` wide, drawn; `bounds` reads what it drew by its debug selector.
+    fn pictures_post(cx: &mut TestAppContext, width: f32) -> &mut gpui::VisualTestContext {
+        let board = next_board::fixture();
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1600.)));
+        let at = view.read_with(vcx, |v, _| v.posts().iter().position(|p| p.id == "post_70008")).expect("the pictures post");
+        view.update(vcx, |v, cx| v.land(at, cx));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        vcx
+    }
+
+    fn bounds(vcx: &mut gpui::VisualTestContext, selector: String) -> gpui::Bounds<gpui::Pixels> {
+        let at: &'static str = Box::leak(selector.into_boxed_str());
+        vcx.debug_bounds(at).unwrap_or_else(|| panic!("{at} is drawn"))
+    }
+
+    /// VEL-114: a file alone in its block ends at its name's bar: the card's edge stops at the bar's rounded foot, in a
+    /// post wider than the card's 420 pt and in one narrower. Its height was measured at the post's full width (taffy
+    /// takes an item's `w_full` there without its `max_w`), so a picture's box, sized from the width, made the card
+    /// taller than it drew: its edge ran on below the bar, two lines down an empty box.
+    #[gpui::test]
+    fn a_files_card_ends_at_its_names_bar(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        for width in [900., 340.] {
+            let vcx = pictures_post(cx, width);
+            for block in [2, 3] {
+                let card = bounds(vcx, format!("file-card post_70008-f{block}-0"));
+                let bar = bounds(vcx, format!("file-bar post_70008-f{block}-0"));
+                assert!(card.size.width <= gpui::px(420.5), "{width} pt window, block {block}: at most 420 pt wide: {card:?}");
+                // the card's 1 pt edge under its bar, and nothing more
+                let below = f32::from(card.bottom() - bar.bottom());
+                assert!((-0.5..=1.5).contains(&below), "{width} pt window, block {block}: the card {card:?} ends {below} pt under its bar {bar:?}");
+            }
+        }
+    }
+
+    /// VEL-114: a post's row of pictures fits its panel. In a wide one each tile is Swift's 118 pt; in a narrow one they
+    /// shrink alike, a quarter of the row each (a short row is as wide as a full one), square, the last inside the grid's
+    /// edge. Fixed at 118 pt, the third ran past a narrow panel's edge and was cut off there.
+    #[gpui::test]
+    fn a_narrow_panel_shrinks_a_posts_tiles_to_fit(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        for width in [900., 340.] {
+            let vcx = pictures_post(cx, width);
+            let grid = bounds(vcx, "file-grid post_70008-f1".into());
+            let tiles: Vec<_> = (0..3).map(|i| bounds(vcx, format!("file-tile post_70008-f1-{i}"))).collect();
+            let side = f32::from(tiles[0].size.width);
+            for (i, t) in tiles.iter().enumerate() {
+                let (w, h) = (f32::from(t.size.width), f32::from(t.size.height));
+                assert!((w - side).abs() < 0.5 && (w - h).abs() < 0.5, "{width} pt window: tile {i} {t:?} is square and as big as the first ({side})");
+                assert!(t.right() <= grid.right() + gpui::px(0.5), "{width} pt window: tile {i} {t:?} is inside the grid {grid:?}");
+            }
+            let room = (f32::from(grid.size.width) - 3. * 4.) / 4.;
+            assert!(room > 0., "{width} pt window: the grid has room: {grid:?}");
+            assert!((side - room.min(118.)).abs() < 0.5, "{width} pt window: a tile is 118 pt or a quarter of the row ({room:.1}): {side}");
+            if width < 400. {
+                assert!(side < 118., "{width} pt window: the grid ({grid:?}) is too narrow for four 118 pt tiles, so they shrink: {side}");
+            }
+        }
+    }
+
     /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click) builds those on
     /// screen and at most 2 more; a jump to its middle or its oldest may also build, once, the posts in the list's 600 pt
     /// overdraw above and below, to measure them; drawn again, exactly those on screen. A view that built every post, a
