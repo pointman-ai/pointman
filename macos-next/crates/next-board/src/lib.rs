@@ -42,9 +42,12 @@ pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod profiles;
+pub mod sidebar_groups;
+pub mod task_close;
 pub mod task_writes;
 pub mod tasks;
 pub mod terminal_stream;
+pub mod thread_writes;
 pub mod today;
 pub mod trace_pages;
 pub mod workflow_writes;
@@ -1415,6 +1418,99 @@ pub trait Board {
     fn unlink_post(&mut self, _post: &str, _task: &str) -> Result<(), String> {
         Err(post_tasks::NOT_HERE.into())
     }
+
+    // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the
+    // Agent Working Here. Each shows at once and core is told after; one core turns down is put back, its line in
+    // `take_refused`. An Err: nothing changed or sent, and the words say why.
+
+    /// A thread by its id, from the lists the board has (its channel's, the Inbox's, Needs you's).
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        let found = self.channels().iter().find_map(|c| self.threads(&c.id).into_iter().find(|t| t.id == thread));
+        found.or_else(|| self.inbox().into_iter().chain(self.needs_you()).find(|t| t.id == thread))
+    }
+    /// Whether you started it: its Rename… is yours (a live board knows your id too)
+    fn started_it(&self, t: &Thread) -> bool {
+        thread_writes::started_by(t, &self.me(), None)
+    }
+    /// Whether you can archive and unarchive threads: a person in the workspace, not a guest (core's rule)
+    fn can_archive(&self) -> bool {
+        true
+    }
+    /// Its new title (UpdateThread), trimmed; only whoever started it, while it's open and not a task's thread
+    fn rename_thread(&mut self, _thread: &str, _title: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Archived (ArchiveThread; `archive` false: RestoreThread, open again), marked by you at once
+    fn archive_thread(&mut self, _thread: &str, _archive: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Its auto-sync stopped (DeleteSync), its folder line gone at once; what it posted stays
+    fn stop_sync(&mut self, _thread: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The agent at work in it stopped (StopRun on its running run); none: `thread_writes::NO_AGENT`
+    fn stop_agent(&mut self, _thread: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A Needs you record off it at the version shown (Mark Complete or Dismiss on its row): a done one seen
+    /// (AcknowledgeNeedRecord), else dismissed (DismissNeedRecord); off `need_records` at once
+    fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}): what it comes
+    /// to waits in `take_mention`
+    fn find_mention(&mut self, _channel: &str, _thread: &str) {}
+    /// What a find for `thread`'s next mention came to, once: the post, none left, or core's words; None while it's
+    /// on its way (or nothing was asked)
+    fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
+        None
+    }
+    /// Closes an open task as done, not needed or a duplicate (TransitionTask {task, to: done, outcome, duplicate_of};
+    /// task_close.rs), shown closed at once
+    fn close_task(&mut self, _task: &str, _how: task_close::TaskClose) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Deletes a task for good (DeleteTask), gone at once; asked first by the window
+    fn delete_task(&mut self, _task: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Whether you can delete tasks: the workspace's owners and admins (core's rule; others don't see Delete…)
+    fn can_delete_tasks(&self) -> bool {
+        false
+    }
+    /// Moves a task to another project (by key), under one of its epics or none (MoveTask; task_close.rs): off its
+    /// board at once
+    fn move_to_project(&mut self, _task: &str, _project: &str, _epic: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+
+    // dd-tasks (VEL-104; sidebar_groups.rs): your sidebar's groups, and a channel's menu
+
+    /// Your groups as your setting has them (`app.sidebar.groups`), folds too: `groups()` with none folded unless a
+    /// board keeps them
+    fn kept_groups(&self) -> Vec<sidebar_groups::Kept> {
+        self.groups().into_iter().map(|g| sidebar_groups::Kept { name: g.name, channels: g.channels, folded: false }).collect()
+    }
+    /// Your groups from now on, as the whole setting again (UpdateConfig `app.sidebar.groups`), shown at once
+    fn set_groups(&mut self, groups: Vec<sidebar_groups::Kept>) -> Result<(), String> {
+        self.set_config(vec![(sidebar_groups::GROUPS_KEY.into(), sidebar_groups::to_config(&groups))])
+    }
+    /// A channel renamed for everyone (UpdateChannel): the workspace's owners and admins, or whoever made it
+    fn rename_channel(&mut self, _channel: &str, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A channel deleted for everyone (DeleteChannel), with its threads, until an owner or an admin brings it back
+    fn delete_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A channel you deleted brought back (RestoreChannel), for Undo
+    fn restore_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Every thread in a channel read (UpdateChannelReadState)
+    fn read_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1516,6 +1612,10 @@ pub struct FixtureBoard {
     gone: std::collections::HashSet<String>,
     /// your follows, and what writes have asked of core (writes.rs)
     pub writes: writes::WritesFixture,
+    /// dd-tasks (VEL-104): Needs-you posts cleared and runs stopped here (thread_writes.rs)
+    pub lists: thread_writes::ListsFixture,
+    /// dd-tasks (VEL-104): the sidebar's folds and channels deleted here (sidebar_groups.rs)
+    pub sidebar: sidebar_groups::SidebarFixture,
     /// the threads and channels made here so far (create.rs): the next one's id
     next_made: u64,
     /// set: making a thread, a channel or a DM is refused from now on, saying this (create.rs)
@@ -1731,6 +1831,8 @@ impl FixtureBoard {
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
+            // VEL-104's, on a line of their own
+            lists: Default::default(), sidebar: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -2990,21 +3092,85 @@ impl Board for FixtureBoard {
     fn discuss_task(&mut self, task: &str) -> Result<String, String> {
         self.discuss(task)
     }
+    // dd-tasks (VEL-104; thread_writes.rs)
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).cloned()
+    }
+    fn started_it(&self, t: &Thread) -> bool {
+        thread_writes::started_by(t, &self.me(), Some("mem_2"))
+    }
+    fn can_archive(&self) -> bool {
+        self.workspace.role != pb::member::Role::ROLE_GUEST
+    }
+    fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        self.write_rename(thread, title)
+    }
+    fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        self.write_archive(thread, archive)
+    }
+    fn stop_sync(&mut self, thread: &str) -> Result<(), String> {
+        self.write_stop_sync(thread)
+    }
+    fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
+        self.write_stop_agent(thread)
+    }
+    fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
+        self.write_clear_needs(post, dismissed)
+    }
+    fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        self.write_clear_record(record, version, done)
+    }
+    fn find_mention(&mut self, _channel: &str, thread: &str) {
+        self.find_mention_now(thread)
+    }
+    fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
+        self.take_mention_now(thread)
+    }
+    fn close_task(&mut self, task: &str, how: task_close::TaskClose) -> Result<(), String> {
+        self.write_close(task, &how)
+    }
+    fn delete_task(&mut self, task: &str) -> Result<(), String> {
+        self.write_delete(task)
+    }
+    fn can_delete_tasks(&self) -> bool {
+        self.workspace.owns()
+    }
+    fn move_to_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+        self.write_move_project(task, project, epic)
+    }
+    fn kept_groups(&self) -> Vec<sidebar_groups::Kept> {
+        self.fixture_kept_groups()
+    }
+    fn set_groups(&mut self, groups: Vec<sidebar_groups::Kept>) -> Result<(), String> {
+        self.fixture_set_groups(groups)
+    }
+    fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
+        self.fixture_rename_channel(channel, name)
+    }
+    fn delete_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_delete_channel(channel)
+    }
+    fn restore_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_restore_channel(channel)
+    }
+    fn read_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_read_channel(channel)
+    }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
         Some(self.notify_inbox())
     }
 
     fn asked_items(&self) -> Vec<notify::Item> {
-        self.notify_asked()
+        self.notify_asked().into_iter().filter(|i| self.needs_shown(&i.post)).collect()
     }
 
     fn needs_items(&self) -> Vec<notify::Item> {
-        self.notify_needs()
+        self.notify_needs().into_iter().filter(|i| self.needs_shown(&i.post)).collect()
     }
 
     fn need_records(&self) -> Option<Vec<notify::Record>> {
-        Some(self.notify_records())
+        Some(self.notify_records().into_iter().filter(|r| self.record_shown(&r.id)).collect())
     }
 
     // dd-files: staged by the file's name (uploads.rs)

@@ -360,6 +360,8 @@ impl Root {
                     cx.notify();
                 }
             }))
+            // its menu where it's right-clicked (thread_writes.rs, VEL-104)
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |r, e: &gpui::MouseDownEvent, _, cx| r.open_row_menu(ix, e.position, cx)))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.area = Area::List;
                 r.open_item_here(ix, window, cx);

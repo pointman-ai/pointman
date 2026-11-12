@@ -1837,8 +1837,12 @@ impl Root {
                         d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
-                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
-                    .child(div().relative().child(slot.reply.clone()));
+                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift); an
+                    // archived thread's bar in its place (thread_writes.rs)
+                    .child(match self.archived_bar(slot.thread.as_deref(), false, cx) {
+                        Some(bar) => bar,
+                        None => div().relative().child(slot.reply.clone()).into_any_element(),
+                    });
                 (title, col.into_any_element())
             }
             Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),

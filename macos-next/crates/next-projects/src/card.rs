@@ -17,6 +17,13 @@ pub(crate) const A_STATE: u64 = 122_200;
 pub(crate) const A_CARD_MORE: u64 = 122_201;
 pub(crate) const A_COPY_REF: u64 = 122_210;
 pub(crate) const A_COPY_LINK: u64 = 122_211;
+/// ⋯'s Close as Done, Close as Not Needed and Delete… (VEL-104; task_close.rs)
+pub(crate) const A_CLOSE_DONE: u64 = 122_212;
+pub(crate) const A_CLOSE_NOT_NEEDED: u64 = 122_213;
+pub(crate) const A_DELETE: u64 = 122_214;
+/// ⋯'s Close as Duplicate… and Move to Project… (task_pick.rs)
+pub(crate) const A_CLOSE_DUPLICATE: u64 = 122_215;
+pub(crate) const A_MOVE_PROJECT: u64 = 122_216;
 /// its links' cards: A_LINK0 + its place
 pub(crate) const A_LINK0: u64 = 122_300;
 /// its Posts' rows (posts about it elsewhere): A_POST0 + their place
@@ -36,7 +43,7 @@ pub(crate) fn more_below(scroll: &gpui::ScrollHandle) -> bool {
 pub enum CardMenu {
     /// the state pill's: the other columns
     State,
-    /// ⋯: Copy its ref, Copy Link
+    /// ⋯: Copy its ref, Copy Link, then Close as Done and Not Needed while it's open, Delete… for an owner
     More,
 }
 
@@ -104,7 +111,12 @@ pub fn field_rows(view: &ProjectsView, t: &Task) -> Vec<(&'static str, String)> 
 
 /// The card's rows a click from the tree acts on: ⋯'s Copy rows, its links, its Posts.
 pub(crate) fn clicks(id: u64) -> bool {
-    id == A_MORE_BELOW || id == A_COPY_REF || id == A_COPY_LINK || (A_LINK0..A_LINK0 + 100).contains(&id) || (A_POST0..A_POST0 + 100).contains(&id)
+    id == A_MORE_BELOW
+        || id == A_COPY_REF
+        || id == A_COPY_LINK
+        || (A_CLOSE_DONE..=A_MOVE_PROJECT).contains(&id)
+        || (A_LINK0..A_LINK0 + 100).contains(&id)
+        || (A_POST0..A_POST0 + 100).contains(&id)
 }
 
 impl ProjectsView {
@@ -116,6 +128,25 @@ impl ProjectsView {
             return true;
         }
         let Some(t) = self.task().cloned() else { return false };
+        // ⋯'s Close as and Delete… (task_close.rs)
+        let how = match id {
+            A_CLOSE_DONE => Some(next_board::task_close::TaskClose::Done),
+            A_CLOSE_NOT_NEEDED => Some(next_board::task_close::TaskClose::NotNeeded),
+            _ => None,
+        };
+        if let Some(how) = how {
+            self.close_task(&t.id, how, cx);
+            return true;
+        }
+        if id == A_DELETE {
+            self.want_delete(&t.id, cx);
+            return true;
+        }
+        if id == A_CLOSE_DUPLICATE || id == A_MOVE_PROJECT {
+            let on = if id == A_CLOSE_DUPLICATE { crate::task_pick::PickFor::Duplicate(t.id.clone()) } else { crate::task_pick::PickFor::Project(t.id.clone()) };
+            self.open_pick(on, cx);
+            return true;
+        }
         if id == A_COPY_REF || id == A_COPY_LINK {
             let text = if id == A_COPY_REF { t.r#ref.clone() } else { format!("pointman://item/{}", t.r#ref) };
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -448,6 +479,49 @@ impl ProjectsView {
                         }))
                         .into_any_element(),
                 );
+                // Close as while it's open, Delete… for an owner or an admin, under a line (TaskCloseItems)
+                let open = self.can_close(&t.id);
+                let delete = self.board.borrow().can_delete_tasks();
+                // Move to Project… (MB-627), as TaskCloseItems has it first
+                rows.push(div().my(pt(Space::XS)).h(gpui::px(1.)).bg(p.edge).into_any_element());
+                let mid = t.id.clone();
+                rows.push(
+                    row(A_MOVE_PROJECT, "Move to Project\u{2026}".into(), false, self)
+                        .child("Move to Project\u{2026}")
+                        .on_click(cx.listener(move |v, _, _, cx| v.open_pick(crate::task_pick::PickFor::Project(mid.clone()), cx)))
+                        .into_any_element(),
+                );
+                if open {
+                    for (node, words, how) in [
+                        (A_CLOSE_DONE, "Close as Done", next_board::task_close::TaskClose::Done),
+                        (A_CLOSE_NOT_NEEDED, "Close as Not Needed", next_board::task_close::TaskClose::NotNeeded),
+                    ] {
+                        let id = t.id.clone();
+                        rows.push(
+                            row(node, words.into(), false, self)
+                                .child(words)
+                                .on_click(cx.listener(move |v, _, _, cx| v.close_task(&id, how.clone(), cx)))
+                                .into_any_element(),
+                        );
+                    }
+                    let id = t.id.clone();
+                    rows.push(
+                        row(A_CLOSE_DUPLICATE, "Close as Duplicate\u{2026}".into(), false, self)
+                            .child("Close as Duplicate\u{2026}")
+                            .on_click(cx.listener(move |v, _, _, cx| v.open_pick(crate::task_pick::PickFor::Duplicate(id.clone()), cx)))
+                            .into_any_element(),
+                    );
+                }
+                if delete {
+                    let id = t.id.clone();
+                    rows.push(
+                        row(A_DELETE, "Delete\u{2026}".into(), false, self)
+                            .text_color(p.alert)
+                            .child("Delete\u{2026}")
+                            .on_click(cx.listener(move |v, _, _, cx| v.want_delete(&id, cx)))
+                            .into_any_element(),
+                    );
+                }
             }
         }
         div()

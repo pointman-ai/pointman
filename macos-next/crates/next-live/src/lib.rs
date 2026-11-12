@@ -34,10 +34,13 @@ mod posts;
 mod post_tasks;
 mod search;
 mod settings;
+mod sidebar_writes;
 mod sides;
 mod profiles;
+mod task_close;
 mod task_writes;
 mod tasks;
+mod thread_writes;
 mod today;
 pub mod board;
 pub mod sign_in;
@@ -244,6 +247,8 @@ struct State {
     post_writes: posts::PostWrites,
     /// dd-posts (VEL-101): post id -> core's tasks for its Link to Task…, best first (post_tasks.rs)
     suggestions: HashMap<String, Vec<next_board::post_tasks::Suggestion>>,
+    /// dd-tasks (VEL-104): Open the Mention's finds (thread_writes.rs)
+    lists: thread_writes::Kept,
 }
 
 struct Shared {
@@ -1353,9 +1358,9 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().channels.clone()
     }
 
-    /// Core keeps no channel groups for the API yet: every channel is in none, listed in its order.
+    /// Your groups (VEL-104): your setting `app.sidebar.groups`, as GetConfig gave it (sidebar_writes.rs).
     fn groups(&self) -> Vec<Group> {
-        vec![]
+        sidebar_writes::kept(&self.shared.state.lock().unwrap()).into_iter().map(|g| Group { name: g.name, channels: g.channels }).collect()
     }
 
     fn threads(&self, channel: &str) -> Vec<Thread> {
@@ -2369,6 +2374,117 @@ impl Board for LiveBoard {
         drop(st);
         self.shared.want_once(Want::TaskPosts(task.to_string()));
         None
+    }
+
+    // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the Agent
+
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        find(&self.shared.state.lock().unwrap(), thread).cloned()
+    }
+
+    fn started_it(&self, t: &Thread) -> bool {
+        let st = self.shared.state.lock().unwrap();
+        next_board::thread_writes::started_by(t, &st.me, Some(st.me_id.as_str()))
+    }
+
+    fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the thread", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::rename(&self.shared, &self.client, thread, title)
+    }
+
+    fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if archive { "archiving the thread" } else { "unarchiving the thread" }, Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::archive(&self.shared, &self.client, thread, archive)
+    }
+
+    fn stop_sync(&mut self, thread: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping its auto-sync", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::stop_sync(&self.shared, &self.client, thread)
+    }
+
+    fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::stop_agent(&self.shared, &self.client, thread)
+    }
+
+    fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking it off Needs you", None) {
+            return Err(why);
+        }
+        thread_writes::clear_record(&self.shared, &self.client, record, version, done)
+    }
+
+    fn find_mention(&mut self, channel: &str, thread: &str) {
+        thread_writes::find_mention(&self.shared, &self.client, channel, thread)
+    }
+
+    fn take_mention(&mut self, thread: &str) -> Option<next_board::thread_writes::Found> {
+        self.shared.state.lock().unwrap().lists.found.remove(thread)
+    }
+
+    fn close_task(&mut self, task: &str, how: next_board::task_close::TaskClose) -> Result<(), String> {
+        if let Some(why) = self.withheld("closing the task", None) {
+            return Err(why);
+        }
+        task_close::close(&self.shared, &self.client, task, how)
+    }
+
+    fn delete_task(&mut self, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the task", None) {
+            return Err(why);
+        }
+        task_close::delete(&self.shared, &self.client, task)
+    }
+
+    fn can_delete_tasks(&self) -> bool {
+        self.shared.state.lock().unwrap().owns_workspace.unwrap_or(false)
+    }
+
+    fn move_to_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("moving the task", None) {
+            return Err(why);
+        }
+        task_close::move_project(&self.shared, &self.client, task, project, epic)
+    }
+
+    fn kept_groups(&self) -> Vec<next_board::sidebar_groups::Kept> {
+        sidebar_writes::kept(&self.shared.state.lock().unwrap())
+    }
+
+    fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::rename(&self.shared, &self.client, channel, name)
+    }
+
+    fn delete_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::delete(&self.shared, &self.client, channel)
+    }
+
+    fn restore_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("bringing the channel back", None) {
+            return Err(why);
+        }
+        sidebar_writes::restore(&self.shared, &self.client, channel)
+    }
+
+    fn read_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("marking the channel read", None) {
+            return Err(why);
+        }
+        sidebar_writes::read(&self.shared, &self.client, channel)
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)
