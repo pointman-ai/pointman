@@ -258,3 +258,29 @@ fn ago_is_swifts_short_relative_time() {
     );
     assert_eq!(ago(0, now), "never");
 }
+
+/// dd-tasks (VEL-104): a row right-clicked opens its menu, Open Post (a side pin's Open Side Thread) then Unpin; Unpin
+/// asks the window to unpin it, and Esc closes the menu.
+#[gpui::test]
+fn a_rows_menu_opens_or_unpins_it(cx: &mut TestAppContext) {
+    let (v, _, opened, cx) = shown(cx, |_| {});
+    let at = v.read_with(cx, |v, _| *v.rects.borrow().get(&(A_ROW0 + 4)).unwrap()).center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.0.clone())).as_deref(), Some("post_17425"));
+    let labels: Vec<String> = nodes(&v, cx)
+        .into_iter()
+        .filter(|(id, n)| *id > menu::A_MENU && *id < menu::A_MENU + 10 && n.role() == Role::MenuItem)
+        .map(|(_, n)| n.label().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(labels, ["Open Side Thread", "Unpin"], "a side pin's");
+    v.update(cx, |v, cx| assert!(v.act(&accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(menu::A_MENU + 2), data: None }, cx)));
+    assert_eq!(opened.borrow().last(), Some(&PinnedEvent::Unpin { post: "post_17425".into() }));
+    assert!(v.read_with(cx, |v, _| v.menu.is_none()), "closed");
+    v.update(cx, |v, cx| assert!(v.act(&accesskit::ActionRequest { action: A11yAction::ShowContextMenu, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_ROW0 + 2), data: None }, cx)));
+    assert!(v.read_with(cx, |v, _| v.menu.is_some()));
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    cx.simulate_keystrokes("escape");
+    assert!(v.read_with(cx, |v, _| v.menu.is_none()), "Esc closes it");
+    assert_eq!(menu::items(false)[0].0, "Open Post");
+}

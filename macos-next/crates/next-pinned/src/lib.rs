@@ -10,6 +10,8 @@
 //! the panel's (`subtitle`), as the window's are in the Swift app.
 //!
 //! Node ids 220_000 to 229_999.
+//!
+//! dd-tasks (VEL-104): a row's right-click menu, Open Post (or Open Side Thread) and Unpin (menu.rs).
 
 use std::time::Instant;
 
@@ -94,6 +96,8 @@ pub struct PinnedView {
     scroll: ScrollHandle,
     /// the time "pinned 4 min. ago" counts from (unix seconds); None: the clock's
     pub now: Option<i64>,
+    /// dd-tasks: a row's menu, open where it was right-clicked: its pin's post (menu.rs)
+    pub menu: Option<(String, gpui::Point<gpui::Pixels>)>,
 }
 
 /// The panel, on the board's pins.
@@ -115,6 +119,7 @@ impl PinnedView {
             rects: Rects::default(),
             scroll: ScrollHandle::new(),
             now: None,
+            menu: None,
         }
     }
 
@@ -212,6 +217,12 @@ impl PinnedView {
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // dd-tasks: Esc closes a row's menu first (menu.rs)
+        if self.menu.is_some() && e.keystroke.key == "escape" {
+            self.menu = None;
+            cx.notify();
+            return;
+        }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
         match self.keys.feed(&stroke, PLACE, false, false, Instant::now()) {
             Outcome::Act(id) => {
@@ -314,6 +325,7 @@ impl PinnedView {
         let p = palette(cx).clone();
         let on = self.selected.as_deref() == Some(pin.post.as_str());
         let post = pin.post.clone();
+        let menu_post = pin.post.clone();
         let words = if pin.missing {
             div().typed(TypeStyle::Body, &p).italic().text_color(p.dim).child("Deleted post")
         } else {
@@ -374,6 +386,11 @@ impl PinnedView {
                     .child(words)
                     .when(!place.is_empty(), |d| d.child(div().truncate().typed(TypeStyle::Caption, &p).text_color(p.dim).child(place))),
             )
+            // dd-tasks: its menu where it's right-clicked (menu.rs)
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |v, e: &gpui::MouseDownEvent, window, cx| {
+                window.focus(&v.focus);
+                v.open_menu(&menu_post, e.position, cx);
+            }))
             .on_click(cx.listener(move |v, _, window, cx| {
                 window.focus(&v.focus);
                 v.open(&post, cx);
@@ -437,6 +454,7 @@ impl Render for PinnedView {
             .on_key_down(cx.listener(Self::on_key))
             .child(track(&self.rects, A_ROOT))
             .child(body)
+            .children(self.menu_el(cx))
     }
 }
 
@@ -485,6 +503,7 @@ impl Screen for PinnedView {
                 n.set_selected(self.selected.as_deref() == Some(pin.post.as_str()));
                 n.add_action(A11yAction::Click);
                 n.add_action(A11yAction::Focus);
+                n.add_action(A11yAction::ShowContextMenu);
                 rows.extend(put(&mut nodes, A_ROW0 + i as u64, n));
             }
             let mut list = Node::new(Role::List);
@@ -493,6 +512,8 @@ impl Screen for PinnedView {
             list.set_children(rows);
             kids.extend(put(&mut nodes, A_LIST, list));
         }
+        // dd-tasks: a row's menu, its first item with the focus (menu.rs)
+        let focus = self.menu_nodes(&mut nodes, &mut kids);
         // the panel's title and subtitle, as the window's are (PinnedListView.swift:37)
         let mut root = Node::new(Role::Group);
         root.set_label(if pins.is_empty() { "Pinned".to_string() } else { format!("Pinned, {}", subtitle(pins.len())) });
@@ -501,17 +522,22 @@ impl Screen for PinnedView {
             root.set_bounds(arect(*b));
         }
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
+        // dd-tasks: the row menu's items (menu.rs)
+        if menu::owns(id) {
+            return req.action == A11yAction::Click && self.menu_press(id, cx);
+        }
         if !(A_ROW0..A_ROW0 + ROWS as u64).contains(&id) {
             return (A_ROOT..A_END).contains(&id) && req.action == A11yAction::Focus;
         }
         let Some(post) = self.pins().get((id - A_ROW0) as usize).map(|p| p.post.clone()) else { return false };
         match req.action {
             A11yAction::Click => self.open(&post, cx),
+            A11yAction::ShowContextMenu => return self.show_menu((id - A_ROW0) as usize, cx),
             A11yAction::Focus => {
                 self.selected = Some(post);
                 cx.notify();
@@ -521,6 +547,9 @@ impl Screen for PinnedView {
         true
     }
 }
+
+// dd-tasks: a row's menu (VEL-104)
+mod menu;
 
 #[cfg(test)]
 mod tests;
