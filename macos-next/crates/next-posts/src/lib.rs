@@ -22,6 +22,7 @@ pub mod fold;
 pub mod grid;
 pub mod hover;
 pub mod md;
+pub mod picture;
 pub mod post;
 pub mod ring;
 pub mod status;

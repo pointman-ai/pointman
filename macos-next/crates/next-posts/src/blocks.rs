@@ -927,27 +927,38 @@ pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
             .on_click(move |_, _, cx| c2.emit(PostEvent::OpenFile { file: f2.clone(), version: v2.clone() }, cx))
             .child(track(&ctx.rects, node))
             .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {file}")), |d| d.child(crate::ring::mark(ctx, p, false)));
-        let el = if is_image {
-            match ctx.image(&file) {
-                Some(image) => {
-                    let size = ctx.board.borrow().image(&file).and_then(|b| png_size(&b));
-                    let (w, h) = match (fr.width, fr.height, size) {
-                        (Some(w), Some(h), _) => (w as f32, h as f32),
-                        (_, _, Some((w, h))) => (w as f32, h as f32),
-                        _ => (400.0, 250.0),
-                    };
-                    if single {
-                        let rw = (w / 16.0).min(28.0);
-                        let rh = rw * h / w;
-                        tile.child(img(image).w(rems(rw)).h(rems(rh)).object_fit(ObjectFit::Contain).rounded(rems(0.5)).border_1().border_color(p.edge))
-                    } else {
-                        tile.child(img(image).w(rems(9.0)).h(rems(6.5)).object_fit(ObjectFit::Cover).rounded(rems(0.5)).border_1().border_color(p.edge))
-                    }
-                }
-                None => tile.child(
-                    div().w(rems(if single { 20.0 } else { 9.0 })).h(rems(if single { 12.0 } else { 6.5 })).rounded(rems(0.5)).bg(p.surface).flex().items_center().justify_center().child(small(p, "Loading…")),
-                ),
+        // dd-files (VEL-102): its picture as the board has it, else fetched at the tile's size (picture.rs); a live board
+        // has no `image()` bytes, so before this every picture in a post said "Loading…" for good
+        let version = fr.version.as_option().map(|v| v.id.as_str());
+        let picture = if is_image {
+            ctx.picture(&file, version, if single { crate::picture::CARD_PX } else { crate::picture::TILE_PX })
+        } else {
+            crate::picture::Picture::Nothing
+        };
+        let waiting = matches!(picture, crate::picture::Picture::Waiting);
+        let source: Option<gpui::ImageSource> = match picture {
+            crate::picture::Picture::Image(image) => Some(image.into()),
+            crate::picture::Picture::Path(path) => Some(path.into()),
+            crate::picture::Picture::Waiting | crate::picture::Picture::Nothing => None,
+        };
+        let el = if let Some(source) = source {
+            let size = ctx.board.borrow().image(&file).and_then(|b| png_size(&b)).or_else(|| ctx.picture_size(&file, version));
+            let (w, h) = match (fr.width, fr.height, size) {
+                (Some(w), Some(h), _) => (w as f32, h as f32),
+                (_, _, Some((w, h))) => (w as f32, h as f32),
+                _ => (400.0, 250.0),
+            };
+            if single {
+                let rw = (w / 16.0).min(28.0);
+                let rh = rw * h / w;
+                tile.child(img(source).w(rems(rw)).h(rems(rh)).object_fit(ObjectFit::Contain).rounded(rems(0.5)).border_1().border_color(p.edge))
+            } else {
+                tile.child(img(source).w(rems(9.0)).h(rems(6.5)).object_fit(ObjectFit::Cover).rounded(rems(0.5)).border_1().border_color(p.edge))
             }
+        } else if waiting {
+            tile.child(
+                div().w(rems(if single { 20.0 } else { 9.0 })).h(rems(if single { 12.0 } else { 6.5 })).rounded(rems(0.5)).bg(p.surface).flex().items_center().justify_center().child(small(p, "Loading…")),
+            )
         } else {
             tile.child(
                 div()

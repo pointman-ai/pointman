@@ -148,6 +148,39 @@ mod tests {
         assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("thr_30003".into()))));
     }
 
+    /// A picture in a post on a board with no `image()` bytes (as a live board has none): its tile asks for a copy at
+    /// its size and waits; once the board says the copy is in (its version moves, as a live board's does when a fetch
+    /// lands), the window reads the posts again and the tile, drawn again, has it. Before, it said "Loading…" for good.
+    #[gpui::test]
+    fn a_posts_picture_is_drawn_once_its_copy_is_in(cx: &mut gpui::TestAppContext) {
+        use next_posts::picture::{CARD_PX, Picture};
+        // file_9001's newest picture, render-v2.jpg: none of the fixture's `image()` bytes
+        const V2: &str = "6ca5991d98816767f5e81964aca1c084c48509bde2524cc8b3bd3bad5877bcc8";
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let log = fixture.borrow_mut().log_media();
+        fixture.borrow_mut().media_held.insert(V2.into());
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, next_theme::settings::Settings::default(), window, cx));
+        root.update(cx, |r, cx| {
+            r.open_link("pm:post:post_70008", cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let asks = || log.lock().unwrap().iter().filter(|(s, px)| s == V2 && *px == Some(CARD_PX)).count();
+        let waiting = asks();
+        assert!(waiting > 0, "the tile asked for its copy, at its size");
+        assert!(log.lock().unwrap().iter().all(|(s, px)| s != V2 || px.is_some()), "never the whole file");
+        // in, and the board says so
+        fixture.borrow_mut().media_held.clear();
+        fixture.borrow_mut().set_status("thr_30003", vec![]);
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(asks() > waiting, "the posts drawn again: the tile asked again");
+        let v = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts view");
+        let ctx = v.read_with(cx, |v, _| v.ctx().clone());
+        assert!(matches!(ctx.picture("file_9001", None, CARD_PX), Picture::Path(_)), "and has its copy");
+    }
+
     /// Today's posts send a file tile on as its link (next-today's `file_link`): the link names the file and the version.
     #[test]
     fn todays_file_link_names_the_file_and_its_version() {
