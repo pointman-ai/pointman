@@ -140,11 +140,11 @@ pub fn clicks(id: u64) -> bool {
 }
 
 impl ProjectsView {
-    /// Every project that isn't archived, with its epics, tasks and sprints as the board has them (a live board reads
-    /// each the first time it's asked).
+    /// Every project that isn't archived, with its epics, tasks and sprints as the board has them now (a Roadmap kept
+    /// from the last launch draws before the projects come; a live board reads each project's the first time it's asked).
     fn lanes(&self) -> Vec<Lane> {
         let b = self.board.borrow();
-        self.projects
+        b.projects()
             .iter()
             .filter(|p| !next_board::project_writes::archived(p))
             .map(|p| Lane {

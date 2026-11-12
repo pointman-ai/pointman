@@ -475,6 +475,25 @@ mod tests {
         assert!(fixture.borrow().channels().iter().any(|c| c.id == channel), "back");
     }
 
+    /// The sidebar's Roadmap (first under Projects) opens a Project panel on the Roadmap; asked again, that panel comes
+    /// forward rather than a second one.
+    #[gpui::test]
+    fn the_sidebars_roadmap_opens_a_project_panel_on_it(cx: &mut TestAppContext) {
+        let (root, cx, _fixture) = window(cx);
+        let ix = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.title() == "Roadmap")).expect("the Roadmap's row under Projects");
+        assert_eq!(root.read_with(cx, |r, _| r.rows[ix].panel()), Some(crate::sidebar::SidePanel::Roadmap));
+        let on_roadmap = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                r.panels.held.values().filter(|p| matches!(p, crate::root::panels::Panel::Project(v) if v.read(cx).on_roadmap())).count()
+            })
+        };
+        for _ in 0..2 {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.open_side_panel(crate::sidebar::SidePanel::Roadmap, window, cx)));
+            draw(cx);
+            assert_eq!(on_roadmap(&root, cx), 1, "one Roadmap panel, brought forward the second time");
+        }
+    }
+
     fn g(name: &str, channels: &[&str]) -> Kept {
         Kept { name: name.into(), channels: channels.iter().map(|c| c.to_string()).collect(), folded: false }
     }

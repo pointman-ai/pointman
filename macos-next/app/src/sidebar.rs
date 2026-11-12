@@ -44,6 +44,8 @@ pub enum SidePanel {
     Inbox,
     /// Needs you's list, in a panel (`.list(.needsYou)`), red while something waits on you
     NeedsYou,
+    /// dd-tasks (VEL-104): every open project's plan, in a Project panel (the Mac app's `panelRow(.roadmap)`)
+    Roadmap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +161,8 @@ fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>
         let f = folded.contains("projects");
         out.push(Row::Heading { id: "projects".into(), title: "Projects".into(), folded: f, count: None, unread: 0, mentions: 0 });
         if !f {
+            // dd-tasks (VEL-104): the Roadmap first, as the Mac app has it (SidebarArrange.swift's projects rows)
+            out.push(Row::Panel { panel: SidePanel::Roadmap, title: "Roadmap".into(), badge: None, tone: Tone::Plain, icon: "chart.bar.doc.horizontal".into() });
             let row = |p: &next_board::Project, indent: u8| {
                 let name = p.work.as_option().map(|w| w.title.clone()).unwrap_or_else(|| p.key.clone());
                 Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent, new: None, mentions: 0 }
@@ -313,7 +317,7 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "James Briggs", "Airlane"
             ]
@@ -336,7 +340,7 @@ mod tests {
         assert_eq!(top(&b), ["Today", "Needs you", "Extensions", "Pinned", "Workflows"], "Swift's default (SidebarLayout.defaultItems)");
         assert!(matches!(rows(&b, None, &HashSet::new(), 0)[2], Row::Panel { panel: SidePanel::Extensions, .. }), "Extensions opens its panel");
         b.sidebar_items = ["today", "needs_you", "inbox", "pinned", "machines", "projects", "rota", "board"].map(String::from).to_vec();
-        assert_eq!(top(&b), ["Today", "Needs you", "Inbox", "Pinned", "Machines", "Projects"], "the looks set's, in its order; rota isn't Next's");
+        assert_eq!(top(&b), ["Today", "Needs you", "Inbox", "Pinned", "Machines", "Projects", "Roadmap"], "the looks set's, in its order; rota isn't Next's");
         b.sidebar_items = vec![];
         assert_eq!(titles(&rows(&b, None, &HashSet::new(), 0)), ["Today"]);
     }
