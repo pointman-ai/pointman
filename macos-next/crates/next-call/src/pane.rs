@@ -12,7 +12,7 @@
 //! saying everyone sees it, with Stop Sharing, and the red Sharing pill is in the status line while any is on. Share…
 //! offers the screen or a window (S) and the camera (C), each saying what happens first, as Swift's first-use alerts do.
 //!
-//! Not here yet: what's shown drawn as its blocks (its words only for now), a video pane's share, your camera's own
+//! Not here yet: what's shown drawn as its blocks (its words, with their markdown, for now), a video pane's share, your camera's own
 //! preview (a card for now).
 //!
 //! Node ids 300_000 to 309_999.
@@ -362,6 +362,14 @@ pub fn shown_words(s: &Shown) -> String {
         }
     }
     "Something shown".into()
+}
+
+/// A shown text's markdown as words, its bold, italic, code and links drawn as a post's are (next-posts' md and text),
+/// so "**Round-u**" reads as Round-u in bold.
+fn shown_text(src: &str, me: &str, p: &Palette) -> gpui::StyledText {
+    let inl = next_posts::md::inline(src);
+    let runs = next_posts::text::runs(&inl, &next_posts::text::Base::new(p), p, me);
+    gpui::StyledText::new(inl.text).with_runs(runs)
 }
 
 /// "You showed", "Velocity is showing"
@@ -846,6 +854,58 @@ fn face_size(n: usize) -> f32 {
     if n > 6 { 52. } else { 68. }
 }
 
+/// Where the stage goes and how tall it is (CallStageFit.swift, which the Mac shares with the iPad and the iPhone): the
+/// faces beside the share in a panel 520 wide or more, in a row under it in a narrower one; in a wide short one, the
+/// stage the whole height and the captions beside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageFit {
+    /// the faces (and the other shares) in a column beside the share, not in rows under it
+    pub beside: bool,
+    /// the stage's height, its faces and other shares included
+    pub height: f32,
+    /// the captions and what's shown in a column beside the stage, not under it
+    pub captions_beside: bool,
+}
+
+/// under the share: the other shares' row and the faces' row, with their gaps (CallStageFit.belowRows)
+const BELOW_ROWS: f32 = 63. + 64. + 2. * 8.;
+/// beside the share: the column of other shares and faces (CallStageFit.besideColumn)
+const BESIDE_COLUMN: f32 = 132.;
+/// the status line, the controls and the gaps around the stage (CallStageFit.around)
+const AROUND: f32 = 150.;
+/// what the captions keep under the stage, at least (CallStageFit.captions)
+const CAPTIONS_LEAST: f32 = 120.;
+/// the captions' column beside a stage the whole height (CallStageFit.captionsWidth)
+const CAPTIONS_WIDTH: f32 = 280.;
+/// a face on the stage (PaneCallStage.swift's `CallFace(size: 40)`)
+const STAGE_FACE: f32 = 40.;
+/// from this wide, what's shown sits beside the captions, not under them (PaneCallView.swift's `wide`)
+const SHOWN_BESIDE: f32 = 640.;
+
+/// The stage in a call view `w` by `h` points, for a share whose picture is `aspect` wide to 1 high (None: no picture
+/// yet), as CallStageFit.fit.
+pub fn stage_fit(w: f32, h: f32, aspect: Option<f32>) -> StageFit {
+    let room = (h - AROUND).max(160.);
+    if h < 480. && w >= 560. {
+        return StageFit { beside: true, height: room, captions_beside: true };
+    }
+    let aspect = aspect.filter(|a| *a > 0.);
+    if w >= 520. {
+        let most = (room - CAPTIONS_LEAST).min((h * 0.58).max(200.));
+        let height = match aspect {
+            None => most,
+            Some(a) => most.min((w - 2. * 16. - BESIDE_COLUMN - 12.) / a).max(200.),
+        };
+        return StageFit { beside: true, height, captions_beside: false };
+    }
+    let most = (room - CAPTIONS_LEAST).min(h * 0.68).max(220.);
+    let height = match aspect {
+        None => most.min(h * 0.6).max(220.),
+        Some(a) => most.min((w - 2. * 16.) / a + BELOW_ROWS).max(220.),
+    };
+    StageFit { beside: false, height, captions_beside: false }
+}
+
 /// the first letters of a name, for a face with no picture
 fn initials(name: &str) -> String {
     name.trim_start_matches('@').split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase()
@@ -1001,7 +1061,7 @@ impl CallView {
                     .rounded(pt(Radius::CARD))
                     .bg(alpha(p.accent, Fill::CARD))
                     .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(shown_by(look, s)))
-                    .child(div().typed(TypeStyle::Callout, p).child(shown_words(s))),
+                    .child(div().typed(TypeStyle::Callout, p).child(shown_text(&shown_words(s), &look.me, p))),
             );
         }
         Some(col.into_any_element())
@@ -1189,7 +1249,8 @@ impl CallView {
     /// One share on the stage: yours a card with Stop Sharing; someone else's its newest picture, or a wait for it.
     #[allow(clippy::too_many_arguments)]
     fn share_el(&self, i: usize, s: &RoomShare, large: bool, look: &Look, feed: Option<&Arc<dyn CallFeed>>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let (w, h) = if large { (None, 220.) } else { (Some(112.), 63.) };
+        // the large one fills what the stage gives it (StageFit); a small one is 112 by 63
+        let small = (!large).then_some((112., 63.));
         let id = s.id.clone();
         let mut frame = div()
             .id(SharedString::from(format!("call-share-{}", s.no)))
@@ -1197,7 +1258,6 @@ impl CallView {
             .flex()
             .items_center()
             .justify_center()
-            .h(pt(h))
             .rounded(pt(Radius::CARD))
             .bg(alpha(p.text, 0.06))
             .overflow_hidden()
@@ -1205,9 +1265,9 @@ impl CallView {
                 v.staged = Some(id.clone());
                 cx.notify();
             })));
-        frame = match w {
-            Some(w) => frame.w(pt(w)),
-            None => frame.w_full(),
+        frame = match small {
+            Some((w, h)) => frame.w(pt(w)).h(pt(h)),
+            None => frame.w_full().flex_1().min_h_0(),
         };
         if i < SHARES {
             frame = frame.child(track(&self.rects, A_SHARE0 + i as u64));
@@ -1246,37 +1306,84 @@ impl CallView {
             .flex()
             .flex_col()
             .gap(pt(Space::XXS))
-            .when(large, |d| d.w_full())
+            .when(large, |d| d.size_full())
             .child(frame.child(inner))
             .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(share_caption(look, s)))
             .into_any_element()
     }
 
-    /// The stage (PaneCallStage.swift): the share picked by ] (else the newest) large, the others small under it.
-    fn stage_el(&self, look: &Look, feed: Option<&Arc<dyn CallFeed>>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The stage (PaneCallStage.swift), `fit.height` tall: the share picked by ] (else the newest) large, and the other
+    /// shares and the faces small, in a column beside it or in rows under it. It takes `faces` only when it's drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn stage_el(&self, look: &Look, feed: Option<&Arc<dyn CallFeed>>, fit: StageFit, faces: &mut Vec<AnyElement>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shares = look.feed.as_ref().map(|f| f.room.shares().to_vec()).unwrap_or_default();
         if shares.is_empty() || look.phase() == Phase::Ended {
             return None;
         }
         let big = on_stage(&shares, self.staged.as_deref())?.clone();
-        let mut small = div().flex().flex_wrap().gap(pt(Space::S));
-        let mut i = 1;
-        for s in shares.iter().filter(|s| s.id != big.id) {
-            small = small.child(self.share_el(i, s, false, look, feed, window, p, cx));
-            i += 1;
+        let mut others = vec![];
+        for (i, s) in shares.iter().filter(|s| s.id != big.id).enumerate() {
+            others.push(self.share_el(i + 1, s, false, look, feed, window, p, cx));
         }
-        Some(
-            div()
-                .id("call-stage")
-                .relative()
-                .flex()
+        let big = self.share_el(0, &big, true, look, feed, window, p, cx);
+        let faces = div().id("call-faces").relative().flex().gap(pt(Space::M)).child(track(&self.rects, A_FACES)).children(std::mem::take(faces));
+        let stage = div().id("call-stage").relative().flex().flex_none().h(pt(fit.height)).child(track(&self.rects, A_STAGE));
+        Some(if fit.beside {
+            stage
+                .gap(pt(Space::M))
+                .child(div().flex_1().min_w_0().h_full().child(big))
+                .child(
+                    div()
+                        .id("call-stage-column")
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(pt(BESIDE_COLUMN))
+                        .h_full()
+                        .gap(pt(Space::M))
+                        .overflow_y_scroll()
+                        .children(others)
+                        .child(faces.flex_col().items_center()),
+                )
+                .into_any_element()
+        } else {
+            stage
                 .flex_col()
                 .gap(pt(Space::S))
-                .child(track(&self.rects, A_STAGE))
-                .child(self.share_el(0, &big, true, look, feed, window, p, cx))
-                .when(shares.len() > 1, |d| d.child(small))
+                .child(div().flex_1().min_h_0().w_full().child(big))
+                .when(!others.is_empty(), |d| d.child(div().id("call-stage-others").flex().flex_none().gap(pt(Space::S)).overflow_x_scroll().children(others)))
+                .child(faces.flex_none().justify_center().overflow_x_scroll())
+                .into_any_element()
+        })
+    }
+
+    /// The captions, and what's shown in the call (PaneCallView.swift): beside the captions in a view `SHOWN_BESIDE`
+    /// wide or more, at most 420 wide; else under them, at most 0.4 of the view's height. Each scrolls on its own, so
+    /// neither runs under the controls or past the panel's edge.
+    fn talk_el(&self, look: &Look, (w, h): (f32, f32), p: &Palette) -> AnyElement {
+        let captions = self.captions_el(look, p);
+        match self.shown_el(look, p) {
+            Some(shown) if w >= SHOWN_BESIDE => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .gap(pt(Space::M))
+                .child(captions)
+                .child(div().w(pt(1.)).bg(p.edge))
+                .child(div().id("call-shown").flex_none().w(pt((w * 0.45).min(420.))).h_full().overflow_y_scroll().child(shown))
                 .into_any_element(),
-        )
+            Some(shown) => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap(pt(Space::S))
+                .child(captions)
+                .child(div().h(pt(1.)).bg(p.edge))
+                .child(div().id("call-shown").flex_none().max_h(pt(h * 0.4)).overflow_y_scroll().child(shown))
+                .into_any_element(),
+            None => div().flex().flex_col().flex_1().min_h_0().child(captions).into_any_element(),
+        }
     }
 
     /// Share…'s menu (CallScreenShare.swift's picker): the screen or a window, the camera, and what's kept.
@@ -1400,27 +1507,35 @@ impl Render for CallView {
         if !look.joined_here() && look.phase() != Phase::Ended {
             return root.child(self.not_joined_el(&p, cx));
         }
+        // the view's size as it was last drawn (before its first: a Mac panel's usual), for where the stage goes
+        let size = self.rects.borrow().get(&A_ROOT).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((360., 720.));
+        let fit = stage_fit(size.0, size.1, None);
+        let staged = look.feed.as_ref().is_some_and(|f| !f.room.shares().is_empty()) && look.phase() != Phase::Ended;
         let faces = look.faces();
-        let size = face_size(faces.len());
-        let face_els: Vec<AnyElement> = faces.iter().enumerate().map(|(i, f)| self.face_el(i, f, size, &p, cx)).collect();
+        let face = if staged { STAGE_FACE } else { face_size(faces.len()) };
+        let mut face_els: Vec<AnyElement> = faces.iter().enumerate().map(|(i, f)| self.face_el(i, f, face, &p, cx)).collect();
         let note = self.said.clone().or_else(|| look.note());
-        let stage = self.stage_el(&look, feed.as_ref(), window, &p, cx);
-        root.child(self.status_el(&look, &p, cx))
-            .children(stage)
-            .child(
+        // something's shared: the stage, with the faces small in it, and the captions get the rest (CallStageFit)
+        let stage = if staged { self.stage_el(&look, feed.as_ref(), fit, &mut face_els, window, &p, cx) } else { None };
+        let root = root.child(self.status_el(&look, &p, cx));
+        let root = match stage {
+            Some(stage) if fit.captions_beside => root.child(
                 div()
-                    .id("call-faces")
-                    .relative()
                     .flex()
-                    .flex_wrap()
-                    .justify_center()
+                    .flex_1()
+                    .min_h_0()
                     .gap(pt(Space::M))
-                    .child(track(&self.rects, A_FACES))
-                    .children(face_els),
-            )
-            .child(div().h(pt(1.)).bg(p.edge))
-            .child(div().flex().flex_1().min_h_0().gap(pt(Space::M)).child(self.captions_el(&look, &p)).children(self.shown_el(&look, &p).map(|s| div().w(pt(260.)).child(s))))
-            .children(note.map(|n| div().relative().child(track(&self.rects, A_NOTE)).typed(TypeStyle::Caption, &p).text_color(p.dim).child(n)))
+                    .child(div().flex_1().min_w_0().child(stage))
+                    .child(div().w(pt(1.)).bg(p.edge))
+                    .child(div().flex().flex_col().flex_none().w(pt(CAPTIONS_WIDTH)).child(self.talk_el(&look, (CAPTIONS_WIDTH, size.1), &p))),
+            ),
+            Some(stage) => root.child(stage).child(div().h(pt(1.)).bg(p.edge)).child(self.talk_el(&look, size, &p)),
+            None => root
+                .child(div().id("call-faces").relative().flex().flex_wrap().justify_center().gap(pt(Space::M)).child(track(&self.rects, A_FACES)).children(face_els))
+                .child(div().h(pt(1.)).bg(p.edge))
+                .child(self.talk_el(&look, size, &p)),
+        };
+        root.children(note.map(|n| div().relative().child(track(&self.rects, A_NOTE)).typed(TypeStyle::Caption, &p).text_color(p.dim).child(n)))
             .children(self.inviting.then(|| self.invite_el(&look, &p, cx)))
             .children(self.share_menu.then(|| self.share_menu_el(&p, cx)))
             .children(self.explaining.map(|k| self.explain_el(k, &p, cx)))
@@ -1761,10 +1876,56 @@ mod tests {
         let (look, _) = Look::of(&b, LIVE_CALL);
         let s = look.feed.as_ref().unwrap().room.shown()[0].clone();
         assert_eq!((shown_by(&look, &s), shown_words(&s)), ("Velocity is showing".into(), "**Round-u** eef859fc · 1612 pass, 0 fail".into()));
+        // drawn as markdown: Round-u in bold, no stars
+        let inl = next_posts::md::inline(&shown_words(&s));
+        assert_eq!(inl.text, "Round-u eef859fc · 1612 pass, 0 fail");
         let chart = Shown { handle: Some("james".into()), block: json!({"id": "b", "chart": {}}).as_object().unwrap().clone() };
         assert_eq!((shown_by(&look, &chart), shown_words(&chart)), ("You showed".into(), "A chart".into()));
         assert_eq!(initials("James Briggs"), "JB");
         assert_eq!(initials("@vel29-reply"), "VR");
         assert_eq!(force_title("loupe"), "Stop @loupe's run and bring it into the call?");
+    }
+
+    /// The stage's room, as CallStageFit.fit gives it for the same view and picture.
+    #[test]
+    fn the_stage_fits_the_view_as_swifts_does() {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        // a Mac panel beside a thread, upright: the faces in a row under the share; no picture yet, 0.6 of the height
+        let f = stage_fit(350., 737., None);
+        assert!(!f.beside && !f.captions_beside && near(f.height, 442.2), "{f:?}");
+        // a 16:10 picture: as tall as it is at that width, and the rows under it
+        let f = stage_fit(350., 737., Some(1.6));
+        assert!(!f.beside && near(f.height, 318. / 1.6 + BELOW_ROWS), "{f:?}");
+        // a wide panel: the faces in a column beside the share, the captions under
+        let f = stage_fit(700., 900., None);
+        assert!(f.beside && !f.captions_beside && near(f.height, 522.), "{f:?}");
+        // wide and short: the stage the whole height, the captions beside it
+        assert_eq!(stage_fit(700., 400., None), StageFit { beside: true, height: 250., captions_beside: true });
+        // small: never under 220
+        assert!(near(stage_fit(300., 300., None).height, 220.));
+    }
+
+    /// dd-calls' stills (VEL-109): while you share, the stage, its faces, the captions and what's shown all sit
+    /// between the status line and the controls, and what's shown stays inside the panel.
+    #[gpui::test]
+    fn sharing_keeps_everything_between_the_status_and_the_controls(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let b = joined();
+        b.borrow_mut().share_screen().unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| CallView::new(b.clone(), LIVE_CALL.into(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(350.), gpui::px(737.)));
+        // the second frame lays out by the first one's size
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let r = view.read_with(cx, |v, _| v.rects.borrow().clone());
+        let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn: {:?}", r.keys().collect::<Vec<_>>()));
+        let (root, stage, faces, captions, shown) = (at(A_ROOT), at(A_STAGE), at(A_FACES), at(A_CAPTIONS), at(A_SHOWN));
+        let controls = r.iter().filter(|(id, _)| (A_CONTROL0..A_CONTROL0 + CONTROLS.len() as u64).contains(id)).map(|(_, b)| b.top()).min_by(|a, b| a.partial_cmp(b).unwrap()).expect("the controls");
+        let fit = stage_fit(f32::from(root.size.width), f32::from(root.size.height), None);
+        assert!((f32::from(stage.size.height) - fit.height).abs() < 1., "the stage as tall as it fits: {stage:?} {fit:?}");
+        assert!(faces.top() >= stage.top() && faces.bottom() <= stage.bottom() + gpui::px(0.5), "the faces in the stage: {faces:?} in {stage:?}");
+        assert!(captions.top() >= stage.bottom(), "the captions under the stage: {captions:?}");
+        assert!(shown.top() >= captions.top() && shown.bottom() <= controls, "what's shown above the controls: {shown:?}, controls at {controls:?}");
+        assert!(shown.right() <= root.right(), "what's shown inside the panel: {shown:?} in {root:?}");
     }
 }
