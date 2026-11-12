@@ -62,6 +62,10 @@ mod video;
 mod sound;
 // dd-calls (VEL-109): core's calls, their events, this device's call pane
 mod calls;
+// dd-calls-media (VEL-109): a call pane's direct path, its feed and its sound
+mod call_feed;
+mod call_path;
+mod call_sound;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
