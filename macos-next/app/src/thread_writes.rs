@@ -692,7 +692,7 @@ impl Root {
             && let Some(v) = self.workflows_view()
         {
             self.lists.workflow = None;
-            if !v.update(cx, |v, cx| v.open_named(&name, cx)) {
+            if !v.update(cx, |v, cx| v.open_by_name(&name, cx)) {
                 self.status = format!("Couldn't find the workflow {name} on this board");
             }
             cx.notify();
