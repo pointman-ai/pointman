@@ -14,7 +14,7 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Pixels, Point, Window, anchored, div, point, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, Corner, Pixels, Point, Window, anchored, div, point, prelude::*, px};
 use next_board::post_copy;
 use next_theme::palette;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -28,6 +28,8 @@ pub const A_POST_MENU: u64 = 9_610;
 /// React's own menu, then its six (9_671 on)
 pub const A_REACT_MENU: u64 = 9_670;
 const A_POST_MENU_END: u64 = 9_700;
+/// a menu's narrowest, and React's six's width (their emoji are narrower)
+const MENU_MIN_W: f32 = 160.;
 
 /// The quick reactions, as Swift's MessageRow.quickReactions: React's six, R then 1 to 6 (the hover's are the first four)
 pub const REACTIONS: [&str; 6] = next_posts::hover::REACTIONS;
@@ -211,6 +213,8 @@ pub struct PostMenu {
     pub items: Vec<Item>,
     /// React's six are open beside it
     pub react: bool,
+    /// where the six go (react_place): from where React's row was drawn last frame; none yet, they wait a frame
+    pub react_at: Option<(Point<Pixels>, Corner)>,
     /// the side thread it was opened in: its root
     pub side: Option<String>,
 }
@@ -221,6 +225,15 @@ pub type Deferred = (PostMenu, Run);
 /// A post's link, as Swift's PostActions.link: its thread's, with the post (pointman://thread/40?post=12).
 pub fn post_link(thread: &str, post: &str) -> String {
     format!("pointman://thread/{}?post={}", thread.trim_start_matches("thr_"), post.trim_start_matches("post_"))
+}
+
+/// Where React's six open beside its row `b` (window points), as an NSMenu's submenu does: their top-left a hair past
+/// the menu's right edge, their first emoji level with React; or, with no room for their width `w` before the window's
+/// edge `room`, their top-right at the menu's left edge.
+pub fn react_place(b: Bounds<Pixels>, w: Pixels, room: Pixels) -> (Point<Pixels>, Corner) {
+    let y = b.origin.y - px(4.);
+    let right = b.origin.x + b.size.width + px(4.);
+    if right + w + px(8.) <= room { (point(right, y), Corner::TopLeft) } else { (point(b.origin.x - px(4.), y), Corner::TopRight) }
 }
 
 impl Root {
@@ -235,8 +248,7 @@ impl Root {
             next_posts::PostEvent::More { post, at } => (post, at, false),
             next_posts::PostEvent::Reactors { post, at, who } => {
                 let items = who.into_iter().map(|h| item(format!("Open @{h}"), Run::OpenAuthor(h))).collect();
-                self.post_menu = Some(PostMenu { thread, post, at, mine: false, items, react: false, side });
-                cx.notify();
+                self.show_post_menu(PostMenu { thread, post, at, mine: false, items, react: false, react_at: None, side }, cx);
                 return;
             }
             next_posts::PostEvent::Other { post } => {
@@ -270,22 +282,22 @@ impl Root {
     /// file_menu.rs, on its own branch until the two merge.
     #[allow(dead_code)]
     pub(crate) fn open_items_menu(&mut self, thread: &str, post: &str, at: Point<Pixels>, items: Vec<Item>, cx: &mut Context<Self>) {
-        self.post_menu = Some(PostMenu { thread: thread.to_string(), post: post.to_string(), at, mine: false, items, react: false, side: None });
-        cx.notify();
+        let m = PostMenu { thread: thread.to_string(), post: post.to_string(), at, mine: false, items, react: false, react_at: None, side: None };
+        self.show_post_menu(m, cx);
     }
 
     /// A post's menu, at `at`; `full`: a right-click's.
     pub(crate) fn open_post_menu(&mut self, thread: &str, post: &str, at: Point<Pixels>, full: bool, side: Option<String>, cx: &mut Context<Self>) {
         let Some(f) = self.menu_facts(thread, post, full, side.as_deref(), cx) else { return };
-        self.post_menu = Some(PostMenu {
-            thread: thread.to_string(),
-            post: post.to_string(),
-            at,
-            mine: f.mine,
-            items: items(&f),
-            react: false,
-            side,
-        });
+        let m = PostMenu { thread: thread.to_string(), post: post.to_string(), at, mine: f.mine, items: items(&f), react: false, react_at: None, side };
+        self.show_post_menu(m, cx);
+    }
+
+    /// `m` open now. The last menu's rects are forgotten first, so React's six go by this one's rows, never by where
+    /// another menu's were drawn.
+    fn show_post_menu(&mut self, m: PostMenu, cx: &mut Context<Self>) {
+        forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
+        self.post_menu = Some(m);
         cx.notify();
     }
 
@@ -356,6 +368,20 @@ impl Root {
         }
         cx.notify();
         true
+    }
+
+    /// Each frame, first thing in Root's render, before it forgets the rects it draws (A_REPLY on, this menu's with
+    /// them): React's six beside its row as it was drawn last frame. A menu not drawn yet draws its six on the next
+    /// frame (a sixtieth of a second on).
+    pub(super) fn post_menu_place(&mut self, window: &mut Window) {
+        let row = self.post_menu.as_ref().and_then(|m| m.items.iter().position(|i| i.run == Run::React));
+        let drawn = row.and_then(|i| self.rects.borrow().get(&(A_POST_MENU + 1 + i as u64)).copied());
+        if let Some(m) = self.post_menu.as_mut() {
+            m.react_at = drawn.map(|b| react_place(b, window.rem_size() * (MENU_MIN_W / 16.), window.viewport_size().width));
+            if m.react && row.is_some() && m.react_at.is_none() {
+                window.request_animation_frame();
+            }
+        }
     }
 
     /// Each frame: an item pressed from the accessibility tree runs now that there's a window, and the menu's rects
@@ -614,7 +640,6 @@ impl Root {
         let menu = self.post_menu.clone()?;
         let p = palette(cx).clone();
         let mut kids: Vec<AnyElement> = vec![];
-        let mut react_top = None;
         for (i, it) in menu.items.iter().enumerate() {
             let id = A_POST_MENU + 1 + i as u64;
             if it.line {
@@ -625,9 +650,6 @@ impl Root {
                 kids.push(div().px(pt(Space::S)).pt(pt(2.)).typed(TypeStyle::Caption, &p).text_color(p.dim).child(h).into_any_element());
             }
             let (m, run, react) = (menu.clone(), it.run.clone(), it.run == Run::React);
-            if react {
-                react_top = self.rects.borrow().get(&id).copied();
-            }
             kids.push(
                 div()
                     .id(("post-menu-item", i))
@@ -661,14 +683,14 @@ impl Root {
                     .into_any_element(),
             );
         }
-        let panel = |id: &'static str, at: Point<Pixels>, node: u64, kids: Vec<AnyElement>| {
-            anchored().position(at).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(
+        let panel = |id: &'static str, at: Point<Pixels>, corner: Corner, node: u64, kids: Vec<AnyElement>| {
+            anchored().anchor(corner).position(at).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(
                 div()
                     .id(id)
                     .occlude()
                     .relative()
                     .child(track(&self.rects, node))
-                    .min_w(pt(160.))
+                    .min_w(pt(MENU_MIN_W))
                     .p(pt(Space::XS))
                     .rounded(pt(Radius::CONTROL))
                     .border_1()
@@ -679,8 +701,7 @@ impl Root {
                     .children(kids),
             )
         };
-        let six = menu.react.then(|| {
-            let at = react_top.map(|b| point(b.origin.x + b.size.width + px(4.), b.origin.y - px(4.))).unwrap_or(menu.at);
+        let six = menu.react_at.filter(|_| menu.react).map(|(at, corner)| {
             let rows: Vec<AnyElement> = REACTIONS
                 .iter()
                 .enumerate()
@@ -701,7 +722,7 @@ impl Root {
                         .into_any_element()
                 })
                 .collect();
-            panel("post-react-menu", at, A_REACT_MENU, rows)
+            panel("post-react-menu", at, corner, A_REACT_MENU, rows)
         });
         Some(
             div()
@@ -718,7 +739,7 @@ impl Root {
                     r.post_menu = None;
                     cx.notify();
                 }))
-                .child(panel("post-menu", menu.at, A_POST_MENU, kids))
+                .child(panel("post-menu", menu.at, Corner::TopLeft, A_POST_MENU, kids))
                 .children(six)
                 .into_any_element(),
         )
@@ -912,6 +933,32 @@ mod tests {
         emit(&root, cx, next_posts::PostEvent::Menu { post: decision.clone(), at });
         assert!(root.update(cx, |r, cx| r.post_menu_key(&esc, cx)));
         assert!(menu(&root, cx).is_none(), "Esc closed it");
+    }
+
+    /// React's six open beside its row, past the menu's right edge and level with it; where the window has no room on
+    /// the right, past its left edge (loupe, VEL-116: they were drawn over the menu's first six rows).
+    #[test]
+    fn reacts_six_go_beside_its_row_and_to_the_left_at_the_windows_edge() {
+        let row = gpui::Bounds::new(gpui::point(px(204.), px(154.)), gpui::size(px(152.), px(26.)));
+        assert_eq!(react_place(row, px(160.), px(1280.)), (gpui::point(px(360.), px(150.)), Corner::TopLeft));
+        assert_eq!(react_place(row, px(160.), px(500.)), (gpui::point(px(200.), px(150.)), Corner::TopRight));
+    }
+
+    /// In a drawn window: once React is open, its six are drawn beside the menu, not over it, with React's row in reach.
+    #[gpui::test]
+    fn reacts_six_are_drawn_beside_the_menu_not_over_it(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _fixture, _thread, decision) = window(cx);
+        emit(&root, cx, next_posts::PostEvent::Menu { post: decision.clone(), at: gpui::point(px(200.), px(150.)) });
+        draw(cx);
+        press(&root, cx, "React");
+        draw(cx);
+        let (m, six, row) = root.read_with(cx, |r, _| {
+            let rects = r.rects.borrow();
+            (rects.get(&A_POST_MENU).copied(), rects.get(&A_REACT_MENU).copied(), rects.get(&(A_POST_MENU + 1)).copied())
+        });
+        let (m, six, row) = (m.expect("the menu drawn"), six.expect("the six drawn"), row.expect("React's row drawn"));
+        assert!(six.origin.x >= m.origin.x + m.size.width - px(2.) || six.origin.x + six.size.width <= m.origin.x + px(2.), "beside the menu: {m:?} {six:?}");
+        assert!((six.origin.y - (row.origin.y - px(4.))).abs() <= px(1.), "level with React: {row:?} {six:?}");
     }
 
     /// The ⋯ on a hovered post's corner (after its four quick reactions) opens that post's menu where it was clicked;
