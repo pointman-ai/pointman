@@ -1210,6 +1210,9 @@ pub trait Board {
     fn file(&self, _id: &str) -> Option<File> {
         None
     }
+    /// dd-files: one file read again, so a later `file` has a version made since (an artifact panel's look every 30 s,
+    /// ArtifactPanel.swift). A board whose files don't change by themselves has nothing to read.
+    fn file_again(&self, _id: &str) {}
     /// a file's notes, in time order, those without a timecode last (ListNotes)
     fn notes(&self, _file: &str) -> Vec<Note> {
         vec![]

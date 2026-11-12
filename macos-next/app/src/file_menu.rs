@@ -2,7 +2,8 @@
 //! Open as Panel (the file beside the thread, as a click on the tile opens it), Copy Link (`pointman://asset/<n>?v=<n>`,
 //! Swift's AppModel.link), and Show in Finder while the file is on this Mac too. It opens on a right-click on the tile
 //! and from VoiceOver's Show Menu on its node, drawn and keyed as a post's menu is (post_menu.rs's `open_items_menu`).
-//! Not in Next yet: Open in New Window (a file's own window), Open as Panel's artifact for a page, and Show in Call.
+//! Open as Panel on a page opens it as an artifact (artifact.rs). Not in Next yet: Open in New Window (a file's own
+//! window) and Show in Call.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -36,20 +37,30 @@ impl Root {
 
     /// A file tile's `FileMenu` from the posts of `thread`: its menu there.
     pub(crate) fn file_menu_event(&mut self, e: next_posts::PostEvent, thread: Option<String>, cx: &mut Context<Self>) {
-        let next_posts::PostEvent::FileMenu { post, file, version, page: _, at } = e else { return };
+        let next_posts::PostEvent::FileMenu { post, file, version, page, at } = e else { return };
         let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
         let local = {
             let b = self.board.borrow();
             b.file(&file).and_then(|f| next_files::local::find(&*b, &f))
         };
-        let items = self.file_menu_items(&thread, &file, version, local);
+        let items = self.file_menu_items(&thread, &file, version, page, local);
         self.open_items_menu(&thread, &post, at, items, cx);
     }
 
-    fn file_menu_items(&self, thread: &str, file: &str, version: Option<String>, local: Option<std::path::PathBuf>) -> Vec<Item> {
+    fn file_menu_items(&self, thread: &str, file: &str, version: Option<String>, page: bool, local: Option<std::path::PathBuf>) -> Vec<Item> {
         let mut items = vec![];
         let (f, v, t) = (file.to_string(), version.clone(), thread.to_string());
-        items.push(item("Open as Panel", Run::Call(MenuCall::new(move |r, _, cx| r.open_post_file(&f, v.clone(), Some(t.clone()), cx)))));
+        // beside the thread: a page live, as an artifact (its newest version), else the file at its post's version
+        items.push(item(
+            "Open as Panel",
+            Run::Call(MenuCall::new(move |r, w, cx| {
+                if page {
+                    r.open_artifact(&f, Some(t.clone()), w, cx);
+                } else {
+                    r.open_post_file(&f, v.clone(), Some(t.clone()), cx);
+                }
+            })),
+        ));
         let link = next_files::more::link(file, version.as_deref(), None);
         items.push(item(
             "Copy Link",

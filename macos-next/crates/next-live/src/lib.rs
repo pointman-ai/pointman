@@ -2065,6 +2065,10 @@ impl Board for LiveBoard {
         self.file_read(id).and_then(|r| r.file)
     }
 
+    fn file_again(&self, id: &str) {
+        self.shared.want(Want::File(id.to_string()));
+    }
+
     fn notes(&self, file: &str) -> Vec<pb::Note> {
         self.file_read(file).map(|r| r.notes).unwrap_or_default()
     }

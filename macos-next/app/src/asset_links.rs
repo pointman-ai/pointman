@@ -43,6 +43,8 @@ impl Root {
         {
             self.status = "Couldn't open that file".into();
         }
+        // and the artifact panels: a page waited for, a newer version, a layout's kept one (artifact.rs)
+        self.follow_artifacts(window, cx);
     }
 }
 
