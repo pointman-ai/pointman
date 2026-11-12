@@ -208,6 +208,8 @@ cat > "$staged/Contents/Info.plist" <<PL
 <key>CFBundleVersion</key><string>$rev</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Pointman Next uses the microphone in voice calls with your agents, and for agents and terminals on this Mac that use one.</string>
+<key>NSCameraUsageDescription</key><string>Pointman Next uses the camera when you share it in a call, and for agents and terminals on this Mac that use one.</string>
 $schemes
 $extra
 </dict></plist>

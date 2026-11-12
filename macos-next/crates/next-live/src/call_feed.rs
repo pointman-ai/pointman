@@ -326,10 +326,11 @@ impl LiveCall {
         self.state.lock().unwrap().mic_seq
     }
 
-    fn sound_failed(&self, why: String) {
+    /// What the sound card says of itself now: why it couldn't start, or what's missing; None once it's well.
+    fn sound_said(&self, why: Option<String>) {
         let mut s = self.state.lock().unwrap();
-        if !s.stopped {
-            s.sound_problem = Some(why);
+        if !s.stopped && s.sound_problem != why {
+            s.sound_problem = why;
             s.version += 1;
         }
     }
@@ -685,18 +686,18 @@ pub(crate) fn feed_with(pane: &CallPane, kit: Kit) -> Arc<Handle> {
     Arc::new(Handle(call))
 }
 
-/// The sound card, handed where the mic's packets go and where a problem is said (each holding the call weakly).
+/// The sound card, handed where the mic's packets go and where what it says goes (each holding the call weakly).
 fn start_sound(call: &Arc<LiveCall>, down: &Sound, up: &Sound) {
-    let (mic, failed) = (Arc::downgrade(call), Arc::downgrade(call));
+    let (mic, said) = (Arc::downgrade(call), Arc::downgrade(call));
     let ends = Ends {
         mic: Arc::new(move |opus: Vec<u8>, at: u64| {
             if let Some(c) = mic.upgrade() {
                 c.mic(&opus, at);
             }
         }),
-        failed: Arc::new(move |why: String| {
-            if let Some(c) = failed.upgrade() {
-                c.sound_failed(why);
+        said: Arc::new(move |why: Option<String>| {
+            if let Some(c) = said.upgrade() {
+                c.sound_said(why);
             }
         }),
     };
