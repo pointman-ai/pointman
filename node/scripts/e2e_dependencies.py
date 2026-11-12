@@ -181,16 +181,6 @@ def main() -> None:
         say(node_part.get("platform") in ("macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64"),
             f"core keeps the `node` part's platform, which it checks platforms against ({node_part.get('platform')})")
 
-        def run(text: str) -> dict:
-            # a machine /spawn can name: one whose sessions core has seen (spawning.machines). This node has no Claude
-            # Code sessions, and its report of them clears the machine's, so one is put back just before
-            with core.db() as db:
-                db.execute("INSERT INTO machine_sessions (machine, session_id, seen_at) VALUES (%s, 'e2e', %s) "
-                           "ON CONFLICT (machine, session_id) DO UPDATE SET seen_at = EXCLUDED.seen_at",
-                           (MACHINE, time.time()))
-            r = c.post("/v1/workspaces/ws_1/commands/run", headers=james, json={"text": text})
-            return r.json() if r.status_code == 200 else {"status": r.status_code, "body": r.text}
-
         def checked_in() -> None:
             """A machine /spawn can name: one whose sessions core has seen (spawning.machines). This node has no
             Claude Code sessions, and its report of them clears the machine's, so one is put back before a spawn."""
