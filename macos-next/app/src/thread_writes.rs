@@ -72,6 +72,10 @@ pub enum Scope {
     Post { post: String, inbox: bool },
     /// a Needs you record's row, by its id
     Record(String),
+    /// a channel's row in the sidebar (sidebar_menu.rs)
+    Channel(String),
+    /// a group's heading in the sidebar, by its name
+    Group(String),
 }
 
 /// A row's menu, open where it was right-clicked.
@@ -90,10 +94,12 @@ pub struct RowMenu {
 pub struct Lists {
     /// the row menu, while it's open
     pub menu: Option<RowMenu>,
-    /// an item of it pressed through the accessibility tree: run on the next frame
-    pub deferred: Option<(RowMenu, &'static str)>,
+    /// an item of it pressed through the accessibility tree, with its words: run on the next frame
+    pub deferred: Option<(RowMenu, &'static str, String)>,
     /// ⇧↩'s thread, while core finds its next mention of you
     pub mention: Option<String>,
+    /// what the sidebar's U brings back (sidebar_menu.rs)
+    pub undo: Option<super::sidebar_menu::Undo>,
 }
 
 /// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
@@ -253,7 +259,12 @@ impl Root {
     pub(super) fn rename_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.sheet_values(cx).into_iter().next().unwrap_or_default();
         let Some(thread) = self.sheet.as_ref().and_then(|s| s.thread.clone()) else { return };
-        let done = self.board.borrow_mut().rename_thread(&thread, &title);
+        // a channel's or a group's (sidebar_menu.rs), else the thread's
+        let done = match self.rename_side(&thread, &title) {
+            Ok(true) => Ok(()),
+            Ok(false) => self.board.borrow_mut().rename_thread(&thread, &title),
+            Err(why) => Err(why),
+        };
         match done {
             Ok(()) => self.close_sheet(window, cx),
             Err(why) => {
@@ -331,6 +342,7 @@ impl Root {
                 let button = self.record_of(id).and_then(|r| r.button.map(|(label, _)| label));
                 record_items(button.as_deref())
             }
+            Scope::Channel(_) | Scope::Group(_) => self.side_menu_items(&menu.scope),
         }
     }
 
@@ -555,9 +567,9 @@ impl Root {
 
     /// Each frame: an item pressed from the accessibility tree runs now; the menu's rects are drawn again below.
     /// ⇧↩'s mention, once core has found it, opens (or the status line says there's none).
-    pub(super) fn row_menu_frame(&mut self, cx: &mut Context<Self>) {
-        if let Some((menu, run)) = self.lists.deferred.take() {
-            self.row_menu_run(&menu, run, cx);
+    pub(super) fn row_menu_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((menu, run, words)) = self.lists.deferred.take() {
+            self.row_menu_run(&menu, run, &words, window, cx);
         }
         forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
         if let Some(thread) = self.lists.mention.clone() {
@@ -590,11 +602,11 @@ impl Root {
             return true;
         }
         let Some(menu) = self.lists.menu.take() else { return false };
-        let Some(run) = self.menu_items(&menu).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).map(|(_, r, _)| *r) else {
+        let Some((words, run)) = self.menu_items(&menu).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).map(|(t, r, _)| (t.clone(), *r)) else {
             self.lists.menu = Some(menu);
             return false;
         };
-        self.lists.deferred = Some((menu, run));
+        self.lists.deferred = Some((menu, run, words));
         cx.notify();
         true
     }
@@ -704,8 +716,13 @@ impl Root {
         )
     }
 
-    fn row_menu_run(&mut self, menu: &RowMenu, run: &str, cx: &mut Context<Self>) {
+    fn row_menu_run(&mut self, menu: &RowMenu, run: &str, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.lists.menu = None;
+        // a sidebar row's (sidebar_menu.rs)
+        if run.starts_with("side.") {
+            self.side_menu_run(&menu.scope, run, words, window, cx);
+            return;
+        }
         let thread = menu.thread.as_str();
         match run {
             "row.read" => {
@@ -754,7 +771,7 @@ impl Root {
             if line {
                 items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
             }
-            let m = menu.clone();
+            let (m, said) = (menu.clone(), title.clone());
             items.push(
                 div()
                     .id(("row-menu-item", i))
@@ -767,7 +784,7 @@ impl Root {
                     .whitespace_nowrap()
                     .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .child(title)
-                    .on_click(cx.listener(move |r, _, _, cx| r.row_menu_run(&m, run, cx)))
+                    .on_click(cx.listener(move |r, _, window, cx| r.row_menu_run(&m, run, &said, window, cx)))
                     .into_any_element(),
             );
         }
@@ -974,7 +991,7 @@ mod tests {
         let words: Vec<&str> = root.read_with(cx, |r, _| r.row_menu_items(PLANNING).into_iter().map(|(t, _, _)| t).collect());
         assert!(words.contains(&"Mark Complete") && words.contains(&"Dismiss") && words.ends_with(&["Archive", "Copy Link"]), "{words:?}");
         let menu = root.read_with(cx, |r, _| r.lists.menu.clone()).unwrap();
-        root.update(cx, |r, cx| r.row_menu_run(&menu, "row.complete", cx));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_run(&menu, "row.complete", "Mark Complete", window, cx)));
         draw(cx);
         assert!(fixture.borrow().acts().iter().any(|a| a.starts_with("ClearNeedsYou") && a.ends_with("REASON_COMPLETE")), "{:?}", fixture.borrow().acts());
         assert!(fixture.borrow().asked_items().iter().all(|i| i.thread != PLANNING), "off Asked of you");
@@ -1092,7 +1109,7 @@ mod tests {
         let menu = root.read_with(cx, |r, _| r.lists.menu.clone()).expect("open");
         let words: Vec<String> = root.read_with(cx, |r, _| r.menu_items(&menu).into_iter().map(|(t, _, _)| t).collect());
         assert!(words.ends_with(&["Mark Complete".to_string(), "Dismiss".to_string()]), "{words:?}");
-        root.update(cx, |r, cx| r.row_menu_run(&menu, "row.dismiss", cx));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.row_menu_run(&menu, "row.dismiss", "Dismiss", window, cx)));
         draw(cx);
         assert!(fixture.borrow().acts().iter().any(|a| *a == format!("DismissNeedRecord {} v{}", record.id, record.version)), "{:?}", fixture.borrow().acts());
         assert!(fixture.borrow().need_records().unwrap().iter().all(|r| r.id != record.id), "off Needs you");

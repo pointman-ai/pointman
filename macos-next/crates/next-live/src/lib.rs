@@ -33,6 +33,7 @@ mod pins;
 mod posts;
 mod search;
 mod settings;
+mod sidebar_writes;
 mod sides;
 mod profiles;
 mod task_close;
@@ -1351,9 +1352,9 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().channels.clone()
     }
 
-    /// Core keeps no channel groups for the API yet: every channel is in none, listed in its order.
+    /// Your groups (VEL-104): your setting `app.sidebar.groups`, as GetConfig gave it (sidebar_writes.rs).
     fn groups(&self) -> Vec<Group> {
-        vec![]
+        sidebar_writes::kept(&self.shared.state.lock().unwrap()).into_iter().map(|g| Group { name: g.name, channels: g.channels }).collect()
     }
 
     fn threads(&self, channel: &str) -> Vec<Thread> {
@@ -2446,6 +2447,38 @@ impl Board for LiveBoard {
             return Err(why);
         }
         task_close::move_project(&self.shared, &self.client, task, project, epic)
+    }
+
+    fn kept_groups(&self) -> Vec<next_board::sidebar_groups::Kept> {
+        sidebar_writes::kept(&self.shared.state.lock().unwrap())
+    }
+
+    fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::rename(&self.shared, &self.client, channel, name)
+    }
+
+    fn delete_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::delete(&self.shared, &self.client, channel)
+    }
+
+    fn restore_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("bringing the channel back", None) {
+            return Err(why);
+        }
+        sidebar_writes::restore(&self.shared, &self.client, channel)
+    }
+
+    fn read_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("marking the channel read", None) {
+            return Err(why);
+        }
+        sidebar_writes::read(&self.shared, &self.client, channel)
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)

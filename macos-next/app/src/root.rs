@@ -60,6 +60,9 @@ pub mod post_writes;
 // dd-tasks: a thread's Rename…, Archive, Stop Auto-Sync and Stop the Agent, and a thread row's menu (VEL-104)
 #[path = "thread_writes.rs"]
 pub mod thread_writes;
+// dd-tasks: arranging the sidebar: a channel's and a group's menu and keys (VEL-104)
+#[path = "sidebar_menu.rs"]
+pub mod sidebar_menu;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -1658,6 +1661,7 @@ impl Root {
             }
             // Rename…, Archive, Stop Auto-Sync, Stop the Agent, ⌘↩ ⌘⌫ on the open thread (thread_writes.rs)
             t if thread_writes::RUNS.contains(&t) => self.run_thread_write(t, window, cx),
+            t if sidebar_menu::RUNS.contains(&t) => self.run_sidebar(t, window, cx),
             other => {
                 let name = self.keys.action(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string());
                 self.status = format!("{name}: not built yet");
@@ -1838,6 +1842,8 @@ impl Root {
             .cursor_pointer()
             .when(picked, |d| d.bg(chip))
             .child(track(&self.rects, A_SIDE_ROW + i as u64))
+            // a channel's or a group's menu where it's right-clicked (sidebar_menu.rs)
+            .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |r, e: &gpui::MouseDownEvent, _, cx| r.open_side_menu(i, e.position, cx)))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.cursor = i;
                 r.area = Area::Sidebar;
@@ -2474,7 +2480,7 @@ impl Render for Root {
             self.run(run, window, cx);
         }
         self.post_menu_frame(window, cx);
-        self.row_menu_frame(cx);
+        self.row_menu_frame(window, cx);
         // the More button and its menu are drawn again below, or not at all
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
@@ -3218,6 +3224,9 @@ impl Screen for Root {
             if matches!(self.rows[*i], Row::Item { .. } | Row::Panel { .. } | Row::Heading { .. }) {
                 n.add_action(A11yAction::Click);
             }
+            if matches!(&self.rows[*i], Row::Item { place: Place::Channel(_), .. } | Row::Heading { .. }) {
+                n.add_action(A11yAction::ShowContextMenu);
+            }
             // the row the keys are on when it's a panel row (Pinned, Machines: pointed at, not opened), else the open place's
             n.set_selected(if pointed { *i == self.cursor } else { self.rows[*i].place() == Some(&self.place) });
             bounds(A_SIDE_ROW + *i as u64, &mut n);
@@ -3580,6 +3589,7 @@ impl Screen for Root {
             // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
             (A11yAction::Click, i) if self.is_lists_press(i) => self.lists_press(i, cx),
             (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),
+            (A11yAction::ShowContextMenu, i) if (A_SIDE_ROW..A_THREADS).contains(&i) => self.show_side_menu((i - A_SIDE_ROW) as usize, cx),
             (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
                 let run = self.open_thread_item().and_then(|open| self.thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
                 self.thread_menu = false;

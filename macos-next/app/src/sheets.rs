@@ -245,7 +245,16 @@ impl Root {
     pub fn sheet_title(&self) -> String {
         match self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()) {
             Some(i) => format!("Sign in to {}", next_live::test_board::host(&i.board).unwrap_or_else(|| i.board.clone())),
-            None => self.sheet.as_ref().map(|s| s.kind.title().to_string()).unwrap_or_default(),
+            // dd-tasks: the Rename sheet names what it renames (sidebar_menu.rs)
+            None => self
+                .sheet
+                .as_ref()
+                .map(|s| match (s.kind, s.thread.as_deref()) {
+                    (Kind::Rename, Some(t)) if t.starts_with("ch_") => "Rename channel".to_string(),
+                    (Kind::Rename, Some(t)) if t.starts_with("group:") => "Rename group".to_string(),
+                    _ => s.kind.title().to_string(),
+                })
+                .unwrap_or_default(),
         }
     }
 

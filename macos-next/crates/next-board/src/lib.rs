@@ -40,6 +40,7 @@ pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod profiles;
+pub mod sidebar_groups;
 pub mod task_close;
 pub mod task_writes;
 pub mod tasks;
@@ -1463,6 +1464,34 @@ pub trait Board {
     fn move_to_project(&mut self, _task: &str, _project: &str, _epic: Option<&str>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+
+    // dd-tasks (VEL-104; sidebar_groups.rs): your sidebar's groups, and a channel's menu
+
+    /// Your groups as your setting has them (`app.sidebar.groups`), folds too: `groups()` with none folded unless a
+    /// board keeps them
+    fn kept_groups(&self) -> Vec<sidebar_groups::Kept> {
+        self.groups().into_iter().map(|g| sidebar_groups::Kept { name: g.name, channels: g.channels, folded: false }).collect()
+    }
+    /// Your groups from now on, as the whole setting again (UpdateConfig `app.sidebar.groups`), shown at once
+    fn set_groups(&mut self, groups: Vec<sidebar_groups::Kept>) -> Result<(), String> {
+        self.set_config(vec![(sidebar_groups::GROUPS_KEY.into(), sidebar_groups::to_config(&groups))])
+    }
+    /// A channel renamed for everyone (UpdateChannel): the workspace's owners and admins, or whoever made it
+    fn rename_channel(&mut self, _channel: &str, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A channel deleted for everyone (DeleteChannel), with its threads, until an owner or an admin brings it back
+    fn delete_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A channel you deleted brought back (RestoreChannel), for Undo
+    fn restore_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Every thread in a channel read (UpdateChannelReadState)
+    fn read_channel(&mut self, _channel: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1566,6 +1595,8 @@ pub struct FixtureBoard {
     pub writes: writes::WritesFixture,
     /// dd-tasks (VEL-104): Needs-you posts cleared and runs stopped here (thread_writes.rs)
     pub lists: thread_writes::ListsFixture,
+    /// dd-tasks (VEL-104): the sidebar's folds and channels deleted here (sidebar_groups.rs)
+    pub sidebar: sidebar_groups::SidebarFixture,
     /// the threads and channels made here so far (create.rs): the next one's id
     next_made: u64,
     /// set: making a thread, a channel or a DM is refused from now on, saying this (create.rs)
@@ -1782,7 +1813,7 @@ impl FixtureBoard {
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
-            lists: Default::default(),
+            lists: Default::default(), sidebar: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -3087,6 +3118,24 @@ impl Board for FixtureBoard {
     }
     fn move_to_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
         self.write_move_project(task, project, epic)
+    }
+    fn kept_groups(&self) -> Vec<sidebar_groups::Kept> {
+        self.fixture_kept_groups()
+    }
+    fn set_groups(&mut self, groups: Vec<sidebar_groups::Kept>) -> Result<(), String> {
+        self.fixture_set_groups(groups)
+    }
+    fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
+        self.fixture_rename_channel(channel, name)
+    }
+    fn delete_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_delete_channel(channel)
+    }
+    fn restore_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_restore_channel(channel)
+    }
+    fn read_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_read_channel(channel)
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
