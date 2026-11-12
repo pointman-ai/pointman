@@ -2861,10 +2861,15 @@ fn g_finder_show_in_finder(cx: &mut TestAppContext) {
     s.press("shift+f");
     assert_eq!(s.read(|r| r.status.clone()), "That post has no file");
     s.press("j j");
-    // its files are named in the tree by their names, not their ids
+    // its files are named in the tree by their names, not their ids, as the Mac says a post's file ("File: <name>",
+    // PostKeys.swift)
     let labels: Vec<String> = s.nodes().into_iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
-    assert!(labels.iter().any(|l| l == "render.jpg"), "a post's file named by its name: {labels:?}");
-    assert!(!labels.iter().any(|l| l.starts_with("file_") && l[5..].chars().all(|c| c.is_ascii_digit())), "none by its id: {labels:?}");
+    assert!(labels.iter().any(|l| l == "File: render.jpg"), "a post's file named by its name: {labels:?}");
+    let by_id = |l: &str| {
+        let l = l.strip_prefix("File: ").unwrap_or(l);
+        l.starts_with("file_") && l[5..].chars().all(|c| c.is_ascii_digit())
+    };
+    assert!(!labels.iter().any(|l| by_id(l)), "none by its id: {labels:?}");
     s.press("shift+f");
     assert_eq!(next_files::local::revealed(), std::slice::from_ref(&render), "⇧F on a post whose file is on this Mac shows it in Finder");
     s.press("j");
@@ -3377,7 +3382,8 @@ fn g_media_zoom(cx: &mut TestAppContext) {
     let inline = |s: &mut harness::Smoke| {
         s.nodes()
             .into_iter()
-            .filter(|(_, n)| n.role() == Role::Image && matches!(n.label(), Some("render.jpg" | "file_9001")))
+            // its tile's own node (pressed, it opens the file), named as the Mac says a post's file
+            .filter(|(_, n)| n.role() == Role::Button && matches!(n.label(), Some("File: render.jpg" | "File: file_9001")))
             .filter_map(|(_, n)| n.bounds())
             .max_by(|a, b| a.y0.total_cmp(&b.y0))
     };
