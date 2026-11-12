@@ -16,6 +16,11 @@ pub fn extension(spec: &Map<String, Value>) -> Option<&str> {
     spec.get("extension").and_then(Value::as_str).filter(|e| !e.is_empty())
 }
 
+/// The call a call's panel shows (`{kind: call, call, machine}`, Swift's PaneLayout.Spec.call), if it's one.
+pub fn call(spec: &Map<String, Value>) -> Option<&str> {
+    (spec.get("kind").and_then(Value::as_str) == Some("call")).then(|| spec.get("call").and_then(Value::as_str)).flatten().filter(|c| !c.is_empty())
+}
+
 fn open(spec: &Map<String, Value>) -> &str {
     spec.get("open").and_then(Value::as_str).unwrap_or_default()
 }
@@ -165,5 +170,14 @@ mod tests {
     fn a_spec_is_called_by_its_extension_before_its_pane_is_listed() {
         assert_eq!(title(&spec(json!({"extension": "linear", "open": "board"}))), "Linear");
         assert_eq!(title(&spec(json!({"kind": "call"}))), "Pane");
+    }
+
+    /// dd-calls: a call's panel is known by its spec (Swift's PaneLayout.Spec.call), not by any pane of the board's
+    #[test]
+    fn a_calls_panel_is_its_call() {
+        assert_eq!(call(&spec(json!({"kind": "call", "call": "call_9", "machine": "mac-m4"}))), Some("call_9"));
+        assert_eq!(call(&spec(json!({"kind": "call"}))), None);
+        assert_eq!(call(&spec(json!({"call": "call_9"}))), None, "a call's panel says its kind");
+        assert_eq!(call(&spec(json!({"extension": "linear", "open": "board"}))), None);
     }
 }
