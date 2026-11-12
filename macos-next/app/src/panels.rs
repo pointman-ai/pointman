@@ -3926,6 +3926,11 @@ impl Root {
                             r.file_menu_event(e, Some(thread.clone()), cx)
                         });
                     }
+                    // dd-files: a chart post's chart in its window (chart_window.rs)
+                    next_posts::ctx::PostEvent::OpenChart { post, block } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
+                    }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {
                             r.press_wanted = Some(view);

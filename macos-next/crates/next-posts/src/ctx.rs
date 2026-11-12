@@ -44,6 +44,9 @@ pub enum PostEvent {
     /// dd-files (VEL-102): a file tile right-clicked (or VoiceOver's Show Menu on it), where: its own menu, as Swift's
     /// attachment menu (MessageViews.swift:639); `page`: a page (an HTML artifact)
     FileMenu { post: String, file: String, version: Option<String>, page: bool, at: gpui::Point<gpui::Pixels> },
+    /// dd-files (VEL-102): a chart post's open-in-window button: its chart (`block`) in a window of its own (Swift's
+    /// ChartWindow)
+    OpenChart { post: String, block: String },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the

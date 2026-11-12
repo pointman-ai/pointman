@@ -25,9 +25,11 @@ pub const OFF_REACT: u64 = 2; // 2..=7
 pub const OFF_OPTION: u64 = 8; // 8..=12
 pub const OFF_APPROVE: u64 = 13;
 pub const OFF_DECLINE: u64 = 14;
-pub const OFF_FILE: u64 = 15; // 15..=29
-/// a node for each of a post's first 15 files, numbered across its blocks (a grid shows 8)
-pub const FILE_NODES: u64 = 15;
+pub const OFF_FILE: u64 = 15; // 15..=28
+/// a node for each of a post's first 14 files, numbered across its blocks (a grid shows 8)
+pub const FILE_NODES: u64 = 14;
+/// dd-files: a chart post's open-in-window button (chart_post.rs)
+pub const OFF_CHART: u64 = 29;
 
 /// What a block is drawn with. `post` is the id of what holds the blocks: a post's, or a pane's key (next-panes
 /// draws its lists and files with these).
@@ -39,6 +41,8 @@ pub struct Bx<'a> {
     pub index: usize,
     /// the post's files drawn so far, this frame: a Files block's tiles take the nodes after them
     pub files: std::cell::Cell<usize>,
+    /// dd-files: the block of a chart post's chart, whose card opens in a window (chart_post.rs)
+    pub chart: Option<&'a str>,
 }
 
 pub fn tone_color(p: &Palette, tone: i32) -> Rgba {
@@ -108,7 +112,7 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
                 None => el,
             }
         }
-        Some(Family::Chart(c)) => chart_view(c, bx, &key),
+        Some(Family::Chart(c)) => chart_view(c, bx, &key, &b.id),
         Some(Family::List(l)) => list_view(l, bx, &key),
         Some(Family::Files(f)) => files_view(f, bx, block_ix),
         Some(Family::Code(c)) => post_code_view(c, bx, &key),
@@ -558,8 +562,10 @@ fn cell_text(c: &Cell, fmt_: Option<&pb::chart::NumberFormat>) -> String {
     }
 }
 
-fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
+fn chart_view(c: &Chart, bx: &Bx, key: &SharedString, block: &str) -> AnyElement {
     let p = bx.p;
+    // dd-files: a chart post's card opens in a window, by a button at its top right (chart_post.rs)
+    let opens = bx.chart == Some(block);
     let t = table(c);
     // dd-posts (VEL-101): lines, areas, scatters, pies and heatmaps as the telemetry board draws them
     let plot = matches!(c.r#type.to_i32(), 2 | 3 | 5 | 6 | 8);
@@ -588,6 +594,7 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
             .border_1()
             .border_color(edge)
             .child(body)
+            .when(opens, |d| d.relative().child(crate::chart_post::open_button(bx, block, key)))
             .into_any_element();
     }
     div()
@@ -605,6 +612,7 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         .when(plot, |d| d.w_full())
         .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
         .child(body)
+        .when(opens, |d| d.relative().child(crate::chart_post::open_button(bx, block, key)))
         .into_any_element()
 }
 

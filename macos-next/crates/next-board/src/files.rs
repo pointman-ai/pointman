@@ -342,6 +342,22 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// dd-files: a post of a test's own in `thread`, or one there already put back as given (an agent's update_block):
+    /// the board changes, as with a post coming in or changing.
+    pub fn put_post(&mut self, thread: &str, post: Post) {
+        match self.posts.iter_mut().find(|(t, _)| t == thread) {
+            Some((_, ps)) => {
+                let ps = std::sync::Arc::make_mut(ps);
+                match ps.iter_mut().find(|p| p.id == post.id) {
+                    Some(p) => *p = post,
+                    None => ps.push(post),
+                }
+            }
+            None => self.posts.push((thread.to_string(), std::sync::Arc::new(vec![post]))),
+        }
+        self.changes += 1;
+    }
+
     /// A test's own images, on a new post in `thread` (made if the fixture hasn't it): each an image file at one
     /// version, its bytes at its path. Their ids, in order.
     pub fn post_images(&mut self, thread: &str, paths: &[PathBuf]) -> Vec<String> {

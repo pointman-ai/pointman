@@ -16,6 +16,8 @@
 //! Sizes are rems; colours come from `next_theme::palette(cx)`; data comes only from `Board`.
 
 pub mod blocks;
+/// dd-files: a chart post and its open-in-window button
+pub mod chart_post;
 pub mod ctx;
 pub mod fmt;
 pub mod fold;
@@ -47,7 +49,7 @@ use next_ui::{Rects, arect, forget};
 pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
 pub use post::post_view;
 
-use blocks::{FILE_NODES, OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
+use blocks::{FILE_NODES, OFF_APPROVE, OFF_CHART, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
 use post::{A_FOLD0, A_OFF0, A_PILL, A_POST0, A_ROOT, A_STATUS0, FOLDS, PER_POST, fold_node};
 
 /// A post by the same person within this many seconds of the one before it has no name or face of its own.
@@ -1115,6 +1117,11 @@ impl Screen for ThreadView {
                         }
                         None => continue,
                     },
+                    // a chart post's open-in-window button (dd-files)
+                    OFF_CHART => {
+                        k.set_label(chart_post::OPEN);
+                        k.set_description(chart_post::OPEN_HELP);
+                    }
                     _ => continue,
                 }
                 nodes.push((NodeId(id), k));
@@ -1324,6 +1331,10 @@ impl Screen for ThreadView {
                     cx.notify();
                     return true;
                 }
+                None => return false,
+            },
+            OFF_CHART => match chart_post::of(&post) {
+                Some((b, _)) => PostEvent::OpenChart { post: post.id.clone(), block: b.id.clone() },
                 None => return false,
             },
             _ => return false,
@@ -2242,6 +2253,45 @@ mod tests {
         assert!(view.update(cx, |v, cx| v.act(&click(last), cx)));
         cx.run_until_parked();
         assert_eq!(opened.borrow().last(), files.last(), "the last tile opens the last file, not the first block's");
+    }
+
+    /// dd-files: a chart post's card has its open-in-window button, a node of its own, and a press asks for its chart's
+    /// window; a chart among a post's other blocks has none (Every block's post_70002 has four).
+    #[gpui::test]
+    fn a_chart_posts_card_opens_its_window_and_other_charts_dont(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79001", "thread": {"id": "thr_30003"},
+            "author": {"id": "mem_2", "name": "James"}, "createdAt": "2026-11-12T10:00:00Z", "blocks": [
+                {"id": "block_79001", "text": {"markdown": "Builds this week"}},
+                {"id": "block_79002", "chart": {"type": "TYPE_BAR", "title": "Builds", "palette": "PALETTE_CATEGORICAL",
+                    "data": {"columns": ["day", "builds"], "rows": [["Mon", 3], ["Tue", 5]]}}}]}))
+        .unwrap();
+        board.borrow_mut().put_post("thr_30003", post);
+        let shared: next_board::SharedBoard = board.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(shared, "thr_30003", cx));
+        let asked = Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = asked.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if let PostEvent::OpenChart { post, block } = e {
+                    seen.borrow_mut().push((post, block));
+                }
+            })
+        });
+        let button = |view: &Entity<ThreadView>, post: &str, cx: &mut gpui::VisualTestContext| {
+            let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == post)).expect("the post");
+            view.update(cx, |v, cx| v.select(Some(ix), cx));
+            cx.update(|window, cx| window.draw(cx).clear());
+            let id = post::base_of(ix) + OFF_CHART;
+            view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| (id, n.label().unwrap_or_default().to_string())))
+        };
+        let (id, label) = button(&view, "post_79001", cx).expect("the chart post's button, in the tree");
+        assert_eq!(label, chart_post::OPEN);
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
+        cx.run_until_parked();
+        assert_eq!(asked.borrow().as_slice(), [("post_79001".to_string(), "block_79002".to_string())], "its chart's window asked for");
+        assert_eq!(button(&view, "post_70002", cx), None, "four charts among a post's blocks: no button");
     }
 
     fn click(id: u64) -> accesskit::ActionRequest {
