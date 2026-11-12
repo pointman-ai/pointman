@@ -334,14 +334,18 @@ fn package(id: &str, name: &str, version: &str, extra: &str) -> Vec<u8> {
 
 /// A client extension's package: a `[client]` and no `[run]` (AGC-17).
 fn client_package(id: &str, name: &str, version: &str) -> Vec<u8> {
-    let manifest = format!(
+    pack(&client_manifest(id, name, version), id)
+}
+
+/// A client's extension.toml: its program from npm's @toy/cli.
+fn client_manifest(id: &str, name: &str, version: &str) -> String {
+    format!(
         "[extension]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\npublisher = \"aurelio\"\nsummary = \"x\"\n\n\
          [client]\nbinaries = [\"{id}\"]\nprotocol = \"text\"\nhome_env = \"TOY_HOME\"\napi_keys = [\"TOY_API_KEY\"]\n\
          [client.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
          [client.run]\nargs = [\"-p\", \"{{prompt}}\", \"{{model}}\", \"{{mcp}}\", \"{{instructions}}\"]\n\
          model = [\"--model\", \"{{value}}\"]\n"
-    );
-    pack(&manifest, id)
+    )
 }
 
 fn pack(manifest: &str, id: &str) -> Vec<u8> {
@@ -1040,8 +1044,52 @@ fn add_installs_a_clients_extension_then_its_program() {
     // and `pointman upgrade toyc` does both too
     release("0.1.2", &["0.1.0", "0.1.1", "0.1.2"]);
     let (code, out, err) = m.pointman(&["upgrade", "toyc"]);
-    assert!(out.contains("toyc 0.1.1 → 0.1.2"), "{code} {out}{err}");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("toyc 0.1.1 → 0.1.2") && out.contains("left as it is"), "{out}");
     assert!(m.dir.join("installed/toyc/0.1.2/extension.toml").exists());
+}
+
+/// A client whose newer package gets its program from somewhere else: `pointman upgrade` installs the program the new
+/// manifest names, after the package, not the old one's before it (AGC-86).
+#[test]
+fn upgrade_installs_a_clients_program_from_its_new_package() {
+    let core = Core::start();
+    let m = Machine::new("clientsrc", &core, false);
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin-arm64",
+        ("macos", _) => "darwin-x64",
+        (_, "aarch64") => "linux-arm64",
+        _ => "linux-x64",
+    };
+    // each version's program is its maker's download from its own place
+    let release = |v: &str, all: &[&str], from: &str| {
+        let (dir, program) = (m.dir.join("sources").join(from), format!("#!/bin/sh\necho {from}\n"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(platform), &program).unwrap();
+        let install = format!(
+            "from = \"binary\"\nurl = \"file://{}/{{platform}}\"\nsha256 = {{ {platform} = \"{}\" }}",
+            dir.display(),
+            sha(program.as_bytes())
+        );
+        let manifest =
+            client_manifest("toyb", "Toy Binary", v).replace("from = \"npm\"\npackage = \"@toy/cli\"", &install);
+        core.set("GET /v1/packages", packages(&[("toyb", "Toy Binary", v)]));
+        core.set("GET /v1/packages/toyb/versions", approved(all));
+        core.set("GET /v1/extensions/toyb/package", bytes(pack(&manifest, "toyb"), v, "x.tar.gz"));
+    };
+    let ours = m.dir.join("home/.local/share/message-board/clients/toyb/bin/toyb");
+    release("0.1.1", &["0.1.1"], "old");
+    let (code, out, err) = m.pointman(&["add", "toyb", "--nodes", "studio"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(std::fs::read_to_string(&ours).unwrap(), "#!/bin/sh\necho old\n", "{out}");
+
+    release("0.1.2", &["0.1.1", "0.1.2"], "new");
+    let (code, out, err) = m.pointman(&["upgrade", "toyb"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("toyb 0.1.1 → 0.1.2"), "{out}");
+    assert!(m.dir.join("installed/toyb/0.1.2/extension.toml").exists());
+    assert_eq!(std::fs::read_to_string(&ours).unwrap(), "#!/bin/sh\necho new\n", "{out}");
 }
 
 #[test]
