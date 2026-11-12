@@ -2488,6 +2488,13 @@ impl Board for LiveBoard {
         task_close::archive_project(&self.shared, &self.client, key, archive)
     }
 
+    fn set_project_auto(&mut self, key: &str, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("a project's auto mode", None) {
+            return Err(why);
+        }
+        task_close::set_auto(&self.shared, &self.client, key, on)
+    }
+
     /// a machine's settings change: never from a client held to one thread (it names no thread)
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         if let Some(why) = self.withheld(if approve { "approving it" } else { "declining it" }, None) {

@@ -164,6 +164,38 @@ pub(crate) fn archive_project(shared: &Arc<Shared>, client: &Client, key: &str, 
     Ok(())
 }
 
+/// A project's Auto mode at once, then UpdateProject {changes: {auto}, update_mask: auto}; back if core turns it down.
+pub(crate) fn set_auto(shared: &Arc<Shared>, client: &Client, key: &str, on: bool) -> Result<(), String> {
+    use next_board::project_writes as pw;
+    let (was, made) = {
+        let mut st = shared.state.lock().unwrap();
+        let p = st.projects.iter_mut().find(|p| p.key == key || p.id == key).ok_or("That project isn't loaded here")?;
+        if p.auto == on {
+            return Ok(());
+        }
+        let was = p.clone();
+        p.auto = on;
+        (was, p.clone())
+    };
+    shared.changed();
+    let (line, id, req) = (pw::auto_refused(&was.key), was.id.clone(), pw::auto_request(&was.key, on));
+    send(shared, client, Job {
+        method: "UpdateProject",
+        req,
+        late: None,
+        back: Box::new(move |st, e| {
+            let p = st.projects.iter_mut().find(|p| p.id == id)?;
+            if *p != made {
+                return None;
+            }
+            *p = was;
+            Some(format!("{line}: {}", words(e)))
+        }),
+        took: Box::new(|_, _| {}),
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

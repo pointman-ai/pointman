@@ -49,7 +49,7 @@ pub const A_ARCHIVED_BAR: u64 = 9_761;
 pub const A_UNARCHIVE: u64 = 9_762;
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 13] = [
+pub const RUNS: [&str; 14] = [
     "thread.rename",
     "thread.archive",
     "thread.stop_sync",
@@ -63,8 +63,9 @@ pub const RUNS: [&str; 13] = [
     "task.delete",
     "task.close_duplicate",
     "task.move_project",
-    // a project's (Archive or Restore, ⇧⌘A)
+    // a project's (Archive or Restore, ⇧⌘A; its settings, ⌘I)
     "project.archive",
+    "project.settings",
 ];
 
 /// What a row's menu is on (ThreadMenuRow.Scope, NeedsTarget).
@@ -183,6 +184,14 @@ impl Root {
         }
         if id == "project.archive" {
             return self.archive_key(window, cx);
+        }
+        if id == "project.settings" {
+            let Some(v) = self.keys_projects() else {
+                self.status = "Open a project's board first".into();
+                cx.notify();
+                return false;
+            };
+            return v.update(cx, |v, cx| v.open_settings(cx));
         }
         let Some(thread) = self.current_thread() else { return false };
         let done = match id {

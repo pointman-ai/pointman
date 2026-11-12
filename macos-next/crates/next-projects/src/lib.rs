@@ -16,6 +16,8 @@ pub mod model;
 pub mod task_close;
 // dd-tasks: Duplicate of… and Move to Project…'s picker (VEL-104)
 pub mod task_pick;
+// dd-tasks: a project's settings, ⌘I (VEL-104)
+pub mod project_settings;
 
 use std::collections::HashMap;
 
@@ -283,6 +285,9 @@ pub struct ProjectsView {
     delete_asked: Option<String>,
     /// dd-tasks: Duplicate of… or Move to Project…'s picker, while it's up (task_pick.rs)
     pick: Option<task_pick::Pick>,
+    /// dd-tasks: the open board's settings are up, and core's refusal of the last change (project_settings.rs)
+    settings_open: bool,
+    settings_failed: Option<String>,
 }
 
 /// The screen: the projects list.
@@ -325,6 +330,8 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             card_scroll: gpui::ScrollHandle::new(),
             delete_asked: None,
             pick: None,
+            settings_open: false,
+            settings_failed: None,
         }
     })
 }
@@ -1674,6 +1681,10 @@ impl ProjectsView {
         if self.pick.is_some() && self.pick_key(e, cx) {
             return;
         }
+        // dd-tasks: the settings' keys while they're up (project_settings.rs)
+        if self.settings_open && self.settings_key(e, cx) {
+            return;
+        }
         if self.choosing() && self.choosing_key(e, cx) {
             return;
         }
@@ -1897,6 +1908,7 @@ impl Render for ProjectsView {
             .children(toast)
             // dd-tasks: Duplicate of… and Move to Project…'s picker over it all (task_pick.rs)
             .children(self.pick_el(&p, cx))
+            .children(self.settings_el(&p, cx))
     }
 }
 
@@ -2011,6 +2023,7 @@ impl Screen for ProjectsView {
             card::A_CARD_MORE => self.toggle_card_menu(card::CardMenu::More, cx),
             i if card::clicks(i) => return self.card_click(i, cx),
             i if task_pick::clicks(i) => return self.pick_click(i, cx),
+            i if project_settings::clicks(i) => return self.settings_click(i, cx),
             i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
                 let rows = self.plan().timeline(self.today, self.unscheduled);
                 if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {

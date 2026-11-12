@@ -1498,6 +1498,10 @@ pub trait Board {
     fn archive_project(&mut self, _key: &str, _archive: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// A project's Auto mode on or off (UpdateProject `auto`), at once
+    fn set_project_auto(&mut self, _key: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -3145,6 +3149,9 @@ impl Board for FixtureBoard {
     }
     fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
         self.write_archive_project(key, archive)
+    }
+    fn set_project_auto(&mut self, key: &str, on: bool) -> Result<(), String> {
+        self.write_auto(key, on)
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
