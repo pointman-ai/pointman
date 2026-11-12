@@ -176,6 +176,20 @@ impl Pick {
     }
 }
 
+/// a post's tables' nodes for VoiceOver (VEL-62): 100_000_000 up, under the tree's scope (next-ui's SCOPE)
+pub const A_TABLE0: u64 = 100_000_000;
+
+/// The node of post `ix`'s table `t` (its `t`th), of its row `r`, or of that row's cell `c`: tables 2_000 ids apart
+/// (rows 40 apart, at most 48 rows and 39 cells a row), posts 20_000.
+pub fn table_node(ix: usize, t: usize, at: Option<(usize, Option<usize>)>) -> u64 {
+    let base = A_TABLE0 + ix as u64 * 20_000 + t.min(9) as u64 * 2_000;
+    match at {
+        None => base,
+        Some((r, None)) => base + 1 + r.min(48) as u64 * 40,
+        Some((r, Some(c))) => base + 2 + r.min(48) as u64 * 40 + c.min(38) as u64,
+    }
+}
+
 /// The picked cells as rows of tab-separated words (a tab or new line in a cell a space), as TablePicks copies them.
 pub fn tsv(words: &[Vec<String>], pick: &Pick) -> String {
     pick.rows()

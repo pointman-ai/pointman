@@ -200,13 +200,26 @@ pub fn post_link(thread: &str, post: &str) -> String {
 impl Root {
     /// A post's Menu (a right-click, VoiceOver's Show Menu) or More (its hover ⋯) from a thread's posts: its menu there.
     /// `thread`: the posts' own (None: the window's open thread); `side`: the side thread's root, from one.
+    /// And a reaction right-clicked (who reacted, each opening their profile: ReactionsRow's menu), and a decision's
+    /// Other… (your own words in the reply box, post_keys.rs).
     pub(crate) fn post_menu_event(&mut self, e: next_posts::PostEvent, thread: Option<String>, side: Option<String>, cx: &mut Context<Self>) {
+        let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
         let (post, at, full) = match e {
             next_posts::PostEvent::Menu { post, at } => (post, at, true),
             next_posts::PostEvent::More { post, at } => (post, at, false),
+            next_posts::PostEvent::Reactors { post, at, who } => {
+                let items = who.into_iter().map(|h| item(format!("Open @{h}"), Run::OpenAuthor(h))).collect();
+                self.post_menu = Some(PostMenu { thread, post, at, mine: false, items, react: false, side });
+                cx.notify();
+                return;
+            }
+            next_posts::PostEvent::Other { post } => {
+                self.post_keys.answer = Some((thread, post, side));
+                cx.notify();
+                return;
+            }
             _ => return,
         };
-        let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
         self.open_post_menu(&thread, &post, at, full, side, cx);
     }
 
@@ -316,8 +329,8 @@ impl Root {
         if let Some((menu, run)) = self.post_menu_deferred.take() {
             self.post_menu_run(&menu, run, window, cx);
         }
-        // and a workflow w asked for, once its view is there (post_keys.rs)
-        self.post_keys_frame(cx);
+        // and a workflow w asked for once its view is there, a decision's Other… (post_keys.rs)
+        self.post_keys_frame(window, cx);
         forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
     }
 
@@ -903,6 +916,28 @@ mod tests {
         emit(&root, cx, next_posts::PostEvent::More { post: need.post.clone(), at });
         assert_eq!(menu(&root, cx).map(|m| m.post), Some(need.post.clone()), "the ⋯ opens its menu");
         assert!(!labels(&root, cx, A_POST_MENU).contains(&"Mark Complete".to_string()));
+    }
+
+    /// A reaction right-clicked: who put it there, each opening their profile; a decision's Other…: the reply box takes
+    /// your own words as its answer, the keys in it.
+    #[gpui::test]
+    fn who_reacted_opens_their_profiles_and_other_answers_in_your_words(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _, _, decision) = window(cx);
+        let at = gpui::point(px(200.), px(150.));
+        emit(&root, cx, next_posts::PostEvent::Reactors { post: decision.clone(), at, who: vec!["velocity".into(), "cairn".into()] });
+        assert_eq!(labels(&root, cx, A_POST_MENU), ["Open @velocity", "Open @cairn"]);
+        let asked = cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let m = r.post_menu.clone().unwrap();
+                r.post_menu_run(&m, Run::OpenAuthor("cairn".into()), window, cx);
+                r.refs_deferred.as_ref().map(|x| x.title.clone())
+            })
+        });
+        assert_eq!(asked.as_deref(), Some("cairn"), "their profile asked for");
+        emit(&root, cx, next_posts::PostEvent::Other { post: decision.clone() });
+        draw(cx);
+        let reply = root.read_with(cx, |r, _| r.reply.clone());
+        assert_eq!(reply.read_with(cx, |r, _| r.editing().map(|e| (e.post.clone(), e.answer))), Some((decision, true)));
     }
 
     /// Copy Text, Copy Link: on the clipboard, the status line saying so (Swift's notices).

@@ -1127,6 +1127,39 @@ impl Screen for ThreadView {
                 nodes.push((NodeId(ring::A_RING), k));
                 kids.push(NodeId(ring::A_RING));
             }
+            // its tables, for VoiceOver: a Table of Rows of Cells, where they were painted (VEL-62; select.rs)
+            let prefix = format!("{}-b", post.id);
+            let mut tables: Vec<(String, select::TableMap)> =
+                self.ctx.tables.borrow().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, t)| (k.clone(), t.clone())).collect();
+            tables.sort_by(|a, b| a.0.cmp(&b.0));
+            for (t, (_, map)) in tables.iter().enumerate().take(10) {
+                let mut rows = vec![];
+                for (r, (cells, words)) in map.cells.iter().zip(&map.words).enumerate().take(49) {
+                    let mut kids_r = vec![];
+                    for (c, (b, w)) in cells.iter().zip(words).enumerate().take(39) {
+                        let id = select::table_node(ix, t, Some((r, Some(c))));
+                        let mut cell = Node::new(Role::Cell);
+                        cell.set_label(w.clone());
+                        cell.set_bounds(arect(*b));
+                        nodes.push((NodeId(id), cell));
+                        kids_r.push(NodeId(id));
+                    }
+                    let id = select::table_node(ix, t, Some((r, None)));
+                    let mut row = Node::new(Role::Row);
+                    if let (Some(a), Some(z)) = (cells.first(), cells.last()) {
+                        row.set_bounds(arect(a.union(z)));
+                    }
+                    row.set_children(kids_r);
+                    nodes.push((NodeId(id), row));
+                    rows.push(NodeId(id));
+                }
+                let id = select::table_node(ix, t, None);
+                let mut table = Node::new(Role::Table);
+                table.set_label("Table");
+                table.set_children(rows);
+                nodes.push((NodeId(id), table));
+                kids.push(NodeId(id));
+            }
             n.set_children(kids);
             nodes.push((NodeId(base), n));
             top.push(NodeId(base));
@@ -1437,6 +1470,58 @@ mod tests {
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
         draw(cx);
         assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("iOS\tpass\nMac\tfail"));
+        // for VoiceOver: a Table of Rows of Cells, the header's first (VEL-62)
+        let tree = view.read_with(cx, |v, cx| v.fragment(cx));
+        let id = |ix: usize, at| tree.nodes.iter().find(|(n, _)| n.0 == select::table_node(ix, 0, at)).map(|(_, n)| n.clone());
+        let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == "post_79301")).unwrap();
+        let table = id(ix, None).expect("its table's node");
+        assert_eq!((table.role(), table.children().len()), (Role::Table, 3), "a header and two rows");
+        let row = id(ix, Some((1, None))).expect("its first row");
+        assert_eq!(row.role(), Role::Row);
+        let cells: Vec<String> = row.children().iter().filter_map(|c| tree.nodes.iter().find(|(n, _)| n == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
+        assert_eq!(cells, ["iOS", "pass", "ok"]);
+    }
+
+    /// VEL-101: a reaction says who put it there (its help tag, and its right-click: Reactors with their handles, not
+    /// the post's menu); an open decision you decide has Other…, which asks for your own words; an extension's block
+    /// draws its fallback blocks.
+    #[gpui::test]
+    fn who_reacted_other_and_an_extensions_fallback(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let custom: Post = serde_json::from_value(json!({"id": "post_79401", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"custom": {"type": "resolve.timeline", "fallback": [{"text": {"markdown": "Timeline: 3 clips"}}]}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        let (thread, decision) = f.first_open_decision().unwrap();
+        f.arrive(custom);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, &thread, cx));
+        let seen: Rc<std::cell::RefCell<Vec<PostEvent>>> = Rc::default();
+        let s2 = seen.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| s2.borrow_mut().push(e)));
+        cx.simulate_resize(gpui::size(px(900.), px(2400.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        let words: Vec<String> = view.read_with(cx, |v, _| v.ctx().text_regions().into_iter().filter(|r| r.post == "post_79401").map(|r| r.text).collect());
+        assert_eq!(words, ["Timeline: 3 clips"], "the extension's fallback, drawn");
+        let chip = cx.debug_bounds(Box::leak(format!("reaction {decision} ✅").into_boxed_str())).expect("its ✅").center();
+        cx.simulate_mouse_down(chip, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        let got = seen.borrow().clone();
+        assert!(got.iter().any(|e| matches!(e, PostEvent::Reactors { post, who, .. } if *post == decision && who == &vec!["velocity".to_string()])), "{got:?}");
+        assert!(!got.iter().any(|e| matches!(e, PostEvent::Menu { .. })), "not the post's menu");
+        let key = view.read_with(cx, |v, _| {
+            let p = v.posts().iter().find(|p| p.id == decision).unwrap();
+            let ix = p.blocks.iter().position(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Ask(_)))).unwrap();
+            format!("{}-b{ix}", p.id)
+        });
+        let other = cx.debug_bounds(Box::leak(format!("decision-other {key}").into_boxed_str())).expect("Other…").center();
+        cx.simulate_click(other, Modifiers::none());
+        cx.run_until_parked();
+        assert!(seen.borrow().iter().any(|e| *e == PostEvent::Other { post: decision.clone() }));
     }
 
     /// VEL-101: a post's line, area, scatter, pie and heatmap charts draw their marks (next-trace's chart::draw, the

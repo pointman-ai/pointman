@@ -76,7 +76,7 @@ impl Root {
                     let _ = me.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                 }
                 // dd-posts: a post's menu (post_menu.rs)
-                e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. }) => {
+                e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                     let _ = me.update(cx, |r, cx| r.post_menu_event(e, Some(on.clone()), Some(side_root.clone()), cx));
                 }
                 _ => {}

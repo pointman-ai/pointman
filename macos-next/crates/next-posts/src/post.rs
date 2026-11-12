@@ -461,6 +461,10 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
     for (i, r) in a.reactions.iter().enumerate() {
         let mine = r.by.iter().any(|m| m.name == ctx.me);
         let (c2, post, emoji) = (ctx.clone(), item.post.id.clone(), r.emoji.clone());
+        // who reacted: in its help tag, and its right-click's menu (ReactionsRow: `help`, `contextMenu`)
+        let who: Vec<String> = r.by.iter().map(|m| ctx.member_handle(&m.id, &m.name)).collect();
+        let tip = who.iter().map(|h| format!("@{h}")).collect::<Vec<_>>().join(", ");
+        let (c3, post3, sel) = (ctx.clone(), item.post.id.clone(), format!("reaction {} {}", item.post.id, r.emoji));
         let node = base + OFF_REACT + (i.min(5)) as u64;
         row = row.child(
             div()
@@ -482,6 +486,13 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
                 .child(track(&ctx.rects, node))
                 .child(r.emoji.clone())
                 .child(div().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).child(r.by.len().to_string()))
+                .debug_selector(move || sel.clone())
+                .tooltip(next_ui::tip(tip))
+                .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| {
+                    // its own menu, not the post's
+                    cx.stop_propagation();
+                    c3.emit(PostEvent::Reactors { post: post3.clone(), at: e.position, who: who.clone() }, cx)
+                })
                 .on_click(move |_, _, cx| c2.emit(PostEvent::React { post: post.clone(), emoji: emoji.clone() }, cx)),
         );
     }

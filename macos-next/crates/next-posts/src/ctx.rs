@@ -35,6 +35,11 @@ pub enum PostEvent {
     Menu { post: String, at: gpui::Point<gpui::Pixels> },
     /// dd-posts (VEL-101): the ⋯ on a hovered post's corner, where: its menu without Needs You (Swift's `full: false`)
     More { post: String, at: gpui::Point<gpui::Pixels> },
+    /// dd-posts (VEL-101): a reaction right-clicked, where, and who put it there (their handles): each one's profile
+    /// to open (ReactionsRow's menu)
+    Reactors { post: String, at: gpui::Point<gpui::Pixels>, who: Vec<String> },
+    /// dd-posts (VEL-101): a decision's Other…: your own words as its answer (DecisionCard.swift)
+    Other { post: String },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the
