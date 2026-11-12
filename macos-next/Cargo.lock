@@ -3781,15 +3781,19 @@ name = "next-live"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "block2 0.6.2",
  "buffa-types",
  "chacha20poly1305",
  "futures",
  "hkdf",
+ "hmac",
  "image",
  "next-board",
  "next-device",
  "objc2 0.6.5",
  "objc2-av-foundation",
+ "objc2-avf-audio",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
@@ -3831,6 +3835,7 @@ dependencies = [
  "block2 0.6.2",
  "gpui",
  "gpui-a11y",
+ "image",
  "next-actions",
  "next-board",
  "next-pinned",
@@ -4332,7 +4337,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
  "objc2 0.6.5",
+ "objc2-core-audio-types",
  "objc2-foundation 0.3.2",
 ]
 

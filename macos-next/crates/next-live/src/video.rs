@@ -1094,8 +1094,13 @@ mod tests {
     fn a_screens_live_pane_opens_signed_with_a_video_key_and_its_pictures_come_on_its_path() {
         use next_board::Board;
         use next_device::stand_in::{self, StandIn, verify};
-        let (url, seen) = stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+        let signer = Arc::new(StandIn::new());
+        let key = next_device::DeviceKey::new(signer.clone());
+        let fp = key.fingerprint().unwrap();
+        let (url, seen) = stand_in::core(move |method, path, _| match (method, path.split('?').next().unwrap()) {
             ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_2", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            // this test's device, in: the board's own device check reads this list, and a device it doesn't find is a Problem
+            ("GET", "/v1/me/devices") => (200, json!({"devices": [{"id": "dev_9", "fingerprint": fp, "state": "STATE_JOINED"}]})),
             ("GET", p) if p.ends_with("/extensions") => (200, json!({"extensions": [{"id": "screen", "name": "screen",
                 "panes": [{"id": "live", "title": "Screen", "format": "FORMAT_VIDEO"}],
                 "nodes": [{"machine": {"id": "machine_4", "name": "mac-m4"}, "state": "running"}]}]})),
@@ -1105,9 +1110,9 @@ mod tests {
             _ => (200, json!({})),
         });
         let mut b = crate::LiveBoard::open(&url, "tok");
-        let signer = Arc::new(StandIn::new());
-        *b.shared.key.lock().unwrap() = Some(next_device::DeviceKey::new(signer.clone()));
-        *b.shared.device.lock().unwrap() = Some(next_board::DeviceState::In);
+        *b.shared.key.lock().unwrap() = Some(key);
+        b.shared.want(crate::Want::Device);
+        until("this Mac's device in", || b.device_state() == Some(next_board::DeviceState::In));
         let trust = Arc::new(next_device::trust::MachineTrust::in_memory());
         trust.trust(&next_device::trust::fingerprint_of_key(MACHINE_PUBLIC).unwrap(), "machine_4").unwrap();
         *b.shared.trust.lock().unwrap() = Some(trust);
