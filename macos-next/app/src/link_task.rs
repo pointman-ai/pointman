@@ -211,11 +211,14 @@ impl Root {
                 })
                 .on_click(cx.listener(move |root, _, _, cx| root.link_pick(&row, cx)))
         });
-        let said = match () {
-            _ if !rows.is_empty() => None,
-            _ if waiting => Some("Finding tasks…"),
-            _ if l.query.trim().is_empty() => Some("No suggestions: type to find a task"),
-            _ => Some("No task matches"),
+        let said = if !rows.is_empty() {
+            None
+        } else if waiting {
+            Some("Finding tasks…")
+        } else if l.query.trim().is_empty() {
+            Some("No suggestions: type to find a task")
+        } else {
+            Some("No task matches")
         };
         let field = div()
             .relative()
@@ -377,7 +380,10 @@ mod tests {
         assert!(picker(&root, cx).is_none(), "closed");
         assert_eq!(task_ids(&fixture, &thread, &decision), [s[1].task.clone()]);
         assert_eq!(status(&root, cx), post_tasks::linked_said(&s[1].task_ref));
+        // the decision again (a board change can move the window's pick), then ⇧T
+        select(&root, cx, &fixture, &thread, &decision);
         assert!(run(&root, cx, "post.link_task"));
+        assert_eq!(picker(&root, cx).map(|l| (l.post, l.linked)), Some((decision.clone(), vec![s[1].task.clone()])), "on the decision, its task known");
         let name = s[1].task_ref.clone();
         root.update(cx, |r, _| {
             if let Some(l) = r.post_keys.link.as_mut() {

@@ -69,7 +69,7 @@ impl Root {
 
     /// One of KEYS on a side thread's selected post (its panel `key`); none picked: its newest is picked first.
     pub(super) fn run_side_post_key(&mut self, key: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let side = self.panels.inside.get(key).or(match self.panels.held.get(key) {
+        let side = self.panels.inside.get(key).or_else(|| match self.panels.held.get(key) {
             Some(super::panels::Panel::Side(s)) => Some(s),
             _ => None,
         });
