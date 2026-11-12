@@ -196,6 +196,23 @@ const CORE_CALLS: &[(&str, &str)] = &[
 /// for its installations, so agents work on GitHub as the App's bot and not as a person. No other extension gets them.
 const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST", "/v1/node/github/token")];
 
+/// And core's posts as the extension's robot member sees them, for one whose permissions say `read = true` (EXT-151;
+/// James, thread 49759 [54148]), GET only: `posts` (those linking pages), `posts/search`, and `threads/{id}/posts`.
+/// The node names the extension to core (`extension=`), over any the extension sent.
+const READ_POSTS: &str = "/v1/node/ext/";
+
+/// Whether a path is one of [`READ_POSTS`]' routes.
+fn reads_posts(path: &str) -> bool {
+    match path.strip_prefix(READ_POSTS) {
+        Some("posts" | "posts/search") => true,
+        Some(rest) => rest
+            .strip_prefix("threads/")
+            .and_then(|t| t.strip_suffix("/posts"))
+            .is_some_and(|t| !t.is_empty() && !t.contains('/')),
+        None => false,
+    }
+}
+
 /// And `GET /v1/node/messages/{id}`, for a post the extension made itself (its `files.publish` with a `post`,
 /// whose answer has the `message_id`, or its `board.post`): just its reactions, so a ✅ on a Resolve marker's post
 /// turns the marker green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
@@ -3241,7 +3258,12 @@ impl NodeMethods for Extensions {
                         };
                         return Ok(core_reply(status, &body));
                     }
-                    let ok = (CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                    let reads = m == "GET" && reads_posts(path) && !path.contains("..");
+                    if reads && !manifest.permissions.read {
+                        return Err(format!("{id} may not read posts: its permissions have no read = true").into());
+                    }
+                    let ok = (reads
+                        || CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
                         || (id == "github" && GITHUB_CALLS.iter().any(|(cm, p)| *cm == m && path == *p)))
                         && !path.contains("..");
                     if !ok {
@@ -3261,9 +3283,25 @@ impl NodeMethods for Extensions {
                             _ => None,
                         });
                         let mut query = query.take().unwrap_or_default();
+                        // a key the path repeats (`link=a&link=b`) goes to core as every value, as a list in
+                        // `query` does, not as the last
+                        let mut in_path = Map::new();
                         for pair in query_string.split('&').filter(|x| !x.is_empty()) {
                             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                            query.insert(unescape(k), json!(unescape(v)));
+                            let (k, v) = (unescape(k), json!(unescape(v)));
+                            let all = match in_path.remove(&k) {
+                                None => v,
+                                Some(Value::Array(mut all)) => {
+                                    all.push(v);
+                                    Value::Array(all)
+                                }
+                                Some(first) => Value::Array(vec![first, v]),
+                            };
+                            in_path.insert(k, all);
+                        }
+                        query.extend(in_path);
+                        if reads {
+                            query.insert("extension".into(), json!(id));
                         }
                         self.core(&m, path, query, body).await?
                     };

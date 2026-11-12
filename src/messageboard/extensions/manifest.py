@@ -159,6 +159,8 @@ class Permissions(_Strict):
     agents: bool = Field(default=False, description="it may list the node's agents and their sessions "
                                                     "(agents.sessions)")
     post: bool = Field(default=False, description="it may post text in a thread as its machine (board.post)")
+    # EXT-151 (James, thread 49759 [54148]): core.call's /v1/node/ext/ routes, as its robot member sees the board
+    read: bool = Field(default=False, description="reads the board's posts, as its robot member sees them")
 
     @field_validator("rules")
     @classmethod

@@ -713,6 +713,75 @@ async fn only_the_github_extension_asks_core_for_the_github_app_and_its_tokens()
     }
 }
 
+/// EXT-151 (James, thread 49759 [54148]): an extension whose permissions say `read = true` reads core's posts through
+/// `core.call`, GET only, at `/v1/node/ext/` (`posts`, `posts/search`, `threads/{id}/posts`). The node names the
+/// extension to core itself (`extension=`), over whatever the extension sent, and a list in `query` (the links the
+/// Spacesheep extension looks for, patchbay [54302]) or a key the path repeats reaches core as every value. Without
+/// the permission, each is refused before core is asked; any other method or path there is refused either way.
+#[tokio::test]
+async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
+    let dir = Scratch::new("read");
+    setup(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let links = json!(["https://spacesheep.dev/space/971ae1ce", "https://spacesheep.dev/@james/loft"]);
+    let read = |path: &str, query: Value| json!(["core.call", {"method": "GET", "path": path, "query": query}]);
+    let asks = json!([
+        read("/v1/node/ext/posts", json!({"link": links, "limit": 10, "extension": "sheep"})),
+        read("/v1/node/ext/posts/search?q=diagram&extension=sheep", json!({})),
+        read("/v1/node/ext/threads/5/posts?link=a&link=b&link=c", json!({"order": "newest"})),
+        ["core.call", {"method": "POST", "path": "/v1/node/ext/posts"}],
+        read("/v1/node/ext/threads/5/6/posts", json!({})),
+        read("/v1/node/ext/members", json!({})),
+    ]);
+    let asked = |core: &Mock| -> Vec<Value> {
+        let history = core.history.lock().unwrap();
+        history.iter().filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/ext/"))).cloned().collect()
+    };
+    let refused = |answers: &Value, n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
+
+    // demo's permissions don't say read
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let answers = posts_job(&mut core, &ctl, &node, 570, json!({"post": false, "asks": asks, "calls": []})).await;
+    for n in 0..3 {
+        assert_eq!(refused(&answers, n), "demo may not read posts: its permissions have no read = true", "{answers}");
+    }
+    for n in 3..6 {
+        assert!(refused(&answers, n).starts_with("demo may not call"), "{n}: {answers}");
+    }
+    assert!(asked(&core).is_empty(), "core isn't asked");
+
+    // and now they do
+    drop(node);
+    let manifest = dir.path("ext/demo/0.2.0/extension.toml");
+    let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\"]\nread = true");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(&manifest, with).unwrap();
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(10.0).await.expect("hello again");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran again:\n{}", node.log_text()));
+    let answers = posts_job(&mut core, &ctl, &node, 571, json!({"post": false, "asks": asks, "calls": []})).await;
+    for n in 0..3 {
+        assert!(answers[n]["result"]["status"].is_number(), "core's answer, passed back: {answers}");
+    }
+    for n in 3..6 {
+        assert!(refused(&answers, n).starts_with("demo may not call"), "{n}: {answers}");
+    }
+    let asked = asked(&core);
+    let paths: Vec<&str> = asked.iter().filter_map(|f| f["path"].as_str()).collect();
+    assert_eq!(paths, ["/v1/node/ext/posts", "/v1/node/ext/posts/search", "/v1/node/ext/threads/5/posts"]);
+    // the extension is the node's to say, never the extension's
+    assert!(asked.iter().all(|f| f["method"] == "GET" && f["query"]["extension"] == "demo"), "{asked:?}");
+    assert_eq!(asked[0]["query"]["link"], links, "every link, in order");
+    assert_eq!(asked[0]["query"]["limit"].as_f64(), Some(10.0));
+    assert_eq!(asked[1]["query"]["q"], "diagram");
+    assert_eq!(asked[2]["query"]["link"], json!(["a", "b", "c"]), "a key the path repeats, every value");
+    assert_eq!(asked[2]["query"]["order"], "newest");
+}
+
 /// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs
 /// (`agents.sessions`: the session each resumes, its latest run's thread and folder, EXT-23), and one whose permissions say `post` posts text in a thread as the machine (`board.post`), kept as its own post so
 /// it can read the post back. Without them, each is refused before core is asked.
