@@ -1428,7 +1428,8 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
-    if crate::clients::named(&name).is_some() {
+    // a client an extension adds takes the extension's way below: core's package, then its program (AGC-86)
+    if crate::clients::built_in(&name) {
         return add_client(here, &node, &name, want.as_deref(), pick);
     }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
@@ -1862,8 +1863,9 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
 /// add` installed first (to their newest; one you installed is yours to update). Returns whether one went wrong.
 fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let search = crate::clients::Search::here(None);
-    let (clients, others): (Vec<&String>, Vec<&String>) =
-        asked.iter().partition(|n| crate::clients::named(n).is_some());
+    // a client an extension adds is in both: its program from its maker, and its package from core (AGC-86)
+    let clients: Vec<&String> = asked.iter().filter(|n| crate::clients::named(n).is_some()).collect();
+    let others: Vec<&String> = asked.iter().filter(|n| !crate::clients::built_in(n)).collect();
     let clients: Vec<&str> =
         if asked.is_empty() { search.ours_here() } else { clients.into_iter().map(String::as_str).collect() };
     let mut client_trouble = false;

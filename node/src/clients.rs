@@ -97,6 +97,13 @@ pub fn named(name: &str) -> Option<&'static Client> {
     crate::clientspec::named(name).map(|s| s.client())
 }
 
+/// Whether `name` is a client built into the node (claude, codex, gemini): one that's only its program, from its maker.
+/// A client an extension adds (zcode, grok…) is also that extension's package, and adding or upgrading it again
+/// fetches core's newest package too, or its manifest stays the one first installed (AGC-86).
+pub fn built_in(name: &str) -> bool {
+    crate::clientspec::BUILT_IN.iter().any(|s| s.client().name == name)
+}
+
 /// What a client is called: Codex CLI. Anything else as it is.
 pub fn label(name: &str) -> &str {
     named(name).map_or(name, |c| c.label)

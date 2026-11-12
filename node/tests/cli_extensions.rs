@@ -1003,7 +1003,7 @@ fn add_brings_a_client_into_the_catalogue_first() {
 
 /// A client that isn't built in (AGC-76): core serves its package, the node unpacks its manifest (a `[client]` and no
 /// `[run]`), so the client is known here (`clients::named`), then goes on to the program, which the person already has
-/// in bin/ and keeps.
+/// in bin/ and keeps. Added or upgraded again, it's core's package again, so a new manifest reaches the node (AGC-86).
 #[test]
 fn add_installs_a_clients_extension_then_its_program() {
     let core = Core::start();
@@ -1021,12 +1021,27 @@ fn add_installs_a_clients_extension_then_its_program() {
     assert!(out.contains("is on studio already") && out.contains("left as it is"), "{out}");
     assert!(out.contains("Toy CLI 0.1.0 added on studio"), "{out}");
     assert!(m.dir.join("installed/toyc/0.1.0/extension.toml").exists());
-    // known now: a second add goes the client's way (no package fetched again)
     assert!(core.calls().iter().any(|c| c.contains("/extensions/toyc/package")));
+
+    // known here now, and a newer release in core: adding it again fetches that package, not only the program, or the
+    // manifest would stay 0.1.0's (AGC-86: zcode 0.1.2's program ran with 0.1.1's manifest)
+    let release = |v: &str, all: &[&str]| {
+        core.set("GET /v1/packages", packages(&[("toyc", "Toy CLI", v)]));
+        core.set("GET /v1/packages/toyc/versions", approved(all));
+        core.set("GET /v1/extensions/toyc/package", bytes(client_package("toyc", "Toy CLI", v), v, "x.tar.gz"));
+    };
+    release("0.1.1", &["0.1.0", "0.1.1"]);
     let (code, out, err) = m.pointman(&["add", "toyc", "--nodes", "studio"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert!(out.contains("left as it is"), "{out}");
-    assert!(!core.calls().iter().any(|c| c.contains("/extensions/toyc/package")));
+    assert!(out.contains("Toy CLI 0.1.1 added on studio") && out.contains("left as it is"), "{out}");
+    assert!(m.dir.join("installed/toyc/0.1.1/extension.toml").exists());
+    assert!(core.calls().iter().any(|c| c.contains("/extensions/toyc/package")));
+
+    // and `pointman upgrade toyc` does both too
+    release("0.1.2", &["0.1.0", "0.1.1", "0.1.2"]);
+    let (code, out, err) = m.pointman(&["upgrade", "toyc"]);
+    assert!(out.contains("toyc 0.1.1 → 0.1.2"), "{code} {out}{err}");
+    assert!(m.dir.join("installed/toyc/0.1.2/extension.toml").exists());
 }
 
 #[test]
