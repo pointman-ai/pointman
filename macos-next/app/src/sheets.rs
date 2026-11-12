@@ -3,8 +3,10 @@
 //!
 //! - New Thread: its Title, then its text (Tab and ⇧Tab between them; Return in the title goes to the text, Return in
 //!   the text breaks the line), posted in the open channel, else the first channel that isn't a DM. ⌘↩ posts once
-//!   there's a title. Files can't go with it from here yet: the sheet says so. Esc puts it away and keeps what's typed
-//!   for the next ⌘N (Swift's keepsDraft); posting clears it.
+//!   there's a title. Its files (dd-files, VEL-102): Attach Files…, a drop on the sheet, or ⌘V in its text, each a chip
+//!   going up at once as the reply box's do (Swift's PendingChip), × to take one off; Post waits while one goes up,
+//!   and the first post names them. Esc puts it away and keeps what's typed and its files for the next ⌘N (Swift's
+//!   keepsDraft and keepsDraftFiles); posting clears it.
 //! - New Channel: Name and Topic (Tab between them). Return creates it, and does nothing while the name is blank.
 //! - New Direct Message: a field narrows everyone but you by name or @handle, people and agents first, then robots;
 //!   ↑↓ pick and Return opens the DM with them (the one you have, else a new one).
@@ -21,16 +23,18 @@
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, Window, div, prelude::*, rems};
 use next_reply::looks;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, alpha, pt};
-use next_board::{Member, pb};
+use next_board::{Attachment, Member, Outgoing, Source, pb};
 use next_live::sign_in;
 use next_theme::{Palette, palette};
 use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
-use next_ui::text_input::{Changed, TextInput};
+use next_ui::text_input::{Changed, PastedFiles, PastedImage, TextInput};
 use next_ui::track;
 
 use super::{Area, Root};
@@ -42,7 +46,7 @@ pub const A_SHEET: u64 = 68_000;
 pub const A_SHEET_FIELD0: u64 = 68_001;
 /// New Thread's "Post in #channel"
 pub const A_SHEET_WHERE: u64 = 68_003;
-/// New Thread's word about files
+/// New Thread's Attach Files… (Sign in's word under its field)
 pub const A_SHEET_NOTE: u64 = 68_004;
 /// core's refusal
 pub const A_SHEET_ERROR: u64 = 68_005;
@@ -51,6 +55,10 @@ pub const A_SHEET_CANCEL: u64 = 68_006;
 pub const A_SHEET_GO: u64 = 68_007;
 /// New DM's Robots heading
 pub const A_SHEET_ROBOTS: u64 = 68_008;
+/// New Thread's files: A_SHEET_CHIP0 + the chip's place, its × A_SHEET_CHIP_CLEAR0 + the place
+pub const A_SHEET_CHIP0: u64 = 68_020;
+pub const A_SHEET_CHIP_CLEAR0: u64 = 68_060;
+const CHIPS: usize = 40;
 /// New DM's rows: A_SHEET_ROW0 + the row's place
 pub const A_SHEET_ROW0: u64 = 68_100;
 pub const A_SHEET_END: u64 = 69_000;
@@ -123,6 +131,8 @@ pub struct SignIn {
 pub enum Deferred {
     Go,
     Cancel,
+    /// New Thread's Attach Files…: the file picker
+    Attach,
     /// New DM: the DM with this handle
     Open(String),
     /// the keys to this field
@@ -149,12 +159,31 @@ pub struct Sheet {
     pub deferred: Option<Deferred>,
     /// Sign in: the board and how it's going; None for the others
     pub sign_in: Option<SignIn>,
+    /// New Thread: its files, each going up from when it was added
+    pub files: Vec<SheetFile>,
+    /// a timer draws the chips again while one goes up
+    pub watching: bool,
 }
+
+/// One of New Thread's files: a chip.
+#[derive(Clone)]
+pub struct SheetFile {
+    pub id: u64,
+    pub file: Attachment,
+    /// its upload (`Board::start_upload`, for no thread yet); None where the board takes files as it posts
+    pub ticket: Option<u64>,
+    /// a pasted picture, drawn on its chip
+    pub preview: Option<Arc<gpui::Image>>,
+}
+
+static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
     /// New Thread's title and text when Esc put it away: there again at the next ⌘N (Swift's keepsDraft, for as long as
     /// the app runs); posting clears it
     static DRAFT: RefCell<(String, String)> = RefCell::default();
+    /// and its files, still going up (Swift's keepsDraftFiles)
+    static DRAFT_FILES: RefCell<Vec<SheetFile>> = RefCell::default();
 }
 
 fn is_robot(m: &Member) -> bool {
@@ -187,6 +216,8 @@ impl Root {
         if self.sheet.as_ref().is_some_and(|s| s.kind == Kind::Thread) {
             let v = self.sheet_values(cx);
             DRAFT.with(|d| *d.borrow_mut() = (v[0].clone(), v[1].clone()));
+            let files = self.sheet.as_ref().map(|s| s.files.clone()).unwrap_or_default();
+            DRAFT_FILES.with(|d| *d.borrow_mut() = files);
         }
         let field = |cx: &mut Context<Self>, placeholder: &str, lines: usize| {
             cx.new(|cx| if lines > 1 { TextInput::multiline(cx, placeholder, lines).plain() } else { TextInput::new(cx, placeholder).plain().prompt(looks::prompt) })
@@ -201,10 +232,19 @@ impl Root {
             Kind::Thread => self.sheet_channel(),
             _ => None,
         };
+        let mut files = vec![];
         if kind == Kind::Thread {
             let (title, text) = DRAFT.with(|d| d.borrow().clone());
             fields[0].update(cx, |f, cx| f.set_text(&title, cx));
             fields[1].update(cx, |f, cx| f.set_text(&text, cx));
+            files = DRAFT_FILES.with(|d| std::mem::take(&mut *d.borrow_mut()));
+            // ⌘V in its text: a picture, or files copied in Finder, a chip each, as the reply box takes them (the
+            // tests' paste is the clipboard's alone, never the machine's Finder copy)
+            if !cfg!(test) {
+                fields[1].update(cx, |f, _| f.set_file_paste(Some(next_ui::pasteboard::file_paths)));
+            }
+            cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedFiles, cx| r.sheet_attach_paths(&e.0, cx)).detach();
+            cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedImage, cx| r.sheet_pasted(e, cx)).detach();
         }
         if kind == Kind::Dm {
             // what's typed picks the first again (Swift's onChange of the query)
@@ -219,9 +259,117 @@ impl Root {
         window.focus(&fields[0].focus_handle(cx));
         self.refs = None;
         self.status.clear();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None });
+        let going = !files.is_empty();
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, files, watching: false });
+        if going {
+            self.sheet_watch_uploads(cx);
+        }
         cx.notify();
         true
+    }
+
+    // ---- New Thread's files (dd-files, VEL-102)
+
+    /// Files dropped on the sheet, picked, or copied in Finder and pasted: a chip each, going up at once. One it can't
+    /// take (gone, a folder) says why under the fields; the others are added.
+    pub fn sheet_attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if !self.sheet.as_ref().is_some_and(|s| s.kind == Kind::Thread) {
+            return;
+        }
+        let mut wrong = vec![];
+        for p in paths {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string());
+            match next_reply::attachment(p, &name) {
+                Ok(file) => self.sheet_add_file(file, None, cx),
+                Err(why) => wrong.push(format!("couldn't attach {name}: {why}")),
+            }
+        }
+        if let Some(s) = self.sheet.as_mut() {
+            s.error = (!wrong.is_empty()).then(|| wrong.join("; "));
+        }
+        cx.notify();
+    }
+
+    /// A picture pasted in its text: a chip, named as the reply box names one.
+    fn sheet_pasted(&mut self, e: &PastedImage, cx: &mut Context<Self>) {
+        let ext = match e.0.format {
+            gpui::ImageFormat::Jpeg => "jpg",
+            gpui::ImageFormat::Webp => "webp",
+            gpui::ImageFormat::Gif => "gif",
+            _ => "png",
+        };
+        let n = self.sheet.as_ref().map_or(0, |s| s.files.len()) + 1;
+        let bytes: Arc<[u8]> = Arc::from(e.0.bytes.as_slice());
+        let file = Attachment { name: format!("pasted-image-{n}.{ext}"), mime: e.0.format.mime_type().into(), bytes: e.0.bytes.len(), source: Source::Bytes(bytes) };
+        let preview = Arc::new(gpui::Image::from_bytes(e.0.format, e.0.bytes.clone()));
+        self.sheet_add_file(file, Some(preview), cx);
+    }
+
+    fn sheet_add_file(&mut self, file: Attachment, preview: Option<Arc<gpui::Image>>, cx: &mut Context<Self>) {
+        // it starts going up now, as the Mac's does, for a thread not made yet
+        let ticket = self.board.borrow_mut().start_upload("", &file);
+        let Some(s) = self.sheet.as_mut() else { return };
+        s.files.push(SheetFile { id: NEXT_FILE.fetch_add(1, Ordering::Relaxed), file, ticket, preview });
+        if ticket.is_some() {
+            self.sheet_watch_uploads(cx);
+        }
+        cx.notify();
+    }
+
+    /// Its chip's ×: its upload stops, and it's off the thread.
+    pub fn sheet_remove_file(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(s) = self.sheet.as_mut() else { return };
+        for f in s.files.iter().filter(|f| f.id == id) {
+            if let Some(t) = f.ticket {
+                self.board.borrow_mut().cancel_upload(t);
+            }
+        }
+        s.files.retain(|f| f.id != id);
+        s.error = None;
+        cx.notify();
+    }
+
+    /// Attach Files…: the file picker, any number.
+    fn sheet_choose(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |r, cx| r.sheet_attach_paths(&paths, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Whether one of its files is still going up: Post waits for it (Swift's `uploading`).
+    pub fn sheet_uploading(&self) -> bool {
+        let Some(s) = &self.sheet else { return false };
+        let b = self.board.borrow();
+        s.files.iter().any(|f| f.ticket.and_then(|t| b.upload_state(t)).is_some_and(|u| u.going()))
+    }
+
+    /// While a file goes up, its chip is drawn again every 200 ms, as the reply box's are.
+    fn sheet_watch_uploads(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.sheet.as_mut().filter(|s| !s.watching) else { return };
+        s.watching = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+                let more = this
+                    .update(cx, |r, cx| {
+                        let more = r.sheet_uploading();
+                        cx.notify();
+                        if !more && let Some(s) = r.sheet.as_mut() {
+                            s.watching = false;
+                        }
+                        more
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// The sign-in sheet for `board` (`[board] url`), the keys in its link field; the status line keeps saying it isn't
@@ -330,7 +478,7 @@ impl Root {
         let Some(s) = &self.sheet else { return false };
         let v = self.sheet_values(cx);
         match s.kind {
-            Kind::Thread => s.channel.is_some() && !v[0].trim().is_empty(),
+            Kind::Thread => s.channel.is_some() && !v[0].trim().is_empty() && !self.sheet_uploading(),
             Kind::Channel => !v[0].trim().is_empty(),
             Kind::Dm => self.sheet_picked(cx).is_some(),
             Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
@@ -344,6 +492,7 @@ impl Root {
         let Some(s) = self.sheet.take() else { return };
         if s.kind == Kind::Thread {
             DRAFT.with(|d| *d.borrow_mut() = (values[0].clone(), values[1].clone()));
+            DRAFT_FILES.with(|d| *d.borrow_mut() = s.files.clone());
         }
         if s.typing {
             self.reply.update(cx, |b, cx| b.focus(cx));
@@ -369,7 +518,7 @@ impl Root {
             return;
         }
         let Some(s) = &self.sheet else { return };
-        let (kind, channel) = (s.kind, s.channel.clone());
+        let (kind, channel, sheet_files) = (s.kind, s.channel.clone(), s.files.clone());
         if kind == Kind::SignIn {
             return self.sign_in_go(window, cx);
         }
@@ -377,7 +526,12 @@ impl Root {
         let made = match kind {
             Kind::Thread => {
                 let channel = channel.unwrap_or_default();
-                let made = self.board.borrow_mut().start_thread(&channel, v[0].trim(), v[1].trim());
+                let files: Vec<Attachment> = sheet_files.iter().map(|f| f.file.clone()).collect();
+                // their uploads, in their order: none where the board takes files as it posts
+                let tickets: Vec<u64> = sheet_files.iter().map_while(|f| f.ticket).collect();
+                let tickets = if tickets.len() == files.len() { tickets } else { vec![] };
+                let out = Outgoing { text: v[1].trim().to_string(), files, ..Default::default() };
+                let made = self.board.borrow_mut().start_thread_with(&channel, v[0].trim(), &out, &tickets);
                 made.map(|t| (channel, Some(t.id)))
             }
             Kind::Channel => {
@@ -488,6 +642,7 @@ impl Root {
         match d {
             Deferred::Go => self.sheet_go(window, cx),
             Deferred::Cancel => self.close_sheet(window, cx),
+            Deferred::Attach => self.sheet_choose(cx),
             Deferred::Open(handle) => {
                 if let Some(s) = self.sheet.as_mut() {
                     s.picked = Some(handle);
@@ -656,7 +811,35 @@ impl Root {
                                 .border_color(if s.at == 1 && active { p.accent } else { edge }),
                         ),
                     )
-                    .child(div().relative().child(track(&self.rects, A_SHEET_NOTE)).child(caption("Files can't be attached here yet: post, then add them in the thread".into())));
+                    // Attach Files… and "or drop them here", then a chip for each file (Sheets.swift:64)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(pt(Space::S))
+                            .child(
+                                button("sheet-attach", A_SHEET_NOTE, "", false, true)
+                                    .flex()
+                                    .items_center()
+                                    .gap(pt(4.))
+                                    .child(next_reply::icons::symbol("paperclip", TypeStyle::Body.size(), p.text))
+                                    .child("Attach Files\u{2026}")
+                                    .on_click(cx.listener(|r, _, _, cx| r.sheet_choose(cx))),
+                            )
+                            .child(caption("or drop them here".into())),
+                    )
+                    .when(!s.files.is_empty(), |d| {
+                        let board = self.board.clone();
+                        let chips = s.files.iter().take(CHIPS).enumerate().map(|(ix, f)| {
+                            let id = f.id;
+                            let up = f.ticket.and_then(|t| board.borrow().upload_state(t));
+                            let nodes = (A_SHEET_CHIP0 + ix as u64, A_SHEET_CHIP_CLEAR0 + ix as u64);
+                            let preview = f.preview.clone().map(Into::into);
+                            next_reply::upload_chip::chip(("sheet-chip", ix), &f.file, preview, up.as_ref(), &p, &self.rects, nodes,
+                                cx.listener(move |r, _, _, cx| r.sheet_remove_file(id, cx)))
+                        });
+                        d.child(div().flex().flex_row().flex_wrap().gap(pt(Space::S)).children(chips))
+                    });
             }
             Kind::Channel => {
                 // a form: each label at the trailing edge of its column, its field beside it
@@ -801,6 +984,13 @@ impl Root {
                 Kind::SignIn => rems(32.),
             })
             .child(track(&self.rects, A_SHEET))
+            // New Thread takes files dropped anywhere on it, its edge the accent while they're over it (Swift's
+            // dropDestination, the text's edge Tone.new)
+            .when(s.kind == Kind::Thread, |d| {
+                let over = p.accent;
+                d.drag_over::<gpui::ExternalPaths>(move |st, _, _, _| st.border_2().border_color(over))
+                    .on_drop(cx.listener(|r, paths: &gpui::ExternalPaths, _, cx| r.sheet_attach_paths(paths.paths(), cx)))
+            })
             .child(body.child(buttons));
         // modal, as Swift's sheets are: a click beside it reaches nothing under it
         Some(over_window(&p, sheet).id("sheet-backdrop").occlude().into_any_element())
@@ -865,9 +1055,27 @@ impl Root {
             add(A_SHEET_FIELD0 + i as u64, n, nodes);
         }
         if s.kind == Kind::Thread {
-            let mut n = Node::new(Role::Label);
-            n.set_label("Files can't be attached here yet");
+            let mut n = Node::new(Role::Button);
+            n.set_label("Attach Files\u{2026}");
+            n.set_description("or drop them here");
+            n.add_action(A11yAction::Click);
             add(A_SHEET_NOTE, n, nodes);
+            // each file: its name, size and how its upload's going, with its remove button inside (the reply box's)
+            for (ix, f) in s.files.iter().take(CHIPS).enumerate() {
+                let (id, clear) = (A_SHEET_CHIP0 + ix as u64, A_SHEET_CHIP_CLEAR0 + ix as u64);
+                let mut c = Node::new(Role::Button);
+                c.set_label(format!("Remove {}", f.file.name));
+                c.add_action(A11yAction::Click);
+                if let Some(b) = rects.get(&clear) {
+                    c.set_bounds(next_ui::arect(*b));
+                }
+                nodes.push((NodeId(clear), c));
+                let mut n = Node::new(Role::ListItem);
+                let up = f.ticket.and_then(|t| self.board.borrow().upload_state(t));
+                n.set_label(next_reply::upload_chip::label(&f.file.name, &next_reply::size_text(f.file.bytes), up.as_ref()));
+                n.set_children(vec![NodeId(clear)]);
+                add(id, n, nodes);
+            }
         }
         if let Some(note) = self.sign_in_note() {
             let mut n = Node::new(Role::Label);
@@ -938,6 +1146,12 @@ impl Root {
             (A11yAction::Click, _) if id == A_SHEET_CANCEL => s.deferred = Some(Deferred::Cancel),
             (A11yAction::Click, _) if id == A_SHEET_GO => s.deferred = Some(Deferred::Go),
             (A11yAction::Click, _) if id == A_SHEET_WHERE && s.kind == Kind::Thread => s.picking = !s.picking,
+            (A11yAction::Click, _) if id == A_SHEET_NOTE && s.kind == Kind::Thread => s.deferred = Some(Deferred::Attach),
+            (A11yAction::Click, _) if (A_SHEET_CHIP_CLEAR0..A_SHEET_CHIP_CLEAR0 + CHIPS as u64).contains(&id) && s.kind == Kind::Thread => {
+                let Some(f) = s.files.get((id - A_SHEET_CHIP_CLEAR0) as usize).map(|f| f.id) else { return false };
+                self.sheet_remove_file(f, cx);
+                return true;
+            }
             (A11yAction::Click, _) if id >= A_SHEET_ROW0 && s.kind == Kind::Thread => {
                 let channels = self.board.borrow().channels();
                 let Some(c) = channels.get((id - A_SHEET_ROW0) as usize) else { return false };
@@ -1062,7 +1276,7 @@ mod tests {
         let (label, _, focused) = node(cx, A_SHEET_FIELD0).expect("the title's node");
         assert!(label == "Title" && focused, "the keys in the title");
         assert_eq!(node(cx, A_SHEET_WHERE).map(|n| n.0).as_deref(), Some("Post in pm-pointman"));
-        assert!(node(cx, A_SHEET_NOTE).is_some_and(|n| n.0.contains("Files")), "it says files can't go yet");
+        assert_eq!(node(cx, A_SHEET_NOTE).map(|n| n.0).as_deref(), Some("Attach Files\u{2026}"), "files can go with it");
         // ⌘↩ does nothing without a title
         press(cx, "cmd-enter");
         assert_eq!(kind(&root, cx), Some(Kind::Thread));
@@ -1094,6 +1308,53 @@ mod tests {
         // the draft went with it
         press(cx, "cmd-n");
         assert_eq!(values(&root, cx), ["", ""]);
+    }
+
+    /// New Thread's files (VEL-102), as Swift's sheet takes them: a chip each, named for VoiceOver with its size and
+    /// its remove button; one it can't take says why; × takes one off; Esc keeps them with the words for the next ⌘N;
+    /// and the thread's first post names them (the fixture's way: a 📎 line each, the bytes kept with the post).
+    #[gpui::test]
+    fn new_thread_takes_files_keeps_them_on_esc_and_its_first_post_names_them(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, |_| {});
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel("ch_3".into()));
+            r.area = Area::List;
+        });
+        draw(cx);
+        let dir = std::env::temp_dir().join(format!("next-sheet-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("plan.txt"), dir.join("shot.png"));
+        std::fs::write(&a, b"twelve bytes").unwrap();
+        std::fs::write(&b, b"png").unwrap();
+        press(cx, "cmd-n");
+        typed(cx, "With files");
+        root.update(cx, |r, cx| r.sheet_attach_paths(&[a.clone(), b.clone(), dir.clone()], cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().files.len()), 2, "the two files, not the folder");
+        assert!(error(&root, cx).is_some_and(|e| e.contains("it's a folder")), "the folder says why: {:?}", error(&root, cx));
+        assert_eq!(node(cx, A_SHEET_CHIP0).map(|n| n.0).as_deref(), Some("plan.txt, 12 B"));
+        assert_eq!(node(cx, A_SHEET_CHIP_CLEAR0 + 1).map(|n| n.0).as_deref(), Some("Remove shot.png"));
+        // the second's ×, from the tree
+        let req = ActionRequest { action: A11yAction::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(A_SHEET_CHIP_CLEAR0 + 1), data: None };
+        assert!(root.update(cx, |r, cx| r.sheet_act(&req, cx)));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().files.iter().map(|f| f.file.name.clone()).collect::<Vec<_>>()), ["plan.txt"]);
+        // Esc, then ⌘N: the words and the file are there again
+        press(cx, "escape");
+        assert_eq!(kind(&root, cx), None);
+        press(cx, "cmd-n");
+        assert_eq!(values(&root, cx)[0], "With files");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().files.len()), 1, "kept with the draft");
+        press(cx, "cmd-enter");
+        assert_eq!(kind(&root, cx), None, "posted");
+        let made = fixture.borrow().threads("ch_3")[0].clone();
+        assert_eq!(made.title, "With files");
+        let first = fixture.borrow().posts(&made.id)[0].clone();
+        assert!(next_board::post_text(&first).contains("plan.txt"), "its first post names the file: {}", next_board::post_text(&first));
+        assert!(fixture.borrow().uploads().iter().any(|(post, f, bytes)| *post == first.id && f.name == "plan.txt" && bytes.len() == 12), "its bytes went with it");
+        press(cx, "cmd-n");
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().files.len()), 0, "posted: its files went with it");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Post in, as Swift's Picker: a pop-up button with the channel it's in; its list has every channel, the one it's
