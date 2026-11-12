@@ -137,7 +137,9 @@ swap_in() {   # $1 the app to put in place
   if [[ -d $app ]]; then mv "$app" "$prev" || die "couldn't move $app aside"; fi
   mv "$1" "$app" || { [[ -d $prev ]] && mv "$prev" "$app"; die "couldn't move the new app in (the old one is back)" }
   rm -rf "$dir/.prev.old"
-  # Launch Services knows one app for the id: this one (a notification's click opens it, not the copy in .prev)
+  # Launch Services knows one app for the id: this one (a notification's click opens it, not the copy in .prev); the
+  # touch has the Dock and Finder read its icon again, not the one they cached for the app before
+  touch "$app"
   $lsregister -u "$prev" 2>/dev/null; $lsregister -f "$app" 2>/dev/null
 }
 
@@ -189,6 +191,9 @@ fi
 # ---- the bundle, staged beside the app
 rm -rf "$staged"; mkdir -p "$staged/Contents/MacOS"
 cp "$bin" "$staged/Contents/MacOS/$exe" || die "couldn't copy $bin"
+# the Dock's icon (VEL-99): app/resources/PointmanNext.icns, sealed by the signature below
+mkdir -p "$staged/Contents/Resources"
+cp "$next/app/resources/PointmanNext.icns" "$staged/Contents/Resources/PointmanNext.icns" || die "no icon at $next/app/resources/PointmanNext.icns"
 cat > "$staged/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -197,6 +202,7 @@ cat > "$staged/Contents/Info.plist" <<PL
 <key>CFBundleDisplayName</key><string>Pointman Next</string>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
 <key>CFBundleExecutable</key><string>$exe</string>
+<key>CFBundleIconFile</key><string>PointmanNext</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.0.51</string>
 <key>CFBundleVersion</key><string>$rev</string>
