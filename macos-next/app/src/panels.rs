@@ -1131,7 +1131,7 @@ impl Root {
             // a pane the board lists, kept as Swift's spec with its id
             Kind::Pane(i) => {
                 let pane = self.board.borrow().panes().into_iter().nth(i as usize)?;
-                self.pane_panel(next_panes::one::spec_of(&pane), None, cx)
+                self.pane_panel(next_panes::one::spec_of(&pane), None, window, cx)
             }
             _ => return None,
         };
@@ -3017,10 +3017,108 @@ impl Root {
 
     /// One extension's pane in a panel of its own (VEL-89): its view on the spec (next_panes::one), in its panel's scope
     /// of the window's tree; `thread`, the one it was opened beside.
-    pub(super) fn pane_panel(&mut self, spec: Map<String, Value>, thread: Option<i64>, cx: &mut Context<Self>) -> Panel {
+    pub(super) fn pane_panel(&mut self, spec: Map<String, Value>, thread: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Panel {
         let v = next_panes::one_view(self.board.clone(), spec, cx);
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+        // dd-calls (VEL-109): a call's panel: its view a screen of its own, and its Leave or Close closes the panel, as a
+        // terminal's end does (the window's last goes back to What goes here?)
+        if let Some(c) = v.read(cx).call_view() {
+            next_ui::a11y::add_screen_for(cx, self.window_id, &c);
+        }
+        cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, window, cx| match e {
+            next_panes::PanesEvent::Close => {
+                let Some(tile) = r.pane_tile_of(v) else { return };
+                if r.panels.count() > 1 {
+                    r.close_panel(Some(tile), window, cx);
+                } else {
+                    if let Some(key) = r.panels.key_of(tile) {
+                        r.panels.held.remove(&key);
+                    }
+                    r.panels.tiles.set_content(tile, Content::Empty);
+                    r.panels.pickers.insert(tile, Picker::default());
+                    r.enter_panel(false, window, cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// The tile of the panel holding this pane view.
+    fn pane_tile_of(&self, v: &Entity<next_panes::PanesView>) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+            Some(Panel::Pane(o, _)) if o == v => Some(t.id),
+            _ => None,
+        })
+    }
+
+    /// The tile of the panel showing this call (a pane panel whose spec is the call's).
+    fn call_tile(&self, call: &str, cx: &gpui::App) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+            Some(Panel::Pane(v, _)) if v.read(cx).spec().as_ref().and_then(next_panes::one::call) == Some(call) => Some(t.id),
+            _ => None,
+        })
+    }
+
+    /// The call whose panel has the focus, if one does (tests: which call's panel came forward).
+    pub fn call_panel_shown(&self, cx: &gpui::App) -> Option<String> {
+        let key = self.panels.key_of(self.panels.tiles.focused)?;
+        match self.panels.held.get(&key) {
+            Some(Panel::Pane(v, _)) => v.read(cx).spec().as_ref().and_then(next_panes::one::call).map(str::to_string),
+            _ => None,
+        }
+    }
+
+    /// A call's panel, forward (VEL-109; Swift's Panels.openCall): the panel already showing it takes the focus (and
+    /// the zoom goes); else a new one goes beside its thread's panel (else the focused one), on its roomier side, with
+    /// the focus. Its spec is Swift's PaneLayout.Spec.call, `{kind: call, call, machine}`, so a saved layout keeps it.
+    /// None: a call the board doesn't know.
+    pub fn open_call_panel(&mut self, call: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<TileId> {
+        let c = self.board.borrow().calls()?.call(call).cloned()?;
+        let thread = next_board::calls::thread_of(&c).to_string();
+        self.back_to_panels();
+        if let Some(tile) = self.call_tile(call, cx) {
+            self.panels.tiles.zoomed = None;
+            self.panels.tiles.focus(tile);
+            cx.notify();
+            return Some(tile);
+        }
+        let beside = self.panels.tiles.leaves().iter().find_map(|l| match l.content.key().and_then(|k| self.panels.held.get(&k)) {
+            Some(Panel::Thread(None)) if self.shown_thread().as_deref() == Some(thread.as_str()) => Some(l.id),
+            Some(Panel::Thread(Some(s))) if s.thread.as_deref() == Some(thread.as_str()) => Some(l.id),
+            _ => None,
+        });
+        if let Some(b) = beside {
+            self.panels.tiles.focus(b);
+        }
+        self.panels.tiles.zoomed = None;
+        let axis = self.room_for_new();
+        let tile = self.panels.tiles.split(axis);
+        let mut spec = Map::new();
+        spec.insert("kind".into(), Value::from("call"));
+        spec.insert("call".into(), Value::from(call));
+        spec.insert("machine".into(), Value::from(next_board::calls::machine_of(&c)));
+        let panel = self.pane_panel(spec, kept::thread_number(&thread), window, cx);
+        if let Some(old) = self.panels.key_of(tile) {
+            self.panels.held.remove(&old);
+        }
+        let key = self.panels.fresh_key();
+        self.panels.held.insert(key.clone(), panel);
+        self.panels.tiles.set_content(tile, Content::Host(key));
+        self.panels.pickers.remove(&tile);
+        self.panels.tiles.focus(tile);
+        cx.notify();
+        Some(tile)
+    }
+
+    /// The call the board says should come forward (one this device just started or joined, once its node has it),
+    /// into its panel: looked at with the board, twice a second (main.rs).
+    pub fn bring_calls_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let call = self.board.borrow_mut().take_call_open();
+        if let Some(call) = call {
+            self.open_call_panel(&call, window, cx);
+        }
     }
 
     /// The tile of the panel showing this pane spec, if one does (next_panes::one::same_spec).
@@ -3074,7 +3172,7 @@ impl Root {
                 self.panels.tiles.split(axis)
             }
         };
-        let panel = self.pane_panel(spec.clone(), thread, cx);
+        let panel = self.pane_panel(spec.clone(), thread, window, cx);
         if let Some(old) = self.panels.key_of(tile) {
             self.panels.held.remove(&old);
         }
@@ -3905,7 +4003,7 @@ impl Root {
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
-                    What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, cx)),
+                    What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
                     What::Page(c) if crate::page::panes_on() => self.page_panel(c, window, cx),

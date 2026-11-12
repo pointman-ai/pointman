@@ -3852,6 +3852,7 @@ dependencies = [
  "image",
  "next-actions",
  "next-board",
+ "next-call",
  "next-pinned",
  "next-posts",
  "next-theme",
