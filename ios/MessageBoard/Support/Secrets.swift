@@ -62,6 +62,17 @@ enum VaultSeal {
         try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": [name: value]], options: [.sortedKeys])
     }
 
+    /// What's sealed for a form with several fields (MB-912): the item's one record, every variable by name. An empty
+    /// optional field is left out.
+    /// `plain` names the fields whose entries lose the whitespace around them first; the others are sealed as typed.
+    static func payload(vars: [String: String], plain: Set<String> = []) throws -> Data {
+        let kept = vars.reduce(into: [String: String]()) { out, v in
+            let value = plain.contains(v.key) ? v.value.trimmingCharacters(in: .whitespacesAndNewlines) : v.value
+            if !value.isEmpty { out[v.key] = value }
+        }
+        return try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": kept], options: [.sortedKeys])
+    }
+
     enum SealError: LocalizedError {
         case badKey
         var errorDescription: String? { "A machine's key isn't a key the vault can seal to." }
@@ -84,6 +95,8 @@ struct SecretDraft: Identifiable {
     /// and a label, and the value must fit its pattern
     var form: ExtensionForm? = nil
     var label = ""
+    /// what's typed in a form's fields (MB-912), by the field's name
+    var vars: [String: String] = [:]
     /// why storing it at once didn't work: the form then opens with it, the value still there
     var problem: String? = nil
 
@@ -154,7 +167,13 @@ enum VaultWrite {
             }
         }
         guard let number = Int(made.id.split(separator: "_").last ?? "") else { throw Problem("Core's answer had no secret number.") }
-        let payload = try VaultSeal.payload(name: draft.name, value: draft.value)
+        let payload: Data
+        if let form = draft.form?.form, let rows = form.rows {
+            payload = try VaultSeal.payload(vars: draft.vars.filter { v in rows.contains { $0.name == v.key } },
+                                            plain: Set(rows.filter(\.plain).map(\.name)))
+        } else {
+            payload = try VaultSeal.payload(name: draft.name, value: draft.value)
+        }
         let seals = try made.sealTo.map {
             Components.Schemas.Seal(machine: .init($0.machine), sealed: try VaultSeal.seal(payload, to: $0.key, secret: number))
         }
@@ -269,12 +288,15 @@ struct SecretSheet: View {
     @State private var problem: String?
     @FocusState private var valueFocused: Bool
     @FocusState private var labelFocused: Bool
+    /// the form's field with the cursor (MB-912), by name
+    @FocusState private var fieldFocused: String?
     /// Return in the label of a form that signs in: Sign in, without reaching for the button
     @State private var signInGo = 0
 
     private var canStore: Bool {
         if let form = draft.form?.form {
-            return !storing && form.accepts(draft.value) && form.labelOK(draft.label)
+            let fits = form.rows != nil ? form.fieldsReady(draft.vars) : form.accepts(draft.value)
+            return !storing && fits && form.labelOK(draft.label)
         }
         return !storing && !draft.value.isEmpty && draft.name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_.\-]*/) != nil
     }
@@ -311,12 +333,15 @@ struct SecretSheet: View {
             if let form = draft.form { formFields(form) } else { secretFields }
         }
         .onChange(of: [draft.name, draft.label, draft.value]) { _, _ in kept?.typed = draft }
+        .onChange(of: draft.vars) { _, _ in kept?.typed = draft }
         .onAppear {
             others = draft.access.map { "@" + $0 + " " }.joined()
             if problem == nil { problem = draft.problem }     // storing it at once didn't work
             guard kept?.signIn == nil else { return }         // back as its sign-in's page opened: the keys stay there
-            if draft.form?.form.asksLabel == true {
-                labelFocused = true
+            if draft.form?.form.asksLabel == true, !(draft.form?.form.rows != nil && !draft.label.isEmpty && draft.form?.form.labelOK(draft.label) == true) {
+                labelFocused = true      // a label that came with the command (/browser add work) is done: on to the first field
+            } else if let first = draft.form?.form.rows?.first {
+                fieldFocused = first.name
             } else if draft.value.isEmpty && draft.form?.form.signIn != true {
                 valueFocused = true
             }
@@ -360,6 +385,7 @@ struct SecretSheet: View {
 
     private func cancel() {
         draft.value = ""
+        draft.vars = [:]
         finish()
     }
 
@@ -397,6 +423,16 @@ struct SecretSheet: View {
             }
             SignInSection(form: f, label: draft.label, go: signInGo, kept: kept, beforeLink: beforeLink) { signedIn($0, f) }
         }
+        if let rows = f.form.rows {
+            if f.form.asksLabel && !signs { Section { labelField } footer: { labelProblem(f) } }
+            ForEach(rows) { row in fieldRow(row, rows: rows) }
+            Section {} footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !f.form.asksLabel { labelProblem(f) }      // a fixed item's label came with the command
+                    itemFooter(f)
+                }
+            }
+        } else {
         Section {
             if f.form.asksLabel && !signs { labelField }
             SecureField(f.form.placeholder ?? "Value", text: $draft.value)
@@ -412,10 +448,46 @@ struct SecretSheet: View {
                         .foregroundStyle(Tone.needsYou)
                 }
                 if !signs || !f.form.asksLabel { labelProblem(f) }   // a fixed item's label came with the command
-                // the extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words
-                Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
-                     + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
-                    .linksClose(beforeLink)
+                itemFooter(f)
+            }
+        }
+        }
+    }
+
+    /// The extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words.
+    private func itemFooter(_ f: ExtensionForm) -> some View {
+        Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
+             + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
+            .linksClose(beforeLink)
+    }
+
+    /// One field of a form with several (MB-912): its title, the entry (shown as typed when `plain`, else hidden), and its
+    /// own words when what's typed doesn't fit. Return goes on to the next field, and on the last adds.
+    @ViewBuilder private func fieldRow(_ row: CredentialField, rows: [CredentialField]) -> some View {
+        let entry = Binding(get: { draft.vars[row.name] ?? "" }, set: { draft.vars[row.name] = $0 })
+        let text = entry.wrappedValue
+        let next = rows.firstIndex(of: row).flatMap { $0 + 1 < rows.count ? rows[$0 + 1].name : nil }
+        Section {
+            Group {
+                if row.plain {
+                    TextField(row.placeholder ?? row.title, text: entry)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                } else {
+                    SecureField(row.placeholder ?? row.title, text: entry)
+                }
+            }
+            .focused($fieldFocused, equals: row.name)
+            .onSubmit { if let next { fieldFocused = next } else { submitValue() } }
+            .accessibilityIdentifier("secret-field-\(row.name)")
+        } header: {
+            Text(row.optional ? "\(row.title) (optional)" : row.title)
+        } footer: {
+            if !text.isEmpty && !row.fine(text) {
+                Text("That doesn't look like a \(row.title)\(row.placeholder.map { " (\($0))" } ?? "").")
+                    .foregroundStyle(Tone.needsYou)
             }
         }
     }
@@ -429,7 +501,9 @@ struct SecretSheet: View {
             .onChange(of: draft.label) { _, now in if now != now.lowercased() { draft.label = now.lowercased() } }
             .focused($labelFocused)
             .onSubmit {                                  // a form that signs in: Sign in; else on to the value
-                if draft.form?.form.signIn == true, CredentialForm.validLabel(draft.label) { signInGo += 1 } else { valueFocused = true }
+                if draft.form?.form.signIn == true, CredentialForm.validLabel(draft.label) { signInGo += 1
+                } else if let first = draft.form?.form.rows?.first { fieldFocused = first.name
+                } else { valueFocused = true }
             }
             .accessibilityIdentifier("credential-label")
     }
@@ -531,6 +605,7 @@ struct SecretSheet: View {
         do {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
             draft.value = ""
+            draft.vars = [:]
             model.notice = "Stored \(made.item ?? d.name)\(made.version.map { " v\($0)" } ?? "") in the vault"
             onStored()
             if d.form == nil, let onPointer { onPointer(made.item ?? d.name) }
