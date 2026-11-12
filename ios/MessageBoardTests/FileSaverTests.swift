@@ -138,6 +138,29 @@ final class FileSaverTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
     }
 
+    /// Retry on a failed save: the same file, downloaded afresh, to the same place.
+    func testRetrySavesTheSameFileToTheSamePlace() async throws {
+        let downloads = FakeDownloads(bytes: Data(repeating: 1, count: 64), failure: SaveFailure.http(403), fails: 1, gated: false)
+        let exports = FakeExports()
+        let saver = FileSaver(downloads: downloads, exports: exports, folder: folder)
+        let save = try XCTUnwrap(Saveable.of(try version([file("file", "voice-demo.mp4", "video/mp4", size: 64)]), api: api))
+
+        saver.retry()
+        XCTAssertNil(saver.job, "nothing to retry")
+        saver.save(save, to: .files)
+        await saver.finished()
+        guard case .failed = saver.job?.phase else { return XCTFail("the first download fails") }
+        saver.retry()
+        XCTAssertEqual(saver.job?.phase, .downloading(received: 0, total: 64), "it starts again at once")
+        await saver.finished()
+        XCTAssertEqual(saver.job?.phase, .saved("Saved to Files"))
+        XCTAssertEqual(downloads.urls, [save.url, save.url])
+        XCTAssertEqual(exports.handed.map(\.destination), [.files])
+        XCTAssertEqual(exports.handed.first?.bytes, Data(repeating: 1, count: 64))
+        saver.retry()
+        XCTAssertEqual(downloads.urls.count, 2, "a save that worked isn't saved again")
+    }
+
     func testARefusalWhenHandingOverSaysWhatFailed() async throws {
         let exports = FakeExports()
         exports.failure = SaveFailure.photosNotAllowed
@@ -264,10 +287,22 @@ final class FileSaverTests: XCTestCase {
         failing.save(video, to: .photos)
         await failing.finished()
         try await shoot("save-failed", cards, failing, .light, model)
+        try await shoot("save-failed-dark", cards, failing, .dark, model)
+        try await shoot("save-failed-ax5", Color.clear, failing, .light, model, size: .accessibility5)
+        try await shoot("save-failed-ax5-dark", Color.clear, failing, .dark, model, size: .accessibility5)
+
+        let long = FakeDownloads(bytes: Data(count: 16_243_209))
+        let downloading = FileSaver(downloads: long, exports: FakeExports(), folder: folder)
+        downloading.save(video, to: .photos)
+        try await until { downloading.job?.phase == .downloading(received: 8_121_604, total: 16_243_209) }
+        try await shoot("save-downloading-ax5-dark", Color.clear, downloading, .dark, model, size: .accessibility5)
+        downloading.cancel()
+        long.gate.open()
     }
 
     /// The screen as the simulator draws it, UIKit's controls included (the Save menu, the progress bar).
-    private func shoot<V: View>(_ name: String, _ view: V, _ saver: FileSaver, _ scheme: ColorScheme, _ model: AppModel) async throws {
+    private func shoot<V: View>(_ name: String, _ view: V, _ saver: FileSaver, _ scheme: ColorScheme, _ model: AppModel,
+                                size: DynamicTypeSize = .large) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
@@ -276,7 +311,8 @@ final class FileSaverTests: XCTestCase {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .overlay(alignment: .bottom) { SaveProgress(saver: saver) }       // as the root has it (saveProgress)
             .background(scheme == .dark ? Color.black : Color.white)
-            .environment(model))
+            .environment(model)
+            .dynamicTypeSize(size))
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(700))
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
@@ -312,15 +348,19 @@ private final class FakeDownloads: SaveDownloads, @unchecked Sendable {
     private var seen: [URL] = []
     var urls: [URL] { lock.withLock { seen } }
 
-    init(bytes: Data, failure: Error? = nil, gated: Bool = true) {
+    /// how many downloads fail with `failure` before they work
+    private let fails: Int
+
+    init(bytes: Data, failure: Error? = nil, fails: Int = .max, gated: Bool = true) {
         self.bytes = bytes
         self.failure = failure
+        self.fails = fails
         self.gated = gated
     }
 
     func download(_ url: URL, to file: URL, progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws {
-        lock.withLock { seen.append(url) }
-        if let failure { throw failure }
+        let attempt: Int = lock.withLock { seen.append(url); return seen.count }
+        if let failure, attempt <= fails { throw failure }
         let total = Int64(bytes.count)
         progress(total / 2, total)
         if gated {

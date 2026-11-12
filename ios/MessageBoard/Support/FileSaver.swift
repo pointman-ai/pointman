@@ -7,6 +7,8 @@ import UIKit
 // rendition) into a folder of its own, with progress and Cancel, then hand it to Photos (add-only access, asked
 // once), to Files (the system's export picker, as a copy) or to the share sheet, as the file itself and never
 // its link. The folder goes once it's handed over. One save at a time: starting another stops the one under way.
+// A failed save keeps what it was saving and where to, for Retry. A download stops if the app goes to the background
+// mid-save (no background session): Retry starts it again.
 
 /// What a version saves: its original, where it downloads from, and whether Photos takes it.
 struct Saveable: Hashable {
@@ -85,9 +87,12 @@ final class FileSaver {
 
     struct Job: Equatable {
         let id: UUID
-        let name: String
+        /// what it saves, kept for Retry
+        let item: Saveable
         let destination: Destination
         var phase: Phase
+
+        var name: String { item.file.name }
     }
 
     /// the save under way, or how the last one ended until that's been seen
@@ -109,7 +114,7 @@ final class FileSaver {
     func save(_ item: Saveable, to destination: Destination) {
         cancel()
         let id = UUID()
-        job = Job(id: id, name: item.file.name, destination: destination,
+        job = Job(id: id, item: item, destination: destination,
                   phase: .downloading(received: 0, total: item.file.size.map { Int64($0) }))
         task = Task { await run(id, item, destination) }
     }
@@ -119,6 +124,12 @@ final class FileSaver {
         task?.cancel()
         task = nil
         job = nil
+    }
+
+    /// A failed save, once more: the same file to the same place, downloaded afresh.
+    func retry() {
+        guard let job, case .failed = job.phase else { return }
+        save(job.item, to: job.destination)
     }
 
     /// The result's been seen: it goes, unless another save has started since.
@@ -398,20 +409,27 @@ struct SaveMenu: View {
     }
 }
 
-/// The save under way, with its progress and Cancel, and then how it ended, at the bottom of the screen it was
-/// started from (the root, and the full-screen picture, which covers the root).
+/// The save under way, with its progress and Cancel, and then how it ended (Retry and Close when it failed), at the
+/// bottom of the screen it was started from (the root, and the full-screen picture, which covers the root). At the
+/// accessibility text sizes its words and its buttons stack, so nothing is cut.
 struct SaveProgress: View {
     let saver: FileSaver
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(saver: FileSaver? = nil) { self.saver = saver ?? .shared }
 
+    private var stacked: Bool { textSize.isAccessibilitySize }
+
     var body: some View {
         if let job = saver.job, job.phase != .handing || job.destination == .photos {
-            HStack(spacing: Space.m) {
-                content(job)
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s))
+                                 : AnyLayout(HStackLayout(spacing: Space.m))
+            layout {
+                words(job).frame(maxWidth: .infinity, alignment: .leading)
+                buttons(job)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .frame(maxWidth: 420)
+            .frame(maxWidth: stacked ? nil : 420)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .padding(.horizontal, 16).padding(.bottom, 12)
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -425,11 +443,12 @@ struct SaveProgress: View {
         }
     }
 
-    @ViewBuilder private func content(_ job: FileSaver.Job) -> some View {
+    /// what's happening, or how it ended
+    @ViewBuilder private func words(_ job: FileSaver.Job) -> some View {
         switch job.phase {
         case .downloading(let received, let total):
             VStack(alignment: .leading, spacing: 4) {
-                Text("Downloading \(job.name)").font(.footnote.weight(.semibold)).lineLimit(1)
+                Text("Downloading \(job.name)").font(.footnote.weight(.semibold)).lineLimit(stacked ? nil : 1)
                 if let total, total > 0 {
                     ProgressView(value: Double(min(received, total)), total: Double(total))
                     Text("\(Fmt.bytes(Int(received))) of \(Fmt.bytes(Int(total)))").font(.mono(.caption2)).foregroundStyle(.secondary)
@@ -438,27 +457,48 @@ struct SaveProgress: View {
                     Text(Fmt.bytes(Int(received))).font(.mono(.caption2)).foregroundStyle(.secondary)
                 }
             }
+        case .handing:
+            HStack(spacing: Space.s) {
+                MarkLoader().controlSize(.small)
+                Text("Adding \(job.name) to Photos…").font(.footnote.weight(.medium)).lineLimit(stacked ? nil : 1)
+            }
+        case .saved(let words):
+            HStack(spacing: Space.s) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.new)
+                Text(words).font(.footnote.weight(.medium))
+            }
+        case .failed(let words):
+            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
+                Text(words).font(.footnote.weight(.medium)).lineLimit(stacked ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("save-failure")
+            }
+        }
+    }
+
+    /// Cancel while it downloads; Retry and Close once it failed
+    @ViewBuilder private func buttons(_ job: FileSaver.Job) -> some View {
+        switch job.phase {
+        case .downloading:
             Button("Cancel") { withAnimation { saver.cancel() } }
                 .buttonStyle(.bordered).controlSize(.small)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("save-cancel")
-        case .handing:
-            MarkLoader().controlSize(.small)
-            Text("Adding \(job.name) to Photos…").font(.footnote.weight(.medium)).lineLimit(1)
-            Spacer(minLength: 0)
-        case .saved(let words):
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.new)
-            Text(words).font(.footnote.weight(.medium))
-            Spacer(minLength: 0)
-        case .failed(let words):
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
-            Text(words).font(.footnote.weight(.medium)).lineLimit(3)
-                .accessibilityIdentifier("save-failure")
-            Spacer(minLength: 0)
-            Button { withAnimation { saver.seen(job.id) } } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Close")
+        case .failed:
+            HStack(spacing: Space.xs) {
+                Button("Retry") { withAnimation { saver.retry() } }    // no Return: it answers anywhere in the window
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .accessibilityLabel("Retry saving \(job.name)")
+                    .accessibilityIdentifier("save-retry")
+                Button { withAnimation { saver.seen(job.id) } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close")
+                    .accessibilityIdentifier("save-close")
+            }
+        case .handing, .saved:
+            EmptyView()
         }
     }
 }
