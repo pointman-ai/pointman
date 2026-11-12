@@ -475,7 +475,9 @@ mod tests {
         assert_eq!(shorten(&shared("OPENAI_KEY")), "/secrets share 🔒 OPENAI_KEY");
         assert_eq!(got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY");
         assert_eq!(parts(&got("OPENAI_KEY")), [Part::Line(vec![t("/secrets get "), s("OPENAI_KEY")])]);
-        assert_eq!(parts(&format!("  {}  ", command("K"))), [Part::Line(vec![t("/secrets add "), s("K")])], "spaces round it");
+        assert_eq!(parts(&format!("  {}", command("K"))), [Part::Line(vec![t("/secrets add "), s("K")])], "spaces before it");
+        // Swift's blocks folds only a line of two pieces: a space after the chip is a third, so it stays as written
+        assert_eq!(parts(&format!("{} ", command("K"))), [Part::Line(vec![t("/secrets add K "), s("K"), t(" ")])], "a space after it");
         assert_eq!(shorten(&got("OPENAI_KEY")), "/secrets get 🔒 OPENAI_KEY");
     }
 
