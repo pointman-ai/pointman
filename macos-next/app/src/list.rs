@@ -37,19 +37,28 @@ const SEPARATOR: f32 = 0.1;
 /// where the toolbar's title words end (their own width): the call's pill gives way to them (in its 2050 band)
 pub const A_LIST_TITLE: u64 = 2059;
 
+/// New Thread and Mark All Read on their glass, in px (`u` px a point): the two buttons and the glass's 1 px edges
+pub(crate) fn buttons_width(u: f32) -> f32 {
+    2. * TOOL_W * u + 2.
+}
+
 impl Root {
     /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
     /// place's title, its count ("9 threads", Inbox's "3 new", Needs you's "2 waiting"), and in a channel New Thread.
     /// Today's is its title alone.
     pub(super) fn list_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut trailing = vec![];
-        // dd-calls (VEL-109): the call you're in, as a pill, while ⌘B hides the sidebar and its bar (calls.rs)
-        if !self.sidebar_shown
+        let channel = matches!(self.place, Place::Channel(_));
+        // dd-calls (VEL-109): the call you're in, as a pill, while ⌘B hides the sidebar and its bar, as much of it as
+        // there's room for (calls.rs pill_fit); and what that's measured by, unseen
+        let sizes = if self.sidebar_shown { None } else { self.call_pill_sizes(channel, cx) };
+        if sizes.is_some()
             && let Some(pill) = self.call_bar_element(true, cx)
         {
             trailing.push(pill);
         }
-        if matches!(self.place, Place::Channel(_)) {
+        // they give way to the pill's clock and Leave, but only to them
+        if channel && !(sizes.is_some() && self.pill_fit.hide_buttons) {
             // ThreadListView.swift:95-104: New Thread, then Mark All Read, grouped on the toolbar's glass
             trailing.push(
                 crate::columns::glass(
@@ -62,6 +71,7 @@ impl Root {
                 .into_any_element(),
             );
         }
+        trailing.extend(sizes);
         crate::columns::toolbar_measured(
             "list-toolbar",
             p,
@@ -385,6 +395,7 @@ impl Root {
 fn tool_button(id: &'static str, symbol: &'static str, run: &'static str, p: &Palette, cx: &mut Context<Root>) -> AnyElement {
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex_none()
         .w(pt(TOOL_W))
         .h(pt(TOOL_H))

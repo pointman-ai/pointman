@@ -354,6 +354,8 @@ pub struct Root {
     call_seen: u64,
     /// dd-calls: while you're in a call, the bar's clock once a second
     call_tick: Option<gpui::Task<()>>,
+    /// dd-calls-start: what of the call's pill the list's toolbar has room for, from last frame's sizes (calls.rs)
+    pill_fit: calls::PillFit,
     call_thread: Option<String>,
 }
 
@@ -493,6 +495,7 @@ impl Root {
             call_close_wanted: None,
             call_seen: 0,
             call_tick: None,
+            pill_fit: calls::PillFit::default(),
             call_thread: None,
         };
         root.publish_updates(cx);
@@ -2684,10 +2687,12 @@ impl Render for Root {
         // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar
         self.search_follow_keys(window, cx);
         let field_words = !self.search.field.read(cx).value().is_empty();
+        // dd-calls-start (VEL-109): the call's pill in the list's toolbar, as much as last frame's sizes say fits
+        self.pill_fit = calls::pill_fit(calls::pill_sizes(&self.rects), rem, matches!(self.place, Place::Channel(_)));
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words, if self.sidebar_shown { String::new() } else { self.call_bar_sig() })
+                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words, if self.sidebar_shown { String::new() } else { format!("{}|{:?}", self.call_bar_sig(), self.pill_fit) })
                     .as_bytes(),
             )
         });

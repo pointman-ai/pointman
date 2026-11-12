@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Bounds, FontWeight, Pixels, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use next_board::calls::{self, Call, Phase};
 use next_board::SharedBoard;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -44,9 +44,30 @@ pub const A_PILL_CLOCK: u64 = 2054;
 pub const PILL_FACE: f32 = 18.;
 /// the pill's height: a face in its room, 2 points over and under
 const PILL_H: f32 = PILL_FACE + 6. + 4.;
-/// how much sooner than the list's title the pill gives way in a narrow toolbar: all of it first, as a toolbar item
-/// moves to its overflow before the title is cut
-const GIVE_WAY: f32 = 1000.;
+
+/// How much of the pill a toolbar has room for, the most first. As it narrows the faces give way first, then Open's
+/// chip; the clock and Leave go last, together (the app picks one by the widths `pill_sizes` measures).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PillLook {
+    /// the faces and the clock in Open's chip, then Leave
+    All,
+    /// the clock in Open's chip, then Leave
+    Chip,
+    /// the clock alone (a click on it still opens the call), then Leave
+    Clock,
+}
+
+impl PillLook {
+    /// How wide it's drawn, in px: `u` px a point, and its faces', clock's and Leave's widths as `pill_sizes` has them.
+    pub fn width(self, u: f32, faces: f32, clock: f32, leave: f32) -> f32 {
+        let (gap, chip) = (Space::XS * u, 2. * Space::S * u);
+        match self {
+            PillLook::All => chip + faces + gap + clock + gap + leave,
+            PillLook::Chip => chip + clock + gap + leave,
+            PillLook::Clock => clock + gap + leave,
+        }
+    }
+}
 
 /// What a click on the bar asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,23 +256,28 @@ fn control(id: &'static str, node: u64, (symbol, words, on): (&'static str, Stri
 
 /// Leave, red always (the Mac's: a prominent button greys in a window that isn't key, loupe 21420 [21679]).
 fn leave(id: &'static str, node: u64, wide: bool, p: &Palette, rects: &Rects, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> gpui::Stateful<gpui::Div> {
-    div()
+    leave_look(p)
         .id(id)
         .debug_selector(move || id.to_string())
         .relative()
         .when(wide, |d| d.flex_1())
+        .cursor_pointer()
+        .child(track(rects, node))
+        .tooltip(next_ui::tip("Leave the call (⇧⌘H)"))
+        .on_click(f)
+}
+
+/// Leave's look: the phone on red
+fn leave_look(p: &Palette) -> gpui::Div {
+    div()
         .flex()
         .items_center()
         .justify_center()
         .py(pt(5.))
         .px(pt(Space::S))
         .rounded(pt(Radius::CONTROL))
-        .cursor_pointer()
         .bg(p.alert)
-        .child(track(rects, node))
         .child(icon("phone.down.fill").size(TypeStyle::Body.size()).color(p.alert_ink))
-        .tooltip(next_ui::tip("Leave the call (⇧⌘H)"))
-        .on_click(f)
 }
 
 /// The bar at the sidebar's foot.
@@ -324,47 +350,58 @@ pub fn sidebar(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(Ba
         .into_any_element()
 }
 
-/// The toolbar's pill, while the sidebar is hidden: the faces and the clock (a click opens the call), then Leave.
-/// In a toolbar too narrow for it and the list's title, the pill gives way first (GIVE_WAY), a part at a time and never
-/// half of one: its faces and clock go, then Leave. They're laid from the right in a row that wraps, and what wraps
-/// is under its one line, cut off (as a toolbar item goes to the overflow before the title is cut).
-pub fn pill(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(BarAct, &mut Window, &mut App)>) -> AnyElement {
+/// The toolbar's pill, while the sidebar is hidden: the faces and the clock (a click opens the call), then Leave, as
+/// much of it as `look` says (PillLook: the toolbar picks it, so it gives way a part at a time, never half of one).
+pub fn pill(bar: &Bar, look: PillLook, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(BarAct, &mut Window, &mut App)>) -> AnyElement {
     let open = div()
         .id("call-bar-open")
         .relative()
         .flex_none()
         .h(pt(PILL_H))
-        .mr(pt(Space::XS))
         .flex()
         .items_center()
         .gap(pt(Space::XS))
-        .px(pt(Space::S))
-        .rounded(pt(Radius::CONTROL))
         .cursor_pointer()
-        .bg(alpha(p.done, Fill::CHIP))
+        .when(look != PillLook::Clock, |d| d.px(pt(Space::S)).rounded(pt(Radius::CONTROL)).bg(alpha(p.done, Fill::CHIP)))
         .child(track(rects, A_PILL_OPEN))
-        .child(faces(&bar.faces(), PILL_FACE, 3, p).child(track(rects, A_PILL_FACES)))
-        .child(div().relative().flex_none().typed(TypeStyle::Callout, p).text_color(p.text).child(track(rects, A_PILL_CLOCK)).child(bar.clock(now)))
+        .when(look == PillLook::All, |d| d.child(faces(&bar.faces(), PILL_FACE, 3, p).child(track(rects, A_PILL_FACES))))
+        .child(pill_clock(bar, now, p).child(track(rects, A_PILL_CLOCK)))
         .tooltip(next_ui::tip("Open the call (⌥⌘3)"))
         .on_click(click(&on, BarAct::Open));
-    let mut root = div();
-    root.style().flex_shrink = Some(GIVE_WAY);
-    root.id("call-bar")
+    div()
+        .id("call-bar")
         .relative()
-        .min_w_0()
+        .flex_none()
         .h(pt(PILL_H))
+        .flex()
+        .items_center()
+        .gap(pt(Space::XS))
+        .child(track(rects, A_PILL))
+        .child(open)
+        .child(leave("call-bar-leave", A_PILL_LEAVE, false, p, rects, click(&on, BarAct::Leave)).flex_none())
+        .into_any_element()
+}
+
+/// the pill's clock
+fn pill_clock(bar: &Bar, now: i64, p: &Palette) -> gpui::Div {
+    div().relative().flex_none().typed(TypeStyle::Callout, p).text_color(p.text).child(bar.clock(now))
+}
+
+/// An unseen copy of the pill's faces, clock and Leave, 0 high, each at its own width (tracked at `ids`, in that order):
+/// what a toolbar picks a PillLook by. It's the same whichever look is drawn, so the pick can't swing from one frame
+/// to the next.
+pub fn pill_sizes(bar: &Bar, p: &Palette, rects: &Rects, now: i64, ids: [u64; 3]) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .h(px(0.))
         .overflow_hidden()
         .flex()
-        .flex_row_reverse()
-        .flex_wrap()
-        .content_start()
-        .items_center()
-        .child(track(rects, A_PILL))
-        // first on the line and 0 wide, so Leave can wrap away too rather than show half of itself
-        .child(div().flex_none().w(px(0.)).h(pt(PILL_H)))
-        .child(leave("call-bar-leave", A_PILL_LEAVE, false, p, rects, click(&on, BarAct::Leave)).flex_none())
-        .child(open)
-        .into_any_element()
+        .items_start()
+        .child(faces(&bar.faces(), PILL_FACE, 3, p).flex_none().child(track(rects, ids[0])))
+        .child(pill_clock(bar, now, p).child(track(rects, ids[1])))
+        .child(leave_look(p).relative().flex_none().child(track(rects, ids[2])))
 }
 
 /// The bar's nodes (the sidebar's, or the pill's), with Swift's ids: a Group "call-bar" of its open button (its line
@@ -375,12 +412,8 @@ pub fn nodes(bar: &Bar, rects: &Rects, now: i64, pill: bool, nodes: &mut Vec<(No
     let Some(b) = rects.get(&root).copied() else { return vec![] };
     let mut kids = vec![];
     let mut add = |id: u64, role: Role, author: &str, label: String, click: bool, toggled: Option<bool>, nodes: &mut Vec<(NodeId, Node)>| {
-        let Some(at) = rects.get(&id) else { return };
-        // a part of the pill that gave way to the list's title is cut off: not on screen, not in the tree
-        if pill && !shown(&b, at) {
-            return;
-        }
-        let b = at;
+        // a part of the pill that gave way isn't drawn, so it has no rect: not on screen, not in the tree
+        let Some(b) = rects.get(&id) else { return };
         let mut n = Node::new(role);
         n.set_label(label);
         n.set_author_id(author);
@@ -410,11 +443,6 @@ pub fn nodes(bar: &Bar, rects: &Rects, now: i64, pill: bool, nodes: &mut Vec<(No
     g.set_children(kids);
     nodes.push((NodeId(root), g));
     vec![NodeId(root)]
-}
-
-/// Whether a part's rect is inside the pill's, as drawn: else it wrapped away, under the pill's one line.
-fn shown(pill: &Bounds<Pixels>, part: &Bounds<Pixels>) -> bool {
-    part.size.width > px(0.) && pill.contains(&part.center())
 }
 
 /// A press on one of the bar's nodes: what a click on it is. None: not one of its.
@@ -460,11 +488,14 @@ mod tests {
         assert!(me.is_some(), "you're in it");
     }
 
-    /// The pill alone in a row `width` points wide, its rects in `rects`.
+    /// the sizer's ids in the tests' window: faces, clock, Leave
+    const SIZES: [u64; 3] = [9001, 9002, 9003];
+
+    /// The pill alone at `look`, and its unseen sizer, its rects in `rects`.
     struct Host {
         board: SharedBoard,
         rects: Rects,
-        width: f32,
+        look: PillLook,
     }
 
     impl gpui::Render for Host {
@@ -472,7 +503,14 @@ mod tests {
             let p = next_theme::palette(cx).clone();
             let bar = Bar::of(&self.board).expect("in the call");
             let on: Rc<dyn Fn(BarAct, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
-            div().flex().items_center().w(pt(self.width)).child(pill(&bar, &p, &self.rects, next_board::unix_now(), on))
+            let now = next_board::unix_now();
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .w(pt(400.))
+                .child(pill(&bar, self.look, &p, &self.rects, now, on))
+                .child(pill_sizes(&bar, &p, &self.rects, now, SIZES))
         }
     }
 
@@ -483,17 +521,26 @@ mod tests {
     }
 
     /// The pill's faces sit in a box as wide as they are together, its clock after them and Leave after that, none
-    /// over another (VEL-109). Narrower than it, it gives way a part at a time, never half of one: the
-    /// faces and clock go first, then Leave; what's gone isn't in the tree.
+    /// over another (VEL-109). Its looks give way a part at a time: the faces, then Open's chip, the clock and Leave
+    /// last; each as wide as PillLook::width says from the sizer's widths, which are the drawn parts' own.
     #[gpui::test]
-    fn the_pills_clock_follows_its_faces_and_it_gives_way_a_part_at_a_time(cx: &mut gpui::TestAppContext) {
+    fn the_pills_looks_give_way_a_part_at_a_time_as_wide_as_they_say(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let (f, b) = board();
         f.borrow_mut().join_call(LIVE_CALL).unwrap();
         let rects = Rects::default();
-        let (host, cx) = cx.add_window_view(|_, _| Host { board: b.clone(), rects: rects.clone(), width: 400. });
-        cx.update(|window, cx| window.draw(cx).clear());
+        let (host, cx) = cx.add_window_view(|_, _| Host { board: b.clone(), rects: rects.clone(), look: PillLook::All });
+        let draw = |look: PillLook, cx: &mut gpui::VisualTestContext| {
+            rects.borrow_mut().clear();
+            host.update(cx, |h, cx| {
+                h.look = look;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
         let at = |id: u64| rects.borrow().get(&id).copied().unwrap_or_else(|| panic!("{id} drawn"));
+        let w = |id: u64| f32::from(at(id).size.width);
+        draw(PillLook::All, cx);
         let (root, open, faces, clock, leave) = (at(A_PILL), at(A_PILL_OPEN), at(A_PILL_FACES), at(A_PILL_CLOCK), at(A_PILL_LEAVE));
         let n = Bar::of(&b).unwrap().faces().len().min(3);
         assert!(n >= 2, "faces to overlap: {n}");
@@ -504,21 +551,26 @@ mod tests {
         assert!(leave.left() >= open.right(), "Leave after Open, not over it: {leave:?} after {open:?}");
         assert!(root.size.height < px(40.), "on one line: {root:?}");
         assert_eq!(pill_ids(&b, &rects), ["call-bar-open", "call-bar-leave", "call-bar"]);
-        // room for Leave only: Open wraps away, under the pill's line
-        host.update(cx, |h, cx| {
-            h.width = f32::from(leave.size.width) + 4.;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(pill_ids(&b, &rects), ["call-bar-leave", "call-bar"], "Leave stays the longest");
-        assert!(at(A_PILL).size.width <= leave.size.width + px(4.5), "the pill gave way: {:?}", at(A_PILL));
-        // room for none of it
-        host.update(cx, |h, cx| {
-            h.width = 4.;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(pill_ids(&b, &rects), ["call-bar"], "nothing of it half shown");
+        // the sizer measures what's drawn
+        let sized = [w(SIZES[0]), w(SIZES[1]), w(SIZES[2])];
+        for (got, drawn) in sized.iter().zip([faces, clock, leave]) {
+            assert!((got - f32::from(drawn.size.width)).abs() < 0.5, "the sizer's {got} as drawn: {drawn:?}");
+        }
+        let width = |look: PillLook| look.width(1., sized[0], sized[1], sized[2]);
+        let mut last = f32::MAX;
+        for look in [PillLook::All, PillLook::Chip, PillLook::Clock] {
+            draw(look, cx);
+            assert!((w(A_PILL) - width(look)).abs() < 1., "{look:?} drawn {} wide, said {}", w(A_PILL), width(look));
+            assert!(width(look) < last, "{look:?} narrower than the look before");
+            last = width(look);
+            assert_eq!(pill_ids(&b, &rects), ["call-bar-open", "call-bar-leave", "call-bar"], "{look:?}: Open and Leave");
+            assert_eq!(rects.borrow().contains_key(&A_PILL_FACES), look == PillLook::All, "{look:?}: the faces only in All");
+            let (open, clock, leave) = (at(A_PILL_OPEN), at(A_PILL_CLOCK), at(A_PILL_LEAVE));
+            assert!(clock.right() <= open.right() && leave.left() >= open.right(), "{look:?}: the clock in Open, Leave after");
+            assert!(open.right() <= at(A_PILL).right() && leave.right() <= at(A_PILL).right() + px(0.5), "{look:?}: in the pill");
+        }
+        // the bare clock is Open, with no chip round it
+        assert!((w(A_PILL_OPEN) - w(A_PILL_CLOCK)).abs() < 0.5, "Clock: Open is the clock alone");
     }
 
     /// Mute, Hand and Leave go to the board as the panel's buttons send them.
