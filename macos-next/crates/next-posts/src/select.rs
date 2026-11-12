@@ -111,7 +111,7 @@ pub fn rects(layout: &TextLayout, part: Range<usize>) -> Vec<Bounds<Pixels>> {
     let mut y = a.y + lh;
     while y < b.y - px(0.5) {
         out.push(line(whole.left(), whole.right(), y));
-        y = y + lh;
+        y += lh;
     }
     out.push(line(whole.left(), b.x, b.y));
     out

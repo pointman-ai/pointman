@@ -236,7 +236,7 @@ mod tests {
         b.fixture_link(&post, &task, true).unwrap();
         b.fixture_link(&post, &task, true).unwrap();
         let tasks = |b: &crate::FixtureBoard| b.posts(&thread).iter().find(|p| p.id == post).unwrap().tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
-        assert_eq!(tasks(&b), [task.clone()], "once");
+        assert_eq!(tasks(&b), std::slice::from_ref(&task), "once");
         assert_eq!(b.acts().last(), Some(&format!("LinkPost {post} {task}")));
         assert!(!b.fixture_suggestions(&post).unwrap().iter().any(|x| x.task == task), "not suggested once it has it");
         b.fixture_link(&post, &task, false).unwrap();
