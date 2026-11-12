@@ -153,11 +153,20 @@ impl Root {
             }
             _ => {
                 if let Some(b) = Bar::of(&self.board) {
-                    bar::act(&self.board, &b, a);
+                    self.bar_act_now(&b, a);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// Mute, Raise Hand or Leave from the bar. Leave closes the call's panel too, as its own Leave does: its pane
+    /// stops at once (the mic with it), not once the node lets it go.
+    fn bar_act_now(&mut self, b: &Bar, a: BarAct) {
+        bar::act(&self.board, b, a);
+        if a == BarAct::Leave {
+            self.call_close_wanted = Some(b.call.id.clone());
+        }
     }
 
     /// The bar's nodes, or the pill's, while it's drawn: for their parent's children.
@@ -174,7 +183,7 @@ impl Root {
         let (Some(a), Some(b)) = (bar::press(id), Bar::of(&self.board)) else { return false };
         match a {
             BarAct::Open => self.call_open_wanted = Some(b.call.id.clone()),
-            _ => bar::act(&self.board, &b, a),
+            _ => self.bar_act_now(&b, a),
         }
         cx.notify();
         true
@@ -194,9 +203,10 @@ impl Root {
             return true;
         };
         match s.toggle(thread.as_deref()) {
-            Some(Toggle::Leave(_)) => {
+            Some(Toggle::Leave(call)) => {
                 self.call_start = None;
                 self.board.borrow_mut().leave_call();
+                self.call_close_wanted = Some(call);
                 self.status.clear();
             }
             Some(Toggle::Join(call)) => self.join_call_here(&call),
@@ -399,6 +409,9 @@ impl Root {
         {
             self.open_call_panel(&call, window, cx);
         }
+        if let Some(call) = self.call_close_wanted.take() {
+            self.close_call_panel(&call, window, cx);
+        }
         let calls = self.call_store();
         if let (Some(k), Some(s)) = (&self.call_start, &calls)
             && k.starting
@@ -537,6 +550,8 @@ mod tests {
         assert!(run(&root, cx, "thread.start_call"));
         assert_eq!(acts(&fixture).last(), Some(&format!("LeaveCall {call}")));
         assert!(mine(&fixture).is_none(), "left");
+        draw(cx);
+        assert_eq!(shown(&root, cx), None, "its panel closed with it");
         assert!(!run(&root, cx, "go.call"), "in no call: nothing to bring forward");
         assert_eq!(status(&root, cx), board_calls::NOT_IN_CALL);
     }
@@ -707,6 +722,22 @@ mod tests {
         draw(cx);
         let got = ids(&root, cx);
         assert!(got.iter().any(|i| i == "call-bar") && !got.iter().any(|i| i == "call-bar-mute"), "the pill: open and leave, {got:?}");
+    }
+
+    /// The bar's Open brings the call's panel forward; its Leave leaves and closes that panel, as the panel's own Leave
+    /// does (its pane, and the mic, stop at once).
+    #[gpui::test]
+    fn the_call_bars_leave_closes_the_calls_panel(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, LIVE_THREAD);
+        fixture.borrow_mut().join_call(LIVE_CALL).unwrap();
+        draw(cx);
+        assert!(root.update(cx, |r, cx| r.call_bar_press(bar::A_BAR_OPEN, cx)));
+        draw(cx);
+        assert_eq!(shown(&root, cx).as_deref(), Some(LIVE_CALL), "Open: forward");
+        assert!(root.update(cx, |r, cx| r.call_bar_press(bar::A_BAR_LEAVE, cx)));
+        assert_eq!(acts(&fixture).last(), Some(&format!("LeaveCall {LIVE_CALL}")));
+        draw(cx);
+        assert_eq!(shown(&root, cx), None, "Leave: its panel closed");
     }
 
     /// Show in Call is the post menu's first item while you're in a call, a right-click's (Swift's `full`) only.

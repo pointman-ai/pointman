@@ -3028,21 +3028,33 @@ impl Root {
         cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, window, cx| match e {
             next_panes::PanesEvent::Close => {
                 let Some(tile) = r.pane_tile_of(v) else { return };
-                if r.panels.count() > 1 {
-                    r.close_panel(Some(tile), window, cx);
-                } else {
-                    if let Some(key) = r.panels.key_of(tile) {
-                        r.panels.held.remove(&key);
-                    }
-                    r.panels.tiles.set_content(tile, Content::Empty);
-                    r.panels.pickers.insert(tile, Picker::default());
-                    r.enter_panel(false, window, cx);
-                }
-                cx.notify();
+                r.close_pane_tile(tile, window, cx);
             }
         })
         .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// A pane's panel closes (a call's Leave or Close, a terminal's end): the window's last goes back to What goes here?
+    fn close_pane_tile(&mut self, tile: TileId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panels.count() > 1 {
+            self.close_panel(Some(tile), window, cx);
+        } else {
+            if let Some(key) = self.panels.key_of(tile) {
+                self.panels.held.remove(&key);
+            }
+            self.panels.tiles.set_content(tile, Content::Empty);
+            self.panels.pickers.insert(tile, Picker::default());
+            self.enter_panel(false, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The panel showing this call closes, where one does: you left it from the bar or with ⇧⌘H.
+    pub fn close_call_panel(&mut self, call: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tile) = self.call_tile(call, cx) {
+            self.close_pane_tile(tile, window, cx);
+        }
     }
 
     /// The tile of the panel holding this pane view.

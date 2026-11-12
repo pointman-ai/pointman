@@ -348,6 +348,8 @@ pub struct Root {
     call_menu_title: &'static str,
     /// dd-calls: a call to bring forward on the next draw (the Call button's time, clicked in the posts)
     call_open_wanted: Option<String>,
+    /// dd-calls: a call left from the bar or ⇧⌘H, whose panel closes on the next frame (where there's a window)
+    call_close_wanted: Option<String>,
     /// dd-calls: the calls' version as last drawn, and the thread whose live call was last asked of core
     call_seen: u64,
     /// dd-calls: while you're in a call, the bar's clock once a second
@@ -488,6 +490,7 @@ impl Root {
             call_start: None,
             call_menu_title: "Start a Call…",
             call_open_wanted: None,
+            call_close_wanted: None,
             call_seen: 0,
             call_tick: None,
             call_thread: None,
