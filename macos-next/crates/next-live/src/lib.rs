@@ -89,6 +89,8 @@ enum Want {
     Epics(String),
     /// dd-tasks (VEL-104): the open initiatives, for the Roadmap's headings (ListInitiatives; task_close.rs)
     Initiatives,
+    /// dd-tasks (VEL-104): a run a link names, not among the recent ones (GetRun; task_close.rs)
+    Run(String),
     Attention,
     Read(String),
     /// your terminals open now (ListTerminals)
@@ -248,6 +250,8 @@ struct State {
     lists: thread_writes::Kept,
     /// dd-tasks (VEL-104): the open initiatives once read, for the Roadmap (task_close.rs)
     initiatives: Option<Vec<next_board::pb::Initiative>>,
+    /// dd-tasks (VEL-104): runs links named, as GetRun answered (task_close.rs)
+    runs_asked: HashMap<String, Result<next_board::pb::Run, String>>,
 }
 
 struct Shared {
@@ -877,6 +881,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Initiatives => task_close::initiatives_of(shared, client),
+        Want::Run(r) => task_close::run_of(shared, client, r),
         Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
         Want::File(f) => files::file_of(shared, client, f),
         Want::Search(q) => search::search_of(shared, client, q),
@@ -2509,6 +2514,22 @@ impl Board for LiveBoard {
                 drop(st);
                 self.shared.want_once(Want::Initiatives);
                 vec![]
+            }
+        }
+    }
+
+    /// dd-tasks (VEL-104): one of the recent runs, else GetRun's answer, asked once
+    fn run_place(&self, id: &str) -> Option<Result<next_board::pb::Run, String>> {
+        if let Some(r) = self.recent_runs().into_iter().find(|r| r.id == id) {
+            return Some(Ok(r));
+        }
+        let st = self.shared.state.lock().unwrap();
+        match st.runs_asked.get(id) {
+            Some(got) => Some(got.clone()),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Run(id.to_string()));
+                None
             }
         }
     }

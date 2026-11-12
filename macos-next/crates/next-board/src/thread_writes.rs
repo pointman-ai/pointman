@@ -36,6 +36,19 @@ pub const GUESTS: &str = "Guests can't archive threads";
 pub const NO_AGENT: &str = "No agent is working here";
 pub const NO_SYNC: &str = "This thread isn't auto-synced";
 pub const EMPTY_TITLE: &str = "A thread needs a title";
+/// a run's link core can't show (gone, or not yours to see)
+pub const RUN_GONE: &str = "That run isn't on this board";
+/// a run's link to a run with no thread
+pub const RUN_NO_THREAD: &str = "That run has no thread to open";
+
+/// Where a run's link opens (RefLink.swift's `follow(.run)`): its thread at the post that started it, else its thread.
+pub fn run_link(run: &crate::pb::Run) -> Option<String> {
+    let thread = run.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())?;
+    match run.trigger.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()) {
+        Some(post) => Some(format!("pm:post:{post}")),
+        None => Some(format!("pm:thread:{thread}")),
+    }
+}
 
 /// Whether it's archived (MB-638).
 pub fn archived(t: &Thread) -> bool {
@@ -358,6 +371,19 @@ mod tests {
 
     fn board() -> FixtureBoard {
         FixtureBoard::new()
+    }
+
+    /// A run's link opens its thread at the post that started it; one not on the board says so.
+    #[test]
+    fn a_runs_link_goes_to_the_post_that_started_it() {
+        let b = board();
+        let run = b.run_place("run_9301").expect("a recent run is known at once").expect("on the board");
+        assert_eq!(run_link(&run).as_deref(), Some("pm:post:post_42260"));
+        assert_eq!(b.run_place("run_1"), Some(Err(RUN_GONE.to_string())));
+        let bare: crate::pb::Run = crate::from(serde_json::json!({"id": "run_2", "thread": {"id": "thr_40"}}));
+        assert_eq!(run_link(&bare).as_deref(), Some("pm:thread:thr_40"), "no trigger: its thread");
+        let none: crate::pb::Run = crate::from(serde_json::json!({"id": "run_3"}));
+        assert_eq!(run_link(&none), None);
     }
 
     fn thread(b: &FixtureBoard, id: &str) -> Thread {

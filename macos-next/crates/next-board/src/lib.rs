@@ -1507,6 +1507,11 @@ pub trait Board {
     fn initiatives(&self) -> Vec<pb::Initiative> {
         vec![]
     }
+    /// A run by its id, for its link (thread_writes::run_link): one of the recent runs, else as core says once asked
+    /// (GetRun). None while it's being asked; Err: core can't show it
+    fn run_place(&self, id: &str) -> Option<Result<pb::Run, String>> {
+        Some(self.recent_runs().into_iter().find(|r| r.id == id).ok_or_else(|| thread_writes::RUN_GONE.to_string()))
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and

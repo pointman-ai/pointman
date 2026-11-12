@@ -492,6 +492,33 @@ impl Root {
     }
 
     /// A link to a project or an epic (its board), a workflow (the Workflows screen on it), or Settings.
+    /// A run's link (pointman://run/run_5611, RefLink.swift's `follow(.run)`): its thread at the post that started it.
+    /// False while core is asked where it is, so the link waits as a post's does (`pending_link`).
+    pub(super) fn open_run(&mut self, id: &str, link: &str, cx: &mut Context<Self>) -> bool {
+        let place = self.board.borrow().run_place(id);
+        match place {
+            None => {
+                self.pending_link = Some((link.to_string(), std::time::Instant::now()));
+                self.status = "Opening the run\u{2026}".into();
+                cx.notify();
+                false
+            }
+            Some(Ok(run)) => match next_board::thread_writes::run_link(&run) {
+                Some(to) => self.open_link(&to, cx),
+                None => {
+                    self.status = next_board::thread_writes::RUN_NO_THREAD.into();
+                    cx.notify();
+                    true
+                }
+            },
+            Some(Err(why)) => {
+                self.status = why;
+                cx.notify();
+                true
+            }
+        }
+    }
+
     pub(super) fn open_kind(&mut self, kind: &str, id: &str, cx: &mut Context<Self>) {
         match kind {
             "project" | "epic" => {
@@ -1273,6 +1300,24 @@ mod tests {
         run(&root, cx, "task.close_not_needed");
         let closed = fixture.borrow().tasks("VEL").into_iter().find(|t| t.r#ref == "VEL-40").is_some_and(|t| next_board::task_close::closed(&t));
         assert!(closed, "{:?}", fixture.borrow().acts());
+    }
+
+    /// A run's link opens its thread (here a run with no trigger post); one the board hasn't got says so.
+    #[gpui::test]
+    fn a_runs_link_opens_its_thread(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let other = {
+            let b = fixture.borrow();
+            b.channels().iter().flat_map(|c| b.threads(&c.id)).map(|t| t.id.clone()).find(|t| t != PLANNING).expect("another thread")
+        };
+        let run: next_board::pb::Run = serde_json::from_value(serde_json::json!({"id": "run_77", "thread": {"id": other}})).expect("a run");
+        fixture.borrow_mut().machines.runs.insert(0, run);
+        root.update(cx, |r, cx| r.open_link("pm:run:run_77", cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other));
+        root.update(cx, |r, cx| r.open_link("pointman://run/run_5", cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), next_board::thread_writes::RUN_GONE);
     }
 
     /// A project's link opens its board, an epic's its project's, a workflow's the Workflows screen on it.

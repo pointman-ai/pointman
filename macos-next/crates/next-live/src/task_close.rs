@@ -196,6 +196,19 @@ pub(crate) fn set_auto(shared: &Arc<Shared>, client: &Client, key: &str, on: boo
     Ok(())
 }
 
+/// A run a link names (GetRun): kept, so its link opens its thread; one core can't find or show is kept as gone. Out of
+/// reach, nothing is kept, so the link asks again.
+pub(crate) fn run_of(shared: &Shared, client: &Client, id: &str) -> Result<(), String> {
+    let got = crate::call::<next_board::pb::GetRunResponse>(client, "GetRun", serde_json::json!({"run": {"id": id}}));
+    let place = match got {
+        Ok(r) => r.run.as_option().cloned().ok_or_else(|| next_board::thread_writes::RUN_GONE.to_string()),
+        Err(e) if not_found(&e) || e.contains("permission") || e.contains("403") => Err(next_board::thread_writes::RUN_GONE.to_string()),
+        Err(e) => return Err(e),
+    };
+    shared.state.lock().unwrap().runs_asked.insert(id.to_string(), place);
+    Ok(())
+}
+
 /// The open initiatives in core's order (ListInitiatives): the Roadmap's headings (next-projects roadmap.rs).
 pub(crate) fn initiatives_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: next_board::pb::ListInitiativesResponse = crate::call(client, "ListInitiatives", serde_json::json!({"page": {"limit": 100}}))?;

@@ -896,6 +896,8 @@ impl Root {
             Link::NotHere { kind, id } if kind == "member" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Member(id) });
             }
+            // dd-tasks (VEL-104): a run, at the post that started it once core says where (thread_writes.rs)
+            Link::NotHere { kind, id } if kind == "run" => return self.open_run(&id, link, cx),
             // dd-tasks (VEL-104): a project's or an epic's board, a workflow, Settings (thread_writes.rs)
             Link::NotHere { kind, id } if thread_writes::OPENS.contains(&kind.as_str()) => self.open_kind(&kind, &id, cx),
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
