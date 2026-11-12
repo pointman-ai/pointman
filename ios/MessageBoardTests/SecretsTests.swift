@@ -738,7 +738,7 @@ final class FormFieldsTests: XCTestCase {
         let f = try form()
         XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/ \n", "PASSWORD": "pw"]), "a plain entry's whitespace is ignored")
         XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/", "PASSWORD": " pw "]), "a hidden one is as typed")
-                XCTAssertFalse(f.fieldsReady(["URL": "  \n", "PASSWORD": "pw"]), "only whitespace is empty, and URL is required")
+        XCTAssertFalse(f.fieldsReady(["URL": "  \n", "PASSWORD": "pw"]), "only whitespace is empty, and URL is required")
         XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/", "PASSWORD": "pw", "ACCESS_CLIENT_ID": " \n"]), "an optional plain one of spaces is empty")
         let data = try VaultSeal.payload(vars: ["URL": " https://a.b/\n", "PASSWORD": " pw ", "ACCESS_CLIENT_ID": "  "], plain: ["URL", "ACCESS_CLIENT_ID"])
         let vars = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["vars"] as? [String: String])

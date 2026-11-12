@@ -66,7 +66,7 @@ enum VaultSeal {
     /// optional field is left out.
     /// `plain` names the fields whose entries lose the whitespace around them first; the others are sealed as typed.
     static func payload(vars: [String: String], plain: Set<String> = []) throws -> Data {
-        let kept = vars.mapValues { $0 }.reduce(into: [String: String]()) { out, v in
+        let kept = vars.reduce(into: [String: String]()) { out, v in
             let value = plain.contains(v.key) ? v.value.trimmingCharacters(in: .whitespacesAndNewlines) : v.value
             if !value.isEmpty { out[v.key] = value }
         }
