@@ -8,7 +8,7 @@
 //!   - u goes to the post it answers, as a click on its quote does
 //!   - z opens every long changed file folded in it, or folds them again (FoldKeys)
 //! With no post picked, each picks the newest first (PostKeys.picksFirst). In an archived thread, r and o say so
-//! (ThreadArchiveKeys). ⇧T (Link to Task…) is link_task.rs's.
+//! (ThreadArchiveKeys). ⇧T opens Link to Task…'s picker (link_task.rs), whose keys come first while it's up.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -19,11 +19,13 @@ use super::Root;
 use super::post_menu::{REACTIONS, post_link};
 
 /// the keys.toml actions this module does
-pub const KEYS: [&str; 9] =
-    ["post.copy_text", "post.copy_link", "post.react", "post.task", "post.reply", "post.workflow", "post.author", "post.replied_to", "post.unfold"];
+pub const KEYS: [&str; 10] = [
+    "post.copy_text", "post.copy_link", "post.react", "post.task", "post.link_task", "post.reply", "post.workflow", "post.author",
+    "post.replied_to", "post.unfold",
+];
 
 /// the keys an archived thread refuses here (ThreadArchiveKeys.changes)
-const CHANGES: [&str; 2] = ["post.react", "post.reply"];
+const CHANGES: [&str; 3] = ["post.react", "post.reply", "post.link_task"];
 
 pub const ARCHIVED: &str = "This thread is archived: unarchive it first";
 
@@ -40,6 +42,8 @@ pub struct PostKeys {
     pub reacting: Option<(String, String)>,
     /// w opened Workflows before its view was made: the workflow to show once it is
     pub workflow: Option<String>,
+    /// Link to Task…'s picker, while it's up (link_task.rs)
+    pub link: Option<super::link_task::LinkTask>,
 }
 
 /// The workflow a post links: the first core found in its words (WorkflowRefs.links), by name.
@@ -108,6 +112,10 @@ impl Root {
                 }
                 None => self.status = "That post isn't about a task".into(),
             },
+            "post.link_task" => {
+                self.ask_link_task(thread, post, cx);
+                window.focus(&self.focus);
+            }
             "post.reply" => self.reply_in_side(thread, post, window, cx),
             "post.workflow" => {
                 let name = workflow_of(&self.board.borrow().activity(thread), post);
@@ -145,8 +153,12 @@ impl Root {
         true
     }
 
-    /// While r waits: 1 to 6 react with that one, Esc lets go; any other key lets go and does what it does (false).
+    /// Link to Task…'s picker's keys while it's up (link_task.rs); else, while r waits: 1 to 6 react with that one, Esc
+    /// lets go; any other key lets go and does what it does (false).
     pub(super) fn react_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.post_keys.link.is_some() {
+            return self.link_task_key(ks, cx);
+        }
         let Some((_, post)) = self.post_keys.reacting.take() else { return false };
         self.status.clear();
         cx.notify();
@@ -239,7 +251,7 @@ mod tests {
     #[test]
     fn r_waits_saying_which_number_is_which() {
         assert_eq!(react_hint(), "React: 1 👍  2 👀  3 ✅  4 ❤️  5 😂  6 🔥   esc");
-        assert_eq!(KEYS.len(), 9);
+        assert_eq!(KEYS.len(), 10);
     }
 
     /// y copies the selected post's text, ⇧Y its link (keys.toml's post.copy_text and post.copy_link); with none picked,

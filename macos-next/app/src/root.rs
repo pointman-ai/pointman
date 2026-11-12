@@ -61,6 +61,8 @@ pub mod post_writes;
 pub mod post_menu;
 #[path = "post_keys.rs"]
 pub mod post_keys;
+#[path = "link_task.rs"]
+pub mod link_task;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -2760,6 +2762,7 @@ impl Render for Root {
             .children(self.update_element(cx))
             .children(self.toast_element(cx))
             .children(self.post_menu_element(cx))
+            .children(self.link_task_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
             // and a web page (VEL-85)

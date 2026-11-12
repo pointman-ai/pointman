@@ -1,7 +1,8 @@
 //! A post's menu (VEL-101; VEL-83 for its first four items), as the Mac app's PostMenuItems has it
 //! (MessageViews.swift:417), in its order:
 //!   React ▸ (its six), Reply in Side Thread (Reply, in a side thread), Quote in Thread, Follow or Unfollow Side Thread,
-//!   Open <its task> for each, Open @<its author>, Open <its machine>, Pin or Unpin and Pin with Side Thread, Needs You's
+//!   Open <its task> for each, Link to Task… and Unlink <each task it was given>, Open @<its author>, Open <its machine>,
+//!   Pin or Unpin and Pin with Side Thread, Needs You's
 //!   Mark Complete and Dismiss (a right-click's, on a post in your Needs you), Show in Finder, Copy Text, Copy Table(s),
 //!   Copy Link, Copy Data as CSV, and on your own posts Edit… and Delete under a line.
 //! An archived thread's posts take no reactions, replies, quotes, edits or deletes (MB-638): the rest stay.
@@ -9,7 +10,7 @@
 //! It opens on a right-click on a post (the main thread's, a thread panel's or a side thread's), on the ⋯ of a hovered
 //! post's corner (without Needs You, as Swift's `full: false`), and from VoiceOver's Show Menu. In the accessibility
 //! tree it's a Menu of MenuItems, the first with the focus; React's six are a Menu of their own once it's open. Esc
-//! closes it (React's first, when open). Not yet: Link to Task… and Unlink (they come with ⇧T), Show in Call.
+//! closes it (React's first, when open). Link to Task…'s picker is link_task.rs's. Not in Next: Show in Call.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -43,6 +44,10 @@ pub enum Run {
     /// its side thread followed, or not
     Follow,
     OpenTask(String),
+    /// Link to Task…'s picker (link_task.rs)
+    LinkTask,
+    /// a task it was given taken off: its id, its ref
+    Unlink(String, String),
     /// a handle
     OpenAuthor(String),
     /// a machine's id (its name when it has none)
@@ -92,6 +97,8 @@ pub struct Facts {
     pub quote: bool,
     /// its tasks: id, ref
     pub tasks: Vec<(String, String)>,
+    /// the tasks it was given, which Unlink takes off (not those its words name): id, ref
+    pub unlinkable: Vec<(String, String)>,
     pub author: Option<String>,
     /// its machine: id (or name), name
     pub machine: Option<(String, String)>,
@@ -123,6 +130,13 @@ pub fn items(f: &Facts) -> Vec<Item> {
     }
     for (id, r) in &f.tasks {
         out.push(item(format!("Open {}", if r.is_empty() { "Its Task" } else { r.as_str() }), Run::OpenTask(id.clone())));
+    }
+    // LinkTask.swift: Link to Task…, and Unlink for each task it was given
+    if open {
+        out.push(item("Link to Task…", Run::LinkTask));
+        for (id, r) in &f.unlinkable {
+            out.push(item(format!("Unlink {}", if r.is_empty() { "Task" } else { r.as_str() }), Run::Unlink(id.clone(), if r.is_empty() { id.clone() } else { r.clone() })));
+        }
     }
     if let Some(h) = f.author.as_ref().filter(|h| !h.is_empty()) {
         out.push(item(format!("Open @{h}"), Run::OpenAuthor(h.clone())));
@@ -237,6 +251,7 @@ impl Root {
             following: if has_side { b.following(post) } else { None },
             quote: side.is_none() && side_of.is_none(),
             tasks: p.tasks.iter().map(|t| (if t.id.is_empty() { t.name.clone() } else { t.id.clone() }, t.name.clone())).collect(),
+            unlinkable: next_board::post_tasks::unlinkable(&p, &b.activity(thread)),
             author: p.author.as_option().map(|a| a.name.clone()),
             machine: p.machine.as_option().map(|m| (if m.id.is_empty() { m.name.clone() } else { m.id.clone() }, if m.name.is_empty() { m.id.clone() } else { m.name.clone() })),
             pinned: b.pins().map(|_| b.pinned(post)),
@@ -293,6 +308,10 @@ impl Root {
     /// An item of the open menu pressed from the accessibility tree: React opens its six (the focus on the first);
     /// any other closes it, and runs on the next frame.
     pub(super) fn post_menu_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        // Link to Task…'s rows (link_task.rs)
+        if self.is_link_task_row(id) {
+            return self.link_task_press(id, cx);
+        }
         let Some(menu) = self.post_menu.as_mut() else { return false };
         let run = if (A_REACT_MENU + 1..A_REACT_MENU + 1 + REACTIONS.len() as u64).contains(&id) && menu.react {
             Run::Reaction(REACTIONS[(id - A_REACT_MENU - 1) as usize])
@@ -315,7 +334,7 @@ impl Root {
 
     /// Whether `id` is one of the open menu's items (or React's six, open).
     pub(super) fn is_post_menu_item(&self, id: u64) -> bool {
-        self.post_menu.as_ref().is_some_and(|m| {
+        self.is_link_task_row(id) || self.post_menu.as_ref().is_some_and(|m| {
             (A_POST_MENU + 1..A_POST_MENU + 1 + m.items.len() as u64).contains(&id)
                 || (m.react && (A_REACT_MENU + 1..A_REACT_MENU + 1 + REACTIONS.len() as u64).contains(&id))
         })
@@ -324,6 +343,10 @@ impl Root {
     /// The open menu's nodes: a Menu of its MenuItems, as the thread's More's; the focus on its first item, or on React's
     /// first while its six are open.
     pub(super) fn post_menu_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+        // Link to Task…'s picker, while it's up (link_task.rs)
+        if let Some(focus) = self.link_task_nodes(nodes, kids) {
+            return Some(focus);
+        }
         let menu = self.post_menu.as_ref()?;
         let rects = self.rects.borrow();
         let node = |nodes: &mut Vec<(NodeId, Node)>, id: u64, title: &str, expanded: Option<bool>| {
@@ -389,6 +412,18 @@ impl Root {
             }
             Run::OpenTask(t) => {
                 self.open_link(&format!("pm:task:{t}"), cx);
+            }
+            Run::LinkTask => {
+                self.ask_link_task(thread, post, cx);
+                window.focus(&self.focus);
+            }
+            Run::Unlink(id, name) => {
+                let done = self.board.borrow_mut().unlink_post(post, &id);
+                self.status = match done {
+                    Ok(()) => next_board::post_tasks::unlinked_said(&name),
+                    Err(why) => why,
+                };
+                self.posts_stale = true;
             }
             Run::OpenAuthor(h) => {
                 self.open_link(&format!("pm:member:{h}"), cx);
@@ -651,10 +686,14 @@ mod tests {
             ..Default::default()
         };
         let items = items(&f);
-        assert_eq!(titles(&items), ["React", "Reply in Side Thread", "Quote in Thread", "Open @scene", "Open mac-m4", "Pin", "Copy Text", "Copy Link"]);
-        assert_eq!(items[3].run, Run::OpenAuthor("scene".into()));
-        assert_eq!(items[4].run, Run::OpenMachine("machine_1".into()));
-        assert_eq!(items[5].run, Run::Pin(Some(false)));
+        assert_eq!(
+            titles(&items),
+            ["React", "Reply in Side Thread", "Quote in Thread", "Link to Task…", "Open @scene", "Open mac-m4", "Pin", "Copy Text", "Copy Link"]
+        );
+        assert_eq!(items[3].run, Run::LinkTask);
+        assert_eq!(items[4].run, Run::OpenAuthor("scene".into()));
+        assert_eq!(items[5].run, Run::OpenMachine("machine_1".into()));
+        assert_eq!(items[6].run, Run::Pin(Some(false)));
     }
 
     /// Your post with everything: its side thread to follow and pin with, its task, in your Needs you (a heading over
@@ -668,6 +707,7 @@ mod tests {
             following: Some(false),
             quote: true,
             tasks: vec![("task_12".into(), "VEL-12".into())],
+            unlinkable: vec![("task_12".into(), "VEL-12".into())],
             author: Some("james".into()),
             pinned: Some(None),
             needs: true,
@@ -680,13 +720,15 @@ mod tests {
         assert_eq!(
             titles(&items),
             [
-                "React", "Reply in Side Thread", "Quote in Thread", "Follow Side Thread", "Open VEL-12", "Open @james", "Pin",
+                "React", "Reply in Side Thread", "Quote in Thread", "Follow Side Thread", "Open VEL-12", "Link to Task…", "Unlink VEL-12",
+                "Open @james", "Pin",
                 "Pin with Side Thread", "Mark Complete", "Dismiss", "Show in Finder", "Copy Text", "Copy Tables", "Copy Link",
                 "Copy Data as CSV", "Edit…", "Delete"
             ]
         );
         let at = |t: &str| items.iter().find(|i| i.title == t).unwrap().clone();
         assert_eq!(at("Open VEL-12").run, Run::OpenTask("task_12".into()));
+        assert_eq!(at("Unlink VEL-12").run, Run::Unlink("task_12".into(), "VEL-12".into()));
         assert_eq!(at("Pin with Side Thread").run, Run::Pin(Some(true)));
         assert_eq!((at("Mark Complete").heading, at("Mark Complete").run), (Some("Needs You"), Run::Needs { dismissed: false }));
         assert_eq!(at("Dismiss").run, Run::Needs { dismissed: true });
@@ -772,7 +814,7 @@ mod tests {
         assert_eq!(menu(&root, cx).map(|m| (m.post, m.mine)), Some((mine.clone(), true)));
         assert_eq!(
             labels(&root, cx, A_POST_MENU),
-            ["React", "Reply in Side Thread", "Quote in Thread", "Open @james", "Pin", "Copy Text", "Copy Link", "Edit…", "Delete"]
+            ["React", "Reply in Side Thread", "Quote in Thread", "Link to Task…", "Open @james", "Pin", "Copy Text", "Copy Link", "Edit…", "Delete"]
         );
         assert_eq!(root.read_with(cx, |r, cx| r.fragment(cx)).focus, Some(NodeId(A_POST_MENU + 1)), "the focus on its first item");
         press(&root, cx, "Edit…");
