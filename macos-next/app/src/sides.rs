@@ -431,26 +431,38 @@ impl Root {
         }
     }
 
-    /// A post sent in a side thread: each view of that side thread shows it, in sight at its end.
-    pub(in super::super) fn side_sent(&mut self, thread: &str, root: &str, cx: &mut Context<Self>) {
-        let views: Vec<Entity<ThreadView>> = self
-            .panels
+    /// The posts' views of the open side threads `which` picks: inside their thread's panels and in panels of their own.
+    fn side_views(&self, which: impl Fn(&Side) -> bool) -> Vec<Entity<ThreadView>> {
+        self.panels
             .inside
             .values()
             .chain(self.panels.held.values().filter_map(|p| match p {
                 Panel::Side(s) => Some(s),
                 _ => None,
             }))
-            .filter(|s| s.thread == thread && s.root == root)
+            .filter(|s| which(s))
             .map(|s| s.posts.clone())
-            .collect();
-        for v in views {
+            .collect()
+    }
+
+    /// A post sent in a side thread: each view of that side thread shows it, in sight at its end.
+    pub(in super::super) fn side_sent(&mut self, thread: &str, root: &str, cx: &mut Context<Self>) {
+        for v in self.side_views(|s| s.thread == thread && s.root == root) {
             v.update(cx, |v, cx| {
                 v.reload_quiet(cx);
                 v.jump_to_latest(cx);
             });
         }
         cx.notify();
+    }
+
+    /// The board changed: every open side thread shows what it holds now, keeping its place and selection. A live
+    /// board loads a side thread's replies as it opens, so one opened from a link showed its first post alone, and the
+    /// reply the link names never came; others' replies while it's open come this way too (VEL-95).
+    pub(in super::super) fn sides_board_changed(&mut self, cx: &mut Context<Self>) {
+        for v in self.side_views(|_| true) {
+            v.update(cx, |v, cx| v.reload_quiet(cx));
+        }
     }
 
     /// The side threads inside panels as the Mac app keeps them (InPanelSides' Codable: `open` a flat list of panel id

@@ -1445,6 +1445,9 @@ pub struct FixtureBoard {
     pub config_device: Option<String>,
     /// a test's: the first load never comes, as a live board's offline or signed out (links from outside wait: VEL-95)
     pub never_loads: bool,
+    /// a test's: side threads show their first post alone until `sides_come`, as a live board's do while it loads them
+    /// (it asks as one opens: VEL-95); where a reply is (`post_side_of`) is known meanwhile, as GetPost says it
+    pub sides_later: bool,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -1705,7 +1708,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, config_device: Some("mac-m4".into()), never_loads: false,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -1855,6 +1858,12 @@ impl FixtureBoard {
                 "sideOf": {"id": root}, "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": words(i)}}]}));
             self.side_reply(thread, root, post);
         }
+        self.changes += 1;
+    }
+
+    /// The side threads' replies held back by `sides_later` come in, as a live board's load of them does.
+    pub fn sides_come(&mut self) {
+        self.sides_later = false;
         self.changes += 1;
     }
 
@@ -2308,6 +2317,9 @@ impl Board for FixtureBoard {
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
         let main = self.posts_shared(thread);
         let Some(first) = main.iter().find(|p| p.id == root).cloned() else { return vec![] };
+        if self.sides_later {
+            return vec![first];
+        }
         // its replies: those kept with it, and those sent also in the thread (in the main stream too)
         let mut replies: Vec<Post> = main.iter().filter(|p| p.side_of.as_option().is_some_and(|r| r.id == root)).cloned().collect();
         if let Some((_, _, kept)) = self.sides.iter().find(|(t, r, _)| t == thread && r == root) {

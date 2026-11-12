@@ -52,6 +52,10 @@ const GROUP_SECONDS: i64 = 5 * 60;
 
 type Handler = Rc<std::cell::RefCell<Rc<dyn Fn(PostEvent, &mut App)>>>;
 
+/// How long `select_post` waits for a post that isn't here yet (a side thread's reply while its posts load): a
+/// link's wait for the board (UNLOADED_LINK in the app) is the same minute.
+pub const WANTED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub struct ThreadView {
     board: SharedBoard,
     thread: Option<Thread>,
@@ -80,9 +84,9 @@ pub struct ThreadView {
     /// opened and not landed yet, its posts still coming: the thread's unread count as it opened, and whether you opened
     /// it (`opened_in_draw`)
     opening: Option<(i32, bool)>,
-    /// a post to select once the board has it (`select_post`): a link to a side thread's reply opened before the side
-    /// thread's posts came (VEL-95)
-    wanted: Option<String>,
+    /// a post to select once the board has it (`select_post`), and since when: a link to a side thread's reply opened
+    /// before the side thread's posts came (VEL-95). Forgotten after `WANTED_FOR`.
+    wanted: Option<(String, std::time::Instant)>,
     /// the posts have the keys (ThreadView.swift's postsFocused): the mark is the accent's, and the selected post draws
     /// its chips, only then. The app says for a thread's main stream (`set_keys_here_in_draw`); a side thread's view
     /// knows from its own focus (`render`).
@@ -335,7 +339,8 @@ impl ThreadView {
         let selected = self.selected.and_then(|i| self.posts.get(i)).map(|p| p.id.clone());
         let place = self.place();
         self.read(thread);
-        if std::sync::Arc::ptr_eq(&before, &self.posts) && before_activity == self.activity {
+        // the same posts, or (a side thread's, read afresh every time) equal ones: nothing to lay out again
+        if (std::sync::Arc::ptr_eq(&before, &self.posts) || before == self.posts) && before_activity == self.activity {
             return;
         }
         self.list.reset(self.posts.len());
@@ -345,8 +350,12 @@ impl ThreadView {
             }
         }
         self.selected = selected.and_then(|s| self.posts.iter().position(|p| p.id == s));
-        // a link's post asked for before it came: selected now it's in
-        if let Some(ix) = self.wanted.as_ref().and_then(|w| self.posts.iter().position(|p| p.id == *w)) {
+        // a link's post asked for before it came: selected now it's in, unless it's waited too long (a reply that
+        // never comes isn't picked out of the blue later)
+        if self.wanted.as_ref().is_some_and(|(_, since)| since.elapsed() > WANTED_FOR) {
+            self.wanted = None;
+        }
+        if let Some(ix) = self.wanted.as_ref().and_then(|(w, _)| self.posts.iter().position(|p| p.id == *w)) {
             self.wanted = None;
             self.selected = Some(ix);
             self.list.scroll_to_reveal_item(ix);
@@ -500,13 +509,13 @@ impl ThreadView {
         let ix = self.posts.iter().position(|p| p.id == id);
         self.select(ix, cx);
         if ix.is_none() {
-            self.wanted = Some(id.to_string());
+            self.wanted = Some((id.to_string(), std::time::Instant::now()));
         }
     }
 
     /// the post `select_post` is waiting for, if it is
     pub fn wanted(&self) -> Option<&str> {
-        self.wanted.as_deref()
+        self.wanted.as_ref().map(|(w, _)| w.as_str())
     }
 
     /// the selected post's index, if one is
@@ -2185,7 +2194,7 @@ mod tests {
 
     /// A link's reply in a side thread whose posts haven't come yet (a live board loads them as it opens: VEL-95):
     /// nothing picked meanwhile, and the reply selected once they're in, not the newest. Picking a post with the keys
-    /// first forgets it.
+    /// first forgets it, and so does waiting longer than WANTED_FOR.
     #[gpui::test]
     fn a_side_reply_asked_for_before_its_posts_came_is_selected_once_they_do(cx: &mut TestAppContext) {
         use next_board::Board as _;
@@ -2215,6 +2224,21 @@ mod tests {
         side(&mut fixture.borrow_mut(), 2);
         view.update(cx, |v, cx| v.reload_quiet(cx));
         assert_eq!(view.read_with(cx, |v, _| (v.selected(), v.posts().len())), (Some(0), 6));
+        // one waited for past WANTED_FOR is forgotten: when it comes at last, nothing jumps to it
+        let late = {
+            let mut probe = next_board::FixtureBoard::new();
+            side(&mut probe, 3);
+            side(&mut probe, 2);
+            let before: Vec<String> = probe.side_posts("thr_28818", &root).into_iter().map(|p| p.id).collect();
+            side(&mut probe, 1);
+            probe.side_posts("thr_28818", &root).into_iter().map(|p| p.id).find(|id| !before.contains(id)).unwrap()
+        };
+        view.update(cx, |v, cx| v.select_post(&late, cx));
+        view.update(cx, |v, _| v.wanted.as_mut().unwrap().1 -= WANTED_FOR + std::time::Duration::from_secs(1));
+        side(&mut fixture.borrow_mut(), 1);
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        assert!(view.read_with(cx, |v, _| v.posts().iter().any(|p| p.id == late)), "it came");
+        assert_eq!(view.read_with(cx, |v, _| (v.selected(), v.wanted().is_none())), (None, true), "not picked: too late");
     }
 
     /// A marked post's bar (and a jump's flash) is on its own row: the day line and the "N new" line over it stay unmarked, as

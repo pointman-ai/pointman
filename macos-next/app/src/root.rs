@@ -623,6 +623,7 @@ impl Root {
             }
         }
         self.reload_list_panels(cx);
+        self.sides_board_changed(cx);
         self.refresh_rows();
         let open = self.current_thread();
         // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,

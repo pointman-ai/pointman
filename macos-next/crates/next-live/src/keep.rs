@@ -76,14 +76,15 @@ mod tests {
         kept_with("test", Duration::from_millis(100), Duration::from_millis(250), &|| false, &|| restarts.set(restarts.get() + 1), || {
             at.push(started.elapsed());
             runs.set(runs.get() + 1);
-            if runs.get() < 4 {
+            if runs.get() < 5 {
                 panic!("run {} panics", runs.get());
             }
         });
-        assert_eq!((runs.get(), restarts.get()), (4, 3));
-        // waits of 100, 200, then 250 ms (the most)
+        assert_eq!((runs.get(), restarts.get()), (5, 4));
+        // waits of 100, 200, then 250 ms (the most) twice: the last would be 800 without the most, so under 700 leaves
+        // a busy machine 450 ms over the wait (the Air's run had a 250 ms wait come 400 ms after)
         let gaps: Vec<u128> = at.windows(2).map(|w| (w[1] - w[0]).as_millis()).collect();
-        assert!(gaps[0] >= 100 && gaps[1] >= 200 && gaps[2] >= 250 && gaps[2] < 400, "{gaps:?}");
+        assert!(gaps[0] >= 100 && gaps[1] >= 200 && gaps[2] >= 250 && gaps[3] >= 250 && gaps[3] < 700, "{gaps:?}");
     }
 
     #[test]

@@ -294,6 +294,44 @@ mod tests {
         assert!(root.read_with(cx, |r, _| r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
     }
 
+    /// The same link while the side thread's replies are still loading, as on a live board (it asks for them as the side
+    /// thread opens): its first post alone meanwhile, then at the reply once they come and the board's poll sees it.
+    /// On the m4 the side thread kept its first post alone: nothing read it again (VEL-95).
+    #[gpui::test]
+    fn a_side_threads_reply_link_lands_on_it_once_the_replies_come(cx: &mut TestAppContext) {
+        use next_board::Board as _;
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let root_id = fixture.borrow().posts("thr_28818")[1].id.clone();
+        fixture.borrow_mut().add_side("thr_28818", &root_id, 3, "velocity", |i| format!("reply {i}"));
+        let reply = fixture.borrow().side_posts("thr_28818", &root_id)[2].id.clone();
+        fixture.borrow_mut().sides_later = true;
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = window_on(board, cx);
+        let side = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                let held = r.panels.held.values().filter_map(|p| match p {
+                    panels::Panel::Side(s) => Some(s),
+                    _ => None,
+                });
+                r.panels
+                    .inside
+                    .values()
+                    .chain(held)
+                    .map(|s| {
+                        let v = s.posts.read(cx);
+                        (s.root.clone(), v.posts().len(), v.selected().map(|i| v.posts()[i].id.clone()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        from_outside(&root, cx, &[&format!("pointman://thread/28818?post={}", reply.trim_start_matches("post_"))]);
+        assert_eq!(side(&root, cx), [(root_id.clone(), 1, None)], "its first post alone, nothing picked");
+        fixture.borrow_mut().sides_come();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(side(&root, cx), [(root_id, 4, Some(reply))], "at the reply once they're in");
+    }
+
     #[test]
     fn the_inbox_keeps_links_in_order_until_taken() {
         let inbox = Inbox::default();
