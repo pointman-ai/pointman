@@ -43,6 +43,7 @@ pub mod profiles;
 pub mod task_writes;
 pub mod tasks;
 pub mod terminal_stream;
+pub mod thread_writes;
 pub mod today;
 pub mod trace_pages;
 pub mod workflow_writes;
@@ -1396,6 +1397,40 @@ pub trait Board {
     fn signs(&self) -> bool {
         true
     }
+
+    // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the
+    // Agent Working Here. Each shows at once and core is told after; one core turns down is put back, its line in
+    // `take_refused`. An Err: nothing changed or sent, and the words say why.
+
+    /// A thread by its id, from the lists the board has (its channel's, the Inbox's, Needs you's).
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        let found = self.channels().iter().find_map(|c| self.threads(&c.id).into_iter().find(|t| t.id == thread));
+        found.or_else(|| self.inbox().into_iter().chain(self.needs_you()).find(|t| t.id == thread))
+    }
+    /// Whether you started it: its Rename… is yours (a live board knows your id too)
+    fn started_it(&self, t: &Thread) -> bool {
+        thread_writes::started_by(t, &self.me(), None)
+    }
+    /// Whether you can archive and unarchive threads: a person in the workspace, not a guest (core's rule)
+    fn can_archive(&self) -> bool {
+        true
+    }
+    /// Its new title (UpdateThread), trimmed; only whoever started it, while it's open and not a task's thread
+    fn rename_thread(&mut self, _thread: &str, _title: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Archived (ArchiveThread; `archive` false: RestoreThread, open again), marked by you at once
+    fn archive_thread(&mut self, _thread: &str, _archive: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Its auto-sync stopped (DeleteSync), its folder line gone at once; what it posted stays
+    fn stop_sync(&mut self, _thread: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The agent at work in it stopped (StopRun on its running run); none: `thread_writes::NO_AGENT`
+    fn stop_agent(&mut self, _thread: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1497,6 +1532,8 @@ pub struct FixtureBoard {
     gone: std::collections::HashSet<String>,
     /// your follows, and what writes have asked of core (writes.rs)
     pub writes: writes::WritesFixture,
+    /// dd-tasks (VEL-104): Needs-you posts cleared and runs stopped here (thread_writes.rs)
+    pub lists: thread_writes::ListsFixture,
     /// the threads and channels made here so far (create.rs): the next one's id
     next_made: u64,
     /// set: making a thread, a channel or a DM is refused from now on, saying this (create.rs)
@@ -1712,6 +1749,8 @@ impl FixtureBoard {
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
+            // VEL-104's, on a line of their own
+            lists: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -2971,17 +3010,42 @@ impl Board for FixtureBoard {
     fn discuss_task(&mut self, task: &str) -> Result<String, String> {
         self.discuss(task)
     }
+    // dd-tasks (VEL-104; thread_writes.rs)
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).cloned()
+    }
+    fn started_it(&self, t: &Thread) -> bool {
+        thread_writes::started_by(t, &self.me(), Some("mem_2"))
+    }
+    fn can_archive(&self) -> bool {
+        self.workspace.role != pb::member::Role::ROLE_GUEST
+    }
+    fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        self.write_rename(thread, title)
+    }
+    fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        self.write_archive(thread, archive)
+    }
+    fn stop_sync(&mut self, thread: &str) -> Result<(), String> {
+        self.write_stop_sync(thread)
+    }
+    fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
+        self.write_stop_agent(thread)
+    }
+    fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
+        self.write_clear_needs(post, dismissed)
+    }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
         Some(self.notify_inbox())
     }
 
     fn asked_items(&self) -> Vec<notify::Item> {
-        self.notify_asked()
+        self.notify_asked().into_iter().filter(|i| self.needs_shown(&i.post)).collect()
     }
 
     fn needs_items(&self) -> Vec<notify::Item> {
-        self.notify_needs()
+        self.notify_needs().into_iter().filter(|i| self.needs_shown(&i.post)).collect()
     }
 
     fn need_records(&self) -> Option<Vec<notify::Record>> {

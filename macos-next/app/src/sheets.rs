@@ -80,6 +80,8 @@ pub enum Kind {
     Dm,
     /// Next's sign-in to `[board] url` (VEL-44), with a pairing link
     SignIn,
+    /// a thread's new title (VEL-104; thread_writes.rs), as Swift's "Rename thread" alert: the thread in `Sheet::thread`
+    Rename,
 }
 
 impl Kind {
@@ -99,6 +101,7 @@ impl Kind {
             Kind::Channel => "New channel",
             Kind::Dm => "Message someone",
             Kind::SignIn => "Sign in",
+            Kind::Rename => "Rename thread",
         }
     }
 }
@@ -149,6 +152,8 @@ pub struct Sheet {
     pub deferred: Option<Deferred>,
     /// Sign in: the board and how it's going; None for the others
     pub sign_in: Option<SignIn>,
+    /// Rename: the thread it renames
+    pub thread: Option<String>,
 }
 
 thread_local! {
@@ -196,6 +201,7 @@ impl Root {
             Kind::Channel => vec![field(cx, "e.g. thumbnails", 1), field(cx, "What it's for (optional)", 1)],
             Kind::Dm => vec![field(cx, "Name or @handle", 1)],
             Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
+            Kind::Rename => vec![field(cx, "Title", 1)],
         };
         let channel = match kind {
             Kind::Thread => self.sheet_channel(),
@@ -219,7 +225,7 @@ impl Root {
         window.focus(&fields[0].focus_handle(cx));
         self.refs = None;
         self.status.clear();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None });
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None });
         cx.notify();
         true
     }
@@ -334,6 +340,7 @@ impl Root {
             Kind::Channel => !v[0].trim().is_empty(),
             Kind::Dm => self.sheet_picked(cx).is_some(),
             Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
+            Kind::Rename => !v[0].trim().is_empty(),
         }
     }
 
@@ -373,6 +380,9 @@ impl Root {
         if kind == Kind::SignIn {
             return self.sign_in_go(window, cx);
         }
+        if kind == Kind::Rename {
+            return self.rename_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -390,7 +400,7 @@ impl Root {
                 let made = self.board.borrow_mut().open_dm(&handle);
                 made.map(|c| (c.id, None))
             }
-            Kind::SignIn => return,
+            Kind::SignIn | Kind::Rename => return,
         };
         match made {
             Ok((channel, thread)) => {
@@ -504,6 +514,7 @@ impl Root {
         match self.sheet.as_ref()?.kind {
             Kind::Thread => Some("Post"),
             Kind::Channel => Some("Create"),
+            Kind::Rename => Some("Save"),
             Kind::Dm => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
@@ -746,6 +757,9 @@ impl Root {
                 }
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(rows);
             }
+            Kind::Rename => {
+                body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
+            }
             Kind::SignIn => {
                 body = body
                     .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::WHERE))))
@@ -799,6 +813,7 @@ impl Root {
                 Kind::Channel => pt(420.),
                 Kind::Dm => pt(460.),
                 Kind::SignIn => rems(32.),
+                Kind::Rename => pt(420.),
             })
             .child(track(&self.rects, A_SHEET))
             .child(body.child(buttons));
@@ -824,6 +839,7 @@ impl Root {
             Kind::Channel => &["Name", "Topic"],
             Kind::Dm => &["Name or @handle"],
             Kind::SignIn => &["Pairing link"],
+            Kind::Rename => &["Title"],
         };
         let values = self.sheet_values(cx);
         if s.kind == Kind::Thread {

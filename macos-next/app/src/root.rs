@@ -57,6 +57,9 @@ pub mod writes;
 // answering a decision, your own posts' Edit… and Delete, a post's menu (VEL-83)
 #[path = "post_writes.rs"]
 pub mod post_writes;
+// dd-tasks: a thread's Rename…, Archive, Stop Auto-Sync and Stop the Agent, and a thread row's menu (VEL-104)
+#[path = "thread_writes.rs"]
+pub mod thread_writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -305,6 +308,8 @@ pub struct Root {
     post_menu: Option<post_writes::PostMenu>,
     /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
     post_menu_deferred: Option<(post_writes::PostMenu, &'static str)>,
+    /// dd-tasks (VEL-104): a thread row's menu (thread_writes.rs)
+    lists: thread_writes::Lists,
 }
 
 impl Root {
@@ -406,6 +411,7 @@ impl Root {
             pin_undo: None,
             post_menu: None,
             post_menu_deferred: None,
+            lists: Default::default(),
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -1267,6 +1273,11 @@ impl Root {
         } else {
             place
         };
+        // dd-tasks (VEL-104): ⌘↩ and ⌘⌫ on a thread list's selected row are Needs you's (keys.toml's needs.*)
+        if place == "list" && !waiting && !typing && !self.shows_view() && let Some(done) = self.needs_key(&stroke, several, now, window, cx) {
+            cx.notify();
+            return done;
+        }
         // an item ringed on the selected post (h/l): ↩ opens it as a click does, Esc goes back to the post, whatever the
         // posts' own keys are (the Mac's postKey)
         if scope == "post"
@@ -1640,6 +1651,8 @@ impl Root {
                 }
                 self.post_ix.is_some()
             }
+            // Rename…, Archive, Stop Auto-Sync, Stop the Agent, ⌘↩ ⌘⌫ on the open thread (thread_writes.rs)
+            t if thread_writes::RUNS.contains(&t) => self.run_thread_write(t, window, cx),
             other => {
                 let name = self.keys.action(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string());
                 self.status = format!("{name}: not built yet");
@@ -2246,7 +2259,7 @@ impl Root {
                 .into_any_element()
         };
         let mut items = vec![];
-        for (i, (title, run, alert)) in Self::thread_menu_items(&open).into_iter().enumerate() {
+        for (i, (title, run, alert)) in self.thread_menu_items(&open).into_iter().enumerate() {
             // Stop Auto-Sync under a line, as the Mac app's Divider
             if alert {
                 items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
@@ -2287,17 +2300,10 @@ impl Root {
         )
     }
 
-    /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one.
-    fn thread_menu_items(open: &Item) -> Vec<(&'static str, &'static str, bool)> {
-        let mut items = vec![
-            ("Copy Link", "thread.copy_link", false),
-            ("Rename\u{2026}", "thread.rename", false),
-            (if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false),
-        ];
-        if open.sync.is_some() {
-            items.push(("Stop Auto-Sync", "thread.stop_sync", true));
-        }
-        items
+    /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one
+    /// (thread_writes.rs: Rename… only on yours, Archive for a person).
+    fn thread_menu_items(&self, open: &Item) -> Vec<(&'static str, &'static str, bool)> {
+        self.more_items(open)
     }
 
     /// the middle column's element (the `Column` view draws it)
@@ -2463,6 +2469,7 @@ impl Render for Root {
             self.run(run, window, cx);
         }
         self.post_menu_frame(window, cx);
+        self.row_menu_frame(cx);
         // the More button and its menu are drawn again below, or not at all
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
@@ -2743,6 +2750,7 @@ impl Render for Root {
             .children(self.update_element(cx))
             .children(self.toast_element(cx))
             .children(self.post_menu_element(cx))
+            .children(self.row_menu_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
             // and a web page (VEL-85)
@@ -3401,6 +3409,9 @@ impl Screen for Root {
                 n.set_description(t.sub.clone());
                 n.set_selected(self.item_ix == Some(*i));
                 n.add_action(A11yAction::Click);
+                if t.thread.is_some() {
+                    n.add_action(A11yAction::ShowContextMenu);
+                }
                 bounds(A_THREAD_ROW + *i as u64, &mut n);
                 nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
             }
@@ -3438,7 +3449,7 @@ impl Screen for Root {
             nodes.push((NodeId(A_THREAD_MORE), n));
         }
         let menu_items: Vec<NodeId> = match self.open_thread_item().filter(|_| more && self.thread_menu) {
-            Some(open) => Self::thread_menu_items(open)
+            Some(open) => self.thread_menu_items(open)
                 .into_iter()
                 .enumerate()
                 .map(|(i, (title, _, _))| {
@@ -3526,6 +3537,8 @@ impl Screen for Root {
         };
         // a post's menu, over everything, its first item with the focus (post_writes.rs)
         let focus = self.post_menu_nodes(&mut nodes, &mut kids).or(focus);
+        // a thread row's menu, the same way (thread_writes.rs)
+        let focus = self.row_menu_nodes(&mut nodes, &mut kids).or(focus);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -3555,8 +3568,11 @@ impl Screen for Root {
             }
             // a post menu's item: run on the next draw (post_writes.rs)
             (A11yAction::Click, i) if self.is_post_menu_item(i) => self.post_menu_press(i, cx),
+            // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
+            (A11yAction::Click, i) if self.is_row_menu_item(i) => self.row_menu_press(i, cx),
+            (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),
             (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
-                let run = self.open_thread_item().and_then(|open| Self::thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
+                let run = self.open_thread_item().and_then(|open| self.thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
                 self.thread_menu = false;
                 self.thread_menu_deferred = run;
                 run.is_some()

@@ -1,0 +1,604 @@
+//! A thread's own commands, and a thread row's menu, from the window (VEL-104), as the Mac app has them:
+//!   - Rename… (F2, the More menu over the thread): "Rename thread", its Title and Save, a sheet over the window
+//!     (ThreadView.swift's alert); only whoever started it, while it's open and not a task's own thread, else the status
+//!     line says why ("Only its author can rename a thread")
+//!   - Archive or Unarchive (⌃⌘E, the More menu, a row's menu; MB-638): at once, back with core's words if it's turned
+//!     down; a guest can't
+//!   - Stop Auto-Sync (the More menu, while it syncs) and Stop the Agent Working Here (⌘., ⌃C): "No agent is working
+//!     here" when none is
+//!   - a thread row right-clicked, or VoiceOver's Show Menu on it (ThreadMenu.swift's ThreadMenuItems, MB-623): Mark as
+//!     Read while it shows something new, Mark Complete and Dismiss while it holds Needs-you posts of yours, then
+//!     Archive or Unarchive and Copy Link; in the accessibility tree a Menu of MenuItems, the first with the focus, each
+//!     pressed as a click on the next frame
+//!   - ⌘↩ and ⌘⌫ on a thread list's selected row: Mark Complete and Dismiss on all of its Needs-you posts of yours
+//!     (keys.toml's needs.*, "on a selected thread in a thread list")
+//!
+//! A child module of root.rs, so it reaches the window's own fields.
+
+use std::time::Instant;
+
+use gpui::{AnyElement, Context, Pixels, Point, Window, div, prelude::*, px};
+use next_actions::{Outcome, Stroke};
+use next_board::thread_writes as tw;
+use next_theme::palette;
+use next_theme::tokens::{Fill, Radius, Space, alpha, pt};
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::{arect, forget, track};
+
+use super::sheets::Kind;
+use super::{A_THREAD_ROW, Item, Root};
+
+/// the row menu's node ids: the menu, then its items (9_630..9_640)
+pub const A_ROW_MENU: u64 = 9_630;
+const A_ROW_MENU_END: u64 = 9_640;
+
+/// The actions this module does for Root::run.
+pub const RUNS: [&str; 6] = ["thread.rename", "thread.archive", "thread.stop_sync", "thread.stop_agent", "needs.complete", "needs.dismiss"];
+
+/// A thread row's menu, open where it was right-clicked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowMenu {
+    pub thread: String,
+    /// where (window points)
+    pub at: Point<Pixels>,
+}
+
+/// What's kept for these between frames.
+#[derive(Default)]
+pub struct Lists {
+    /// the row menu, while it's open
+    pub menu: Option<RowMenu>,
+    /// an item of it pressed through the accessibility tree: run on the next frame
+    pub deferred: Option<(RowMenu, &'static str)>,
+}
+
+/// A row's menu items: their words, what they do, and whether a line goes over it (Swift's Divider after the
+/// Needs-you acts), as ThreadMenuItems orders them. `unread`: it shows something new; `needs`: Needs-you posts of yours
+/// in it; `archived`: None where you can't archive (a guest).
+pub fn row_items(unread: bool, needs: usize, archived: Option<bool>) -> Vec<(&'static str, &'static str, bool)> {
+    let mut items = vec![];
+    if unread {
+        items.push(("Mark as Read", "row.read", false));
+    }
+    if needs > 0 {
+        items.push(("Mark Complete", "row.complete", false));
+        items.push(("Dismiss", "row.dismiss", false));
+    }
+    let line = !items.is_empty();
+    if let Some(a) = archived {
+        items.push((if a { "Unarchive" } else { "Archive" }, "row.archive", line));
+    }
+    let line = line && archived.is_none();
+    items.push(("Copy Link", "row.copy_link", line));
+    items
+}
+
+/// What Mark Complete and Dismiss say once done (NeedsAct.said): "Marked complete", "Dismissed 2".
+pub fn needs_said(dismissed: bool, n: usize) -> String {
+    match (dismissed, n) {
+        (false, 1) => "Marked complete".into(),
+        (true, 1) => "Dismissed".into(),
+        (false, n) => format!("Marked {n} complete"),
+        (true, n) => format!("Dismissed {n}"),
+    }
+}
+
+/// A thread's link (RefLink.thread: pointman://thread/40), as Copy Link has it.
+pub fn thread_link(thread: &str) -> String {
+    format!("pointman://thread/{}", thread.trim_start_matches("thr_"))
+}
+
+impl Root {
+    /// Rename…, Archive, Stop Auto-Sync, Stop the Agent, and ⌘↩ ⌘⌫ on the open thread (Root::run's `RUNS`).
+    pub(super) fn run_thread_write(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(thread) = self.current_thread() else { return false };
+        let done = match id {
+            "thread.rename" => return self.ask_rename(&thread, window, cx),
+            "thread.archive" => self.archive_now(&thread),
+            "thread.stop_sync" => self.board.borrow_mut().stop_sync(&thread),
+            "thread.stop_agent" => self.board.borrow_mut().stop_agent(&thread),
+            "needs.complete" | "needs.dismiss" => return self.clear_thread_needs(&thread, id == "needs.dismiss", cx),
+            _ => return false,
+        };
+        if let Err(why) = done {
+            self.status = why;
+        }
+        cx.notify();
+        true
+    }
+
+    /// The More menu's items over the open thread (ThreadMenuAbove, ThreadMoreItems): Copy Link; Rename… while it's
+    /// yours, open and not a task's; Archive or Unarchive Thread for a person; Stop Auto-Sync under a line while it
+    /// syncs (its `true`).
+    pub(super) fn more_items(&self, open: &Item) -> Vec<(&'static str, &'static str, bool)> {
+        let mut items = vec![("Copy Link", "thread.copy_link", false)];
+        let b = self.board.borrow();
+        let info = open.thread.as_deref().and_then(|t| b.thread_info(t));
+        if info.as_ref().is_some_and(|t| tw::can_rename(t, b.started_it(t), &b.me()).is_ok()) {
+            items.push(("Rename\u{2026}", "thread.rename", false));
+        }
+        if b.can_archive() {
+            items.push((if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false));
+        }
+        if open.sync.is_some() {
+            items.push(("Stop Auto-Sync", "thread.stop_sync", true));
+        }
+        items
+    }
+
+    /// F2: the sheet with its title to change, if it's yours to rename; else why not, on the status line.
+    fn ask_rename(&mut self, thread: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let checked = {
+            let b = self.board.borrow();
+            match b.thread_info(thread) {
+                Some(t) => tw::can_rename(&t, b.started_it(&t), &b.me()).map(|()| t.title.clone()),
+                None => Err("That thread isn't on this board".into()),
+            }
+        };
+        match checked {
+            Ok(title) => {
+                self.open_sheet(Kind::Rename, window, cx);
+                if let Some(s) = self.sheet.as_mut() {
+                    s.thread = Some(thread.to_string());
+                    let f = s.fields[0].clone();
+                    f.update(cx, |f, cx| f.set_text(&title, cx));
+                }
+            }
+            Err(why) => self.status = why,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Save in the Rename sheet: its new title on the board, and the sheet away; core's refusal under the field.
+    pub(super) fn rename_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.sheet_values(cx).into_iter().next().unwrap_or_default();
+        let Some(thread) = self.sheet.as_ref().and_then(|s| s.thread.clone()) else { return };
+        let done = self.board.borrow_mut().rename_thread(&thread, &title);
+        match done {
+            Ok(()) => self.close_sheet(window, cx),
+            Err(why) => {
+                if let Some(s) = self.sheet.as_mut() {
+                    s.error = Some(why);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Archived, or open again if it is: a guest is told they can't.
+    fn archive_now(&mut self, thread: &str) -> Result<(), String> {
+        let mut b = self.board.borrow_mut();
+        if !b.can_archive() {
+            return Err(tw::GUESTS.into());
+        }
+        let archived = b.thread_info(thread).is_some_and(|t| tw::archived(&t));
+        b.archive_thread(thread, !archived)
+    }
+
+    /// Mark Complete (or Dismiss) on all of a thread's Needs-you posts of yours, saying how many; false: none.
+    fn clear_thread_needs(&mut self, thread: &str, dismissed: bool, cx: &mut Context<Self>) -> bool {
+        let posts = {
+            let b = self.board.borrow();
+            tw::needs_posts(&b.needs_items(), &b.asked_items(), thread)
+        };
+        if posts.is_empty() {
+            return false;
+        }
+        let mut done = 0;
+        for p in &posts {
+            let got = self.board.borrow_mut().clear_needs_you(p, dismissed);
+            match got {
+                Ok(()) => done += 1,
+                Err(why) => self.status = why,
+            }
+        }
+        if done > 0 {
+            self.status = needs_said(dismissed, done);
+        }
+        cx.notify();
+        true
+    }
+
+    /// ⌘↩ and ⌘⌫ in a thread list: needs.* for its selected row (keys.toml's place "needs" reaches the list too). None:
+    /// not one of those keys.
+    pub(super) fn needs_key(&mut self, stroke: &Stroke, several: bool, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        if !stroke.is_command() {
+            return None;
+        }
+        match self.keys.feed(stroke, "needs", several, false, now) {
+            Outcome::Act(id) => Some(self.run(&id, window, cx)),
+            _ => None,
+        }
+    }
+
+    /// A row's menu items, for its thread as the board has it now.
+    fn row_menu_items(&self, thread: &str) -> Vec<(&'static str, &'static str, bool)> {
+        let b = self.board.borrow();
+        let item = self.items.iter().find(|i| i.thread.as_deref() == Some(thread));
+        let unread = item.is_some_and(|i| i.unread > 0 || i.mentions > 0);
+        let needs = tw::needs_posts(&b.needs_items(), &b.asked_items(), thread).len();
+        let archived = b.can_archive().then(|| item.is_some_and(|i| i.archived));
+        row_items(unread, needs, archived)
+    }
+
+    /// A thread row right-clicked: its menu there.
+    pub(crate) fn open_row_menu(&mut self, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(thread) = self.items.get(ix).and_then(|i| i.thread.clone()) else { return };
+        self.lists.menu = Some(RowMenu { thread, at });
+        cx.notify();
+    }
+
+    /// VoiceOver's Show Menu on a row: its menu over the row, where a right-click on its words would put it.
+    pub(super) fn show_row_menu(&mut self, ix: usize, cx: &mut Context<Self>) -> bool {
+        let Some(b) = self.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied() else { return false };
+        let at = gpui::point(b.origin.x + px(60.), b.origin.y + b.size.height / 2.);
+        if self.items.get(ix).and_then(|i| i.thread.as_ref()).is_none() {
+            return false;
+        }
+        self.open_row_menu(ix, at, cx);
+        true
+    }
+
+    /// Each frame: an item pressed from the accessibility tree runs now; the menu's rects are drawn again below.
+    pub(super) fn row_menu_frame(&mut self, cx: &mut Context<Self>) {
+        if let Some((menu, run)) = self.lists.deferred.take() {
+            self.row_menu_run(&menu, run, cx);
+        }
+        forget(&self.rects, A_ROW_MENU..A_ROW_MENU_END);
+    }
+
+    /// Whether `id` is one of the open row menu's items.
+    pub(super) fn is_row_menu_item(&self, id: u64) -> bool {
+        self.lists.menu.is_some() && (A_ROW_MENU + 1..A_ROW_MENU_END).contains(&id)
+    }
+
+    /// An item of the open row menu pressed from the accessibility tree: it closes, and the item runs on the next frame.
+    pub(super) fn row_menu_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.lists.menu.take() else { return false };
+        let Some((_, run, _)) = self.row_menu_items(&menu.thread).get(id.wrapping_sub(A_ROW_MENU + 1) as usize).copied() else {
+            self.lists.menu = Some(menu);
+            return false;
+        };
+        self.lists.deferred = Some((menu, run));
+        cx.notify();
+        true
+    }
+
+    /// The open row menu's nodes: a Menu of its MenuItems, as the post menu's; the focus on its first item.
+    pub(super) fn row_menu_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+        let menu = self.lists.menu.as_ref()?;
+        let rects = self.rects.borrow();
+        let mut items = vec![];
+        for (i, (title, _, _)) in self.row_menu_items(&menu.thread).into_iter().enumerate() {
+            let id = A_ROW_MENU + 1 + i as u64;
+            let mut n = Node::new(Role::MenuItem);
+            n.set_label(title);
+            n.add_action(A11yAction::Click);
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(arect(*b));
+            }
+            nodes.push((NodeId(id), n));
+            items.push(NodeId(id));
+        }
+        let first = items.first().copied();
+        let mut m = Node::new(Role::Menu);
+        m.set_label("Thread");
+        if let Some(b) = rects.get(&A_ROW_MENU) {
+            m.set_bounds(arect(*b));
+        }
+        m.set_children(items);
+        nodes.push((NodeId(A_ROW_MENU), m));
+        kids.push(NodeId(A_ROW_MENU));
+        first
+    }
+
+    fn row_menu_run(&mut self, menu: &RowMenu, run: &str, cx: &mut Context<Self>) {
+        self.lists.menu = None;
+        let thread = menu.thread.as_str();
+        match run {
+            "row.read" => {
+                self.board.borrow_mut().read(thread);
+                self.refresh_rows();
+                self.status = "Marked read".into();
+            }
+            "row.complete" | "row.dismiss" => {
+                self.clear_thread_needs(thread, run == "row.dismiss", cx);
+            }
+            "row.archive" => {
+                if let Err(why) = self.archive_now(thread) {
+                    self.status = why;
+                }
+            }
+            "row.copy_link" => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(thread_link(thread)));
+                self.status = "Copied the thread's link".into();
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// The open row menu, over everything, closed by a click outside it (the post menu's way).
+    pub(super) fn row_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.lists.menu.clone()?;
+        let p = palette(cx).clone();
+        let mut items = vec![];
+        for (i, (title, run, line)) in self.row_menu_items(&menu.thread).into_iter().enumerate() {
+            if line {
+                items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+            }
+            let m = menu.clone();
+            items.push(
+                div()
+                    .id(("row-menu-item", i))
+                    .relative()
+                    .child(track(&self.rects, A_ROW_MENU + 1 + i as u64))
+                    .px(pt(Space::S))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CHIP))
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                    .child(title)
+                    .on_click(cx.listener(move |r, _, _, cx| r.row_menu_run(&m, run, cx)))
+                    .into_any_element(),
+            );
+        }
+        Some(
+            div()
+                .id("row-menu-away")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|r, _, _, cx| {
+                    r.lists.menu = None;
+                    cx.notify();
+                }))
+                .on_mouse_down(gpui::MouseButton::Right, cx.listener(|r, _, _, cx| {
+                    r.lists.menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("row-menu")
+                        .occlude()
+                        .absolute()
+                        .child(track(&self.rects, A_ROW_MENU))
+                        .left(menu.at.x)
+                        .top(menu.at.y)
+                        .min_w(pt(160.))
+                        .p(pt(Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .border_1()
+                        .border_color(p.edge)
+                        .bg(p.surface)
+                        .shadow_md()
+                        .text_color(p.text)
+                        .children(items),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::root::Area;
+    use crate::sidebar::Place;
+    use gpui::{TestAppContext, VisualTestContext};
+    use next_board::{Board as _, FixtureBoard, SharedBoard};
+    use next_theme::settings::Settings;
+    use next_ui::accesskit::{ActionRequest, TreeId};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    type Fixture = Rc<RefCell<FixtureBoard>>;
+
+    /// the thread with Needs-you posts of yours (Asked of you's question), in its channel
+    const PLANNING: &str = "thr_28818";
+
+    /// The window on `thread` in its channel's list, the list with the keys.
+    fn window(cx: &mut TestAppContext, thread: &str) -> (gpui::Entity<Root>, &mut VisualTestContext, Fixture) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let fixture: Fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+        let channel = {
+            let b = fixture.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
+        };
+        let board: SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        let t = thread.to_string();
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str())).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        draw(cx);
+        (root, cx, fixture)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+    }
+
+    fn run(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: &str) -> bool {
+        let done = cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
+        draw(cx);
+        done
+    }
+
+    fn status(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) -> String {
+        root.read_with(cx, |r, _| r.status.clone())
+    }
+
+    fn more(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+        root.read_with(cx, |r, _| r.open_thread_item().map(|o| r.more_items(o).into_iter().map(|(t, _, _)| t).collect()).unwrap_or_default())
+    }
+
+    fn title(fixture: &Fixture, thread: &str) -> String {
+        fixture.borrow().thread_info(thread).map(|t| t.title).unwrap_or_default()
+    }
+
+    fn sync(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+    }
+
+    /// The More menu over a thread you didn't start: no Rename…; started by you: Rename…; auto-synced: Stop Auto-Sync.
+    #[gpui::test]
+    fn the_more_menu_offers_rename_only_on_yours_and_stop_auto_sync_while_it_syncs(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        fixture.borrow_mut().set_started_by(PLANNING, "someone-else");
+        sync(&root, cx);
+        assert_eq!(more(&root, cx), ["Copy Link", "Archive Thread"]);
+        let me = fixture.borrow().me();
+        fixture.borrow_mut().set_started_by(PLANNING, &me);
+        fixture.borrow_mut().set_sync(PLANNING, "sync_4", "renders/today");
+        sync(&root, cx);
+        assert_eq!(more(&root, cx), ["Copy Link", "Rename\u{2026}", "Archive Thread", "Stop Auto-Sync"]);
+    }
+
+    /// F2 on someone else's thread says why; on yours, the sheet with its title, and Save renames it on the board.
+    #[gpui::test]
+    fn f2_renames_your_thread_in_a_sheet(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        fixture.borrow_mut().set_started_by(PLANNING, "someone-else");
+        run(&root, cx, "thread.rename");
+        assert_eq!(status(&root, cx), tw::ONLY_AUTHOR);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()));
+        let me = fixture.borrow().me();
+        fixture.borrow_mut().set_started_by(PLANNING, &me);
+        run(&root, cx, "thread.rename");
+        let was = title(&fixture, PLANNING);
+        assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().map(|s| s.kind)), Some(Kind::Rename));
+        assert_eq!(root.read_with(cx, |r, cx| r.sheet_values(cx)), [was]);
+        let field = root.read_with(cx, |r, _| r.sheet.as_ref().unwrap().fields[0].clone());
+        cx.update(|_, cx| field.update(cx, |f, cx| f.set_text("Planning, part 2", cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.sheet_go(window, cx)));
+        draw(cx);
+        assert_eq!(title(&fixture, PLANNING), "Planning, part 2");
+        assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "put away");
+        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateThread thr_28818 title=Planning, part 2"));
+    }
+
+    /// ⌃⌘E archives the open thread, and again unarchives it; a guest is told they can't.
+    #[gpui::test]
+    fn ctrl_cmd_e_archives_and_unarchives_and_a_guest_cant(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let archived = |f: &Fixture| f.borrow().thread_info(PLANNING).is_some_and(|t| tw::archived(&t));
+        run(&root, cx, "thread.archive");
+        assert!(archived(&fixture));
+        sync(&root, cx);
+        assert_eq!(more(&root, cx).get(1).copied(), Some("Unarchive Thread"));
+        run(&root, cx, "thread.archive");
+        assert!(!archived(&fixture));
+        fixture.borrow_mut().workspace.role = next_board::pb::member::Role::ROLE_GUEST;
+        run(&root, cx, "thread.archive");
+        assert_eq!(status(&root, cx), tw::GUESTS);
+        assert!(!archived(&fixture));
+    }
+
+    /// ⌘. with no agent at work here says so; Stop Auto-Sync deletes the sync.
+    #[gpui::test]
+    fn stop_the_agent_and_stop_auto_sync(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, "thr_17421");
+        run(&root, cx, "thread.stop_agent");
+        assert_eq!(status(&root, cx), tw::NO_AGENT);
+        fixture.borrow_mut().set_sync("thr_17421", "sync_4", "renders/today");
+        sync(&root, cx);
+        run(&root, cx, "thread.stop_sync");
+        assert!(fixture.borrow().acts().iter().any(|a| a == "DeleteSync sync_4"));
+        assert!(fixture.borrow().thread_info("thr_17421").is_some_and(|t| t.sync.as_option().is_none()));
+    }
+
+    /// A row's menu, as ThreadMenuItems: Mark as Read while it has something new, Mark Complete and Dismiss with
+    /// Needs-you posts of yours, then Archive and Copy Link under a line.
+    #[test]
+    fn a_rows_menu_is_swifts() {
+        let words = |items: Vec<(&'static str, &'static str, bool)>| items.into_iter().map(|(t, _, l)| (t, l)).collect::<Vec<_>>();
+        assert_eq!(words(row_items(true, 2, Some(false))), [("Mark as Read", false), ("Mark Complete", false), ("Dismiss", false), ("Archive", true), ("Copy Link", false)]);
+        assert_eq!(words(row_items(false, 0, Some(true))), [("Unarchive", false), ("Copy Link", false)]);
+        assert_eq!(words(row_items(true, 0, None)), [("Mark as Read", false), ("Copy Link", true)], "a guest: no Archive");
+        assert_eq!((needs_said(false, 1), needs_said(true, 3)), ("Marked complete".into(), "Dismissed 3".into()));
+    }
+
+    /// A right-click on a row opens its menu there; Mark Complete clears the thread's Needs-you posts of yours on the
+    /// board; a click outside closes it.
+    #[gpui::test]
+    fn a_right_click_on_a_row_opens_its_menu_and_mark_complete_clears_its_needs(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied()).expect("the row");
+        let at = row.center();
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.lists.menu.clone().map(|m| m.thread)), Some(PLANNING.to_string()));
+        let words: Vec<&str> = root.read_with(cx, |r, _| r.row_menu_items(PLANNING).into_iter().map(|(t, _, _)| t).collect());
+        assert!(words.contains(&"Mark Complete") && words.contains(&"Dismiss") && words.ends_with(&["Archive", "Copy Link"]), "{words:?}");
+        let menu = root.read_with(cx, |r, _| r.lists.menu.clone()).unwrap();
+        root.update(cx, |r, cx| r.row_menu_run(&menu, "row.complete", cx));
+        draw(cx);
+        assert!(fixture.borrow().acts().iter().any(|a| a.starts_with("ClearNeedsYou") && a.ends_with("REASON_COMPLETE")), "{:?}", fixture.borrow().acts());
+        assert!(fixture.borrow().asked_items().iter().all(|i| i.thread != PLANNING), "off Asked of you");
+        assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()));
+        // opened again: no Needs-you acts now; a click outside closes it
+        root.update(cx, |r, cx| r.open_row_menu(ix, at, cx));
+        draw(cx);
+        let words: Vec<&str> = root.read_with(cx, |r, _| r.row_menu_items(PLANNING).into_iter().map(|(t, _, _)| t).collect());
+        assert!(!words.contains(&"Mark Complete"), "{words:?}");
+        cx.simulate_mouse_down(gpui::point(px(5.), px(5.)), gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()), "closed by a click outside");
+    }
+
+    /// ⌘⌫ on the selected row dismisses all its Needs-you posts of yours, saying so.
+    #[gpui::test]
+    fn cmd_delete_on_the_selected_row_dismisses_its_needs(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, PLANNING);
+        let n = {
+            let b = fixture.borrow();
+            tw::needs_posts(&b.needs_items(), &b.asked_items(), PLANNING).len()
+        };
+        assert!(n > 0, "the fixture's Planning has a question for you");
+        cx.update(|window, cx| root.update(cx, |r, _| window.focus(&r.focus)));
+        cx.simulate_keystrokes("cmd-backspace");
+        draw(cx);
+        assert_eq!(status(&root, cx), needs_said(true, n));
+        assert!(fixture.borrow().acts().iter().any(|a| a.ends_with("REASON_DISMISSED")));
+    }
+
+    /// From the accessibility tree: Show Menu on a row opens its menu, a Menu of MenuItems with the focus on the first;
+    /// pressing Copy Link runs on the next frame, as a click would.
+    #[gpui::test]
+    fn the_row_menu_is_in_the_accessibility_tree_and_its_items_press(cx: &mut TestAppContext) {
+        use next_ui::a11y::Screen;
+        let (root, cx, _) = window(cx, PLANNING);
+        let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
+        let req = |action, n: u64| ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None };
+        assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::ShowContextMenu, A_THREAD_ROW + ix as u64), cx)));
+        draw(cx);
+        let tree = root.read_with(cx, |r, cx| r.fragment(cx));
+        let menu = tree.nodes.iter().find(|(id, _)| id.0 == A_ROW_MENU).map(|(_, n)| n.clone()).expect("the menu's node");
+        assert_eq!(menu.role(), Role::Menu);
+        let labels: Vec<String> = menu.children().iter().filter_map(|c| tree.nodes.iter().find(|(id, _)| id == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
+        assert_eq!(labels.last().map(String::as_str), Some("Copy Link"), "{labels:?}");
+        assert_eq!(tree.focus, Some(NodeId(A_ROW_MENU + 1)), "the focus on its first item");
+        let last = A_ROW_MENU + labels.len() as u64;
+        assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::Click, last), cx)));
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()));
+        assert_eq!(status(&root, cx), "Copied the thread's link");
+    }
+}

@@ -1,0 +1,290 @@
+//! A thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the Agent on core (VEL-104), as the Swift app
+//! sends them: UpdateThread {thread, title} (BoardV1+Board.swift's `renameThread`), ArchiveThread or RestoreThread
+//! {thread} (AppModel.archive), DeleteSync {sync} (ThreadView.swift's `stopSync`), and StopRun {run} on the run that
+//! GetThread {include_runs} says is running (`stop`, Swift's `runs.first { $0.status == "running" }`).
+//!
+//! A change to a thread shows here at once, in every copy kept (its channel's list, a thread asked for alone), then
+//! goes on the writer (writes.rs) in order. One core turns down is put back, unless it's been changed again since, and
+//! its line waits for the app ("Couldn't archive it: …", core's words). Core's answer to a rename or an archive is the
+//! thread as core has it: its title and its archive, kept in place of ours.
+
+use std::sync::Arc;
+
+use next_board::thread_writes::{self as tw, NO_AGENT, STOP_REFUSED};
+use next_board::{Thread, pb};
+use pointman_client::Client;
+use serde_json::{Value, json};
+
+use crate::writes::{Job, Work, send, send_work, words};
+use crate::{Shared, State, call, find};
+
+/// Each copy of a thread kept here; whether there was one.
+fn each(st: &mut State, thread: &str, mut f: impl FnMut(&mut Thread)) -> bool {
+    let mut any = false;
+    for t in st.threads.values_mut().flatten().filter(|t| t.id == thread) {
+        f(t);
+        any = true;
+    }
+    if let Some(t) = st.extra.get_mut(thread) {
+        f(t);
+        any = true;
+    }
+    any
+}
+
+/// What core's answer says of the thread: its title and its archive, over ours (its other fields are as it has them
+/// for whoever asked, unread and all, which a list keeps from its own load).
+fn took_thread(st: &mut State, thread: &str, v: Value) {
+    let Some(core) = v.get("thread").cloned().and_then(|t| serde_json::from_value::<Thread>(t).ok()) else { return };
+    if core.id != thread {
+        return;
+    }
+    each(st, thread, |t| {
+        if !core.title.is_empty() {
+            t.title = core.title.clone();
+        }
+        t.archived_at = core.archived_at.clone();
+        t.archived_by = core.archived_by.clone();
+    });
+}
+
+/// One change to a thread: here at once (`change`), then `method` with `req` on the writer; put back as it was if core
+/// turns it down (unless changed since), saying `line`; core's thread in its place when it takes it.
+fn change(
+    shared: &Arc<Shared>,
+    client: &Client,
+    thread: &str,
+    method: &'static str,
+    req: Value,
+    line: &'static str,
+    change: impl Fn(&mut Thread),
+) -> Result<(), String> {
+    let (was, made) = {
+        let mut st = shared.state.lock().unwrap();
+        let was = find(&st, thread).cloned().ok_or("That thread isn't loaded here")?;
+        each(&mut st, thread, &change);
+        let made = find(&st, thread).cloned().unwrap_or_else(|| was.clone());
+        (was, made)
+    };
+    shared.changed();
+    let (id, id2) = (thread.to_string(), thread.to_string());
+    send(shared, client, Job {
+        method,
+        req,
+        late: None,
+        back: Box::new(move |st, e| {
+            let mut put = false;
+            each(st, &id, |t| {
+                if *t == made {
+                    *t = was.clone();
+                    put = true;
+                }
+            });
+            put.then(|| format!("{line}: {}", words(e)))
+        }),
+        took: Box::new(move |st, v| took_thread(st, &id2, v)),
+    });
+    Ok(())
+}
+
+/// Its new title, at once, then UpdateThread. Only whoever started it, while it's open and not a task's thread.
+pub(crate) fn rename(shared: &Arc<Shared>, client: &Client, thread: &str, title: &str) -> Result<(), String> {
+    let title = tw::title_of(title)?;
+    {
+        let st = shared.state.lock().unwrap();
+        let t = find(&st, thread).ok_or("That thread isn't loaded here")?;
+        tw::can_rename(t, tw::started_by(t, &st.me, Some(st.me_id.as_str())), &st.me)?;
+        if t.title == title {
+            return Ok(());
+        }
+    }
+    let req = tw::rename_request(thread, &title);
+    change(shared, client, thread, "UpdateThread", req, tw::RENAME_REFUSED, move |t| t.title = title.clone())
+}
+
+/// Archived by you at once (or open again), then ArchiveThread or RestoreThread.
+pub(crate) fn archive(shared: &Arc<Shared>, client: &Client, thread: &str, archive: bool) -> Result<(), String> {
+    let me = {
+        let st = shared.state.lock().unwrap();
+        let t = find(&st, thread).ok_or("That thread isn't loaded here")?;
+        if tw::archived(t) == archive {
+            return Ok(());
+        }
+        pb::MemberRef { id: st.me_id.clone(), name: st.me.clone(), ..Default::default() }
+    };
+    let now = next_board::unix_now();
+    let line = if archive { tw::ARCHIVE_REFUSED } else { tw::UNARCHIVE_REFUSED };
+    change(shared, client, thread, tw::archive_method(archive), tw::archive_request(thread), line, move |t| {
+        if archive {
+            t.archived_at = buffa_types::google::protobuf::Timestamp { seconds: now, ..Default::default() }.into();
+            t.archived_by = me.clone().into();
+        } else {
+            t.archived_at = Default::default();
+            t.archived_by = Default::default();
+        }
+    })
+}
+
+/// Its folder line gone at once, then DeleteSync on its sync.
+pub(crate) fn stop_sync(shared: &Arc<Shared>, client: &Client, thread: &str) -> Result<(), String> {
+    let sync = {
+        let st = shared.state.lock().unwrap();
+        let t = find(&st, thread).ok_or("That thread isn't loaded here")?;
+        t.sync.as_option().and_then(|s| s.id.clone()).filter(|s| !s.is_empty()).ok_or(tw::NO_SYNC)?
+    };
+    change(shared, client, thread, "DeleteSync", tw::sync_request(&sync), tw::SYNC_REFUSED, |t| t.sync = Default::default())
+}
+
+/// The run at work in it, as core says now (GetThread {include_runs}), stopped (StopRun); none running: NO_AGENT, as
+/// a line for the app.
+pub(crate) fn stop_agent(shared: &Arc<Shared>, client: &Client, thread: &str) -> Result<(), String> {
+    let id = thread.to_string();
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |_, c| {
+            let got: pb::GetThreadResponse = call(c, "GetThread", json!({"thread": {"id": id}, "includeRuns": true}))?;
+            let running = got.runs.iter().find(|r| r.state == pb::run::State::STATE_RUNNING).map(|r| r.id.clone());
+            let Some(run) = running else { return Err(NO_AGENT.into()) };
+            call::<Value>(c, "StopRun", tw::stop_request(&run))
+        }),
+        back: Box::new(|_, e| Some(if e == NO_AGENT { NO_AGENT.to_string() } else { format!("{STOP_REFUSED}: {}", words(e)) })),
+        took: Box::new(|_, _| {}),
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use next_board::Board;
+    use serde_json::{Value, json};
+
+    use crate::LiveBoard;
+
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while !ok() {
+            assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    type Sent = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+    /// A stand-in core with one channel and one thread of yours in it, auto-synced, that notes every write (method,
+    /// path, body) and turns down those whose body has `refuse` in it.
+    fn core(refuse: &'static str, runs: Value) -> (String, Sent) {
+        let sent: Sent = Arc::default();
+        let seen = sent.clone();
+        let (url, _) = next_device::stand_in::core(move |method, path, body| {
+            let path = path.split('?').next().unwrap().to_string();
+            match (method, path.as_str()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
+                ("GET", r) if r.ends_with("/threads") => (200, json!({"threads": [{"id": "thr_3", "title": "Release", "channel": {"id": "ch_2"},
+                    "startedBy": {"id": "mem_1", "name": "james"}, "sync": {"id": "sync_4", "path": "renders/today"}}]})),
+                ("GET", r) if r.ends_with("/threads/thr_3") => (200, json!({"thread": {"id": "thr_3"}, "runs": runs.clone()})),
+                ("GET", _) => (200, json!({})),
+                (m, p) => {
+                    seen.lock().unwrap().push((m.to_string(), p.to_string(), body.clone()));
+                    if !refuse.is_empty() && body.to_string().contains(refuse) {
+                        return (500, json!({"error": {"message": "core is down"}}));
+                    }
+                    if p.contains("archive") {
+                        return (200, json!({"thread": {"id": "thr_3", "title": "Release", "archivedAt": "2026-11-12T04:00:00Z",
+                            "archivedBy": {"id": "mem_1", "name": "james"}}}));
+                    }
+                    (200, json!({}))
+                }
+            }
+        });
+        (url, sent)
+    }
+
+    fn open(url: &str) -> LiveBoard {
+        let b = LiveBoard::open(url, "tok");
+        wait_for("the thread", || b.threads("ch_2").len() == 1);
+        b
+    }
+
+    fn thread(b: &LiveBoard) -> next_board::Thread {
+        b.thread_info("thr_3").expect("loaded")
+    }
+
+    #[test]
+    fn rename_shows_at_once_then_tells_core() {
+        let (url, sent) = core("", json!([]));
+        let mut b = open(&url);
+        assert!(b.started_it(&thread(&b)), "yours, by id");
+        b.rename_thread("thr_3", " Release 51 ").unwrap();
+        assert_eq!(thread(&b).title, "Release 51");
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        let (_, path, body) = sent.lock().unwrap()[0].clone();
+        assert!(path.contains("thr_3"), "{path}");
+        assert!(body.to_string().contains("Release 51"), "{body}");
+    }
+
+    #[test]
+    fn a_rename_core_turns_down_is_put_back_with_its_words() {
+        let (url, _) = core("Gone wrong", json!([]));
+        let mut b = open(&url);
+        b.rename_thread("thr_3", "Gone wrong").unwrap();
+        wait_for("put back", || thread(&b).title == "Release");
+        let said = b.take_refused();
+        assert!(said.iter().any(|l| l == "Couldn't rename: core is down"), "{said:?}");
+    }
+
+    #[test]
+    fn archive_marks_it_yours_at_once_and_keeps_cores_answer() {
+        let (url, sent) = core("", json!([]));
+        let mut b = open(&url);
+        b.archive_thread("thr_3", true).unwrap();
+        let t = thread(&b);
+        assert!(next_board::thread_writes::archived(&t));
+        assert_eq!(next_board::thread_writes::archived_line(&t, "james"), "Archived by you");
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        assert!(sent.lock().unwrap()[0].1.contains("archive"), "ArchiveThread: {:?}", sent.lock().unwrap()[0]);
+        wait_for("core's time", || thread(&b).archived_at.as_option().is_some_and(|a| a.seconds > 0));
+        // an archived thread keeps its title
+        assert!(b.rename_thread("thr_3", "x").is_err_and(|w| w.ends_with("unarchive it first")));
+    }
+
+    #[test]
+    fn stop_auto_sync_takes_its_line_off_at_once_and_deletes_the_sync() {
+        let (url, sent) = core("", json!([]));
+        let mut b = open(&url);
+        b.stop_sync("thr_3").unwrap();
+        assert!(thread(&b).sync.as_option().is_none());
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        let (method, path, _) = sent.lock().unwrap()[0].clone();
+        assert!(path.contains("sync_4"), "{method} {path}");
+        assert_eq!(b.stop_sync("thr_3"), Err(next_board::thread_writes::NO_SYNC.into()), "none now");
+    }
+
+    #[test]
+    fn stop_the_agent_stops_the_running_run_and_none_says_so() {
+        let (url, sent) = core("", json!([{"id": "run_8", "state": "STATE_DONE"}, {"id": "run_9", "state": "STATE_RUNNING"}]));
+        let mut b = open(&url);
+        b.stop_agent("thr_3").unwrap();
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        assert!(sent.lock().unwrap()[0].1.contains("run_9"), "{:?}", sent.lock().unwrap()[0]);
+        let (url, sent) = core("", json!([{"id": "run_8", "state": "STATE_DONE"}]));
+        let mut b = open(&url);
+        b.stop_agent("thr_3").unwrap();
+        wait_for("its line", || b.take_refused().iter().any(|l| l == next_board::thread_writes::NO_AGENT));
+        assert!(sent.lock().unwrap().is_empty(), "nothing stopped");
+    }
+
+    #[test]
+    fn a_scratch_board_withholds_them_outside_its_thread() {
+        let (url, sent) = core("", json!([]));
+        let mut b = open(&url).with_writes(pointman_client::Writes::Thread("thr_43983".into()));
+        for got in [b.rename_thread("thr_3", "x"), b.archive_thread("thr_3", true), b.stop_sync("thr_3"), b.stop_agent("thr_3")] {
+            assert!(got.as_ref().is_err_and(|w| w.contains("thr_43983")), "{got:?}");
+        }
+        assert_eq!(thread(&b).title, "Release", "nothing changed");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(sent.lock().unwrap().is_empty(), "nothing sent");
+    }
+}

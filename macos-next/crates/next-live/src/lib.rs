@@ -37,6 +37,7 @@ mod sides;
 mod profiles;
 mod task_writes;
 mod tasks;
+mod thread_writes;
 mod today;
 pub mod board;
 pub mod sign_in;
@@ -2363,6 +2364,45 @@ impl Board for LiveBoard {
         drop(st);
         self.shared.want_once(Want::TaskPosts(task.to_string()));
         None
+    }
+
+    // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the Agent
+
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        find(&self.shared.state.lock().unwrap(), thread).cloned()
+    }
+
+    fn started_it(&self, t: &Thread) -> bool {
+        let st = self.shared.state.lock().unwrap();
+        next_board::thread_writes::started_by(t, &st.me, Some(st.me_id.as_str()))
+    }
+
+    fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the thread", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::rename(&self.shared, &self.client, thread, title)
+    }
+
+    fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if archive { "archiving the thread" } else { "unarchiving the thread" }, Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::archive(&self.shared, &self.client, thread, archive)
+    }
+
+    fn stop_sync(&mut self, thread: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping its auto-sync", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::stop_sync(&self.shared, &self.client, thread)
+    }
+
+    fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::stop_agent(&self.shared, &self.client, thread)
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)
