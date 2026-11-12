@@ -6,7 +6,9 @@
 //!   - a group's heading right-clicked: Rename Group…, Delete Group, Move Up, Move Down
 //!   - the sidebar's keys on the row it's on (keys.toml's sidebar.*): N New Group (with that channel in it), R Rename,
 //!     dd or ⌫ Delete (a channel after asking; a group at once, its channels back to the list), ⇧K ⇧J Move Up and
-//!     Down (past a group's edge into the next), M Move to Group (its menu), U Undo (the channel or group just deleted)
+//!     Down (past a group's edge into the next), M Move to Group (its menu), U Undo (the channel or group just deleted),
+//!     @ the channel's next mention of you you haven't read
+//!   - a group's fold (F, Space, a click on its heading) is kept in your settings, so it's the same on every device
 //!
 //! Rename is the Rename sheet (sheets.rs), its target a channel (`ch_…`) or a group (`group:<name>`).
 //!
@@ -21,7 +23,8 @@ use super::{A_SIDE_ROW, Root};
 use crate::sidebar::{Place, Row};
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 7] = ["sidebar.new_group", "sidebar.rename", "sidebar.delete", "sidebar.move_down", "sidebar.move_up", "sidebar.move_to", "sidebar.undo"];
+pub const RUNS: [&str; 8] =
+    ["sidebar.new_group", "sidebar.rename", "sidebar.delete", "sidebar.move_down", "sidebar.move_up", "sidebar.move_to", "sidebar.undo", "sidebar.mention"];
 
 /// What U brings back.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +117,11 @@ impl Root {
             ("sidebar.delete", Some(t)) => self.side_delete(&t, window, cx),
             ("sidebar.move_up", Some(t)) => self.side_step(&t, -1),
             ("sidebar.move_down", Some(t)) => self.side_step(&t, 1),
+            ("sidebar.mention", Some(Target::Channel(c))) => {
+                self.board.borrow_mut().find_mention(&c, "");
+                self.lists.mention = Some(c);
+                true
+            }
             ("sidebar.move_to", Some(Target::Channel(c))) => {
                 let at = self.side_row_point(self.cursor);
                 self.open_side_menu_for(Target::Channel(c), at, cx);
@@ -214,6 +222,17 @@ impl Root {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// A group's heading folded or unfolded, in your settings. False: the board keeps none (it folds here alone).
+    pub(super) fn fold_group(&mut self, name: &str) -> bool {
+        let mut groups = self.board.borrow().kept_groups();
+        if !groups.iter().any(|g| g.name == name) {
+            return false;
+        }
+        sg::toggle(&mut groups, name);
+        let done = self.board.borrow_mut().set_groups(groups);
+        done.is_ok()
     }
 
     /// A channel into a group (None: out of every group, back to the list).

@@ -146,9 +146,18 @@ pub fn record_request(record: &str, version: i64) -> serde_json::Value {
     serde_json::json!({"record": {"id": record}, "version": version.max(1)})
 }
 
-/// ListUnreadMentions' request for one thread: its oldest first, one is enough.
+/// ListUnreadMentions' request for one thread (none: the whole channel): its oldest first, one is enough.
 pub fn mentions_request(channel: &str, thread: &str) -> serde_json::Value {
-    serde_json::json!({"channel": {"id": channel}, "thread": {"id": thread}, "page": {"limit": 1}})
+    let mut v = serde_json::json!({"channel": {"id": channel}, "page": {"limit": 1}});
+    if !thread.is_empty() {
+        v["thread"] = serde_json::json!({"id": thread});
+    }
+    v
+}
+
+/// What a find is kept by: its thread, else (a whole channel's) its channel.
+pub fn mention_key<'a>(channel: &'a str, thread: &'a str) -> &'a str {
+    if thread.is_empty() { channel } else { thread }
 }
 
 /// The first post ListUnreadMentions answered (None: none left).
@@ -319,14 +328,20 @@ impl FixtureBoard {
         !self.lists.cleared_records.iter().any(|r| r == record)
     }
 
-    /// The fixture's unread mentions of you in a thread: its posts that @mention you, while it shows @N; the oldest.
-    pub(crate) fn find_mention_now(&mut self, thread: &str) {
+    /// The fixture's unread mentions of you in a thread (none: in its channel's threads): their posts that @mention you,
+    /// while they show @N; the oldest.
+    pub(crate) fn find_mention_now(&mut self, channel: &str, thread: &str) {
         let me = format!("@{}", crate::Board::me(self));
-        let shows = self.threads.iter().any(|(_, t)| t.id == thread && t.mentions > 0);
-        let posts = crate::Board::posts(self, thread);
-        let found = posts.iter().filter(|_| shows).find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone());
-        self.lists.mentions.retain(|(t, _)| t != thread);
-        self.lists.mentions.push((thread.to_string(), Ok(found)));
+        let threads: Vec<String> = self
+            .threads
+            .iter()
+            .filter(|(c, t)| t.mentions > 0 && if thread.is_empty() { c == channel } else { t.id == thread })
+            .map(|(_, t)| t.id.clone())
+            .collect();
+        let found = threads.iter().find_map(|t| crate::Board::posts(self, t).iter().find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone()));
+        let key = mention_key(channel, thread).to_string();
+        self.lists.mentions.retain(|(t, _)| *t != key);
+        self.lists.mentions.push((key, Ok(found)));
         self.changes += 1;
     }
 
@@ -506,6 +521,11 @@ mod tests {
         let quiet = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions == 0).unwrap();
         b.find_mention("", &quiet.id);
         assert_eq!(b.take_mention(&quiet.id), Some(Ok(None)), "none left");
+        // a whole channel's: the sidebar's @
+        let channel = b.threads.iter().find(|(_, t)| t.id == thread.id).map(|(c, _)| c.clone()).expect("its channel");
+        b.find_mention(&channel, "");
+        assert!(matches!(b.take_mention(&channel), Some(Ok(Some(_)))), "its channel's mention");
+        assert!(mentions_request("ch_2", "").get("thread").is_none());
         assert_eq!(first_mention(&serde_json::json!({"unreadMentions": [{"post": {"id": "post_4"}}]})).as_deref(), Some("post_4"));
         assert_eq!(first_mention(&serde_json::json!({})), None);
     }

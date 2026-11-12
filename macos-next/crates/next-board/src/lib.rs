@@ -1439,11 +1439,11 @@ pub trait Board {
     fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}): what it comes
-    /// to waits in `take_mention`
+    /// Asks for a thread's oldest unread post that @mentions you (ListUnreadMentions {channel, thread}; `thread` empty:
+    /// the whole channel's): what it comes to waits in `take_mention`, by the thread (else the channel)
     fn find_mention(&mut self, _channel: &str, _thread: &str) {}
-    /// What a find for `thread`'s next mention came to, once: the post, none left, or core's words; None while it's
-    /// on its way (or nothing was asked)
+    /// What a find for `thread`'s (or a channel's) next mention came to, once: the post, none left, or core's words;
+    /// None while it's on its way (or nothing was asked)
     fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
         None
     }
@@ -3111,8 +3111,8 @@ impl Board for FixtureBoard {
     fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
         self.write_clear_record(record, version, done)
     }
-    fn find_mention(&mut self, _channel: &str, thread: &str) {
-        self.find_mention_now(thread)
+    fn find_mention(&mut self, channel: &str, thread: &str) {
+        self.find_mention_now(channel, thread)
     }
     fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
         self.take_mention_now(thread)

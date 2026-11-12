@@ -196,14 +196,15 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
             mentions: c.mentions.max(0) as u32,
         };
         let mut grouped: HashSet<&str> = HashSet::new();
-        for g in board.groups() {
+        // dd-tasks (VEL-104): each group's fold is kept in your settings (`app.sidebar.groups`), or here
+        for g in board.kept_groups() {
             let members: Vec<&next_board::Channel> =
                 g.channels.iter().filter_map(|id| channels.iter().find(|c| &c.id == id)).collect();
             for m in &members {
                 grouped.insert(&m.id);
             }
             let gid = format!("group:{}", g.name);
-            let gf = folded.contains(&gid);
+            let gf = g.folded || folded.contains(&gid);
             let unread = members.iter().map(|c| c.unread.max(0) as u32).sum();
             let mentions = members.iter().map(|c| c.mentions.max(0) as u32).sum();
             out.push(Row::Heading { id: gid, title: g.name.clone(), folded: gf, count: Some(members.len()), unread, mentions });

@@ -705,6 +705,14 @@ impl Root {
     pub fn open_row(&mut self, ix: usize) {
         match self.rows.get(ix).cloned() {
             Some(Row::Heading { id, .. }) => {
+                // dd-tasks (VEL-104): a group's fold is kept in your settings, on every device of yours (sidebar_menu.rs)
+                if let Some(group) = id.strip_prefix("group:")
+                    && self.fold_group(group)
+                {
+                    self.folded.remove(&id);
+                    self.refresh_rows();
+                    return;
+                }
                 if !self.folded.remove(&id) {
                     self.folded.insert(id);
                 }

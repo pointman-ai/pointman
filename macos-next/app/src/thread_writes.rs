@@ -702,8 +702,9 @@ impl Root {
             if let Some(found) = found {
                 self.lists.mention = None;
                 match found {
+                    // by its post alone: a channel's mention (the sidebar's @) names no thread
                     Ok(Some(post)) => {
-                        self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+                        self.open_link(&format!("pm:post:{post}"), cx);
                     }
                     Ok(None) => self.status = tw::NO_MENTION.into(),
                     Err(why) => self.status = why,
