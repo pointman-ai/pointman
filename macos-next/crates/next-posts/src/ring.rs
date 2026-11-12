@@ -223,7 +223,7 @@ mod tests {
         let files = posts.iter().find(|p| p.id == "post_70008").unwrap();
         assert_eq!(
             labels(files, true),
-            ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: report.pdf"]
+            ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: render.jpg"]
         );
         assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile { file: "file_3711".into(), version: None });
     }

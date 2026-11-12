@@ -9,13 +9,16 @@
 //! and the clock other threads read goes from that note. Elsewhere than a Mac there's no player, so no sound.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use next_board::VideoPicture;
 use serde_json::Value;
 
+#[cfg(test)]
 use crate::locks::Mutex;
 
 /// the nonce's direction for the node's sound
