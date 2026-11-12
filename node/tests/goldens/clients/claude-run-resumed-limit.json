@@ -137,6 +137,7 @@
         "GEMINI_API_KEY": null,
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
+        "MB_RUN_CLIENT": "claude",
         "MB_RUN_ID": "6",
         "MB_RUN_LOGS": "$DIR/runs",
         "MB_RUN_PERSON": "",
