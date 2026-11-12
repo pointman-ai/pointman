@@ -25,7 +25,9 @@ pub const OFF_REACT: u64 = 2; // 2..=7
 pub const OFF_OPTION: u64 = 8; // 8..=12
 pub const OFF_APPROVE: u64 = 13;
 pub const OFF_DECLINE: u64 = 14;
-pub const OFF_FILE: u64 = 15; // 15..=19
+pub const OFF_FILE: u64 = 15; // 15..=29
+/// a node for each of a post's first 15 files, numbered across its blocks (a grid shows 8)
+pub const FILE_NODES: u64 = 15;
 
 /// What a block is drawn with. `post` is the id of what holds the blocks: a post's, or a pane's key (next-panes
 /// draws its lists and files with these).
@@ -35,6 +37,8 @@ pub struct Bx<'a> {
     pub post: &'a str,
     pub base: u64,
     pub index: usize,
+    /// the post's files drawn so far, this frame: a Files block's tiles take the nodes after them
+    pub files: std::cell::Cell<usize>,
 }
 
 pub fn tone_color(p: &Palette, tone: i32) -> Rgba {
