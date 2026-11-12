@@ -210,6 +210,22 @@ impl Root {
         self.open_post_menu(&thread, &post, at, full, side, cx);
     }
 
+    /// A post's Menu or More from the posts view `view` made for the window (root.rs's handler): its thread is the
+    /// window's open one while the window has the view, else that of the thread panel holding it now (a split leaves
+    /// the window's view in the panel it was in), which takes the keys, as a click on it does.
+    pub(crate) fn post_view_event(&mut self, e: next_posts::PostEvent, view: gpui::EntityId, cx: &mut Context<Self>) {
+        if self.posts_view.as_ref().is_some_and(|v| v.entity_id() == view) {
+            return self.post_menu_event(e, None, None, cx);
+        }
+        let held = self.panels.held.values().find_map(|h| match h {
+            super::panels::Panel::Thread(Some(s)) if s.posts_view.as_ref().is_some_and(|v| v.entity_id() == view) => s.thread.clone(),
+            _ => None,
+        });
+        let Some(thread) = held else { return };
+        self.press_wanted = Some(view);
+        self.post_menu_event(e, Some(thread), None, cx);
+    }
+
     /// A post's menu, at `at`; `full`: a right-click's.
     pub(crate) fn open_post_menu(&mut self, thread: &str, post: &str, at: Point<Pixels>, full: bool, side: Option<String>, cx: &mut Context<Self>) {
         let Some(f) = self.menu_facts(thread, post, full, side.as_deref(), cx) else { return };

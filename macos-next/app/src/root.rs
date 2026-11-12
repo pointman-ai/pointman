@@ -2944,7 +2944,7 @@ impl Root {
                             let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. }) => {
-                            let _ = root.update(cx, |r, cx| r.post_menu_event(e, None, None, cx));
+                            let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));
                         }
                         _ => {}
                     })
