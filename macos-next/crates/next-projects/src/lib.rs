@@ -692,6 +692,12 @@ impl ProjectsView {
         self.chooser && self.page == Page::List && !self.waiting()
     }
 
+    /// dd-tasks (VEL-115): a sheet is over the board, its settings or a Move or Duplicate picker: every key is its
+    /// while it's up, as a Mac sheet's are
+    pub fn sheet_up(&self) -> bool {
+        self.settings_open || self.pick.is_some()
+    }
+
     /// The kept project it's to open once the board has it (`open_project`): none once open, or once another's picked.
     pub fn wants(&self) -> Option<&str> {
         self.wanted.as_deref().filter(|_| self.page == Page::List)

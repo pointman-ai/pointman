@@ -1244,6 +1244,11 @@ impl Root {
         if let Some(done) = self.sheet_key(ks, window, cx) {
             return done;
         }
+        // dd-tasks (VEL-115): a sheet over the screen (Projects' settings, a picker): every key goes on to it, none is
+        // the window's (no ⌥⌘1 or ↓ to the sidebar behind it)
+        if self.sheet_over_screen(cx) {
+            return false;
+        }
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
         if self.refs.is_some() && self.references_key(ks, window, cx) {
             return true;
@@ -1883,15 +1888,27 @@ impl Root {
             .child(text)
     }
 
+    /// A sidebar row's mark: Some(true) where the keys are while the sidebar has them, Some(false) on the open place's
+    /// row otherwise. dd-tasks (VEL-115): two marks when they're apart (a panel row pointed at, a place opened by ⌘K or
+    /// a link): the open place keeps its tint beside the keys' row, as its accessibility node stays Selected.
+    pub(crate) fn side_picked(&self, i: usize) -> Option<bool> {
+        let keys = self.keys_edge() == Some(Area::Sidebar);
+        if keys && i == self.cursor {
+            Some(true)
+        } else {
+            (self.rows.get(i)?.place() == Some(&self.place)).then_some(false)
+        }
+    }
+
     fn sidebar_row(&self, i: usize, key: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
-        let keys = self.keys_edge() == Some(Area::Sidebar);
-        // the picked row (PaneBackdrop.swift PickedRowBackground): where the keys are while the sidebar has them, else
-        // what's open; in the accent while the sidebar has the keys in the key window, the highlight's tint otherwise:
-        // AppKit greys a selection in a window that isn't key (Mail, Finder), as the reply box hides its caret then
-        let picked = if keys { i == self.cursor } else { row.place() == Some(&self.place) };
-        let chip = alpha(if keys && key { p.accent } else { p.highlight }, Fill::CHIP);
+        // the picked row (PaneBackdrop.swift PickedRowBackground): in the accent where the keys are while the sidebar
+        // has them in the key window, the highlight's tint otherwise: AppKit greys a selection in a window that isn't
+        // key (Mail, Finder), as the reply box hides its caret then
+        let mark = self.side_picked(i);
+        let picked = mark.is_some();
+        let chip = alpha(if mark == Some(true) && key { p.accent } else { p.highlight }, Fill::CHIP);
         let base = div()
             .id(("side-row", i))
             .relative()
@@ -2870,6 +2887,12 @@ impl Root {
         matches!(place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
     }
 
+    /// dd-tasks (VEL-115): a sheet is over the screen on show (Projects' settings, a Move or Duplicate picker): the keys
+    /// are its until it's put away, none the window's, as a Mac sheet's (no ⌥⌘1 to the sidebar behind it)
+    pub(crate) fn sheet_over_screen(&self, cx: &App) -> bool {
+        self.place == Place::Projects && self.projects.as_ref().is_some_and(|v| v.read(cx).sheet_up())
+    }
+
     /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
     /// window's accessibility tree; gets the keyboard when its row has just been opened.
     fn view_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
@@ -2956,7 +2979,10 @@ impl Root {
             }
             _ => return None,
         };
-        if std::mem::take(&mut self.focus_view) {
+        // dd-tasks (VEL-115): a sheet over the screen takes the keys wherever they were (the sidebar's at launch, or a
+        // click on its row) and keeps them while it's up
+        let sheet = self.sheet_over_screen(cx) && (self.area != Area::List || !focus.contains_focused(window, cx));
+        if std::mem::take(&mut self.focus_view) || sheet {
             window.focus(&focus);
             self.area = Area::List;
         }
@@ -4651,6 +4677,151 @@ mod tests {
     fn key(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, k: &str) -> bool {
         let ks = Keystroke::parse(k).unwrap();
         cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)))
+    }
+
+    /// dd-tasks (VEL-115): Project settings over the board takes the keys from the sidebar, where they are at launch
+    /// (Projects opened as a link opens it, not from the sidebar), and keeps them while it's up: ⌥⌘1, ↓ and j aren't the
+    /// window's then, and the sidebar draws no keys edge. Put away, ⌥⌘1 goes to the sidebar again. Before, the sheet
+    /// never had the keys: ↓ moved the sidebar's cursor behind it, and ⌥⌘1 put the keys there.
+    #[gpui::test]
+    fn a_sheet_over_projects_keeps_the_keys_from_the_sidebar(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        // ⌥⌘1 is the window's with nothing over it
+        root.update(cx, |r, _| r.area = Area::List);
+        assert!(key(&root, cx, "alt-cmd-1"), "Go to the Sidebar");
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Sidebar);
+        // Projects, VEL's board and its settings, with the keys still in the sidebar
+        root.update(cx, |r, _| r.open_place(Place::Projects));
+        draw(cx);
+        let v = root.read_with(cx, |r, _| r.projects.clone()).expect("the Projects screen");
+        v.update(cx, |v, cx| v.open_with_list("VEL", cx));
+        assert!(v.update(cx, |v, cx| v.open_settings(cx)), "VEL's settings");
+        draw(cx);
+        let cursor = root.read_with(cx, |r, _| r.cursor);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.area, Area::List, "the sheet took the keys");
+            assert_ne!(r.keys_edge(), Some(Area::Sidebar), "no keys edge on the sidebar");
+        });
+        assert!(cx.update(|window, cx| v.focus_handle(cx).contains_focused(window, cx)), "the screen has GPUI's focus");
+        for k in ["alt-cmd-1", "down", "j"] {
+            assert!(!key(&root, cx, k), "{k}: the sheet's, not the window's");
+            draw(cx);
+            assert_eq!(root.read_with(cx, |r, _| (r.area, r.cursor)), (Area::List, cursor), "{k}: the sidebar didn't get the keys");
+        }
+        assert!(v.read_with(cx, |v, _| v.sheet_up()), "still up");
+        // Esc puts it away, in the sheet's own keys
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(!v.read_with(cx, |v, _| v.sheet_up()), "put away");
+        assert!(key(&root, cx, "alt-cmd-1"), "⌥⌘1 is the window's again");
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Sidebar);
+    }
+
+    /// dd-tasks (VEL-115): the keys' row and the open place's are two marks. A place opened from elsewhere (a link, ⌘K)
+    /// keeps its tint while the sidebar's keys stay on another row, as its accessibility node stays Selected; with the
+    /// keys on its row, that's the one mark. Before, the open place lost its mark whenever the keys were elsewhere.
+    #[gpui::test]
+    fn the_open_place_keeps_its_mark_beside_the_sidebar_keys_row(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        let row_of = |r: &Root, place: Place| r.rows.iter().position(|x| x.place() == Some(&place)).expect("its row");
+        let marked = |r: &Root| (0..r.rows.len()).filter(|i| r.side_picked(*i).is_some()).count();
+        root.update(cx, |r, _| {
+            r.area = Area::Sidebar;
+            r.cursor = row_of(r, Place::Today);
+            r.open_place(Place::Projects);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.keys_edge(), Some(Area::Sidebar), "the sidebar has the keys");
+            assert_eq!(r.side_picked(row_of(r, Place::Today)), Some(true), "the keys' row");
+            assert_eq!(r.side_picked(row_of(r, Place::Projects)), Some(false), "the open place keeps its tint");
+            assert_eq!(marked(r), 2, "no other row");
+        });
+        root.update(cx, |r, _| r.cursor = row_of(r, Place::Projects));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.side_picked(row_of(r, Place::Projects)), Some(true), "the keys on the open place's row");
+            assert_eq!(marked(r), 1, "one mark");
+        });
+        // the keys in the list: the open place's tint only
+        root.update(cx, |r, _| r.area = Area::List);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.side_picked(row_of(r, Place::Projects)), Some(false));
+            assert_eq!(marked(r), 1);
+        });
+    }
+
+    /// dd-tasks (VEL-115): one outline, where the keys are. Moved by their own commands from the sidebar to the list,
+    /// into the open thread's posts and into the ⌘K bar, exactly one of the sidebar's keys edge, the list's, the
+    /// focused panel's mark and the bar's focus ring shows each time, as each is drawn (`keys_edge`, `list_keys_edge`,
+    /// `marked_panel`, the field's focus); Esc in the bar gives the panel its mark back.
+    #[gpui::test]
+    fn the_keys_show_one_outline_where_they_are(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let board = next_board::fixture();
+        let channel = {
+            let b = board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+        };
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        root.update_in(cx, |r, window, _| window.focus(&r.focus));
+        // what shows an outline, drawn afresh first (the bar's keys are read as the window draws)
+        let outlines = |cx: &mut gpui::VisualTestContext| -> Vec<&'static str> {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+            root.read_with(cx, |r, _| {
+                [
+                    (r.keys_edge() == Some(Area::Sidebar), "sidebar"),
+                    (r.keys_edge() == Some(Area::List) && r.place != Place::Today, "list"),
+                    (r.marked_panel().is_some(), "panel"),
+                    (r.bar_has_keys, "bar"),
+                ]
+                .into_iter()
+                .filter_map(|(on, part)| on.then_some(part))
+                .collect()
+            })
+        };
+        let run = |cx: &mut gpui::VisualTestContext, id: &str| root.update_in(cx, |r, window, cx| assert!(r.run(id, window, cx), "{id}"));
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+        });
+        run(cx, "focus.sidebar");
+        assert_eq!(outlines(cx), ["sidebar"], "the keys in the sidebar");
+        run(cx, "focus.threads");
+        assert_eq!(outlines(cx), ["list"], "the keys in the list");
+        run(cx, "list.select_post");
+        assert_eq!(outlines(cx), ["panel"], "the keys in the thread's posts");
+        run(cx, "go.search");
+        assert_eq!(outlines(cx), ["bar"], "the keys in the ⌘K bar: its ring alone");
+        root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
+        assert_eq!(outlines(cx), ["panel"], "Esc: back in the posts, with the panel's mark");
+        run(cx, "focus.sidebar");
+        assert_eq!(outlines(cx), ["sidebar"], "and the sidebar again");
     }
 
     /// The divider between the thread and the terminal beside it: dragged, each side keeps 20 rems; each thread keeps
