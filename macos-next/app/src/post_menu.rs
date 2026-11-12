@@ -10,7 +10,8 @@
 //! It opens on a right-click on a post (the main thread's, a thread panel's or a side thread's), on the ⋯ of a hovered
 //! post's corner (without Needs You, as Swift's `full: false`), and from VoiceOver's Show Menu. In the accessibility
 //! tree it's a Menu of MenuItems, the first with the focus; React's six are a Menu of their own once it's open. Esc
-//! closes it (React's first, when open). Link to Task…'s picker is link_task.rs's. Not in Next: Show in Call.
+//! closes it (React's first, when open). Link to Task…'s picker is link_task.rs's. dd-calls (VEL-109): Show in Call
+//! first, while you're in a call (a right-click's, as Swift's `full`; calls.rs does it).
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -65,6 +66,8 @@ pub enum Run {
     Delete,
     /// another module's item (`open_items_menu`): what it does, given the window
     Call(MenuCall),
+    /// dd-calls (VEL-109): the post shown in your call (calls.rs)
+    ShowInCall,
 }
 
 /// An item another module puts in a menu of its own drawn as a post's (dd-files' file tiles: Open File, Open in New
@@ -136,12 +139,18 @@ pub struct Facts {
     pub local_file: bool,
     pub tables: usize,
     pub chart: bool,
+    /// dd-calls (VEL-109): you're in a call here: Show in Call comes first
+    pub in_call: bool,
 }
 
 /// The menu's items for a post, in Swift's PostMenuItems' order.
 pub fn items(f: &Facts) -> Vec<Item> {
     let open = !f.archived;
     let mut out = vec![];
+    // dd-calls (VEL-109): first while you're in a call (MessageViews.swift:434's ShowInCallItem)
+    if f.full && f.in_call {
+        out.push(item("Show in Call", Run::ShowInCall));
+    }
     if open {
         out.push(item("React", Run::React));
         out.push(item(if f.side_of.is_none() { "Reply in Side Thread" } else { "Reply" }, Run::Reply));
@@ -323,6 +332,7 @@ impl Root {
             local_file,
             tables: post_copy::tables(&p).len(),
             chart: post_copy::chart_of(&p).is_some(),
+            in_call: b.calls().is_some_and(|s| s.mine().is_some()),
             side_of,
         })
     }
@@ -430,7 +440,16 @@ impl Root {
             .items
             .iter()
             .enumerate()
-            .map(|(i, it)| node(nodes, A_POST_MENU + 1 + i as u64, &it.title, (it.run == Run::React).then_some(menu.react)))
+            .map(|(i, it)| {
+                let id = node(nodes, A_POST_MENU + 1 + i as u64, &it.title, (it.run == Run::React).then_some(menu.react));
+                // dd-calls (VEL-109): Swift's id for it
+                if it.run == Run::ShowInCall
+                    && let Some((_, n)) = nodes.iter_mut().find(|(k, _)| *k == id)
+                {
+                    n.set_author_id("show-in-call");
+                }
+                id
+            })
             .collect();
         let mut focus = items.first().copied();
         let mut m = Node::new(Role::Menu);
@@ -530,6 +549,7 @@ impl Root {
             Run::Edit => self.edit_where_shown(thread, post, window, cx),
             Run::Delete => self.ask_delete(thread, post, window, cx),
             Run::Call(f) => (f.0)(self, window, cx),
+            Run::ShowInCall => self.show_post_in_call(thread, post),
         }
         cx.notify();
     }
