@@ -612,6 +612,8 @@ mod tests {
     fn an_archived_thread_starts_none(cx: &mut TestAppContext) {
         let (root, cx, fixture) = window(cx, ENDED_THREAD);
         assert!(run(&root, cx, "thread.archive"));
+        // the posts view keeps its own copy of the thread until main's poll reads the board again
+        poll(&root, cx);
         assert!(root.update(cx, |r, cx| r.thread_archived(ENDED_THREAD, cx)), "archived");
         let before = acts(&fixture).len();
         assert!(root.update(cx, |r, cx| r.toggle_call(Some(ENDED_THREAD.into()), None, cx)));
