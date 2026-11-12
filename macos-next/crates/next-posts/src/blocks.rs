@@ -1065,7 +1065,20 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     p,
                     format!("{} · {}", pm.machine.as_option().map(|m| m.name.clone()).unwrap_or_default(), pm.list),
                 )))
-                .child(code_card(&pm.rule, None, None, None, p, SharedString::from(format!("{key}-rule"))))
+                // the rule wraps, at most 6 lines, on a faint box (PermissionCard.swift's `Text(p.rule)`, lineLimit 6): not
+                // a code card, whose one line runs sideways for a long rule (VEL-97)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{key}-rule")))
+                        .debug_selector(|| format!("permission-rule {key}"))
+                        .w_full()
+                        .min_w_0()
+                        .px(pt(8.))
+                        .py(pt(6.))
+                        .rounded(pt(Radius::CONTROL))
+                        .bg(with_alpha(p.text, 0.05))
+                        .child(code_text(div()).text_color(if open { p.text } else { p.dim }).line_clamp(6).child(pm.rule.clone())),
+                )
                 .when(!pm.why.is_empty(), |d| d.child(small(p, pm.why.clone())));
             if open && !ctx.board.borrow().signs() {
                 // no key to sign with: where to approve it instead of buttons that can't work (PermissionCard.swift's `buttons`)
