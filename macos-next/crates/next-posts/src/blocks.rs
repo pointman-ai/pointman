@@ -1150,11 +1150,8 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 col = col.child(small(p, r));
             }
         }
-        Some(Kind::Secret(s)) => {
-            col = col
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(rems(0.8125)).child(format!("A secret is needed: {}", s.name)))
-                .child(small(p, s.why.clone()));
-        }
+        // dd-files (VEL-102): the Mac's SecretRequestCard, its Add it opening the store form (secret_ask.rs)
+        Some(Kind::Secret(s)) => return crate::secret_ask::card(a, &s.name, &s.why, &asker, bx, key),
         Some(Kind::Question(q)) => {
             col = col.child(div().text_size(rems(0.875)).child(q.text.clone()));
             let (answer, chosen) = (a.answer.as_option(), next_board::posts::question_chosen(a));

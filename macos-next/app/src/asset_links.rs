@@ -43,6 +43,8 @@ impl Root {
         {
             self.status = "Couldn't open that file".into();
         }
+        // and a secret's store form: one an Add it asked for, and what a store came to (secret_form.rs)
+        self.follow_secrets(window, cx);
     }
 }
 

@@ -54,6 +54,8 @@ pub mod today;
 pub mod trace_pages;
 pub mod workflow_writes;
 pub mod writes;
+/// dd-files: a secret stored from the app (VaultWrite)
+pub mod vault;
 // dd-files
 pub mod uploads;
 pub use uploads::UploadState;
@@ -1101,6 +1103,15 @@ pub trait Board {
     /// the lines of writes core turned down since last asked, each put back already ("Couldn't pin it: …")
     fn take_refused(&mut self) -> Vec<String> {
         vec![]
+    }
+    /// dd-files: a secret sealed on this Mac to each machine core names, and stored (vault.rs, Swift's VaultWrite);
+    /// what it came to waits for `take_secret_stored`. Err: it couldn't start.
+    fn store_secret(&mut self, _draft: vault::SecretDraft) -> Result<(), String> {
+        Err(vault::NO_SECRETS.into())
+    }
+    /// what a store came to, the first not yet taken
+    fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
+        None
     }
     /// Changes some of your settings (`UpdateConfig {version, values, on}`, as Swift's `setConfig`): `links_open`,
     /// `today_sections`, `terminal_config` and `mac_updates` read the new values at once, and core is told after. A
@@ -2790,6 +2801,14 @@ impl Board for FixtureBoard {
 
     fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
         self.write_remove_mcp_server(name)
+    }
+
+    fn store_secret(&mut self, draft: vault::SecretDraft) -> Result<(), String> {
+        self.fixture_store_secret(draft)
+    }
+
+    fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
+        self.fixture_take_secret()
     }
 
     fn take_refused(&mut self) -> Vec<String> {

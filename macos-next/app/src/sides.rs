@@ -75,6 +75,11 @@ impl Root {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.file_menu_event(e, Some(thread), cx));
                 }
+                // dd-files: a secret ask's Add it (secret_form.rs)
+                next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
+                }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));
                 }

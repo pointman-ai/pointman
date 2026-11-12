@@ -49,6 +49,8 @@ pub mod terminal;
 mod traces;
 mod workflow_writes;
 mod writes;
+// dd-files: a secret stored from the app (VaultWrite)
+mod vault_write;
 // dd-files
 mod image_prep;
 mod note_writes;
@@ -233,6 +235,8 @@ struct State {
     follows: Option<Vec<String>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
+    /// dd-files: what the secrets stored came to, not yet taken (vault_write.rs)
+    secrets_stored: Vec<next_board::vault::SecretStored>,
     /// everyone in the workspace (ListMembers); None until it's asked for and core has said
     members: Option<Vec<pb::Member>>,
     /// task id -> the move core answered its last move from here with, for Undo (UndoMove; task_writes.rs)
@@ -2291,6 +2295,19 @@ impl Board for LiveBoard {
     }
 
     /// CreatePane, on the writer (pane_open.rs): an extension's pane belongs to no thread, so only with every write.
+    // dd-files: a secret sealed here and stored (vault_write.rs)
+    fn store_secret(&mut self, draft: next_board::vault::SecretDraft) -> Result<(), String> {
+        if let Some(why) = self.withheld("a secret", draft.thread.as_deref()) {
+            return Err(why);
+        }
+        vault_write::store(&self.shared, &self.client, draft)
+    }
+
+    fn take_secret_stored(&mut self) -> Option<next_board::vault::SecretStored> {
+        let mut st = self.shared.state.lock().unwrap();
+        (!st.secrets_stored.is_empty()).then(|| st.secrets_stored.remove(0))
+    }
+
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         if let Some(why) = self.withheld("an extension's pane", None) {
             return Err(why);

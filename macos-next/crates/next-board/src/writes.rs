@@ -27,6 +27,8 @@ pub struct WritesFixture {
     pub acts: Vec<String>,
     /// writes core has turned down, to put back at the app's next look: what to put back, and the line saying so
     turned_down: Vec<(Back, String)>,
+    /// dd-files: what the secrets stored came to, not yet taken (vault.rs)
+    pub(crate) secrets: Vec<crate::vault::SecretStored>,
 }
 
 /// How a write is put back.

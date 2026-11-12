@@ -3941,6 +3941,11 @@ impl Root {
                             r.file_menu_event(e, Some(thread.clone()), cx)
                         });
                     }
+                    // dd-files: a secret ask's Add it (secret_form.rs)
+                    next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
+                    }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {
                             r.press_wanted = Some(view);
