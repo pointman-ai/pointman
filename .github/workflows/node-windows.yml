@@ -39,10 +39,10 @@ concurrency:
 jobs:
   check:
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           ref: ${{ env.SHA }}
       # ring's and zstd's build scripts compile C for the target
@@ -63,10 +63,10 @@ jobs:
   # warnings are only shown)
   unix:
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           ref: ${{ env.SHA }}
       - run: cargo --version

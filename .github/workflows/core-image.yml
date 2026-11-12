@@ -31,51 +31,46 @@ concurrency:
 jobs:
   image:
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           ref: ${{ env.SHA }}
       # the commit core says it runs (github_evidence.deployed_commit: its own deploys, and the commit of the
       # node it serves), which git archive used to write in when the server built from it
       - run: echo "${{ env.SHA }}" > src/messageboard/DEPLOYED
-      - uses: docker/setup-buildx-action@v3
+      - name: Setup Blacksmith Builder
+        uses: useblacksmith/setup-docker-builder@v1
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: useblacksmith/build-push-action@v2
         with:
           context: .
           platforms: linux/amd64
           push: true
           tags: ghcr.io/pointman-ai/pointman-core:${{ env.SHA }}
           # the Rust stage is reused while node/, crates/, themes/, keys/, settings/ and the extensions' SDK don't change
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       # the search service: its model stage (the model fetched and quantised, ~2.6 GB) is reused while
       # deploy/search/model.py doesn't change
-      - uses: docker/build-push-action@v6
+      - uses: useblacksmith/build-push-action@v2
         with:
           context: deploy/search
           platforms: linux/amd64
           push: true
           tags: ghcr.io/pointman-ai/pointman-search:${{ env.SHA }}
-          cache-from: type=gha,scope=search
-          cache-to: type=gha,mode=max,scope=search
       # the edge: Caddy with the Cloudflare DNS module, for the one *.pointman.network certificate (MB-515), and the
       # console (console.pointman.ai) built into it
-      - uses: docker/build-push-action@v6
+      - uses: useblacksmith/build-push-action@v2
         with:
           context: .
           file: deploy/caddy-build/Dockerfile
           platforms: linux/amd64
           push: true
           tags: ghcr.io/pointman-ai/pointman-caddy:${{ env.SHA }}
-          cache-from: type=gha,scope=caddy
-          cache-to: type=gha,mode=max,scope=caddy
       # the deploy's Caddyfile parses and provisions with that Caddy, so a mistake fails here, not on the server; the
       # Cloudflare module checks a token's shape as it provisions, so a stand-in has a real one's (40 characters)
       - run: |
@@ -86,7 +81,7 @@ jobs:
   # the commit's check, for whoever releases it: pointman/core-image as a commit status, pending while this runs
   pending:
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       statuses: write
     steps:
@@ -99,7 +94,7 @@ jobs:
   result:
     if: always() && github.event.deleted != true && needs.image.result != 'cancelled'   # an old head's cancelled run sets nothing
     needs: [image, pending]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       statuses: write
     steps:
