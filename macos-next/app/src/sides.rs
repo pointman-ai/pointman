@@ -60,10 +60,16 @@ impl Root {
         next_ui::a11y::add_screen_for(cx, self.window_id, &posts);
         let me = cx.weak_entity();
         let (on, side_root) = (thread.to_string(), root.to_string());
+        let side_thread = thread.to_string();
         posts.update(cx, |v, _| {
             v.on_event(move |e, cx| match e {
                 next_posts::ctx::PostEvent::Open(link) => {
                     let _ = me.update(cx, |r, cx| r.open_link(&link, cx));
+                }
+                // dd-files: a file tile, in its panel, on the side thread's thread (asset_links.rs)
+                next_posts::ctx::PostEvent::OpenFile { file, version } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.open_post_file(&file, version, Some(thread), cx));
                 }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));

@@ -169,9 +169,13 @@ impl TodayView {
         let mut posts = PostCtx::new(board.clone(), "");
         let me = cx.weak_entity();
         posts.on_event = Rc::new(move |e, cx| {
-            if let PostEvent::Open(link) = e {
-                let _ = me.update(cx, |_, cx| cx.emit(TodayEvent::Open(link)));
-            }
+            let link = match e {
+                PostEvent::Open(link) => link,
+                // dd-files (VEL-102): a file tile, as its link (the app opens it in its panel, at that version)
+                PostEvent::OpenFile { file, version } => file_link(&file, version.as_deref()),
+                _ => return,
+            };
+            let _ = me.update(cx, |_, cx| cx.emit(TodayEvent::Open(link)));
         });
         let me = cx.weak_entity();
         posts.refresh = Rc::new(move |_, cx| {
@@ -560,6 +564,14 @@ pub fn owns(ks: &gpui::Keystroke, v: &TodayView, window: &Window, cx: &App) -> b
     (plain && matches!(key, "space" | "enter" | "up" | "down" | "left" | "j" | "k" | "h"))
         || (m.platform && !m.alt && !m.shift && !m.control && matches!(key, "backspace" | "delete") && matches!(v.at, Some(At::Row(_))))
         || (m.platform && m.alt && !m.shift && !m.control && matches!(key, "up" | "down") && matches!(v.at, Some(At::Row(_))))
+}
+
+/// A file's link at a version (none: its newest), as the app's links read it (`pointman://asset/file_9001?v=ver_9101`).
+fn file_link(file: &str, version: Option<&str>) -> String {
+    match version {
+        Some(v) => format!("pointman://asset/{file}?v={v}"),
+        None => format!("pointman://asset/{file}"),
+    }
 }
 
 /// A list block's item gone that a swipe took (Waiting on you's Done), as core will do it.

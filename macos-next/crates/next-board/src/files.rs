@@ -79,10 +79,15 @@ pub fn sized_width(r: &Rendition, max_px: u32) -> Option<u32> {
 
 /// A picture of it: the image itself, else a poster or a thumbnail.
 pub fn picture(v: &FileVersion) -> Option<&Rendition> {
-    v.renditions
+    picture_of(&v.renditions)
+}
+
+/// `picture`, from a version's renditions as a summary of it has them (a post's linked files).
+pub fn picture_of(renditions: &[Rendition]) -> Option<&Rendition> {
+    renditions
         .iter()
         .find(|r| r.role == "image")
-        .or_else(|| v.renditions.iter().find(|r| matches!(r.role.as_str(), "poster" | "thumb" | "thumbnail")))
+        .or_else(|| renditions.iter().find(|r| matches!(r.role.as_str(), "poster" | "thumb" | "thumbnail")))
 }
 
 /// What a Files block draws for a file, at a version (the latest when unset).

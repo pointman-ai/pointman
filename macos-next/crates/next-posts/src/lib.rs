@@ -22,11 +22,13 @@ pub mod fold;
 pub mod grid;
 pub mod hover;
 pub mod md;
+pub mod picture;
 pub mod post;
 pub mod ring;
 pub mod select;
 pub mod status;
 pub mod text;
+pub mod tiles;
 
 use std::rc::Rc;
 
@@ -765,6 +767,15 @@ impl ThreadView {
     pub fn ring_open(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = self.ringed() else { return false };
         self.ring_off(cx);
+        // a grid's "+n": all its files, here, as a click on it shows them (tiles.rs)
+        if let ring::Kind::More(key) = &item.kind {
+            self.ctx.state.borrow_mut().expanded.insert(key.clone());
+            if let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) {
+                self.list.splice(ix..ix + 1, 1);
+            }
+            cx.notify();
+            return true;
+        }
         let on = self.ctx.on_event.clone();
         cx.defer(move |cx| on(item.opens, cx));
         true
@@ -1253,8 +1264,8 @@ impl Screen for ThreadView {
             o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => PostEvent::Answer { post: post.id.clone(), option: (o - OFF_OPTION) as i32 + 1 },
             OFF_APPROVE => PostEvent::Decide { post: post.id.clone(), approve: true },
             OFF_DECLINE => PostEvent::Decide { post: post.id.clone(), approve: false },
-            o if (OFF_FILE..OFF_FILE + 5).contains(&o) => match self.file_id(&post, (o - OFF_FILE) as usize) {
-                Some(f) => PostEvent::OpenFile(f),
+            o if (OFF_FILE..OFF_FILE + 5).contains(&o) => match self.file_at(&post, (o - OFF_FILE) as usize) {
+                Some((file, version)) => PostEvent::OpenFile { file, version },
                 None => return false,
             },
             _ => return false,
@@ -1280,14 +1291,15 @@ impl ThreadView {
         String::new()
     }
 
-    fn file_id(&self, post: &Post, i: usize) -> Option<String> {
+    /// The post's `i`th file, and the version it attached (none: its newest).
+    fn file_at(&self, post: &Post, i: usize) -> Option<(String, Option<String>)> {
         use next_board::pb::__buffa::oneof::block::Family;
         let mut n = 0;
         for b in &post.blocks {
             if let Some(Family::Files(f)) = &b.family {
                 for fr in &f.files {
                     if n == i {
-                        return fr.file.as_option().map(|x| x.id.clone());
+                        return fr.file.as_option().map(|x| (x.id.clone(), fr.version.as_option().map(|v| v.id.clone())));
                     }
                     n += 1;
                 }

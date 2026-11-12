@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Font, FontWeight, IntoElement, ObjectFit, Pixels, Rgba, SharedString, StyledImage, TextRun, Window, canvas, div, img, prelude::*, px,
+    AnyElement, Font, FontWeight, IntoElement, Pixels, Rgba, SharedString, TextRun, Window, canvas, div, prelude::*, px,
     relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
@@ -940,66 +940,9 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Files as a strip; a single image is drawn large. A tile opens through `PostEvent::OpenFile`.
+/// A Files block: one file as a card, several as a grid of tiles (tiles.rs, dd-files VEL-102).
 pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
-    let (p, ctx) = (bx.p, bx.ctx);
-    let single = f.files.len() == 1;
-    let mut row = div().flex().flex_wrap().gap(rems(0.5));
-    for (i, fr) in f.files.iter().enumerate() {
-        let Some(file) = fr.file.as_option().map(|x| x.id.clone()) else { continue };
-        let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
-        let is_image = ctx.file_kind(&file).map(|k| k == "image").unwrap_or_else(|| ctx.board.borrow().image(&file).is_some());
-        let node = bx.base + OFF_FILE + (i.min(4)) as u64;
-        let tile_id = SharedString::from(format!("{}-f{block_ix}-{i}", bx.post));
-        let c2 = ctx.clone();
-        let f2 = file.clone();
-        let tile = div()
-            .id(tile_id)
-            .relative()
-            .cursor_pointer()
-            .on_click(move |_, _, cx| c2.emit(PostEvent::OpenFile(f2.clone()), cx))
-            .child(track(&ctx.rects, node))
-            .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {file}")), |d| d.child(crate::ring::mark(ctx, p, false)));
-        let el = if is_image {
-            match ctx.image(&file) {
-                Some(image) => {
-                    let size = ctx.board.borrow().image(&file).and_then(|b| png_size(&b));
-                    let (w, h) = match (fr.width, fr.height, size) {
-                        (Some(w), Some(h), _) => (w as f32, h as f32),
-                        (_, _, Some((w, h))) => (w as f32, h as f32),
-                        _ => (400.0, 250.0),
-                    };
-                    if single {
-                        let rw = (w / 16.0).min(28.0);
-                        let rh = rw * h / w;
-                        tile.child(img(image).w(rems(rw)).h(rems(rh)).object_fit(ObjectFit::Contain).rounded(rems(0.5)).border_1().border_color(p.edge))
-                    } else {
-                        tile.child(img(image).w(rems(9.0)).h(rems(6.5)).object_fit(ObjectFit::Cover).rounded(rems(0.5)).border_1().border_color(p.edge))
-                    }
-                }
-                None => tile.child(
-                    div().w(rems(if single { 20.0 } else { 9.0 })).h(rems(if single { 12.0 } else { 6.5 })).rounded(rems(0.5)).bg(p.surface).flex().items_center().justify_center().child(small(p, "Loading…")),
-                ),
-            }
-        } else {
-            tile.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.5))
-                    .px(rems(0.75))
-                    .py(rems(0.5))
-                    .rounded(rems(0.5))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.edge)
-                    .text_size(rems(0.8125))
-                    .child("📄")
-                    .child(name),
-            )
-        };
-        row = row.child(el);
-    }
-    row.into_any_element()
+    crate::tiles::files_view(f, bx, block_ix)
 }
 
 // ---- asks
