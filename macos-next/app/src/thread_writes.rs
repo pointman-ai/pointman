@@ -29,7 +29,7 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, FontWeight, Pixels, Point, PromptLevel, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Pixels, Point, PromptLevel, Window, anchored, div, prelude::*, px};
 use next_actions::{Outcome, Stroke};
 use next_board::thread_writes as tw;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
@@ -964,23 +964,24 @@ impl Root {
                     r.lists.menu = None;
                     cx.notify();
                 }))
+                // where it was opened, moved up or left to stay inside the window (a row near its foot), as the post menu
                 .child(
-                    div()
-                        .id("row-menu")
-                        .occlude()
-                        .absolute()
-                        .child(track(&self.rects, A_ROW_MENU))
-                        .left(menu.at.x)
-                        .top(menu.at.y)
-                        .min_w(pt(160.))
-                        .p(pt(Space::XS))
-                        .rounded(pt(Radius::CONTROL))
-                        .border_1()
-                        .border_color(p.edge)
-                        .bg(p.surface)
-                        .shadow_md()
-                        .text_color(p.text)
-                        .children(items),
+                    anchored().position(menu.at).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(
+                        div()
+                            .id("row-menu")
+                            .occlude()
+                            .relative()
+                            .child(track(&self.rects, A_ROW_MENU))
+                            .min_w(pt(160.))
+                            .p(pt(Space::XS))
+                            .rounded(pt(Radius::CONTROL))
+                            .border_1()
+                            .border_color(p.edge)
+                            .bg(p.surface)
+                            .shadow_md()
+                            .text_color(p.text)
+                            .children(items),
+                    ),
                 )
                 .into_any_element(),
         )
@@ -1249,6 +1250,44 @@ mod tests {
         assert!(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou).iter().all(|r| r.key() != first)), "off the list");
     }
 
+    /// A record's row in a Needs you panel (NeedsYou.swift:169): wide, its button at the right beside where it is; narrow
+    /// (the window the stills have, 1280 pt and less), the button under the words at their start, never over the
+    /// machine chip.
+    #[gpui::test]
+    fn a_narrow_needs_you_panel_puts_a_records_button_under_its_machine_chip(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx, PLANNING);
+        list_panel(&root, cx, crate::root::panels::Kind::NeedsYou);
+        let id = root
+            .read_with(cx, |r, _| {
+                let rows = r.panel_rows(Which::NeedsYou);
+                rows.into_iter().find(|row| row.record().is_some_and(|b| b.machine.is_some() && b.button.is_some())).and_then(|row| row.item.map(|i| i.id))
+            })
+            .expect("a record with its machine and its button");
+        let at = |cx: &mut VisualTestContext, what: &str| {
+            let s: &'static str = Box::leak(format!("record-{id}-{what}").into_boxed_str());
+            cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
+        };
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+
+        cx.simulate_resize(gpui::size(px(2000.), px(900.)));
+        draw(cx);
+        let (chip, button, foot) = (at(cx, "chip"), at(cx, "button"), at(cx, "foot"));
+        assert!(button.left() >= chip.right(), "wide: the button after the chip: {chip:?} {button:?}");
+        assert!(button.top() < chip.bottom() && chip.top() < button.bottom(), "wide: on the chip's line: {chip:?} {button:?}");
+        assert!(near(button.right(), foot.right()), "wide: at the right: {button:?} in {foot:?}");
+
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        draw(cx);
+        let (chip, button, foot) = (at(cx, "chip"), at(cx, "button"), at(cx, "foot"));
+        assert!(
+            chip.right() - foot.left() + px(8.) + button.size.width > foot.size.width,
+            "the panel too narrow for the place and the button side by side: {chip:?} {button:?} in {foot:?}"
+        );
+        assert!(!chip.intersects(&button), "narrow: the button never over the chip: {chip:?} {button:?}");
+        assert!(button.top() >= chip.bottom(), "narrow: under it: {chip:?} {button:?}");
+        assert!(near(button.left(), foot.left()) && button.right() <= foot.right() + px(1.), "narrow: at the start, inside the row: {button:?} in {foot:?}");
+    }
+
     /// ⌥E in an Inbox panel marks every Asked of you post complete.
     #[gpui::test]
     fn opt_e_in_an_inbox_panel_is_all_done(cx: &mut TestAppContext) {
@@ -1391,5 +1430,30 @@ mod tests {
         draw(cx);
         assert!(root.read_with(cx, |r, _| r.lists.menu.is_none()));
         assert_eq!(status(&root, cx), "Copied the thread's link");
+    }
+
+    /// A row menu opened at the window's foot (a sidebar row there) is moved up into the window, all of it, as the post
+    /// menu is, rather than running off its bottom; opened higher up, it stays where it was opened.
+    #[gpui::test]
+    fn a_menu_opened_at_the_windows_foot_stays_in_the_window(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx, PLANNING);
+        let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
+        let size = cx.update(|window, _| window.viewport_size());
+        let menu_box = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, _| r.rects.borrow().get(&A_ROW_MENU).copied()).expect("the menu's box")
+        };
+        let foot = gpui::point(px(40.), size.height - px(4.));
+        root.update(cx, |r, cx| r.open_row_menu(ix, foot, cx));
+        draw(cx);
+        let b = menu_box(&root, cx);
+        assert!(b.origin.y + b.size.height <= size.height, "all of it inside the window: {b:?} in {size:?}");
+        assert!(b.origin.y < foot.y, "moved up: {b:?}");
+        let high = gpui::point(px(40.), px(100.));
+        root.update(cx, |r, cx| r.open_row_menu(ix, high, cx));
+        draw(cx);
+        let b = menu_box(&root, cx);
+        // its box is inside its 1 pt edge
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(2.);
+        assert!(near(b.origin.x, high.x) && near(b.origin.y, high.y), "where it was opened: {b:?}");
     }
 }
