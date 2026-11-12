@@ -323,8 +323,8 @@ def list_my_nodes(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 @router.delete("/me/nodes/{machine}", status_code=204, tags=["you"])
 def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Take a machine you added away, as you would a device: its node's token stops working at once, and core
-    forgets what that token made the machine's (its binding, its key for secrets, its own device key with every
-    join that hangs from it, and the devices it pinned). Its name stays yours, to add it again. 404 for one that
+    forgets what that token made the machine's (its binding, its key for secrets, its own device key, and the
+    devices it pinned). Its name stays yours, to add it again. 404 for one that
     isn't yours. A device's app; audited as `node.token.revoke`."""
     if not pairing.is_device(c, p.token_id):
         raise ApiError(403, "forbidden", "only an app paired as a device adds or removes machines")
@@ -332,8 +332,7 @@ def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends
         m = machines.remove(c, p.member_id, machine)
         if m is None:
             raise not_found("machine")
-        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name,
-                                                       **({"left": m["left"]} if m["left"] else {})},
+        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name},
                  m["workspace_id"])
     return Response(status_code=204)
 

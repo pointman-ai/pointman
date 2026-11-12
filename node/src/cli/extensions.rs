@@ -1428,7 +1428,8 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
-    if crate::clients::named(&name).is_some() {
+    // a client an extension adds takes the extension's way below: core's package, then its program (AGC-86)
+    if crate::clients::built_in(&name) {
         return add_client(here, &node, &name, want.as_deref(), pick);
     }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
@@ -1858,30 +1859,57 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     Ok(())
 }
 
-/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients `pointman
-/// add` installed first (to their newest; one you installed is yours to update). Returns whether one went wrong.
+/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients built into
+/// the node that `pointman add` installed first (to their newest; one you installed is yours to update), then the
+/// packages, then the programs of the clients a package adds. Returns whether one went wrong.
 fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let search = crate::clients::Search::here(None);
-    let (clients, others): (Vec<&String>, Vec<&String>) =
-        asked.iter().partition(|n| crate::clients::named(n).is_some());
-    let clients: Vec<&str> =
-        if asked.is_empty() { search.ours_here() } else { clients.into_iter().map(String::as_str).collect() };
-    let mut client_trouble = false;
-    for name in &clients {
-        match crate::clients::upgrade(&search, name, &here.board.name) {
+    let ours = |built_in: bool| -> Vec<&'static str> {
+        search.ours_here().into_iter().filter(|n| crate::clients::built_in(n) == built_in).collect()
+    };
+    let built_in: Vec<&str> = if asked.is_empty() {
+        ours(true)
+    } else {
+        asked.iter().map(String::as_str).filter(|n| crate::clients::built_in(n)).collect()
+    };
+    let mut trouble = upgrade_programs(&search, &built_in, &here.board.name);
+    let others: Vec<&String> = asked.iter().filter(|n| !crate::clients::built_in(n)).collect();
+    if !asked.is_empty() && others.is_empty() {
+        return Ok(trouble); // only built-in clients were named
+    }
+    trouble = upgrade_packages(here, &others, built_in.is_empty())? || trouble;
+    // a client an extension adds (zcode, grok…) is its package and its program: the program comes after, from the
+    // manifest now installed, whose [client.install] may name a new source; before, it came from the old one (AGC-86)
+    crate::clientmanifest::forget();
+    let added: Vec<&str> = if asked.is_empty() {
+        ours(false)
+    } else {
+        others.iter().map(|n| n.as_str()).filter(|n| crate::clients::named(n).is_some()).collect()
+    };
+    Ok(upgrade_programs(&search, &added, &here.board.name) || trouble)
+}
+
+/// Each client's program upgraded, as [`crate::clients::upgrade`] does it: a line each. Whether one went wrong.
+fn upgrade_programs(search: &crate::clients::Search, names: &[&str], machine: &str) -> bool {
+    let mut trouble = false;
+    for name in names {
+        match crate::clients::upgrade(search, name, machine) {
             Ok(line) => println!("{line}"),
             Err(e) => {
                 println!("{e}");
-                client_trouble = true;
+                trouble = true;
             }
         }
     }
-    if !asked.is_empty() && others.is_empty() {
-        return Ok(client_trouble); // only clients were named
-    }
+    trouble
+}
+
+/// [`upgrade_extensions`]'s packages from core: those named, else every one installed here (saying there are none
+/// only when `none_said`). Whether one went wrong.
+fn upgrade_packages(here: &Here, others: &[&String], none_said: bool) -> Result<bool> {
     let base = &here.extensions_dir;
     let names: Vec<String> = if !others.is_empty() {
-        others.into_iter().cloned().collect()
+        others.iter().copied().cloned().collect()
     } else {
         let mut found: Vec<String> = std::fs::read_dir(base)
             .map(|d| {
@@ -1894,10 +1922,10 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             .unwrap_or_default();
         found.sort();
         if found.is_empty() {
-            if clients.is_empty() {
+            if none_said {
                 println!("No extensions here yet: pointman add <name>");
             }
-            return Ok(client_trouble);
+            return Ok(false);
         }
         found
     };
@@ -1906,7 +1934,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let node = Node::new(&here.board);
     let latest =
         catalogue(&raw).unwrap_or_else(|e| exit(format!("pointman upgrade: couldn't get core's catalogue: {e}")));
-    let mut trouble = client_trouble;
+    let mut trouble = false;
     for id in &names {
         let (bad, kept) = (failed_of(&failed, id), want.get(id));
         if base.join(id).join("extension.toml").exists() {
@@ -1924,7 +1952,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
         let shown = now.as_deref().unwrap_or("?");
         let Some((_, newest)) = latest.get(id) else {
             println!("{id} {shown}: not in core's catalogue");
-            trouble = trouble || !asked.is_empty();
+            trouble = trouble || !others.is_empty();
             continue;
         };
         let mut core = match resolve(&raw, id, kept.map(String::as_str)) {

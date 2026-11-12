@@ -455,14 +455,17 @@ fn person_of(m: Option<&MemberRef>) -> String {
 }
 
 /// What a run's environment says of who it is (MB-727): `MB_RUN_ID`, `MB_RUN_PERSON` (the handle of the person whose
-/// post started it, empty when none did) and `MB_RUN_PERSON_FILE`. A resident session's environment can't change
-/// after it starts, so that file is what it reads for the person of the turn it's in: written at every wake and
-/// prompt (`Waker::note_person`). Every place a run or session is started takes all three from here.
-fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 3] {
+/// post started it, empty when none did), `MB_RUN_PERSON_FILE` and `MB_RUN_CLIENT` (the agent's client, `claude`,
+/// `codex`…, for an extension that credits or tunes for it: the github extension's co-author, EXT-148). A resident
+/// session's environment can't change after it starts, so that file is what it reads for the person of the turn it's
+/// in: written at every wake and prompt (`Waker::note_person`); its client never changes. Every place a run or session
+/// is started takes all four from here.
+fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 4] {
     [
         ("MB_RUN_ID".to_string(), w.run_id.to_string()),
         ("MB_RUN_PERSON".to_string(), w.person.clone()),
         ("MB_RUN_PERSON_FILE".to_string(), person_file(state_dir, &w.handle).to_string_lossy().into_owned()),
+        ("MB_RUN_CLIENT".to_string(), w.client.clone()),
     ]
 }
 
@@ -3149,6 +3152,9 @@ mod tests {
         assert_eq!(none["MB_RUN_PERSON"], "");
         // and the file a resident session reads for each turn's
         assert_eq!(james["MB_RUN_PERSON_FILE"], d.join("run-person/scene").to_string_lossy());
+        // its client, whoever started it (EXT-148)
+        assert_eq!((james["MB_RUN_CLIENT"].as_str(), none["MB_RUN_CLIENT"].as_str()), ("claude", "claude"));
+        assert_eq!(env(with("client", json!("codex")))["MB_RUN_CLIENT"], "codex");
     }
 
     #[tokio::test]

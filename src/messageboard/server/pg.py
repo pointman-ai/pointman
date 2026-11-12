@@ -3254,20 +3254,45 @@ CREATE TABLE IF NOT EXISTS machine_devices (
     updated_at double precision NOT NULL
 );
 -- a device's join (devices.py; terminals-signing.md, "One check per device"): the envelope a device that's in
--- signed to let it in, as JSON, its signer's fingerprint and when. A leave clears it, and every join hanging
--- from the device leaving
+-- signed to let it in, as JSON, its signer's fingerprint and when. A leave clears it. Since VEL-100 a device is in
+-- without one; old nodes still ask for chains of them (GET /v1/node/devices/{fingerprint}/chain)
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS join_signed text;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS approved_by text;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS joined_at double precision;
 -- an old key that let its replacement in on the same sign-in (devices.replace):
 -- the new record took its place, so pane addresses and settings leave it out (pane_agents.devices_of)
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS replaced_by bigint REFERENCES devices(id) ON DELETE SET NULL;
+-- a device taken out (devices.leave, or removed and registered again on its sign-in; VEL-100): since then every
+-- device its person registers is in at once, so a removed one is the only one that isn't. Once, when the column
+-- comes: the devices a leave, a removed device or a removed machine took out before (their audit's `left`), and
+-- removed devices registered again since (`device.removed`'s own fingerprint), never let in since, stay out
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                   AND table_name = 'devices' AND column_name = 'left_at') THEN
+        ALTER TABLE devices ADD COLUMN left_at double precision;
+        UPDATE devices SET left_at = extract(epoch FROM clock_timestamp())
+        WHERE join_signed IS NULL AND fingerprint IN (
+            SELECT jsonb_array_elements_text(a.detail::jsonb -> 'left') FROM audit a
+            WHERE a.action IN ('device.left', 'device.removed', 'node.token.revoke') AND a.detail LIKE '%"left"%'
+            UNION SELECT a.detail::jsonb ->> 'fingerprint' FROM audit a WHERE a.action = 'device.removed');
+    END IF;
+END $$;
+-- a device removed (DELETE /v1/me/devices/{device}; devices.forget): its fingerprint and the sign-in it was on, so
+-- its app registering it again there finds it out, as one that left is, until it's let in or signed in again
+-- (shipwright, thread 1018 [52845]). Taken when it registers again; gone with its sign-in
+CREATE TABLE IF NOT EXISTS device_removals (
+    member_id bigint NOT NULL REFERENCES members(id),
+    fingerprint text NOT NULL,
+    token_id bigint NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+    removed_at double precision NOT NULL,
+    PRIMARY KEY (member_id, fingerprint)
+);
 -- the nonces of the joins and leaves core took lately: each one once
 CREATE TABLE IF NOT EXISTS device_nonces (
     nonce text PRIMARY KEY,
     at double precision NOT NULL
 );
--- a device registered, renamed, let in, out or forgotten, or a machine's roots changed: a device.updated for its
+-- a device registered, renamed, let in, taken out or forgotten, or a machine's roots changed: a device.updated for its
 -- person, in each of their workspaces (its subject the device's id; GET /v1/me/devices has them as they are)
 CREATE OR REPLACE FUNCTION events_device() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -3286,8 +3311,9 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON devic
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_device AFTER INSERT OR DELETE ON devices
     FOR EACH ROW EXECUTE FUNCTION events_device();
-CREATE OR REPLACE TRIGGER events_device_changed AFTER UPDATE OF name, join_signed ON devices
-    FOR EACH ROW WHEN (new.name IS DISTINCT FROM old.name OR new.join_signed IS DISTINCT FROM old.join_signed)
+CREATE OR REPLACE TRIGGER events_device_changed AFTER UPDATE OF name, join_signed, left_at ON devices
+    FOR EACH ROW WHEN (new.name IS DISTINCT FROM old.name OR new.join_signed IS DISTINCT FROM old.join_signed
+                       OR new.left_at IS DISTINCT FROM old.left_at)
     EXECUTE FUNCTION events_device();
 -- (the fingerprints that came onto or left a machine's list)
 CREATE OR REPLACE FUNCTION events_roots() RETURNS trigger LANGUAGE plpgsql AS $$

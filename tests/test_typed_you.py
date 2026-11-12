@@ -201,7 +201,7 @@ def test_devices_join_and_leave(core):  # noqa: F811
         r = c.post(f"{ME}/devices", headers=headers, json={"device": {"label": name, "key": public, "kind": kind}})
         assert r.status_code == 201, r.text
         d = r.json()["device"]
-        assert (d["label"], d["kind"], d["state"], d["current"]) == (name, kind, "STATE_WAITING", True)
+        assert (d["label"], d["kind"], d["state"], d["current"]) == (name, kind, "STATE_JOINED", True)
         assert d["fingerprint"] and d["app"]["id"].startswith("app_") and "existed" not in r.json()
         made[name] = (k, public, d)
     # the same key again is the same device
