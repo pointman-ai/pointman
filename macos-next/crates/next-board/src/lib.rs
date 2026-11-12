@@ -61,6 +61,12 @@ pub mod vault;
 // dd-files
 pub mod uploads;
 pub use uploads::UploadState;
+// dd-calls (VEL-109): calls, their panes' rooms and feeds, and the fixture's
+pub mod call_room;
+pub mod calls;
+pub mod calls_fixture;
+pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
+pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use video_feed::{VideoFeed, VideoHint, VideoPhase, VideoPicture};
@@ -1448,6 +1454,83 @@ pub trait Board {
         true
     }
 
+    // dd-calls (VEL-109; calls.rs, call_room.rs): calls as the Swift app's CallStore keeps them. Each act shows here at
+    // once and core is told after (StartCall, JoinCall, LeaveCall, UpdateCallMember, InviteCall, ShowCall, EndCall);
+    // one core turns down changes nothing here, and its line ("Couldn't join the call: …") waits in `take_refused`.
+
+    /// What this board knows of calls: each thread's live one, this device's, the ended ones seen. None: a board
+    /// without calls (`calls::NOT_ON_BOARD`).
+    fn calls(&self) -> Option<calls::CallStore> {
+        None
+    }
+    /// Start a Call… in a thread, with these agents (`mem_N`, at most 8; none: just you): StartCall, then JoinCall
+    /// once its node takes it, and its panel comes forward (`take_call_open`). Your own call there comes forward
+    /// instead; a thread's live call is joined instead (core's 409 too); the call you're in elsewhere is left once this
+    /// one has started. An Err: nothing asked (no such thread, too many agents).
+    fn start_call(&mut self, _thread: &str, _agents: &[String]) -> Result<(), String> {
+        Err(calls::NOT_ON_BOARD.into())
+    }
+    /// JoinCall, from its card, the bar or ⇧⌘H: then it's this device's call, and its panel comes forward. The call
+    /// you're in elsewhere is left once core has said yes.
+    fn join_call(&mut self, _call: &str) -> Result<(), String> {
+        Err(calls::NOT_ON_BOARD.into())
+    }
+    /// LeaveCall: the call goes from here at once, whatever core answers.
+    fn leave_call(&mut self) {}
+    /// Your mic off or on in this device's call, for everyone (UpdateCallMember `muted`); the call's pane is told by
+    /// its view (`CallFeed::set_muted`).
+    fn set_call_muted(&mut self, _on: bool) {}
+    /// Your hand up or down (UpdateCallMember `hand`).
+    fn set_call_hand(&mut self, _up: bool) {}
+    /// InviteCall: agents (`mem_N`) into this device's call. One finishing a run joins when it ends, unless `force`
+    /// (Force Invite): its run stops as your Stop would, and it's brought in then.
+    fn invite_to_call(&mut self, _agents: &[String], _force: bool) -> Result<(), String> {
+        Err(calls::NOT_IN_CALL.into())
+    }
+    /// ShowCall: blocks shown in this device's call, under your face, and posted in its thread with `text` (core
+    /// writes a line naming you without). "Shown in the call" comes in `take_call_notice` once core has it.
+    fn show_in_call(&mut self, _blocks: Vec<pb::Block>, _text: Option<&str>) -> Result<(), String> {
+        Err(calls::NOT_IN_CALL.into())
+    }
+    /// EndCall: for everyone in it.
+    fn end_call(&mut self) -> Result<(), String> {
+        Err(calls::NOT_IN_CALL.into())
+    }
+    /// A thread was opened: its live call as core has it now (ListCalls {thread, live}), for one no event has told of.
+    fn refresh_thread_call(&mut self, _thread: &str) {}
+    /// A card's call from before this run: GetCall, once a run (in `calls()` when it comes).
+    fn load_call(&self, _call: &str) {}
+    /// The call whose panel should come forward now (Swift's `opener`), once.
+    fn take_call_open(&mut self) -> Option<String> {
+        None
+    }
+    /// A line to show once ("Shown in the call").
+    fn take_call_notice(&mut self) -> Option<String> {
+        None
+    }
+    /// The pane of this device's call, as the call view draws it: only for a call started or joined here
+    /// (`CallStore::may_open`), once its node has opened it (the live board's CreatePane with `call`, asked the first
+    /// time). None meanwhile.
+    fn call_feed(&self, _call: &str) -> Option<std::sync::Arc<dyn CallFeed>> {
+        None
+    }
+    /// What makes a call pane's feed from what its node answered: next-call's media, given once by the app.
+    fn set_call_media(&mut self, _make: MakeFeed) {}
+    /// Share Screen or Window… in this device's call (call-video.md): macOS's own picker (one display or one window),
+    /// then StartCallShare, its frames up this device's call pane while the red Sharing pill is on. A screen of yours
+    /// shared already stops first. An Err at once: not in a call, or no sharing here (`calls::SHARE_NOT_HERE`).
+    fn share_screen(&mut self) -> Result<(), String> {
+        Err(calls::SHARE_NOT_HERE.into())
+    }
+    /// Share Camera: this Mac's camera, the same way.
+    fn share_camera(&mut self) -> Result<(), String> {
+        Err(calls::SHARE_NOT_HERE.into())
+    }
+    /// Stops one of your shares (StopCallShare): here at once.
+    fn stop_share(&mut self, _share: &str) {}
+    /// Stop Sharing: every one of yours, at once (the pill, ⇧S).
+    fn stop_sharing(&mut self) {}
+
     // dd-chips (VEL-102; secrets.rs): secrets' chips in posts, as SecretChips.swift
 
     /// The chip of secret `name` in post `post`, as it is now: hidden until it's asked for.
@@ -1727,6 +1810,8 @@ pub struct FixtureBoard {
     pub loads: std::collections::HashMap<String, ListLoad>,
     /// the words searched for, in order (`search`)
     pub searched: Vec<String>,
+    /// the calls (calls_fixture.rs): a live one with a busy agent, an ended one, and this device's once joined
+    pub calls: calls_fixture::CallsFixture,
     /// dd-chips (VEL-102): the secrets' chips in posts (secrets.rs); a reveal shows `stand-in value of NAME` at once,
     /// unless `reveals_wait` (a test's: they stay Asking till it answers them itself)
     pub reveals: secrets::Reveals,
@@ -1901,7 +1986,14 @@ impl FixtureBoard {
         };
         add("ch_2", "thr_28818", "Planning", "james", 2, 1, posts_of(PLANNING));
         add("ch_2", "thr_17421", "Updates", "velocity", 1, 0, posts_of(UPDATES));
-        add("ch_2", "thr_30001", "VEL-29 shell: window and sidebar", "velocity", 0, 0, synth("velocity", &["Starting the GPUI shell.", "Sidebar and thread list first."]));
+        // dd-calls (VEL-109): its live call's card (calls_fixture.rs's LIVE_CALL), between its two posts so the thread's
+        // first and last posts are as they were
+        add("ch_2", "thr_30001", "VEL-29 shell: window and sidebar", "velocity", 0, 0, {
+            let mut list = synth("velocity", &["Starting the GPUI shell.", "Sidebar and thread list first."]);
+            list.insert(1, from(json!({"id": calls_fixture::LIVE_CARD, "author": {"id": "mem_3", "name": "james-briggs"},
+                                        "createdAt": "2026-11-06T10:30:00Z", "call": {"id": calls_fixture::LIVE_CALL}})));
+            list
+        });
         add("ch_2", "thr_30002", "Spike results", "vel23", 0, 0, synth("vel23", &["Thread view in GPUI: 60 fps, IME works.", "Accessibility tree reads in agent-desktop."]));
         add("ch_3", "thr_31001", "Release 18", "airlane", 1, 0, synth("airlane", &["Release 18 is out.", "Notarised and live."]));
         add("ch_3", "thr_31002", "Node settings", "james", 0, 0, synth("james", &["Where do node settings live?"]));
@@ -1933,7 +2025,7 @@ impl FixtureBoard {
             lists: Default::default(), sidebar: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
-            reveals: Default::default(), reveals_wait: false }
+            reveals: Default::default(), reveals_wait: false, calls: Default::default() }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
     }
@@ -3357,6 +3449,59 @@ impl Board for FixtureBoard {
 
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         self.fixture_decide(post, approve)
+    }
+
+    // dd-calls (calls_fixture.rs)
+    fn calls(&self) -> Option<calls::CallStore> {
+        Some(self.calls.store.clone())
+    }
+    fn start_call(&mut self, thread: &str, agents: &[String]) -> Result<(), String> {
+        self.fixture_start_call(thread, agents)
+    }
+    fn join_call(&mut self, call: &str) -> Result<(), String> {
+        self.fixture_join_call(call)
+    }
+    fn leave_call(&mut self) {
+        self.fixture_leave_call()
+    }
+    fn set_call_muted(&mut self, on: bool) {
+        self.fixture_update_me(Some(on), None)
+    }
+    fn set_call_hand(&mut self, up: bool) {
+        self.fixture_update_me(None, Some(up))
+    }
+    fn invite_to_call(&mut self, agents: &[String], force: bool) -> Result<(), String> {
+        self.fixture_invite(agents, force)
+    }
+    fn show_in_call(&mut self, blocks: Vec<pb::Block>, text: Option<&str>) -> Result<(), String> {
+        self.fixture_show(blocks, text)
+    }
+    fn end_call(&mut self) -> Result<(), String> {
+        self.fixture_end_call()
+    }
+    fn take_call_open(&mut self) -> Option<String> {
+        self.calls.store.take_open()
+    }
+    fn take_call_notice(&mut self) -> Option<String> {
+        self.calls.store.take_notice()
+    }
+    fn call_feed(&self, call: &str) -> Option<std::sync::Arc<dyn CallFeed>> {
+        self.fixture_call_feed(call)
+    }
+    fn share_screen(&mut self) -> Result<(), String> {
+        self.fixture_share(pb::call_share::Kind::KIND_SCREEN, "Display 1")
+    }
+    fn share_camera(&mut self) -> Result<(), String> {
+        self.fixture_share(pb::call_share::Kind::KIND_CAMERA, "FaceTime HD Camera")
+    }
+    fn stop_share(&mut self, share: &str) {
+        self.fixture_stop_share(share)
+    }
+    fn stop_sharing(&mut self) {
+        let all: Vec<String> = self.calls.store.my_shares().iter().map(|s| s.id.clone()).collect();
+        for id in all {
+            self.fixture_stop_share(&id);
+        }
     }
 
     // dd-chips (VEL-102)

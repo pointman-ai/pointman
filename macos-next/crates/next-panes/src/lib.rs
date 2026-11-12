@@ -116,7 +116,19 @@ pub struct PanesView {
     asked: Option<Result<(), String>>,
     /// the panes' ids the board listed when it was asked: the one that comes after is the spec's (one::newly_opened)
     before: Vec<String>,
+    /// dd-calls (VEL-109): a call's panel (a spec `{kind: call, call, machine}`, Swift's PaneLayout.Spec.call): the
+    /// call's own view in place of a pane's
+    call: Option<Entity<next_call::pane::CallView>>,
 }
+
+/// What a pane panel asks of the window it's in.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PanesEvent {
+    /// close it (a call's Leave, its Close)
+    Close,
+}
+
+impl gpui::EventEmitter<PanesEvent> for PanesView {}
 
 /// The pane area: Linear's pane open first (the fixture's first), the rest in the bar to open.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<PanesView> {
@@ -165,6 +177,7 @@ impl PanesView {
             one: None,
             asked: None,
             before: vec![],
+            call: None,
         }
     }
 }
@@ -175,9 +188,25 @@ impl PanesView {
     pub fn one(board: SharedBoard, spec: serde_json::Map<String, serde_json::Value>, cx: &mut Context<Self>) -> PanesView {
         let mut v = PanesView::new(board, cx);
         v.tiles = Tiles::new();
+        // dd-calls: a call's panel shows the call (next-call's view), never a pane of the board's
+        if let Some(call) = one::call(&spec) {
+            let c = next_call::pane::view(v.board.clone(), call, cx);
+            cx.subscribe(&c, |_, _, e: &next_call::pane::CallEvent, cx| match e {
+                next_call::pane::CallEvent::Close => cx.emit(PanesEvent::Close),
+            })
+            .detach();
+            v.call = Some(c);
+            v.one = Some(spec);
+            return v;
+        }
         v.one = Some(spec);
         v.find_one();
         v
+    }
+
+    /// A call's panel's view, when it's one (dd-calls).
+    pub fn call_view(&self) -> Option<Entity<next_call::pane::CallView>> {
+        self.call.clone()
     }
 
     /// Its spec as a layout keeps it (one.rs), with the pane's id once it's found; None for the Extensions panel.
@@ -196,6 +225,9 @@ impl PanesView {
     /// Its name: its pane's title once listed, else its extension's (Swift's paneTitle); the Extensions panel's,
     /// "Extensions".
     pub fn title(&self) -> String {
+        if self.call.is_some() {
+            return "Call".into();
+        }
         match (&self.one, self.shown_pane()) {
             (None, _) => "Extensions".into(),
             (Some(_), Some(p)) => content::title(p),
@@ -206,6 +238,10 @@ impl PanesView {
     /// What's up with its pane, said beside its name: opening, away, closed, or why it couldn't be asked for.
     pub fn note(&self) -> Option<String> {
         self.one.as_ref()?;
+        // a call's own view says how it's going
+        if self.call.is_some() {
+            return None;
+        }
         match self.shown_pane() {
             Some(p) if content::is_away(p) => Some("away: as it was".into()),
             Some(p) => content::closed_words(p).or_else(|| content::is_opening(p).then(|| "opening…".into())),
@@ -235,6 +271,9 @@ impl PanesView {
     /// Its spec's pane among the board's, into its one tile, the spec taking the pane's id; none listed: the board is
     /// asked once to open it.
     fn find_one(&mut self) {
+        if self.call.is_some() {
+            return;
+        }
         let Some(spec) = self.one.clone() else { return };
         // dd-files: a video pane is its opener's only, so one this app holds no key for (another device's, or this
         // app's before it was quit) isn't the spec's: it opens one of its own, as Swift's restored layout does
@@ -1180,8 +1219,12 @@ fn note_text(p: &Palette, text: String) -> gpui::Div {
 }
 
 impl Focusable for PanesView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        // dd-calls: a call's panel's keys are the call view's (call.*)
+        match &self.call {
+            Some(c) => c.focus_handle(cx),
+            None => self.focus.clone(),
+        }
     }
 }
 
@@ -1192,11 +1235,13 @@ impl Render for PanesView {
         self.prepare_inputs(cx);
         self.videos_drawn.borrow_mut().clear();
         let mut shown = HashSet::new();
-        let area = match self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned()) {
-            Some(t) => self.tile(&t, &mut shown, cx),
-            None => {
+        let area = match (self.call.clone(), self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned())) {
+            // dd-calls: a call's panel draws the call
+            (Some(c), _) => c.into_any_element(),
+            (None, Some(t)) => self.tile(&t, &mut shown, cx).into_any_element(),
+            (None, None) => {
                 let root = self.tiles.root.clone();
-                self.node(&root, &mut shown, cx)
+                self.node(&root, &mut shown, cx).into_any_element()
             }
         };
         // a native view whose tile isn't drawn now (closed, or another zoomed) is taken from the host

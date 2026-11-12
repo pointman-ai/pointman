@@ -43,10 +43,17 @@ objc2-foundation = "0.3"
 objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-graphics"] }
 objc2-core-media = "0.3"
 # a video pane's sound (sound.rs): AVAudioEngine and AVAudioConverter, already built for objc2-av-foundation, with
-# only the classes it uses (the default features would add objc2-audio-toolbox)
-objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-audio-types", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes"] }
+# only the classes it uses (the default features would add objc2-audio-toolbox); a call's (call_sound.rs) adds its
+# input node (voice processing, the mic's tap) and a source node for the voices, which build nothing new
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-audio-types", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioSourceNode", "AVAudioTime", "AVAudioTypes"] }
 objc2-core-audio-types = "0.3"
 block2 = "0.6"
+# a call's shares (call_share.rs): ScreenCaptureKit's picker and stream, the camera's frames (CoreVideo's pixel buffers,
+# on a dispatch queue), and AppKit's sleep and session notifications; all but objc2-screen-capture-kit already built
+objc2-screen-capture-kit = "0.3"
+objc2-core-video = "0.3"
+objc2-app-kit = "0.3"
+dispatch2 = "0.3"
 
 [dev-dependencies]
 next-device = { workspace = true, features = ["stand-in"] }

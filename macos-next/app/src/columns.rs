@@ -8,6 +8,9 @@ use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, al
 
 use crate::root::Root;
 
+/// what a toolbar's title starts from over its words' own width (see `toolbar_measured`)
+const TITLE_SLACK: f32 = 8.;
+
 /// A column's part of the window's toolbar, over the theme's sky (MainWindow.swift: the title bar is see-through, 52 pt):
 /// the column's title and subtitle (its `navigationTitle` and `navigationSubtitle`), then its buttons at the end. A
 /// double-click on it zooms the window, as a title bar's does. `lights`: it's the leftmost column, so it leaves the
@@ -53,14 +56,29 @@ pub fn toolbar_measured(
         })
         .when(lights, |d| d.child(sidebar_switch(p)))
         .child(
+            // as wide as its words where there's room (flex_auto: they're its size to start from), so a trailing item
+            // that gives way first (the call's pill) does before the title is cut; the column's other items keep theirs
             div()
                 .relative()
-                .flex_1()
+                .flex_auto()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .when_some(title, |d, t| {
                     let d = d.child(div().typed(TypeStyle::Title3, p).text_color(p.text).truncate().child(t.clone()));
+                    // unseen and 0 high, the words and TITLE_SLACK more: the width the title starts from, so where a
+                    // trailing item gives way first the words keep room for gpui's truncate_line, which adds up the
+                    // letters unkerned, a little over the width they're laid out at
+                    let d = d.child(
+                        div()
+                            .h(gpui::px(0.))
+                            .overflow_hidden()
+                            .pr(pt(TITLE_SLACK))
+                            .typed(TypeStyle::Title3, p)
+                            .whitespace_nowrap()
+                            .text_color(gpui::transparent_black())
+                            .child(t.clone()),
+                    );
                     // where the words end is measured on an unseen copy as wide as they are, down to the column's
                     // width: the words themselves stay as wide as the column. Sized to their own width they'd be cut,
                     // as gpui's truncate_line adds up the letters unkerned, a few px over the kerned width the words

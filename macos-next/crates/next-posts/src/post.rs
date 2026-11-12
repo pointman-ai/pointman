@@ -123,7 +123,16 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let mut left = folded.then_some(fold::FOLD_LINES);
     // its blocks one under another, 12 pt apart (PostBody.swift:115 and ExtensionBlocks.swift:290: Space.m)
     let mut shown = div().flex().flex_col().gap(pt(Space::M)).min_w_0();
+    // dd-calls (VEL-109): a post with `call` set has the call's card under its words, over its other blocks (its
+    // transcript), as MessageViews.swift:329 (call_card.rs)
+    let mut carded = post.call.as_option().is_none();
     for (i, b) in post.blocks.iter().enumerate() {
+        if !carded && !matches!(b.family, Some(Family::Text(_))) {
+            carded = true;
+            if let Some(card) = crate::call_card::card(post, ctx, p, item.index, fmt::now()) {
+                shown = shown.child(card);
+            }
+        }
         match (left.as_mut(), &b.family) {
             (Some(0), Some(Family::Text(_))) => {}
             (Some(l), Some(Family::Text(t))) => {
@@ -144,6 +153,9 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     }
     if !post.blocks.is_empty() {
         body = body.child(shown);
+    }
+    if !carded && let Some(card) = crate::call_card::card(post, ctx, p, item.index, fmt::now()) {
+        body = body.child(card);
     }
     if long {
         let (c2, post_id, index) = (ctx.clone(), post.id.clone(), item.index);

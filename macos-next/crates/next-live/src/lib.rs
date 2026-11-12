@@ -60,6 +60,13 @@ mod uploads;
 mod video_prep;
 mod video;
 mod sound;
+// dd-calls (VEL-109): core's calls, their events, this device's call pane
+mod calls;
+// dd-calls-media (VEL-109): a call pane's direct path, its feed and its sound
+mod call_feed;
+mod call_path;
+mod call_share;
+mod call_sound;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -319,6 +326,8 @@ struct Shared {
     media: media::Media,
     /// the video panes opened from here, and their pictures (video.rs)
     videos: Mutex<video::Videos>,
+    /// the calls this app knows, and this device's call's pane (calls.rs)
+    calls: calls::Calls,
     /// dd-chips (VEL-102): secrets' chips in posts, their values in memory while shown (secret_reveal.rs)
     reveals: next_board::secrets::Reveals,
 }
@@ -443,6 +452,7 @@ impl LiveBoard {
             writer: Mutex::new(None),
             media: media::Media::default(),
             videos: Mutex::default(),
+            calls: Default::default(),
             reveals: Default::default(),
             #[cfg(test)]
             panic_once: AtomicBool::new(false),
@@ -461,6 +471,7 @@ impl LiveBoard {
             .name("live-traces".into())
             .spawn(move || keep::kept(&s, "live-traces", || traces::load_loop(&s, &c, &trace_rx)))
             .unwrap();
+        calls::init(&shared, &client);
         let s = shared.clone();
         std::thread::Builder::new().name("live-events".into()).spawn(move || follow_events(s, events)).unwrap();
         LiveBoard { shared, client, address: String::new(), writes: Writes::All }
@@ -1348,6 +1359,10 @@ fn apply(shared: &Shared, event: pb::Event) {
         ) => shared.want(Want::Lists),
         // what waits on you changed: Needs you, Asked of you and the records again, with their names (notify.rs)
         Some(P::NeedsYouChanged(_)) => shared.want(Want::Attention),
+        // a call started, changed (live, someone in or out, a mute or a hand) or ended: each carries the Call (calls.rs)
+        Some(P::CallStarted(c)) => calls::heard(shared, c.call.into_option()),
+        Some(P::CallUpdated(c)) => calls::heard(shared, c.call.into_option()),
+        Some(P::CallEnded(c)) => calls::heard(shared, c.call.into_option()),
         // the rest (presence, runs, jobs…) isn't drawn yet
         _ => {}
     }
@@ -2704,6 +2719,92 @@ impl Board for LiveBoard {
             return Err(why);
         }
         post_tasks::link(&self.shared, &self.client, post, task, false)
+    }
+
+    // dd-calls (VEL-109; calls.rs): core's calls on the writer, in order, as Swift's CallStore chains them
+    fn calls(&self) -> Option<next_board::calls::CallStore> {
+        Some(calls::snapshot(&self.shared))
+    }
+
+    fn start_call(&mut self, thread: &str, agents: &[String]) -> Result<(), String> {
+        if agents.len() > 8 {
+            return Err("A call takes at most 8 agents.".into());
+        }
+        if let Some(why) = self.withheld("a call", Some(thread)) {
+            return Err(why);
+        }
+        calls::start(&self.shared, thread, agents);
+        Ok(())
+    }
+
+    fn join_call(&mut self, call: &str) -> Result<(), String> {
+        let thread = calls::snapshot(&self.shared).call(call).map(|c| next_board::calls::thread_of(c).to_string());
+        if let Some(why) = self.withheld("a call", thread.as_deref()) {
+            return Err(why);
+        }
+        calls::join(&self.shared, call);
+        Ok(())
+    }
+
+    fn leave_call(&mut self) {
+        calls::leave(&self.shared)
+    }
+
+    fn set_call_muted(&mut self, on: bool) {
+        calls::update_me(&self.shared, Some(on), None)
+    }
+
+    fn set_call_hand(&mut self, up: bool) {
+        calls::update_me(&self.shared, None, Some(up))
+    }
+
+    fn invite_to_call(&mut self, agents: &[String], force: bool) -> Result<(), String> {
+        calls::invite(&self.shared, agents, force)
+    }
+
+    fn show_in_call(&mut self, blocks: Vec<pb::Block>, text: Option<&str>) -> Result<(), String> {
+        calls::show(&self.shared, blocks, text)
+    }
+
+    fn end_call(&mut self) -> Result<(), String> {
+        calls::end(&self.shared)
+    }
+
+    fn refresh_thread_call(&mut self, thread: &str) {
+        calls::refresh_thread(&self.shared, thread)
+    }
+
+    fn load_call(&self, call: &str) {
+        calls::load(&self.shared, call)
+    }
+
+    fn take_call_open(&mut self) -> Option<String> {
+        calls::take_open(&self.shared)
+    }
+
+    fn take_call_notice(&mut self) -> Option<String> {
+        calls::take_notice(&self.shared)
+    }
+
+    fn call_feed(&self, call: &str) -> Option<Arc<dyn next_board::CallFeed>> {
+        calls::feed(&self.shared, call)
+    }
+
+    fn stop_share(&mut self, share: &str) {
+        calls::stop_share(&self.shared, share)
+    }
+
+    fn stop_sharing(&mut self) {
+        calls::stop_sharing(&self.shared)
+    }
+
+    // dd-calls-media (VEL-109; call_share.rs): your screen, a window or the camera, up your call's pane
+    fn share_screen(&mut self) -> Result<(), String> {
+        call_share::screen(&self.shared, &self.client)
+    }
+
+    fn share_camera(&mut self) -> Result<(), String> {
+        call_share::camera(&self.shared, &self.client)
     }
 }
 

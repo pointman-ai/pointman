@@ -148,7 +148,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | voice | VoiceKeys.swift:35 | `up down j k space opt+left/right enter escape` | voice picker | pick an agent's voice by keys | `g_voice_picker` | ignored: the voice picker |
 | call | CallKeys.swift:16 | `m h f enter escape` | call pane | mute, hand, invite, end | `g_call_pane_keys` | ignored: calls |
 | share | ShareKeys.swift:13 | `] s c shift+s` | call pane | shares in a call | `g_share_in_a_call` | ignored: calls |
-| calls | CallStartKeys.swift:66 | `shift+cmd+h`, `opt+cmd+3`, `opt+enter` | thread | start, join, open a call | `g_calls_start_and_join` | ignored: calls (thread.start_call, go.call) |
+| calls | CallStartKeys.swift:66 | `shift+cmd+h`, `opt+cmd+3`, `j space enter`, `escape`, `opt+enter` | thread | start, join, open a call | `g_calls_start_and_join` | pass |
+| | Calls.swift:544 | `c` | post | Show in Call on the selected post | `g_calls_show_in_call` | pass |
 | tracenav | TraceNav.swift:11 | `j k enter escape / opt+enter` | trace navigator | move the list; ↩ opens the trace with the keys; Esc back; / searches | `g_tracenav_keys` | pass |
 | | | | | | `g_tracenav_tree_follows_the_keys_into_the_trace` | pass |
 | statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | pass: one late and two waiting are one `status-pill` ("1 late, 2 waiting"), folded; ⌥⌘S (`thread.status` in `Root::run`) opens it and folds it; open, it stays open leaving the thread and coming back; a line coming in folds it; one line is its row and ⌥⌘S says "Only one line here, already in full" |
@@ -179,7 +180,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 46, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads; round 19's pins and following; round 21's MCP form and Keep awake; round 23's workflow editor). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 45, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads; round 19's pins and following; round 21's MCP form and Keep awake; round 23's workflow editor). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
@@ -189,7 +190,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
 | Sidebar and thread rows | 2 | sidebar editing, archived threads | `g_sidebar_editing`, `g_threadarchive_archived_threads` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
-| Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
+| Calls, screen, video | 4 | a call's pane keys and shares, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_control_screen_pane`, `g_video_panes` |
 | Extensions, node | 2 | the marketplace, This Mac's node | `g_market_extensions_by_keys`, `g_node_this_mac` |
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |

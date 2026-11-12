@@ -407,7 +407,11 @@ impl Root {
         let unread = item.is_some_and(|i| i.unread > 0 || i.mentions > 0);
         let needs = tw::needs_posts(&b.needs_items(), &b.asked_items(), thread).len();
         let archived = b.can_archive().then(|| item.is_some_and(|i| i.archived));
-        row_items(unread, needs, archived)
+        drop(b);
+        let mut items = row_items(unread, needs, archived);
+        // dd-calls (VEL-109): Open the Call, and Start a Call… (Join, Leave), before Archive (calls.rs)
+        super::calls::splice_row_items(&mut items, self.call_row_items(thread, item.is_some_and(|i| i.archived)));
+        items
     }
 
     /// A menu's items for what it's on, as the board has it now.
@@ -912,6 +916,8 @@ impl Root {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(thread_link(thread)));
                 self.status = "Copied the thread's link".into();
             }
+            // dd-calls (VEL-109): a row's call items (calls.rs)
+            "row.call_open" | "row.call" => self.call_row_run(thread, run, window, cx),
             _ => {}
         }
         cx.notify();

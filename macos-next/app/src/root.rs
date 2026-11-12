@@ -101,6 +101,9 @@ pub mod scheme;
 /// Search the board and Jump To (VEL-67, VEL-75 b): the ⌘K bar, and while it has words what it found in the list column
 #[path = "search.rs"]
 pub mod search;
+/// dd-calls (VEL-109): into a call from the window: ⇧⌘H, ⌥⌘3, the Call button, Start a Call…'s picker, a row's call items
+#[path = "calls.rs"]
+pub mod calls;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -339,6 +342,21 @@ pub struct Root {
     post_keys: post_keys::PostKeys,
     /// dd-tasks (VEL-104): a thread row's menu (thread_writes.rs)
     lists: thread_writes::Lists,
+    /// dd-calls (VEL-109): Start a Call…'s picker while it's up (calls.rs)
+    pub call_start: Option<next_call::start::Picker>,
+    /// dd-calls: what the Thread menu's call item says now; the menus are set again when ⇧⌘H would do something else
+    call_menu_title: &'static str,
+    /// dd-calls: a call to bring forward on the next draw (the Call button's time, clicked in the posts)
+    call_open_wanted: Option<String>,
+    /// dd-calls: a call left from the bar or ⇧⌘H, whose panel closes on the next frame (where there's a window)
+    call_close_wanted: Option<String>,
+    /// dd-calls: the calls' version as last drawn, and the thread whose live call was last asked of core
+    call_seen: u64,
+    /// dd-calls: while you're in a call, the bar's clock once a second
+    call_tick: Option<gpui::Task<()>>,
+    /// dd-calls-start: what of the call's pill the list's toolbar has room for, from last frame's sizes (calls.rs)
+    pill_fit: calls::PillFit,
+    call_thread: Option<String>,
 }
 
 impl Root {
@@ -471,6 +489,14 @@ impl Root {
             thread_menu: false,
             thread_menu_deferred: None,
             notice: None,
+            call_start: None,
+            call_menu_title: "Start a Call…",
+            call_open_wanted: None,
+            call_close_wanted: None,
+            call_seen: 0,
+            call_tick: None,
+            pill_fit: calls::PillFit::default(),
+            call_thread: None,
         };
         root.publish_updates(cx);
         root.refresh_rows();
@@ -1132,7 +1158,8 @@ impl Root {
                 .filter_map(|id| chans.iter().find(|c| &c.id == id).map(next_board::title))
                 .collect()
         };
-        crate::menus::install(cx, &self.keys, &names);
+        // dd-calls (VEL-109): the Thread menu's call item says what ⇧⌘H would do (calls.rs)
+        crate::menus::install(cx, &self.keys, &names, self.call_toggle_title());
     }
 
     /// The Settings window (⌘,): one at a time; asking again brings the open one to the front. It reads and writes the
@@ -1229,6 +1256,10 @@ impl Root {
         }
         // r waiting for its number: 1 to 6 react, Esc lets go (post_keys.rs)
         if self.react_key(ks, cx) {
+            return true;
+        }
+        // dd-calls (VEL-109): Start a Call…'s picker is up: its keys first, ⌘ keys go on (calls.rs)
+        if self.call_start.is_some() && self.call_start_key(ks, cx) {
             return true;
         }
         // Esc while a layout's menu is open (a right-click on its button): the menu closes
@@ -1726,6 +1757,8 @@ impl Root {
                 }
                 self.post_ix.is_some()
             }
+            // dd-calls (VEL-109): ⇧⌘H and ⌥⌘3 (calls.rs)
+            c if calls::RUNS.contains(&c) => self.run_call(c, window, cx),
             // y ⇧Y r t o w p u z on the selected post (post_keys.rs)
             k if post_keys::KEYS.contains(&k) => self.run_post_key(k, window, cx),
             // Rename…, Archive, Stop Auto-Sync, Stop the Agent, ⌘↩ ⌘⌫ on the open thread (thread_writes.rs)
@@ -2101,6 +2134,8 @@ impl Root {
                     .flex_col()
                     .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
                     .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
+                    // dd-calls (VEL-109): the call you're in, over the foot (CallCard.swift's callBarFoot; calls.rs)
+                    .children(self.call_bar_element(false, cx))
                     .child(
                         // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
                         div()
@@ -2564,6 +2599,8 @@ impl Render for Root {
         }
         self.post_menu_frame(window, cx);
         self.row_menu_frame(window, cx);
+        // dd-calls (VEL-109): a call to bring forward, the picker, the Thread menu's item (calls.rs)
+        self.call_frame(window, cx);
         // the More button and its menu are drawn again below, or not at all
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
@@ -2653,7 +2690,7 @@ impl Render for Root {
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key).as_bytes(),
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key, self.call_bar_sig()).as_bytes(),
             )
         });
         // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
@@ -2669,10 +2706,12 @@ impl Render for Root {
         // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar
         self.search_follow_keys(window, cx);
         let field_words = !self.search.field.read(cx).value().is_empty();
+        // dd-calls-start (VEL-109): the call's pill in the list's toolbar, as much as last frame's sizes say fits
+        self.pill_fit = calls::pill_fit(calls::pill_sizes(&self.rects), rem, matches!(self.place, Place::Channel(_)));
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words)
+                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words, if self.sidebar_shown { String::new() } else { format!("{}|{:?}", self.call_bar_sig(), self.pill_fit) })
                     .as_bytes(),
             )
         });
@@ -2850,6 +2889,8 @@ impl Render for Root {
             .children(self.post_menu_element(cx))
             .children(self.link_task_element(cx))
             .children(self.row_menu_element(cx))
+            // dd-calls (VEL-109): Start a Call…'s picker (calls.rs)
+            .children(self.call_start_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
             // and a web page (VEL-85)
@@ -3058,6 +3099,16 @@ impl Root {
                         // dd-chips (VEL-102): a secret's chip (secret_keys.rs)
                         next_posts::ctx::PostEvent::Secret { post, name, act } => {
                             let _ = root.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
+                        }
+                        // dd-calls (VEL-109): the title bar's Call button, a call card's Join and Open (calls.rs)
+                        next_posts::ctx::PostEvent::CallButton { at } => {
+                            let _ = root.update(cx, |r, cx| r.call_button(r.thread_of_view(view), at, cx));
+                        }
+                        next_posts::ctx::PostEvent::JoinCall { call } => {
+                            let _ = root.update(cx, |r, cx| r.card_join(&call, cx));
+                        }
+                        next_posts::ctx::PostEvent::OpenCall { call } => {
+                            let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));
@@ -3380,6 +3431,8 @@ impl Screen for Root {
                 nodes.push((NodeId(A_SIDE_ME), n));
                 kids.push(NodeId(A_SIDE_ME));
             }
+            // dd-calls (VEL-109): the call bar over the foot, while you're in a call (calls.rs)
+            kids.extend(self.call_bar_nodes(false, &mut nodes));
         }
         sidebar.set_children(kids);
         bounds(A_SIDE, &mut sidebar);
@@ -3600,6 +3653,10 @@ impl Screen for Root {
             kids.push(NodeId(A_SIDE));
         }
         kids.push(NodeId(search::A_SEARCH_FIELD));
+        // dd-calls (VEL-109): the call's pill in the toolbar, while the sidebar is hidden (calls.rs)
+        if !self.sidebar_shown && list_shown {
+            kids.extend(self.call_bar_nodes(true, &mut nodes));
+        }
         if list_shown {
             kids.extend(filters);
             kids.push(NodeId(A_THREADS));
@@ -3666,6 +3723,8 @@ impl Screen for Root {
         let focus = self.post_menu_nodes(&mut nodes, &mut kids).or(focus);
         // an archived thread's bar, and a thread row's menu the same way (thread_writes.rs)
         let focus = self.lists_nodes(&mut nodes, &mut kids).or(focus);
+        // dd-calls (VEL-109): Start a Call…'s picker, over the window, the row its cursor is on with the focus (calls.rs)
+        let focus = self.call_start_nodes(&mut nodes, &mut kids).or(focus);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -3695,6 +3754,9 @@ impl Screen for Root {
             }
             // a post menu's item: run on the next draw (post_writes.rs)
             (A11yAction::Click, i) if self.is_post_menu_item(i) => self.post_menu_press(i, cx),
+            // dd-calls (VEL-109): Start a Call…'s rows, Start Call and Just Me; the call bar's buttons (calls.rs)
+            (A11yAction::Click, i) if self.is_call_start_node(i) => self.call_start_press(i, cx),
+            (A11yAction::Click, i) if next_call::bar::press(i).is_some() => self.call_bar_press(i, cx),
             // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
             (A11yAction::Click, i) if self.is_lists_press(i) => self.lists_press(i, cx),
             (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),

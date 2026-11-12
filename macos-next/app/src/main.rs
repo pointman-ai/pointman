@@ -181,6 +181,8 @@ fn main() {
                 if handle.update(cx, |root, window, cx| {
                     root.sync_board(cx);
                     root.sync_arranged(window, cx);
+                    // a call this device started or joined, its panel forward once its node has it (VEL-109)
+                    root.bring_calls_forward(window, cx);
                     // and links macOS opened in this app since the last look (outside.rs)
                     let urls = outside.take();
                     if !urls.is_empty() {

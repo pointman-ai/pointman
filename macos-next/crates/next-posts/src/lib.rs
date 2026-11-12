@@ -16,6 +16,8 @@
 //! Sizes are rems; colours come from `next_theme::palette(cx)`; data comes only from `Board`.
 
 pub mod blocks;
+// dd-calls (VEL-109): the title bar's Call button, and a post's call card
+pub mod call_card;
 /// dd-files: a chart post and its open-in-window button
 pub mod chart_post;
 pub mod ctx;
@@ -112,6 +114,8 @@ pub struct ThreadView {
     header: bool,
     /// dd-chips (VEL-102): the posts with secrets, and how their chips were last drawn (secret.rs)
     chips: secret::Watch,
+    /// dd-calls (VEL-109): the Call button's clock, once a second (call_card.rs)
+    calls: call_card::Watch,
 }
 
 /// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
@@ -229,6 +233,7 @@ impl ThreadView {
             reduce_motion,
             header: true,
             chips: Default::default(),
+            calls: Default::default(),
         };
         v.load(thread);
         v
@@ -997,8 +1002,12 @@ impl Render for ThreadView {
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         // dd-chips (VEL-102): the chips' nodes as this frame draws them
         forget(&self.ctx.rects, secret::A_SECRET0..secret::A_SECRET0 + secret::RANGE);
+        // dd-calls (VEL-109): the call cards' nodes as this frame draws them (call_card.rs)
+        forget(&self.ctx.rects, call_card::A_CARD0..call_card::A_CARD0 + call_card::CARD_RANGE);
         self.ctx.chip_nodes.borrow_mut().clear();
         self.watch_chips(window, cx);
+        // dd-calls (VEL-109): the Call button's clock moves once a second (call_card.rs)
+        self.watch_calls(cx);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
         self.ctx.runs.borrow_mut().clear();
@@ -1017,6 +1026,8 @@ impl Render for ThreadView {
         } else {
             status::status_rows(&self.status, &self.ctx, p)
         };
+        // dd-calls (VEL-109): the title bar's Call button (call_card.rs)
+        let call_button = if self.side_of.is_none() && self.header { call_card::button(&self.ctx, archived, p, fmt::now()) } else { None };
         let (c1, c2) = (self.ctx.clone(), self.ctx.clone());
         div()
             .relative()
@@ -1047,17 +1058,33 @@ impl Render for ThreadView {
                     .child(next_theme::vignette::shade())
                     .border_b_1()
                     .border_color(p.edge)
-                    .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).line_clamp(2).child(title))
+                    // its words, then the Call button at the top of its trailing edge (ThreadView.swift:548's HStack)
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(pt(6.))
-                            .typed(TypeStyle::Callout, p)
-                            .text_color(p.dim)
-                            .child(where_)
-                            .when(archived, |d| d.child(archived_mark(p))),
+                            .items_start()
+                            .gap(pt(8.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(pt(6.))
+                                    .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).line_clamp(2).child(title))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(pt(6.))
+                                            .typed(TypeStyle::Callout, p)
+                                            .text_color(p.dim)
+                                            .child(where_)
+                                            .when(archived, |d| d.child(archived_mark(p))),
+                                    ),
+                            )
+                            .children(call_button),
                     ),
             ))
             .child(
@@ -1080,6 +1107,48 @@ impl Render for ThreadView {
             .when(!status.is_empty(), |d| {
                 d.child(div().flex().flex_col().items_center().gap(rems(0.4)).px(rems(1.0)).py(rems(0.5)).children(status))
             })
+    }
+}
+
+/// dd-calls (VEL-109): the thread's calls (call_card.rs)
+impl ThreadView {
+    /// While you're in the thread's live call its Call button's clock, and while a live call's card is here its clock:
+    /// drawn again once a second. A card whose look changed (it went live, someone joined, it ended) is measured again.
+    fn watch_calls(&mut self, cx: &mut Context<Self>) {
+        let mut live_card = false;
+        for (ix, p) in self.posts.iter().enumerate() {
+            if p.call.as_option().is_none() {
+                continue;
+            }
+            let Some((look, own)) = call_card::card_look(&self.ctx, p) else { continue };
+            live_card |= own && look.phase == next_board::calls::Phase::Live;
+            let shape = if own { look.shape() } else { "shown".to_string() };
+            if let Some(was) = self.calls.shapes.insert(p.id.clone(), shape.clone())
+                && was != shape
+            {
+                self.list.splice(ix..ix + 1, 1);
+            }
+        }
+        let button = self.side_of.is_none() && call_card::ticking(&self.ctx);
+        if !(button || live_card) || self.calls.tick.is_some() {
+            return;
+        }
+        self.calls.tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let _ = this.update(cx, |v, cx| {
+                v.calls.tick = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Where Start a Call…'s picker goes, under the Call button as it was last drawn (window points); None while it
+    /// isn't on screen (a panel's bar names the thread instead, or a side thread's view).
+    pub fn call_button_at(&self) -> Option<gpui::Point<gpui::Pixels>> {
+        if self.side_of.is_some() || !self.header {
+            return None;
+        }
+        call_card::under_button(&self.ctx)
     }
 }
 
@@ -1234,6 +1303,10 @@ impl Screen for ThreadView {
             }
             // dd-chips (VEL-102): its secrets' chips, as they were drawn (secret.rs)
             kids.extend(self.chip_nodes(base, &rects, &mut nodes));
+            // dd-calls (VEL-109): its call card, as Swift's call-card-live or -ended (call_card.rs)
+            if post.call.as_option().is_some() {
+                kids.extend(call_card::card_nodes(&self.ctx, post, ix, now, &rects, &mut nodes));
+            }
             // a long post's Show more / Show less (Swift's fold-post)
             if let Some(b) = rects.get(&fold_node(ix)) {
                 let mut k = Node::new(Role::Button);
@@ -1321,6 +1394,14 @@ impl Screen for ThreadView {
             nodes.push((NodeId(A_PILL), n));
             top.push(NodeId(A_PILL));
         }
+        // dd-calls (VEL-109): the title bar's Call button, as Swift's `thread-call` (call_card.rs)
+        if self.side_of.is_none()
+            && self.header
+            && let Some((id, n)) = call_card::button_node(&self.ctx, self.archived(), now)
+        {
+            nodes.push((id, n));
+            top.push(id);
+        }
         let mut list = Node::new(Role::List);
         list.set_label(match &self.side_of {
             Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
@@ -1356,6 +1437,24 @@ impl Screen for ThreadView {
             }
             let on = self.ctx.on_event.clone();
             cx.defer(move |cx| on(PostEvent::Secret { post, name, act }, cx));
+            return true;
+        }
+        // dd-calls (VEL-109): a call card's Join or Open, or a "Shown in the call" line: as their clicks (call_card.rs)
+        if (call_card::A_CARD0..call_card::A_CARD0 + call_card::CARD_RANGE).contains(&id) {
+            let slots = |slot: usize| {
+                let ix = self.ctx.seen.borrow().values().copied().find(|i| i % crate::post::WRAP == slot)?;
+                Some((ix, self.posts.get(ix)?.clone()))
+            };
+            let Some(e) = call_card::card_press(id, &slots, &self.ctx).filter(|_| req.action == A11yAction::Click) else { return false };
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(e, cx));
+            return true;
+        }
+        // dd-calls (VEL-109): the Call button, pressed: as its click (call_card.rs)
+        if id == call_card::A_CALL_BUTTON {
+            let Some(at) = call_card::under_button(&self.ctx).filter(|_| req.action == A11yAction::Click) else { return false };
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(PostEvent::CallButton { at }, cx));
             return true;
         }
         // the status pill, and a long post's Show more: before the posts' ids, whose range they're in

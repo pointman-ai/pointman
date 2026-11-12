@@ -1,0 +1,22 @@
+[package]
+name = "next-call"
+description = "Calls (VEL-109): Start a Call…'s picker, the call bar, and a call's panel, as the Swift Mac app draws them; drawn from the Board's calls and a call pane's feed (next-board's calls.rs, call_room.rs)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+# a member's face, and the call words the card and the bar share (next-posts' post.rs, call_card.rs)
+next-posts.workspace = true
+# a share's picture on the stage as a RenderImage: gpui's own image, so nothing new is built (as next-panes' video)
+image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
