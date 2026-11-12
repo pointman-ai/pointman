@@ -22,7 +22,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `s01_shift_enter_and_opt_enter_break_the_line` | pass |
 | 1b | main.swift:4149, 3102 | `escape`; vim: `b d w u 0 c w y i w p`, `enter` | reply box | vim off: Esc leaves for the posts; vim on: normal mode, edits, ↩ sends | `s01b_esc_leaves_the_reply_box` | pass |
 | | | | | | `s01b_vim_keys_in_the_reply_box` | pass: Esc, the block, b dw u 0 cw yw p, ↩ sends |
-| 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | pass: a long post folds after 8 lines (next-posts' fold.rs), its `fold-post` opens it (399 → 900 pt), open through its ask answered, a status line and a post coming in, and the thread opened again; Show less folds it back to 399 |
+| 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | pass: a long post folds after 8 lines (next-posts' fold.rs), its `fold-post` opens it (399 → 900 pt), open through its ask answered (as tall down to its options; the card's Other… row goes, as Swift's), a status line and a post coming in, and the thread opened again; Show less folds it back to 399 |
 | 1d | main.swift:4349 | pastes, `z`, `shift+enter` | reply box | every paste goes in whole, no stall over 3 s | `s01d_a_paste_goes_in_whole` | pass |
 | 1e | main.swift:4297 | clicks | a thread panel | Other… opens its field, not the picture; a face opens the profile | `s01e_decision_card_other_click` | ignored: decision cards' Other… field and profiles |
 | 1f | main.swift:4305 | `shift+enter`, `opt+enter` | decision card's field | ⇧↩ ⌥↩ are new lines, not a send | `s01f_decision_card_own_words_newlines` | ignored: decision cards' Other… field |
