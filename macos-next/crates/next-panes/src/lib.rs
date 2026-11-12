@@ -6,7 +6,8 @@
 //!   - `blocks.rs`: a blocks pane's lines as elements: next-trace's charts, next-posts' lists, files and code.
 //!   - `inputs.rs`: its buttons, checklists and forms, which send to the pane's extension (`Board::pane_input`), and a
 //!     credential, read-only.
-//!   - `slot.rs`: where a native view (web, video) goes, and what its owner must do (`NativeHost`). Not built here.
+//!   - `slot.rs`: where a native view (a web page) goes, and what its owner must do (`NativeHost`). Not built here.
+//!   - `video.rs`: a video pane's pictures, drawn by GPUI (dd-files).
 //!   - this file: the view, its actions and its accessibility tree (node ids 130_000 to 139_999).
 //!
 //! Terminal and call panes are later waves: a tile for one says so. Sizes are rems, colours `palette(cx)`, data `Board`.
@@ -18,6 +19,7 @@ pub mod one;
 pub mod slot;
 pub mod web;
 pub mod tiles;
+pub mod video;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -100,6 +102,9 @@ pub struct PanesView {
     seen: HashMap<TileId, Rc<RefCell<Vec<Seen>>>>,
     /// each blocks tile's scroll, so the control the keys are on can be brought into view
     scrolls: RefCell<HashMap<TileId, gpui::ScrollHandle>>,
+    /// each video pane's view, by the pane's id (video.rs), and those drawn this frame: one not drawn is out of sight
+    videos: RefCell<HashMap<String, Entity<video::VideoView>>>,
+    videos_drawn: RefCell<HashSet<String>>,
     /// a timer asks the board what came of the inputs while any waits
     polling: bool,
     /// the board's version when its panes were last read
@@ -153,6 +158,8 @@ impl PanesView {
             at: None,
             seen: HashMap::new(),
             scrolls: Default::default(),
+            videos: Default::default(),
+            videos_drawn: Default::default(),
             polling: false,
             seen_version: 0,
             one: None,
@@ -229,11 +236,20 @@ impl PanesView {
     /// asked once to open it.
     fn find_one(&mut self) {
         let Some(spec) = self.one.clone() else { return };
+        // dd-files: a video pane is its opener's only, so one this app holds no key for (another device's, or this
+        // app's before it was quit) isn't the spec's: it opens one of its own, as Swift's restored layout does
+        let board = self.board.clone();
+        let mine: Vec<Pane> = self
+            .available
+            .iter()
+            .filter(|p| !content::is_video(p) || p.id.as_deref().is_some_and(|id| board.borrow().video_feed(id).is_some()))
+            .cloned()
+            .collect();
         let came = match &self.asked {
-            Some(Ok(())) => one::newly_opened(&spec, &self.available, &self.before),
+            Some(Ok(())) => one::newly_opened(&spec, &mine, &self.before),
             _ => None,
         };
-        match one::find(&spec, &self.available).or(came).cloned() {
+        match one::find(&spec, &mine).or(came).cloned() {
             Some(p) => {
                 if let (Some(s), Some(id)) = (self.one.as_mut(), p.id.clone()) {
                     s.insert("id".into(), serde_json::Value::String(id));
@@ -253,6 +269,35 @@ impl PanesView {
 }
 
 impl PanesView {
+    // dd-files
+    /// A video pane's view: made the first time its tile draws, while the board holds its feed (it was opened here).
+    fn video_view(&self, key: &str, content: &Content, cx: &mut Context<Self>) -> Option<Entity<video::VideoView>> {
+        if let Some(v) = self.videos.borrow().get(key) {
+            return Some(v.clone());
+        }
+        let feed = self.board.borrow().video_feed(key)?;
+        let machine = match content {
+            Content::Extension(p) => p.machine.as_option().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let v = cx.new(|cx| video::VideoView::new(feed, machine, cx));
+        self.videos.borrow_mut().insert(key.to_string(), v.clone());
+        Some(v)
+    }
+
+    /// After a frame: a video whose tile wasn't drawn is out of sight (paused), and one whose pane the board no longer
+    /// lists goes.
+    fn videos_seen(&self, cx: &mut Context<Self>) {
+        let listed: HashSet<String> = self.board.borrow().panes().iter().filter_map(|p| p.id.clone()).collect();
+        self.videos.borrow_mut().retain(|k, _| listed.contains(k));
+        let drawn = self.videos_drawn.borrow().clone();
+        for (k, v) in self.videos.borrow().iter() {
+            if !drawn.contains(k) {
+                v.update(cx, |v, _| v.set_visible(false));
+            }
+        }
+    }
+
     /// The owner of the native views gives its host here (see slot.rs).
     pub fn set_native(&mut self, host: SharedHost, cx: &mut Context<Self>) {
         self.native = Some(host);
@@ -619,6 +664,18 @@ impl PanesView {
                             .typed(TypeStyle::Callout, &p)
                             .child(format!("A native {name} view goes here."))
                     }));
+            }
+            Some((key, Body::Video, _)) => {
+                self.videos_drawn.borrow_mut().insert(key.clone());
+                main = main.p_0().child(track(&self.rects, base + T_SLOT));
+                match self.video_view(&key, &t.content, cx) {
+                    Some(v) => {
+                        v.update(cx, |v, _| v.set_visible(true));
+                        main = main.child(v);
+                    }
+                    // its key is its opener's (Swift's words)
+                    None => main = main.child(note_text(&p, "This video was opened on another device.".into())),
+                }
             }
             Some((_, Body::Later(what), _)) => {
                 main = main.child(note_text(&p, format!("The {what} pane comes in a later wave.")));
@@ -1133,6 +1190,7 @@ impl Render for PanesView {
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         self.prepare_inputs(cx);
+        self.videos_drawn.borrow_mut().clear();
         let mut shown = HashSet::new();
         let area = match self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned()) {
             Some(t) => self.tile(&t, &mut shown, cx),
@@ -1148,6 +1206,7 @@ impl Render for PanesView {
             }
         }
         self.placed = shown;
+        self.videos_seen(cx);
         div()
             .relative()
             .flex()
@@ -1229,7 +1288,9 @@ impl Screen for PanesView {
                     kids.push(n);
                 }
             }
-            if let Some(n) = put(&mut nodes, base + T_SLOT, Role::GenericContainer, format!("{title}: native view"), false) {
+            let video = matches!(&t.content, Content::Extension(p) if content::is_video(p));
+            let slot = if video { format!("{title}: video") } else { format!("{title}: native view") };
+            if let Some(n) = put(&mut nodes, base + T_SLOT, Role::GenericContainer, slot, false) {
                 kids.push(n);
             }
             let blocks_tile = matches!(&t.content, Content::Extension(p) if matches!(content::body(p), Body::Blocks(_)));
@@ -1519,6 +1580,35 @@ mod tests {
         assert!(log.borrow().released >= 1, "the key view goes back to GPUI");
         draw(&v, cx);
         assert_eq!(log.borrow().removed, ["pane_3"]);
+    }
+
+    #[gpui::test]
+    fn a_video_pane_draws_its_pictures_in_its_tile_and_is_out_of_sight_when_another_is_zoomed(cx: &mut TestAppContext) {
+        let (v, cx) = setup(cx);
+        v.update(cx, |v, cx| {
+            v.open_nth(3, cx); // Demo cut: the fixture's video pane, its test card
+        });
+        draw(&v, cx);
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        draw(&v, cx);
+        let video = v.read_with(cx, |v, _| v.videos.borrow().get("pane_4").cloned()).expect("its view");
+        video.read_with(cx, |vv, _| {
+            assert!(vv.has_picture(), "its picture drawn");
+            assert_eq!(vv.status(), None, "nothing over it");
+            assert!(vv.is_visible());
+        });
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        assert!(frag.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l == "Demo cut: video")), "named as a video for VoiceOver");
+        v.update(cx, |v, cx| {
+            v.open_nth(0, cx);
+            v.run("panels.zoom", cx);
+        });
+        draw(&v, cx);
+        video.read_with(cx, |vv, _| assert!(!vv.is_visible(), "another tile zoomed: out of sight, so paused"));
+        v.update(cx, |v, cx| v.run("panels.zoom", cx));
+        draw(&v, cx);
+        video.read_with(cx, |vv, _| assert!(vv.is_visible(), "back in sight"));
     }
 
     #[gpui::test]

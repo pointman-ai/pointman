@@ -197,6 +197,8 @@ fn blocks_of(pane: &pb::Pane) -> Value {
 
 fn ctl_frame(shared: &Shared, f: &Value) {
     let Some(id) = f["pane"]["id"].as_str() else { return };
+    // a video pane opened here: where its node is, and when it closes (video.rs)
+    crate::video::ctl(shared, id, f);
     if let Some(closed) = f.get("closed") {
         let code = closed["reason"].as_str();
         let why = pane_closed(code);

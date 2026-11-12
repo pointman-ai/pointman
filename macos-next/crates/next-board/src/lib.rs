@@ -43,6 +43,7 @@ pub mod profiles;
 pub mod task_writes;
 pub mod tasks;
 pub mod terminal_stream;
+pub mod video_feed;
 pub mod today;
 pub mod trace_pages;
 pub mod workflow_writes;
@@ -52,6 +53,7 @@ pub mod uploads;
 pub use uploads::UploadState;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+pub use video_feed::{VideoFeed, VideoHint, VideoPhase, VideoPicture};
 pub use today::TodayAnswer;
 pub use search::{SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread};
 pub use pins::Pin;
@@ -674,6 +676,12 @@ pub trait Board {
     /// a terminal's bytes (the stream's `term` frames for it) and where what you type in it goes; None: the board has
     /// no stream for it (not open, or a board that doesn't carry terminals yet)
     fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {
+        None
+    }
+    // dd-files
+    /// a video pane's pictures (docs/dev/video.md), the same feed each time it's asked for while the pane is open;
+    /// None for one this app didn't open (its key is the opener's: "This video was opened on another device")
+    fn video_feed(&self, _pane: &str) -> Option<std::sync::Arc<dyn VideoFeed>> {
         None
     }
     /// this Mac's device key as the board knows it, on a board that signs what it opens (a live one); None for one that
@@ -2257,6 +2265,11 @@ impl Board for FixtureBoard {
     /// runs it on a local shell
     fn terminal_stream(&self, id: &str) -> Option<TerminalStream> {
         (id == "term_11").then(|| terminal_stream::canned().0)
+    }
+
+    /// the Demo cut pane's: a test card, as a live pane on this Mac draws one
+    fn video_feed(&self, pane: &str) -> Option<std::sync::Arc<dyn VideoFeed>> {
+        (pane == "pane_4").then(|| video_feed::still() as std::sync::Arc<dyn VideoFeed>)
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {

@@ -15,6 +15,8 @@ futures = "0.3"
 base64 = "0.22"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
+# a video pane's attach proofs (video.rs): hkdf's own hmac, so nothing new is built
+hmac = "0.12"
 sha2 = "0.10"
 zeroize = "1"
 serde.workspace = true
@@ -22,6 +24,8 @@ next-device.workspace = true
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tungstenite = "0.30"
+# a video pane's JPEG pictures (video.rs): gpui's own image, so nothing new is built
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # files' bytes (media.rs): pointman-client's own ureq and TLS, so nothing new is built
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

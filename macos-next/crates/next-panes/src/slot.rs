@@ -1,4 +1,4 @@
-//! The slot a native view sits in: web pages and video panes are NSViews, which always draw above GPUI (vel29-risks,
+//! The slot a native view sits in: web pages are NSViews, which always draw above GPUI (vel29-risks,
 //! check 1; spike/vel29-risks de8e3fb91). So nothing GPUI draws (a menu, a popover, a sheet) can cover one, they keep
 //! the ⌘-keys, and they don't give focus back on a GPUI click. This crate builds only the slot, not a view:
 //!

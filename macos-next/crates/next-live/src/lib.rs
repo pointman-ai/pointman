@@ -50,6 +50,7 @@ mod image_prep;
 mod note_writes;
 mod uploads;
 mod video_prep;
+mod video;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -286,6 +287,8 @@ struct Shared {
     panic_once: AtomicBool,
     /// files' bytes fetched to this Mac (media.rs)
     media: media::Media,
+    /// the video panes opened from here, and their pictures (video.rs)
+    videos: Mutex<video::Videos>,
 }
 
 impl Shared {
@@ -407,6 +410,7 @@ impl LiveBoard {
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
             media: media::Media::default(),
+            videos: Mutex::default(),
             #[cfg(test)]
             panic_once: AtomicBool::new(false),
         });
@@ -1579,6 +1583,12 @@ impl Board for LiveBoard {
         self.shared.opened.lock().unwrap().contains_key(id)
     }
 
+    // dd-files
+    /// a video pane opened from here: its pictures as its direct path brings them (video.rs)
+    fn video_feed(&self, pane: &str) -> Option<Arc<dyn next_board::VideoFeed>> {
+        video::feed(&self.shared, pane).map(|f| f as Arc<dyn next_board::VideoFeed>)
+    }
+
     /// Only once this Mac's device is in; then on a thread of its own, since the person may be asked to check the
     /// machine's key first (`key_check()`). The new terminal is listed once core has it, and held here.
     fn open_terminal(&self, like: &Terminal) -> Result<(), String> {
@@ -2261,7 +2271,13 @@ impl Board for LiveBoard {
         if let Some(why) = self.withheld("an extension's pane", None) {
             return Err(why);
         }
-        pane_open::open(&self.shared, &self.client, spec)
+        // dd-files: a video pane opens with a key of its own, signed by this Mac's device (video.rs)
+        let device = match self.device_state() {
+            Some(DeviceState::In) => Ok(()),
+            Some(DeviceState::Problem(why)) => Err(why),
+            _ => Err(next_board::APPROVE.to_string()),
+        };
+        video::open_pane(&self.shared, &self.client, spec, device)
     }
 
     // dd-tasks
