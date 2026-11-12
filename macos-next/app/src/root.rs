@@ -4764,6 +4764,64 @@ mod tests {
         });
     }
 
+    /// dd-tasks (VEL-115): one outline, where the keys are. Moved by their own commands from the sidebar to the list,
+    /// into the open thread's posts and into the ⌘K bar, exactly one of the sidebar's keys edge, the list's, the
+    /// focused panel's mark and the bar's focus ring shows each time, as each is drawn (`keys_edge`, `list_keys_edge`,
+    /// `marked_panel`, the field's focus); Esc in the bar gives the panel its mark back.
+    #[gpui::test]
+    fn the_keys_show_one_outline_where_they_are(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let board = next_board::fixture();
+        let channel = {
+            let b = board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+        };
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        root.update_in(cx, |r, window, _| window.focus(&r.focus));
+        // what shows an outline, drawn afresh first (the bar's keys are read as the window draws)
+        let outlines = |cx: &mut gpui::VisualTestContext| -> Vec<&'static str> {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+            root.read_with(cx, |r, _| {
+                [
+                    (r.keys_edge() == Some(Area::Sidebar), "sidebar"),
+                    (r.keys_edge() == Some(Area::List) && r.place != Place::Today, "list"),
+                    (r.marked_panel().is_some(), "panel"),
+                    (r.bar_has_keys, "bar"),
+                ]
+                .into_iter()
+                .filter_map(|(on, part)| on.then_some(part))
+                .collect()
+            })
+        };
+        let run = |cx: &mut gpui::VisualTestContext, id: &str| root.update_in(cx, |r, window, cx| assert!(r.run(id, window, cx), "{id}"));
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+        });
+        run(cx, "focus.sidebar");
+        assert_eq!(outlines(cx), ["sidebar"], "the keys in the sidebar");
+        run(cx, "focus.threads");
+        assert_eq!(outlines(cx), ["list"], "the keys in the list");
+        run(cx, "list.select_post");
+        assert_eq!(outlines(cx), ["panel"], "the keys in the thread's posts");
+        run(cx, "go.search");
+        assert_eq!(outlines(cx), ["bar"], "the keys in the ⌘K bar: its ring alone");
+        root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
+        assert_eq!(outlines(cx), ["panel"], "Esc: back in the posts, with the panel's mark");
+        run(cx, "focus.sidebar");
+        assert_eq!(outlines(cx), ["sidebar"], "and the sidebar again");
+    }
+
     /// The divider between the thread and the terminal beside it: dragged, each side keeps 20 rems; each thread keeps
     /// where you left it, in the layouts file once the drag is over, and has it again when it opens.
     #[cfg(target_os = "macos")]
