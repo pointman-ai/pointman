@@ -59,6 +59,7 @@ fn retype(st: &mut State) {
     st.terminal_config = shown.terminal_config;
     st.look_config = shown.look_config;
     st.mac_updates = Some(shown.mac_updates);
+    st.your_keys = shown.keys;
 }
 
 /// Core's settings, unless this device already has a newer version (Swift's `adoptConfig`).
@@ -225,7 +226,8 @@ fn save(shared: &Shared, client: &Client, values: &[(String, Value)], pending: &
 }
 
 /// Your settings as this device has them (GetConfig): where web links open, Today's sections, your terminal panes'
-/// settings and this Mac's checks for updates, with the version a change goes at and where each comes from.
+/// settings, this Mac's checks for updates and your keys, with the version a change goes at and where each comes from.
+/// `config.updated` (another device of yours saved) reads them again.
 pub(crate) fn config_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: Value = call(client, "GetConfig", json!({}))?;
     adopt(&mut shared.state.lock().unwrap(), Config::of(&got));
@@ -405,6 +407,30 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(b.terminal_config().theme, "amber");
         assert!(b.take_refused().is_empty(), "nothing put back, so nothing said");
+    }
+
+    #[test]
+    fn your_keys_come_from_core_and_again_when_another_device_changes_them() {
+        let (url, seen, kept) = core(0, true);
+        kept.lock().unwrap().values.insert("app.keys.go.inbox".into(), json!(["opt+cmd+9"]));
+        let mut b = LiveBoard::open(&url, "tok");
+        until("your keys", || b.your_keys().get("app.keys.go.inbox") == Some(&vec!["opt+cmd+9".to_string()]));
+        // the Swift app's Settings changes it: core says config.updated, and it's read again
+        {
+            let mut k = kept.lock().unwrap();
+            k.values.insert("app.keys.go.inbox".into(), json!(["ctrl+cmd+i"]));
+            k.values.insert("app.keys.go.search".into(), json!([]));
+            k.version += 1;
+        }
+        b.shared.want(crate::Want::Config);
+        until("theirs", || b.your_keys().get("app.keys.go.inbox") == Some(&vec!["ctrl+cmd+i".to_string()]));
+        assert_eq!(b.your_keys()["app.keys.go.search"], Vec::<String>::new(), "[]: none");
+        // one changed here: shown at once, then sent to every device's, as Swift's setKeys
+        set(&mut b, "app.keys.go.inbox", Value::Null).unwrap();
+        assert!(!b.your_keys().contains_key("app.keys.go.inbox"), "its own keys again, at once");
+        until("UpdateConfig", || sent(&seen).len() == 1);
+        assert_eq!(sent(&seen)[0], json!({"version": 4, "values": {"app.keys.go.inbox": null}}));
+        until("core took it", || !kept.lock().unwrap().values.contains_key("app.keys.go.inbox"));
     }
 
     #[test]

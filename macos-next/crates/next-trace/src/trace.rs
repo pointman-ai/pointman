@@ -188,6 +188,7 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
                 let _ = me.update(cx, |v, cx| v.scrolled(cx));
             });
         });
+        let keys = crate::keys(&board);
         let mut v = TraceView {
             board,
             thread: None,
@@ -203,7 +204,7 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             rects: Rects::default(),
             row_nodes: Rc::default(),
             focus: cx.focus_handle(),
-            keys: crate::keys(),
+            keys,
             pending: String::new(),
             _ticker: ticker,
             want_rows_focus: false,
@@ -248,8 +249,9 @@ impl TraceView {
         self.list.scroll_to(gpui::ListOffset::default());
     }
 
-    /// Asks the board again, keeping what's open, and the older pages under the newest.
+    /// Asks the board again, keeping what's open, and the older pages under the newest; your keys too.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.keys.adopt(&self.board.borrow().your_keys());
         let Some(thread) = self.thread.clone() else { return };
         self.board.borrow_mut().refresh();
         self.seen = self.board.borrow().version();

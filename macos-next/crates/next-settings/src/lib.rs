@@ -2,10 +2,10 @@
 //! ios/MessageBoard/Settings), on GPUI. A sidebar of pages beside the page, as System Settings is: the account card,
 //! then General, Appearance, Keys; Terminals, Agents & Extensions, Machines, Privacy & Security; Advanced.
 //!
-//! What it changes is this Mac's own, in next-theme's settings file: the theme, the zoom, notifications and your keys.
+//! What it changes is this Mac's own, in next-theme's settings file: the theme, the zoom, notifications and vim keys.
 //! What core keeps (devices, machines' keys, extensions) it reads through `Board`, and shows read-only until the board
 //! has a write for each: your settings kept in core (where web links open, Today's sections, your terminal panes'
-//! settings, this Mac's checks for updates) change through `Board::set_config`, Traces kept for through
+//! settings, this Mac's checks for updates, your keys) change through `Board::set_config`, Traces kept for through
 //! `set_trace_days`.
 //!
 //! All of it by keys, as the Mac's: ↑↓ (or j/k) go through the pages, showing each at once; → Tab or Return go into
@@ -260,7 +260,7 @@ impl SettingsView {
         subs.extend(mcp_subs);
         let settings = Settings::load_from(&file);
         let mut keys = Keys::builtin();
-        keys.adopt(&settings.keys);
+        keys.adopt(&board.borrow().your_keys());
         let mut data = Data::of(&*board.borrow());
         data.updates = cx.try_global::<rows::Updates>().cloned();
         data.test_board = cx.try_global::<rows::TestBoard>().cloned();
@@ -428,6 +428,8 @@ impl SettingsView {
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
+        // your keys as core has them now (VEL-108)
+        self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
         self.data.updates = updates;
         self.data.test_board = test_board;
@@ -446,7 +448,6 @@ impl SettingsView {
 
     fn reload_settings(&mut self) {
         self.settings = Settings::load_from(&self.file);
-        self.keys.adopt(&self.settings.keys);
         self.rebuild(false);
     }
 
@@ -956,25 +957,30 @@ impl SettingsView {
         self.saved(r, cx);
     }
 
-    /// Your keys for an action: `Some(list)` (empty: none), or `None`: its own again. A key another action has, or
-    /// one that starts another's, isn't saved: what's wrong shows under the action.
+    /// Your keys for an action: `Some(list)` (empty: none), or `None`: its own again. Kept in core as `app.keys.<id>`
+    /// for every device, as the Swift app's `setKeys` (VEL-108): shown at once, core told after. A key another action
+    /// has, or one that starts another's, isn't saved: what's wrong shows under the action, as does why it couldn't be
+    /// sent; one core turns down comes back as the page's notice (`refused`).
     pub fn set_keys(&mut self, id: &str, list: Option<Vec<String>>, cx: &mut Context<Self>) {
-        let values = rows::keys_with(&self.settings, id, list.as_deref());
+        let values = rows::keys_with(&self.board.borrow().your_keys(), id, list.as_deref());
         if let Some(clash) = self.keys.clash(&values) {
             self.problems.insert(id.to_string(), clash);
             cx.notify();
             return;
         }
-        match settings::edit(&self.file, |t| settings::with_keys(t, id, list.as_deref())) {
+        let value = list.map_or(serde_json::Value::Null, serde_json::Value::from);
+        let r = self.board.borrow_mut().set_config(vec![(format!("{}{id}", next_board::KEYS_PREFIX), value)]);
+        match r {
             Ok(()) => {
                 self.problems.remove(id);
-                self.saved(Ok(()), cx);
+                self.read_board();
+                self.rebuild(false);
             }
             Err(e) => {
-                self.problems.insert(id.to_string(), e);
-                cx.notify();
+                self.problems.insert(id.to_string(), format!("{}: {e}", next_board::config_writes::CONFIG_REFUSED));
             }
         }
+        cx.notify();
     }
 
     /// ⌫ on an action: no key at all.

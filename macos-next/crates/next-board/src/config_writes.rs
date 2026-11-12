@@ -2,8 +2,9 @@
 //! as the Swift app's `setConfig` (ios/MessageBoard/Support/AppConfig.swift): General › Open web links in
 //! (`app.links.open`), Today's sections (`app.today.sections`), the Terminals page's When a terminal ends, Terminal theme
 //! and Terminal opacity (`app.panes.terminal.*`), Appearance's Vignette, Pane bar and Pane opacity (`app.vignette`,
-//! `app.panes.bar`, `app.panes.opacity`), and Updates' checks (`app.mac.updates`). Each shows at once (`links_open`,
-//! `today_sections`, `terminal_config`, `look_config`, `mac_updates` read the new values), then core is told. A value
+//! `app.panes.bar`, `app.panes.opacity`), Updates' checks (`app.mac.updates`) and Keys' (`app.keys.<id>`, VEL-108).
+//! Each shows at once (`links_open`, `today_sections`, `terminal_config`, `look_config`, `mac_updates`, `your_keys`
+//! read the new values), then core is told. A value
 //! of null takes the key off: back to its default. One core turns down is put back, unless it's been changed again
 //! since, and its line ("Couldn't save that: …", in core's words) waits in `take_refused`, as Swift's notice.
 //!
@@ -19,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::writes::Back;
 use crate::{
-    FixtureBoard, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
+    FixtureBoard, KEYS_PREFIX, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
     TERMINAL_OPACITY_KEY, TERMINAL_THEME_AUTO, TERMINAL_THEME_KEY, TODAY_KEY, TerminalConfig, VIGNETTE_KEY, today_from_config,
 };
 
@@ -43,6 +44,9 @@ pub struct Shown {
     pub mac_updates: bool,
     /// Settings › Agents & Extensions › "Let agents arrange my panes" (`app.panes.agents`; dd-panes)
     pub panes_agents: bool,
+    /// your keys: each `app.keys.<id>` that's a list, its strings (Keys.swift's `keys(_:for:)`; anything else is the
+    /// action's own keys)
+    pub keys: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Shown {
@@ -57,6 +61,11 @@ impl Shown {
             mac_updates: values.get(MAC_UPDATES_KEY).and_then(Value::as_bool).unwrap_or(true),
             // unset is on, as core reads it (pane_agents.allowed)
             panes_agents: values.get(crate::arranged::AGENTS_KEY).and_then(Value::as_bool).unwrap_or(true),
+            keys: values
+                .iter()
+                .filter(|(k, _)| k.starts_with(KEYS_PREFIX))
+                .filter_map(|(k, v)| Some((k.clone(), v.as_array()?.iter().filter_map(|t| Some(t.as_str()?.to_string())).collect())))
+                .collect(),
         }
     }
 
@@ -73,6 +82,8 @@ impl Shown {
             VIGNETTE_KEY => Value::from(self.look_config.vignette),
             MAC_UPDATES_KEY => Value::from(self.mac_updates),
             crate::arranged::AGENTS_KEY => Value::from(self.panes_agents),
+            // not set: null, so a refused first key is taken off again
+            k if k.starts_with(KEYS_PREFIX) => self.keys.get(k).map_or(Value::Null, |l| Value::from(l.clone())),
             _ => return None,
         })
     }
@@ -95,6 +106,14 @@ impl Shown {
             VIGNETTE_KEY => self.look_config.vignette = read.look_config.vignette,
             MAC_UPDATES_KEY => self.mac_updates = read.mac_updates,
             crate::arranged::AGENTS_KEY => self.panes_agents = read.panes_agents,
+            k if k.starts_with(KEYS_PREFIX) => match read.keys.get(k) {
+                Some(l) => {
+                    self.keys.insert(k.to_string(), l.clone());
+                }
+                None => {
+                    self.keys.remove(k);
+                }
+            },
             _ => {}
         }
     }
@@ -166,6 +185,7 @@ impl FixtureBoard {
             look_config: self.look_config.clone(),
             mac_updates: self.mac_updates,
             panes_agents: crate::arranged::fixture_agents(),
+            keys: self.your_keys.clone(),
         }
     }
 
@@ -175,6 +195,7 @@ impl FixtureBoard {
         self.terminal_config = s.terminal_config;
         self.look_config = s.look_config;
         self.mac_updates = s.mac_updates;
+        self.your_keys = s.keys;
         crate::arranged::fixture_agents_set(s.panes_agents);
         self.changes += 1;
     }
@@ -307,6 +328,26 @@ mod tests {
         set(&mut b, TERMINAL_THEME_KEY, json!("synthwave")).unwrap();
         assert_eq!(b.take_refused(), ["Couldn't save that: no"]);
         assert_eq!((b.terminal_config().on_exit, b.terminal_config().theme.as_str()), (OnExit::Close, "synthwave"));
+    }
+
+    #[test]
+    fn your_keys_are_lists_shown_at_once_and_a_refused_first_one_comes_off() {
+        let mut b = FixtureBoard::new();
+        set(&mut b, "app.keys.go.inbox", json!(["opt+cmd+9", 7])).unwrap();
+        set(&mut b, "app.keys.go.search", json!([])).unwrap();
+        set(&mut b, "app.keys.view.sidebar", json!("cmd+b")).unwrap();
+        let mine = b.your_keys();
+        assert_eq!(mine["app.keys.go.inbox"], ["opt+cmd+9"], "a list's strings");
+        assert_eq!(mine["app.keys.go.search"], Vec::<String>::new(), "[]: none");
+        assert!(!mine.contains_key("app.keys.view.sidebar"), "not a list: its own keys");
+        assert_eq!(b.acts()[0], r#"UpdateConfig app.keys.go.inbox=["opt+cmd+9",7]"#, "every device's, as Swift's setKeys");
+        set(&mut b, "app.keys.go.inbox", Value::Null).unwrap();
+        assert!(!b.your_keys().contains_key("app.keys.go.inbox"), "null: its own again");
+        // core turns down one that wasn't set: it comes off again
+        b.refuse_writes(Some("no"));
+        set(&mut b, "app.keys.go.today", json!(["ctrl+cmd+t"])).unwrap();
+        assert_eq!(b.take_refused(), ["Couldn't save that: no"]);
+        assert!(!b.your_keys().contains_key("app.keys.go.today"));
     }
 
     #[test]

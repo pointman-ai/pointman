@@ -144,13 +144,12 @@ impl Smoke<'_> {
         out
     }
 
-    /// Your keys, as the settings file has them (`[keys]`, TOML), taken as the window takes a change to the file.
-    pub fn your_keys(&mut self, keys: &str) {
-        std::fs::write(next_theme::settings::path(), format!("[keys]\n{keys}\n")).expect("the scratch settings file");
-        self.with_window(|r, window, cx| {
-            r.settings_seen = None;
-            r.check_settings(window, cx);
-        });
+    /// Your keys as core keeps them (`app.keys.<id>`, VEL-108): each action's set on the board, as Settings › Keys
+    /// or the Swift app sets it, and taken as the window takes a change on the board.
+    pub fn your_keys(&mut self, keys: &[(&str, &[&str])]) {
+        let values = keys.iter().map(|(id, list)| (format!("{}{id}", next_board::KEYS_PREFIX), serde_json::json!(list))).collect();
+        next_board::Board::set_config(&mut *self.fixture.borrow_mut(), values).expect("your keys");
+        self.update(|r, cx| r.sync_board(cx));
     }
 
     /// The settings file as `toml` (`[compose]\nvim = true`), taken as the window takes a change to it.

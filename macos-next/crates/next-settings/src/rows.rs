@@ -810,7 +810,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 }
             }
             out.push(Row::note(
-                "↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then H. Yours are kept in the settings file.",
+                "↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then H. Keys follow you to each of your devices and to ~/.config/pointman/app.toml.",
             ));
         }
         Page::Terminals => {
@@ -947,7 +947,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::note("Its settings, pane layouts and reply drafts. Images and downloaded files aren't kept on this Mac yet. Clearing: not in Pointman Next yet."));
             out.push(Row::section("Settings file"));
             out.push(Row { id: Some("advanced.files".into()), kind: Kind::Info { title: "This Mac's".into(), lines: vec![file.to_string()], badge: None, mono: true } });
-            out.push(Row::note("Theme, zoom, notifications, vim keys and your keys. The app takes a change made by hand within a couple of seconds."));
+            out.push(Row::note("Theme, zoom, notifications and vim keys. The app takes a change made by hand within a couple of seconds."));
             out.push(Row::section("About"));
             out.push(Row::info(Some("advanced.about".into()), "Pointman Next", vec![format!("Version {}", env!("CARGO_PKG_VERSION")), "The Mac app on GPUI".into()], None));
         }
@@ -965,11 +965,11 @@ fn test_board_row(test_board: Option<&TestBoard>) -> Row {
     Row::info(id, "Test board", lines, Some((badge.0.into(), badge.1)))
 }
 
-/// Your keys as Keys' clash check takes them, with `id`'s set to `list` (`None`: its own again).
-pub fn keys_with(settings: &Settings, id: &str, list: Option<&[String]>) -> HashMap<String, Vec<String>> {
-    let mut values: HashMap<String, Vec<String>> =
-        settings.keys.iter().map(|(k, v)| (format!("app.keys.{}", k.trim_start_matches("app.keys.")), v.clone())).collect();
-    let key = format!("app.keys.{id}");
+/// Your keys (the board's `your_keys`) as Keys' clash check takes them, with `id`'s set to `list` (`None`: its own
+/// again).
+pub fn keys_with(yours: &HashMap<String, Vec<String>>, id: &str, list: Option<&[String]>) -> HashMap<String, Vec<String>> {
+    let mut values = yours.clone();
+    let key = format!("{}{id}", next_board::KEYS_PREFIX);
     match list {
         Some(l) => {
             values.insert(key, l.to_vec());
@@ -1023,9 +1023,18 @@ mod tests {
     }
 
     fn all(page: Page, s: &Settings) -> Vec<Row> {
+        all_with(page, s, &HashMap::new())
+    }
+
+    /// with your keys from core
+    fn all_with(page: Page, s: &Settings, yours: &HashMap<String, Vec<String>>) -> Vec<Row> {
         let mut k = Keys::builtin();
-        k.adopt(&s.keys);
+        k.adopt(yours);
         rows(page, &data(), s, &k, "/tmp/settings.toml")
+    }
+
+    fn inbox_opt_cmd_9() -> HashMap<String, Vec<String>> {
+        [("app.keys.go.inbox".to_string(), vec!["opt+cmd+9".to_string()])].into()
     }
 
     fn ids(rows: &[Row]) -> Vec<String> {
@@ -1088,8 +1097,8 @@ mod tests {
 
     #[test]
     fn keys_list_every_mac_action_with_yours() {
-        let s = Settings::parse("[keys]\n\"go.inbox\" = [\"opt+cmd+9\"]\n");
-        let rows = all(Page::Keys, &s);
+        let s = Settings::default();
+        let rows = all_with(Page::Keys, &s, &inbox_opt_cmd_9());
         let k = Keys::builtin();
         let n = k.actions_here().count();
         assert_eq!(rows.iter().filter(|r| matches!(r.kind, Kind::Key { .. })).count(), n);
@@ -1254,10 +1263,10 @@ mod tests {
 
     #[test]
     fn your_keys_for_the_clash_check() {
-        let s = Settings::parse("[keys]\n\"go.inbox\" = [\"opt+cmd+9\"]\n");
-        let v = keys_with(&s, "go.search", Some(&["cmd+j".to_string()]));
+        let yours = inbox_opt_cmd_9();
+        let v = keys_with(&yours, "go.search", Some(&["cmd+j".to_string()]));
         assert_eq!(v["app.keys.go.inbox"], vec!["opt+cmd+9"]);
         assert_eq!(v["app.keys.go.search"], vec!["cmd+j"]);
-        assert!(!keys_with(&s, "go.inbox", None).contains_key("app.keys.go.inbox"));
+        assert!(!keys_with(&yours, "go.inbox", None).contains_key("app.keys.go.inbox"));
     }
 }

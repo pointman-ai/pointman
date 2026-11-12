@@ -1110,7 +1110,6 @@ impl Root {
             Kind::Terminal => return self.terminal_panel(None, window, cx),
             Kind::Pinned => {
                 let v = next_pinned::view(board, cx);
-                v.update(cx, |v, _| v.adopt_keys(&self.settings.keys));
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 Root::watch_pinned(&v, window, cx);
                 Panel::Pinned(v)
