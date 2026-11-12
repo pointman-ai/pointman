@@ -1354,6 +1354,64 @@ mod tests {
         }
     }
 
+    /// VEL-97 (James, thread 1018 [52270]: "cards show up as very long"): a permission's rule wraps inside its card, at
+    /// most 6 lines, as Swift's PermissionCard (`Text(p.rule)`, lineLimit 6). A rule drawn as a code card's one line, or
+    /// one that never stops wrapping, fails.
+    #[gpui::test]
+    fn a_long_permission_rule_wraps_inside_its_card(cx: &mut TestAppContext) {
+        use next_board::pb::Channel;
+        use next_board::{Board, Counts, FixtureBoard, Group, Pane, Project, Task};
+        // skillgpt's card in thread 49759 [52165], and one three times as long
+        const RULE: &str = "Allow Codex agents on mac-m4 to reach github.com and api.github.com for authorized feature-branch pushes and creating or updating draft pull requests; no main or beta pushes, merges, or deployments without separate authorization.";
+        const WHY: &str = "SKILL-123: local commit 36f86dcb is ready. gh cannot connect to api.github.com, and the authorized feature-branch push failed before reaching GitHub: Could not resolve host github.com. Network access is needed to open the requested draft PR.";
+        struct Long(FixtureBoard);
+        impl Board for Long {
+            fn me(&self) -> String { self.0.me() }
+            fn counts(&self) -> Counts { self.0.counts() }
+            fn projects(&self) -> Vec<Project> { self.0.projects() }
+            fn channels(&self) -> Vec<Channel> { self.0.channels() }
+            fn groups(&self) -> Vec<Group> { self.0.groups() }
+            fn threads(&self, channel: &str) -> Vec<Thread> { self.0.threads(channel) }
+            fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
+            fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
+            fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
+            fn panes(&self) -> Vec<Pane> { self.0.panes() }
+            fn posts(&self, thread: &str) -> Vec<Post> {
+                let mut l = self.0.posts(thread);
+                let ask = |id: &str, rule: String| -> Post {
+                    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_21211", "name": "skillgpt"},
+                        "createdAt": "2026-11-11T23:03:48Z", "blocks": [{"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_21211", "name": "skillgpt"},
+                        "permission": {"id": "perm_99", "rule": rule, "list": "autoMode.allow", "file": "~/.claude/settings.json",
+                                       "machine": {"id": "machine_1", "name": "mac-m4"}, "why": WHY}}}]}))
+                    .unwrap()
+                };
+                if thread == "thr_30003" {
+                    l.push(ask("post_long", RULE.to_string()));
+                    l.push(ask("post_longer", [RULE; 3].join(" ")));
+                }
+                l
+            }
+            fn reply(&mut self, thread: &str, text: &str) -> Option<Post> { self.0.reply(thread, text) }
+            fn read(&mut self, thread: &str) { self.0.read(thread) }
+            fn signs(&self) -> bool { true }
+        }
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board: SharedBoard = Rc::new(std::cell::RefCell::new(Long(FixtureBoard::new())));
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        vcx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        // a line of the rule: Callout (13 pt) at 1.45, as code_text sets it; the box's padding is 6 pt above and below
+        let line = 13. * 1.45;
+        for (post, lines) in [("post_long", 2.0..=6.0), ("post_longer", 6.0..=6.0)] {
+            let at = view.read_with(vcx, |v, _| v.posts().iter().position(|p| p.id == post)).expect("the permission post");
+            view.update(vcx, |v, cx| v.land(at, cx));
+            vcx.update(|window, cx| window.draw(cx).clear());
+            let r = vcx.debug_bounds(Box::leak(format!("permission-rule {post}-b0").into_boxed_str())).expect("the rule's box is drawn");
+            let drawn = (f32::from(r.size.height) - 12.) / line;
+            assert!(r.size.width <= px(36. * 16.), "{post}: within the card's 36 rem: {r:?}");
+            assert!(drawn > lines.start() - 0.5 && drawn < lines.end() + 0.5, "{post}: wrapped to {lines:?} lines, drew {drawn:.1}: {r:?}");
+        }
+    }
+
     /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click) builds those on
     /// screen and at most 2 more; a jump to its middle or its oldest may also build, once, the posts in the list's 600 pt
     /// overdraw above and below, to measure them; drawn again, exactly those on screen. A view that built every post, a
