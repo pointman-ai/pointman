@@ -50,6 +50,12 @@ pub mod writes;
 // dd-files
 pub mod uploads;
 pub use uploads::UploadState;
+// dd-calls (VEL-109): calls, their panes' rooms and feeds, and the fixture's
+pub mod call_room;
+pub mod calls;
+pub mod calls_fixture;
+pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
+pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
@@ -1396,6 +1402,69 @@ pub trait Board {
     fn signs(&self) -> bool {
         true
     }
+
+    // dd-calls (VEL-109; calls.rs, call_room.rs): calls as the Swift app's CallStore keeps them. Each act shows here at
+    // once and core is told after (StartCall, JoinCall, LeaveCall, UpdateCallMember, InviteCall, ShowCall, EndCall);
+    // one core turns down changes nothing here, and its line ("Couldn't join the call: …") waits in `take_refused`.
+
+    /// What this board knows of calls: each thread's live one, this device's, the ended ones seen. None: a board
+    /// without calls (`calls::NOT_ON_BOARD`).
+    fn calls(&self) -> Option<calls::CallStore> {
+        None
+    }
+    /// Start a Call… in a thread, with these agents (`mem_N`, at most 8; none: just you): StartCall, then JoinCall
+    /// once its node takes it, and its panel comes forward (`take_call_open`). Your own call there comes forward
+    /// instead; a thread's live call is joined instead (core's 409 too); the call you're in elsewhere is left once this
+    /// one has started. An Err: nothing asked (no such thread, too many agents).
+    fn start_call(&mut self, _thread: &str, _agents: &[String]) -> Result<(), String> {
+        Err(calls::NOT_ON_BOARD.into())
+    }
+    /// JoinCall, from its card, the bar or ⇧⌘H: then it's this device's call, and its panel comes forward. The call
+    /// you're in elsewhere is left once core has said yes.
+    fn join_call(&mut self, _call: &str) -> Result<(), String> {
+        Err(calls::NOT_ON_BOARD.into())
+    }
+    /// LeaveCall: the call goes from here at once, whatever core answers.
+    fn leave_call(&mut self) {}
+    /// Your mic off or on in this device's call, for everyone (UpdateCallMember `muted`); the call's pane is told by
+    /// its view (`CallFeed::set_muted`).
+    fn set_call_muted(&mut self, _on: bool) {}
+    /// Your hand up or down (UpdateCallMember `hand`).
+    fn set_call_hand(&mut self, _up: bool) {}
+    /// InviteCall: agents (`mem_N`) into this device's call. One finishing a run joins when it ends, unless `force`
+    /// (Force Invite): its run stops as your Stop would, and it's brought in then.
+    fn invite_to_call(&mut self, _agents: &[String], _force: bool) -> Result<(), String> {
+        Err(calls::NOT_IN_CALL.into())
+    }
+    /// ShowCall: blocks shown in this device's call, under your face, and posted in its thread with `text` (core
+    /// writes a line naming you without). "Shown in the call" comes in `take_call_notice` once core has it.
+    fn show_in_call(&mut self, _blocks: Vec<pb::Block>, _text: Option<&str>) -> Result<(), String> {
+        Err(calls::NOT_IN_CALL.into())
+    }
+    /// EndCall: for everyone in it.
+    fn end_call(&mut self) -> Result<(), String> {
+        Err(calls::NOT_IN_CALL.into())
+    }
+    /// A thread was opened: its live call as core has it now (ListCalls {thread, live}), for one no event has told of.
+    fn refresh_thread_call(&mut self, _thread: &str) {}
+    /// A card's call from before this run: GetCall, once a run (in `calls()` when it comes).
+    fn load_call(&self, _call: &str) {}
+    /// The call whose panel should come forward now (Swift's `opener`), once.
+    fn take_call_open(&mut self) -> Option<String> {
+        None
+    }
+    /// A line to show once ("Shown in the call").
+    fn take_call_notice(&mut self) -> Option<String> {
+        None
+    }
+    /// The pane of this device's call, as the call view draws it: only for a call started or joined here
+    /// (`CallStore::may_open`), once its node has opened it (the live board's CreatePane with `call`, asked the first
+    /// time). None meanwhile.
+    fn call_feed(&self, _call: &str) -> Option<std::sync::Arc<dyn CallFeed>> {
+        None
+    }
+    /// What makes a call pane's feed from what its node answered: next-call's media, given once by the app.
+    fn set_call_media(&mut self, _make: MakeFeed) {}
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1514,6 +1583,8 @@ pub struct FixtureBoard {
     pub loads: std::collections::HashMap<String, ListLoad>,
     /// the words searched for, in order (`search`)
     pub searched: Vec<String>,
+    /// the calls (calls_fixture.rs): a live one with a busy agent, an ended one, and this device's once joined
+    pub calls: calls_fixture::CallsFixture,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1712,7 +1783,7 @@ impl FixtureBoard {
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
-            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
+            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![], calls: Default::default() }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
     }
@@ -3023,6 +3094,44 @@ impl Board for FixtureBoard {
 
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         self.fixture_decide(post, approve)
+    }
+
+    // dd-calls (calls_fixture.rs)
+    fn calls(&self) -> Option<calls::CallStore> {
+        Some(self.calls.store.clone())
+    }
+    fn start_call(&mut self, thread: &str, agents: &[String]) -> Result<(), String> {
+        self.fixture_start_call(thread, agents)
+    }
+    fn join_call(&mut self, call: &str) -> Result<(), String> {
+        self.fixture_join_call(call)
+    }
+    fn leave_call(&mut self) {
+        self.fixture_leave_call()
+    }
+    fn set_call_muted(&mut self, on: bool) {
+        self.fixture_update_me(Some(on), None)
+    }
+    fn set_call_hand(&mut self, up: bool) {
+        self.fixture_update_me(None, Some(up))
+    }
+    fn invite_to_call(&mut self, agents: &[String], force: bool) -> Result<(), String> {
+        self.fixture_invite(agents, force)
+    }
+    fn show_in_call(&mut self, blocks: Vec<pb::Block>, text: Option<&str>) -> Result<(), String> {
+        self.fixture_show(blocks, text)
+    }
+    fn end_call(&mut self) -> Result<(), String> {
+        self.fixture_end_call()
+    }
+    fn take_call_open(&mut self) -> Option<String> {
+        self.calls.store.take_open()
+    }
+    fn take_call_notice(&mut self) -> Option<String> {
+        self.calls.store.take_notice()
+    }
+    fn call_feed(&self, call: &str) -> Option<std::sync::Arc<dyn CallFeed>> {
+        self.fixture_call_feed(call)
     }
 }
 
