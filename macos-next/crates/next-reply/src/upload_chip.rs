@@ -2,9 +2,11 @@
 //! dark veil over the tile with how far ("42%") and a bar under it in place of Swift's ring (Next has no ring yet); before
 //! any byte has gone, the veil with "…"; one that didn't go up, a red veil with a warning sign. Done, the tile as it is.
 
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px};
-use next_board::UploadState;
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use next_board::{Attachment, Source, UploadState};
+use next_theme::Palette;
 use next_theme::tokens::{Radius, TypeStyle, pt};
+use next_ui::{Rects, track};
 
 use crate::icons;
 
@@ -52,6 +54,70 @@ pub fn sending_once(going: &[&str]) -> String {
 }
 
 /// The veil over a 52 pt tile, or None when there's nothing to draw.
+/// One file on its way, as the Mac's PendingChip draws it (MessageViews.swift:1773): a 52 pt tile with its picture (a
+/// picture on disk, else `preview`, a pasted one's), or its kind's symbol on the surface with its edge, r8; how its
+/// upload's going over it; the remove button over its top-right corner, which calls `remove`. Its rects go to `rects`
+/// at `nodes`: the chip's, then its ×'s. The reply box's and New Thread's (dd-files, VEL-102).
+#[allow(clippy::too_many_arguments)]
+pub fn chip(
+    id: (&'static str, usize),
+    file: &Attachment,
+    preview: Option<gpui::ImageSource>,
+    up: Option<&UploadState>,
+    p: &Palette,
+    rects: &Rects,
+    nodes: (u64, u64),
+    remove: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let picture: Option<gpui::ImageSource> = match &file.source {
+        Source::Path(path) if file.mime.starts_with("image/") => Some(path.clone().into()),
+        _ => preview,
+    };
+    let tile = div().size(pt(52.)).rounded(pt(Radius::CONTROL)).overflow_hidden();
+    let tile = match picture {
+        // the picture clipped to the chip's own radius, as the veil over it is (loupe, VEL-84)
+        Some(src) => tile.child(gpui::img(src).size_full().object_fit(gpui::ObjectFit::Cover).rounded(pt(Radius::CONTROL))),
+        // the surface with its edge: a faint fill alone was #111 on black in the dark theme
+        None => tile
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .child(icons::symbol(crate::kind_symbol(&file.mime), TypeStyle::Body.size(), p.dim)),
+    };
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .pt(pt(9.))
+        .pr(pt(9.))
+        .child(track(rects, nodes.0))
+        .child(div().relative().child(tile).children(overlay(up)))
+        .child(
+            div()
+                .id("chip-remove")
+                .absolute()
+                .top_0()
+                .right_0()
+                .size(pt(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.6 })
+                // a ring, so the circle shows on a dark chip too
+                .border_1()
+                .border_color(gpui::Rgba { r: 1., g: 1., b: 1., a: 0.85 })
+                .text_color(gpui::white())
+                .cursor_pointer()
+                .child(track(rects, nodes.1))
+                .child(icons::weighted("xmark", 8., FontWeight::BOLD, gpui::white().into()))
+                .on_click(remove),
+        )
+}
+
 pub fn overlay(state: Option<&UploadState>) -> Option<AnyElement> {
     let v = veil(state);
     if v == Veil::None {

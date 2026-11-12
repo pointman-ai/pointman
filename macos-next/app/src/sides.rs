@@ -71,6 +71,10 @@ impl Root {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.open_post_file(&file, version, Some(thread), cx));
                 }
+                e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.file_menu_event(e, Some(thread), cx));
+                }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));
                 }

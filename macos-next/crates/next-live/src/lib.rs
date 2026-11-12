@@ -1874,6 +1874,22 @@ impl Board for LiveBoard {
         create::start_thread(&self.shared, &self.client, channel, title, text)
     }
 
+    // dd-files (VEL-102)
+    /// New Thread with files: each up already (or sent now, one that wasn't started), then CreateThread with the words
+    /// and a Files block naming them, as a reply's are named (uploads.rs)
+    fn start_thread_with(&mut self, channel: &str, title: &str, out: &Outgoing, tickets: &[u64]) -> Result<Thread, String> {
+        if out.files.is_empty() {
+            return self.start_thread(channel, title, &out.text);
+        }
+        if let Some(why) = self.withheld("a new thread", None) {
+            return Err(why);
+        }
+        let blocks = uploads::blocks(self, "", out, tickets)?;
+        let made = create::made_thread(&self.shared, &self.client, channel, create::blocks_request(channel, title, blocks))?;
+        uploads::sent(tickets);
+        Ok(made)
+    }
+
     fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
         if let Some(why) = self.withheld("a new channel", None) {
             return Err(why);

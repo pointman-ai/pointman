@@ -41,6 +41,9 @@ pub enum PostEvent {
     Reactors { post: String, at: gpui::Point<gpui::Pixels>, who: Vec<String> },
     /// dd-posts (VEL-101): a decision's Other…: your own words as its answer (DecisionCard.swift)
     Other { post: String },
+    /// dd-files (VEL-102): a file tile right-clicked (or VoiceOver's Show Menu on it), where: its own menu, as Swift's
+    /// attachment menu (MessageViews.swift:639); `page`: a page (an HTML artifact)
+    FileMenu { post: String, file: String, version: Option<String>, page: bool, at: gpui::Point<gpui::Pixels> },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the
@@ -68,6 +71,25 @@ pub struct UiState {
     pub spawn_fit: HashMap<String, u8>,
 }
 
+/// What a file tile's accessibility node is, as it was last drawn (tiles.rs), so VoiceOver's press opens what's there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileNode {
+    /// "File: <name>": opens it at the version its post attached
+    File { file: String, version: Option<String>, name: String },
+    /// a grid's "+n": "<n> more files", shows them all (its `UiState.expanded` key)
+    More { key: String, more: usize },
+}
+
+impl FileNode {
+    /// What VoiceOver says of it (Swift's PostKeys: "File: <title>", "<n> more files").
+    pub fn label(&self) -> String {
+        match self {
+            FileNode::File { name, .. } => format!("File: {name}"),
+            FileNode::More { more, .. } => format!("{more} more files"),
+        }
+    }
+}
+
 pub struct PostCtx {
     pub board: SharedBoard,
     /// who you are, as posts say it (your own @mentions are marked)
@@ -81,6 +103,8 @@ pub struct PostCtx {
     pub state: RefCell<UiState>,
     /// the item h/l have ringed (ring.rs): its post's id and its own
     pub ring: RefCell<Option<(String, String)>>,
+    /// each file tile's node (a post's base + OFF_FILE + its place among the post's files) and what it is
+    pub file_nodes: RefCell<HashMap<u64, FileNode>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
     pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
@@ -110,6 +134,7 @@ impl PostCtx {
             seen: Rc::default(),
             state: RefCell::default(),
             ring: RefCell::default(),
+            file_nodes: RefCell::default(),
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),

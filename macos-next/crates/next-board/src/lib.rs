@@ -784,6 +784,17 @@ pub trait Board {
     fn start_thread(&mut self, _channel: &str, _title: &str, _text: &str) -> Result<Thread, String> {
         Err("this board can't start threads yet".into())
     }
+    // dd-files (VEL-102)
+    /// `start_thread`, its first post with files too (New Thread's Attach Files…, as Swift's `startThread` with its
+    /// attachments): their uploads started with `start_upload` for thread "" (`tickets`, in `out.files`' order, every
+    /// one done), the post naming the files they made. With no files, it's `start_thread`.
+    fn start_thread_with(&mut self, channel: &str, title: &str, out: &Outgoing, _tickets: &[u64]) -> Result<Thread, String> {
+        if out.files.is_empty() {
+            self.start_thread(channel, title, &out.text)
+        } else {
+            Err("this board can't start a thread with files yet".into())
+        }
+    }
     /// Makes a channel (CreateChannel): the channel, or the error line in core's words (a name that's taken).
     fn create_channel(&mut self, _name: &str, _topic: Option<&str>) -> Result<Channel, String> {
         Err("this board can't make channels yet".into())
@@ -3011,6 +3022,27 @@ impl Board for FixtureBoard {
 
     fn start_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
         self.make_thread(channel, title, text)
+    }
+
+    /// its files read first (one that's gone stops it, as a failed upload would), each named in the first post as a
+    /// reply's are here, and kept with it (`uploads`)
+    fn start_thread_with(&mut self, channel: &str, title: &str, out: &Outgoing, _tickets: &[u64]) -> Result<Thread, String> {
+        let mut read = vec![];
+        for f in &out.files {
+            let bytes = f.read()?;
+            if bytes.len() > FIXTURE_MOST {
+                return Err(format!("{} is too big to upload", f.name));
+            }
+            read.push((f.clone(), bytes));
+        }
+        let mut text = out.text.clone();
+        for f in &out.files {
+            text += &format!("{}\u{1F4CE} {}", if text.is_empty() { "" } else { "\n" }, f.name);
+        }
+        let thread = self.make_thread(channel, title, &text)?;
+        let first = self.posts.iter().find(|(t, _)| *t == thread.id).and_then(|(_, p)| p.first().map(|p| p.id.clone())).unwrap_or_default();
+        self.uploads.extend(read.into_iter().map(|(f, b)| (first.clone(), f, b)));
+        Ok(thread)
     }
 
     fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {

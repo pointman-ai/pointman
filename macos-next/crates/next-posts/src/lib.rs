@@ -47,7 +47,7 @@ use next_ui::{Rects, arect, forget};
 pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
 pub use post::post_view;
 
-use blocks::{OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
+use blocks::{FILE_NODES, OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
 use post::{A_FOLD0, A_OFF0, A_PILL, A_POST0, A_ROOT, A_STATUS0, FOLDS, PER_POST, fold_node};
 
 /// A post by the same person within this many seconds of the one before it has no name or face of its own.
@@ -1104,10 +1104,17 @@ impl Screen for ThreadView {
                     o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => k.set_label(self.option_label(post, (o - OFF_OPTION) as usize)),
                     OFF_APPROVE => k.set_label("Approve"),
                     OFF_DECLINE => k.set_label("Not now"),
-                    o if (OFF_FILE..OFF_FILE + 5).contains(&o) => {
-                        k.set_role(Role::Image);
-                        k.set_label(self.file_label(post, (o - OFF_FILE) as usize));
-                    }
+                    // a file tile: what it showed as it was drawn (tiles.rs), pressed to open it (dd-files)
+                    o if (OFF_FILE..OFF_FILE + FILE_NODES).contains(&o) => match self.ctx.file_nodes.borrow().get(&id) {
+                        Some(f) => {
+                            k.set_label(f.label());
+                            // VoiceOver's Show Menu: the file's own menu (dd-files)
+                            if matches!(f, ctx::FileNode::File { .. }) {
+                                k.add_action(A11yAction::ShowContextMenu);
+                            }
+                        }
+                        None => continue,
+                    },
                     _ => continue,
                 }
                 nodes.push((NodeId(id), k));
@@ -1284,6 +1291,17 @@ impl Screen for ThreadView {
         let off = id - base;
         let Some(ix) = self.ctx.seen.borrow().get(&base).copied() else { return false };
         let Some(post) = self.posts.get(ix).cloned() else { return false };
+        // dd-files: Show Menu on a file tile opens its own menu over it, as a right-click there would
+        if req.action == A11yAction::ShowContextMenu && (OFF_FILE..OFF_FILE + FILE_NODES).contains(&off) {
+            let Some(ctx::FileNode::File { file, version, .. }) = self.ctx.file_nodes.borrow().get(&id).cloned() else { return false };
+            let Some(b) = self.ctx.rects.borrow().get(&id).copied() else { return false };
+            let at = b.origin + gpui::point(gpui::px(24.), gpui::px(24.));
+            let page = self.ctx.shown(&file, version.as_deref()).kind == "page";
+            let on = self.ctx.on_event.clone();
+            let post = post.id.clone();
+            cx.defer(move |cx| on(PostEvent::FileMenu { post, file, version, page, at }, cx));
+            return true;
+        }
         if req.action != A11yAction::Click {
             return false;
         }
@@ -1297,8 +1315,15 @@ impl Screen for ThreadView {
             o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => PostEvent::Answer { post: post.id.clone(), option: (o - OFF_OPTION) as i32 + 1 },
             OFF_APPROVE => PostEvent::Decide { post: post.id.clone(), approve: true },
             OFF_DECLINE => PostEvent::Decide { post: post.id.clone(), approve: false },
-            o if (OFF_FILE..OFF_FILE + 5).contains(&o) => match self.file_at(&post, (o - OFF_FILE) as usize) {
-                Some((file, version)) => PostEvent::OpenFile { file, version },
+            o if (OFF_FILE..OFF_FILE + FILE_NODES).contains(&o) => match self.ctx.file_nodes.borrow().get(&id).cloned() {
+                Some(ctx::FileNode::File { file, version, .. }) => PostEvent::OpenFile { file, version },
+                // a grid's "+n": all its files, here, as a click on it shows them
+                Some(ctx::FileNode::More { key, .. }) => {
+                    self.ctx.state.borrow_mut().expanded.insert(key);
+                    self.list.splice(ix..ix + 1, 1);
+                    cx.notify();
+                    return true;
+                }
                 None => return false,
             },
             _ => return false,
@@ -1318,41 +1343,6 @@ impl ThreadView {
                     Some(Kind::Choice(c)) => return c.options.get(i).cloned().unwrap_or_default(),
                     Some(Kind::Question(q)) => return q.options.get(i).map(|o| o.label.clone()).unwrap_or_default(),
                     _ => {}
-                }
-            }
-        }
-        String::new()
-    }
-
-    /// The post's `i`th file, and the version it attached (none: its newest).
-    fn file_at(&self, post: &Post, i: usize) -> Option<(String, Option<String>)> {
-        use next_board::pb::__buffa::oneof::block::Family;
-        let mut n = 0;
-        for b in &post.blocks {
-            if let Some(Family::Files(f)) = &b.family {
-                for fr in &f.files {
-                    if n == i {
-                        return fr.file.as_option().map(|x| (x.id.clone(), fr.version.as_option().map(|v| v.id.clone())));
-                    }
-                    n += 1;
-                }
-            }
-        }
-        None
-    }
-
-    fn file_label(&self, post: &Post, i: usize) -> String {
-        use next_board::pb::__buffa::oneof::block::Family;
-        let mut n = 0;
-        for b in &post.blocks {
-            if let Some(Family::Files(f)) = &b.family {
-                for fr in &f.files {
-                    if n == i {
-                        let id = fr.file.as_option().map(|x| x.id.clone()).unwrap_or_default();
-                        // its name, never its id (file_9001 says nothing to VoiceOver)
-                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or_else(|| "File".into());
-                    }
-                    n += 1;
                 }
             }
         }
@@ -2194,6 +2184,64 @@ mod tests {
         let done = view.update(cx, |v, cx| v.act(&req, cx));
         assert!(done);
         view.read_with(cx, |v, _| assert_eq!(v.selected, Some(last)));
+    }
+
+    /// Every file tile in a post is a node of its own, named as Swift's PostKeys names it ("File: <name>"), numbered
+    /// across the post's blocks (a grid, then cards), and pressed from the tree it opens that file (velocity's Air
+    /// run of c9161a02: a PDF's tile had no node, and a second block's tiles took the first's).
+    #[gpui::test]
+    fn every_file_tile_is_a_node_of_its_own_and_a_press_opens_its_file(cx: &mut TestAppContext) {
+        use next_board::pb::__buffa::oneof::block::Family;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let opened = Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = opened.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if let PostEvent::OpenFile { file, .. } = e {
+                    seen.borrow_mut().push(file);
+                }
+            })
+        });
+        let (ix, files) = view.read_with(cx, |v, _| {
+            let ix = v.posts().iter().position(|p| p.id == "post_70008").expect("Every block's files post");
+            let files: Vec<String> = v.posts()[ix]
+                .blocks
+                .iter()
+                .filter_map(|b| match &b.family {
+                    Some(Family::Files(f)) => Some(f.files.iter().filter_map(|r| r.file.as_option().map(|x| x.id.clone())).collect::<Vec<_>>()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            (ix, files)
+        });
+        assert!(files.len() >= 4, "a grid and cards: {files:?}");
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let base = post::base_of(ix);
+        let nodes: Vec<(u64, String)> = view.read_with(cx, |v, cx| {
+            let f = v.fragment(cx);
+            let mut n: Vec<(u64, String)> = f
+                .nodes
+                .iter()
+                .filter(|(id, _)| (base + OFF_FILE..base + OFF_FILE + FILE_NODES).contains(&id.0))
+                .map(|(id, n)| {
+                    assert_eq!(n.role(), Role::Button);
+                    assert!(n.supports_action(A11yAction::Click), "pressed to open it");
+                    (id.0, n.label().unwrap_or_default().to_string())
+                })
+                .collect();
+            n.sort();
+            n
+        });
+        assert_eq!(nodes.len(), files.len(), "a node for each tile: {nodes:?}");
+        assert!(nodes.iter().all(|(_, l)| l.starts_with("File: ") && !l.starts_with("File: file_")), "named by the file's name: {nodes:?}");
+        let (last, _) = nodes.last().cloned().unwrap();
+        assert!(view.update(cx, |v, cx| v.act(&click(last), cx)));
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().last(), files.last(), "the last tile opens the last file, not the first block's");
     }
 
     fn click(id: u64) -> accesskit::ActionRequest {

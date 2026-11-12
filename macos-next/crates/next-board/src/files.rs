@@ -552,7 +552,7 @@ mod tests {
         assert!(mp4.ends_with("demo-cut.mp4") && mp4.exists());
         let real = b.file("file_2610").unwrap();
         assert!(b.media(main(real.latest.as_option().unwrap()).unwrap()).is_some(), "fixtures/img's picture");
-        let tgz = b.file("file_3711").unwrap();
+        let tgz = b.file("file_3791").unwrap();
         assert!(b.media(main(tgz.latest.as_option().unwrap()).unwrap()).is_none(), "bytes this Mac hasn't got");
     }
 

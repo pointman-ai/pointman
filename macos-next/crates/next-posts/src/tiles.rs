@@ -14,8 +14,8 @@ use next_theme::tokens::{Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon};
 use next_ui::track;
 
-use crate::blocks::{Bx, OFF_FILE, png_size};
-use crate::ctx::{PostCtx, PostEvent};
+use crate::blocks::{Bx, FILE_NODES, OFF_FILE, png_size};
+use crate::ctx::{FileNode, PostCtx, PostEvent};
 use crate::picture::{CARD_PX, Picture, TILE_PX};
 
 /// tiles to a row (`AttachmentsView.columns`)
@@ -207,7 +207,7 @@ impl PostCtx {
             return shown_of(&s.kind, &s.renditions, s.number);
         }
         // a picture the board holds the bytes of (the fixture's screens; a live board holds none): drawn from them, before
-        // asking for the file (the fixture's file_3711 is another thread's .tgz there)
+        // asking for the file
         if self.image(file).is_some() {
             return shown_of("image", &[], summary.and_then(|s| s.number));
         }
@@ -223,8 +223,10 @@ impl PostCtx {
 
 /// One file of a block, as its tile needs it.
 struct Entry {
-    /// its place among the block's files (the a11y node's, the tile's id)
+    /// its place among the block's files (the tile's id)
     ix: usize,
+    /// its place among the post's files (its accessibility node's)
+    n: usize,
     file: String,
     version: Option<String>,
     name: String,
@@ -236,6 +238,9 @@ struct Entry {
 /// A Files block.
 pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
     let ctx = bx.ctx;
+    // this block's files come after those of the post's blocks drawn before it, in its nodes too
+    let first = bx.files.get();
+    bx.files.set(first + f.files.len());
     let entries: Vec<Entry> = f
         .files
         .iter()
@@ -246,12 +251,37 @@ pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
             let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
             let shown = ctx.shown(&file, version.as_deref());
             let size = fr.width.zip(fr.height).map(|(w, h)| (w as u32, h as u32));
-            Some(Entry { ix, file, version, name, shown, size })
+            Some(Entry { ix, n: first + ix, file, version, name, shown, size })
         })
         .collect();
     match entries.as_slice() {
         [only] if f.files.len() == 1 => card(only, bx, block_ix),
         _ => grid(&entries, bx, block_ix),
+    }
+}
+
+/// A tile's accessibility node, kept with what it is: the post's base + OFF_FILE + its place among the post's files.
+/// None past the first FILE_NODES: no two tiles share a node.
+fn node_of(bx: &Bx, e: &Entry, what: FileNode) -> Option<u64> {
+    let n = e.n as u64;
+    if n >= FILE_NODES {
+        return None;
+    }
+    let node = bx.base + OFF_FILE + n;
+    bx.ctx.file_nodes.borrow_mut().insert(node, what);
+    Some(node)
+}
+
+fn file_node(e: &Entry) -> FileNode {
+    FileNode::File { file: e.file.clone(), version: e.version.clone(), name: e.name.clone() }
+}
+
+/// What a right-click on a tile asks: its own menu there, not its post's (the post's own right-click doesn't see it).
+fn menu(ctx: &std::rc::Rc<PostCtx>, post: &str, e: &Entry) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let (c, post, file, version, page) = (ctx.clone(), post.to_string(), e.file.clone(), e.version.clone(), e.shown.kind == "page");
+    move |ev, _, cx| {
+        cx.stop_propagation();
+        c.emit(PostEvent::FileMenu { post: post.clone(), file: file.clone(), version: version.clone(), page, at: ev.position }, cx)
     }
 }
 
@@ -335,9 +365,13 @@ impl Corners {
 fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usize>, more_key: &str) -> AnyElement {
     let (p, ctx) = (bx.p, bx.ctx);
     let s = &e.shown;
-    let node = bx.base + OFF_FILE + (e.ix.min(4)) as u64;
+    let what = match plus {
+        Some(more) => FileNode::More { key: more_key.to_string(), more },
+        None => file_node(e),
+    };
+    let node = node_of(bx, e, what);
     let id = SharedString::from(format!("{}-f{block_ix}-{}", bx.post, e.ix));
-    let mut t = div().id(id).relative().flex_none().w(pt(SIDE)).h(pt(SIDE)).cursor_pointer().child(track(&ctx.rects, node));
+    let mut t = div().id(id).relative().flex_none().w(pt(SIDE)).h(pt(SIDE)).cursor_pointer().children(node.map(|n| track(&ctx.rects, n)));
     t = match plus {
         // "+n": all of them shown, here (Swift opens the post's page of them)
         Some(_) => {
@@ -349,6 +383,7 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
         }
         None => t.on_click(opens(ctx, e)),
     };
+    t = t.on_mouse_down(gpui::MouseButton::Right, menu(ctx, bx.post, e));
     let fill = corners.on(div().absolute().top_0().left_0().size_full().overflow_hidden(), 10.);
     let content = if s.card {
         let (mime, file_name, size) = s.original.as_ref().map(|o| (o.mime.as_str(), o.name.as_str(), Some(o.size))).unwrap_or(("", e.name.as_str(), None));
@@ -403,7 +438,7 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
 fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
     let (p, ctx) = (bx.p, bx.ctx);
     let s = &e.shown;
-    let node = bx.base + OFF_FILE + (e.ix.min(4)) as u64;
+    let node = node_of(bx, e, file_node(e));
     let id = SharedString::from(format!("{}-f{block_ix}-{}", bx.post, e.ix));
     let media = if s.card {
         let (mime, file_name, size) = s.original.as_ref().map(|o| (o.mime.as_str(), o.name.as_str(), Some(o.size))).unwrap_or(("", e.name.as_str(), None));
@@ -440,7 +475,8 @@ fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
         .border_color(p.quaternary)
         .cursor_pointer()
         .on_click(opens(ctx, e))
-        .child(track(&ctx.rects, node))
+        .on_mouse_down(gpui::MouseButton::Right, menu(ctx, bx.post, e))
+        .children(node.map(|n| track(&ctx.rects, n)))
         .child(media)
         .child(title_bar(e, p))
         .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)))

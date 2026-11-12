@@ -257,7 +257,7 @@ fn mime_of(name: &str) -> &'static str {
 }
 
 /// a file on disk as an attachment, or why it can't be one
-fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String> {
+pub fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String> {
     let meta = std::fs::metadata(p).map_err(|e| io_reason(&e))?;
     if meta.is_dir() {
         return Err("it's a folder".into());
@@ -270,7 +270,7 @@ fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String> {
 }
 
 /// The symbol a file's kind shows on its tile (Format.swift `Kind.icon`)
-fn kind_symbol(mime: &str) -> &'static str {
+pub(crate) fn kind_symbol(mime: &str) -> &'static str {
     match mime.split('/').next().unwrap_or_default() {
         "video" => "film",
         "image" => "photo",
@@ -282,7 +282,7 @@ fn kind_symbol(mime: &str) -> &'static str {
     }
 }
 
-fn size_text(bytes: usize) -> String {
+pub fn size_text(bytes: usize) -> String {
     match bytes {
         b if b < 1_000 => format!("{b} B"),
         b if b < 1_000_000 => format!("{:.0} KB", b as f64 / 1e3),
@@ -911,53 +911,9 @@ impl ReplyBox {
         let chips = files.into_iter().enumerate().map(|(ix, f)| {
             let id = f.id;
             let up = f.ticket.and_then(|t| board.borrow().upload_state(t));
-            let picture: Option<gpui::ImageSource> = match &f.file.source {
-                Source::Path(path) if f.file.mime.starts_with("image/") => Some(path.clone().into()),
-                _ => self.previews.get(&id).cloned().map(Into::into),
-            };
-            let tile = div().size(pt(52.)).rounded(pt(Radius::CONTROL)).overflow_hidden();
-            let tile = match picture {
-                // the picture clipped to the chip's own radius, as the veil over it is (loupe, VEL-84)
-                Some(src) => tile.child(gpui::img(src).size_full().object_fit(gpui::ObjectFit::Cover).rounded(pt(Radius::CONTROL))),
-                // the surface with its edge: a faint fill alone was #111 on black in the dark theme
-                None => tile
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.edge)
-                    .child(icons::symbol(kind_symbol(&f.file.mime), TypeStyle::Body.size(), p.dim)),
-            };
-            div()
-                .id(("reply-chip", ix))
-                .relative()
-                .flex_none()
-                .pt(pt(9.))
-                .pr(pt(9.))
-                .child(track(&self.rects, A_CHIP0 + ix as u64))
-                .child(div().relative().child(tile).children(upload_chip::overlay(up.as_ref())))
-                .child(
-                    div()
-                        .id(("reply-chip-remove", ix))
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .size(pt(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.6 })
-                        // a ring, so the circle shows on a dark chip too
-                        .border_1()
-                        .border_color(gpui::Rgba { r: 1., g: 1., b: 1., a: 0.85 })
-                        .text_color(gpui::white())
-                        .cursor_pointer()
-                        .child(track(&self.rects, A_CHIP_CLEAR0 + ix as u64))
-                        .child(icons::weighted("xmark", 8., FontWeight::BOLD, gpui::white().into()))
-                        .on_click(cx.listener(move |v, _, _, cx| v.remove_file(id, cx))),
-                )
+            let preview = self.previews.get(&id).cloned().map(Into::into);
+            let nodes = (A_CHIP0 + ix as u64, A_CHIP_CLEAR0 + ix as u64);
+            upload_chip::chip(("reply-chip", ix), &f.file, preview, up.as_ref(), &p, &self.rects, nodes, cx.listener(move |v, _, _, cx| v.remove_file(id, cx)))
         });
         Some(div().relative().flex().flex_row().gap(pt(Space::S)).child(track(&self.rects, A_CHIPS)).children(chips).into_any_element())
     }

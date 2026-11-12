@@ -3930,10 +3930,16 @@ impl Root {
                     next_posts::ctx::PostEvent::Open(link) => {
                         let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
                     }
-                    // dd-files: a file tile, in its panel, on this panel's thread (asset_links.rs)
+                    // dd-files: a file tile, in its panel, on this panel's thread (asset_links.rs); its own menu (file_menu.rs)
                     next_posts::ctx::PostEvent::OpenFile { file, version } => {
                         let thread = thread.clone();
                         let _ = root.update(cx, |r, cx| r.open_post_file(&file, version, Some(thread), cx));
+                    }
+                    e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
+                        let _ = root.update(cx, |r, cx| {
+                            r.press_wanted = Some(view);
+                            r.file_menu_event(e, Some(thread.clone()), cx)
+                        });
                     }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {
