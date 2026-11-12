@@ -489,7 +489,7 @@ mod tests {
     const PLANNING: &str = "thr_28818";
 
     /// The window on `thread` in its channel's list, the list with the keys.
-    fn window(cx: &mut TestAppContext, thread: &str) -> (gpui::Entity<Root>, &mut VisualTestContext, Fixture) {
+    fn window<'a>(cx: &'a mut TestAppContext, thread: &str) -> (gpui::Entity<Root>, &'a mut VisualTestContext, Fixture) {
         cx.update(|cx| {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
