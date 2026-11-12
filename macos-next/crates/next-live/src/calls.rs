@@ -647,7 +647,8 @@ fn make_feed(pane: CallPane) -> Arc<dyn CallFeed> {
 /// A call pane with no sound: it says why, and keeps your mute and hand.
 struct NoSound(Mutex<(FeedNow, u64)>);
 
-/// what a pane with no media says
+/// what a call's pane says where there's no sound card to play it on (a build for another system than a Mac)
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) const NO_SOUND: &str = "This build of Next has no call sound yet.";
 
 impl NoSound {
