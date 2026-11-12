@@ -6,6 +6,9 @@
 //! Each run of words (text.rs's `rich`) says where it was laid out as it's painted (`Run`), paints its part of the
 //! selection behind its words, and the run a drag started in follows the pointer anywhere in the window until the
 //! button comes up.
+//!
+//! A table's cells pick as the Mac's TablePicks do: a drag across a table picks the block of cells between where it
+//! started and where it is, header included; ⌘C copies them as rows of tab-separated cells (grid.rs paints them).
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -131,12 +134,112 @@ pub fn press(ctx: &Rc<PostCtx>, post: &str, e: &MouseDownEvent, cx: &mut App) {
     (ctx.redraw)(cx);
 }
 
-/// Lets go of the selection (a press elsewhere), drawing again if there was one.
+/// Lets go of the selection and a table's pick (a press elsewhere), drawing again if there was one.
 pub fn clear(ctx: &Rc<PostCtx>, cx: &mut App) {
     let had = ctx.selection.borrow_mut().take().is_some();
-    if had {
+    let picked = ctx.pick.borrow_mut().take().is_some();
+    if had || picked {
         (ctx.redraw)(cx);
     }
+}
+
+/// A table's cells as last painted (grid.rs): each row's cells' bounds, the header's first, and their words.
+#[derive(Clone, Debug, Default)]
+pub struct TableMap {
+    pub cells: Vec<Vec<Bounds<Pixels>>>,
+    pub words: Vec<Vec<String>>,
+}
+
+/// The cells a drag across a table picked: its key (`{post}-b{block}`), from the cell it started on to the one it's
+/// on, each (row, column), the header row 0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub table: String,
+    pub from: (usize, usize),
+    pub to: (usize, usize),
+    pub dragging: bool,
+    /// the pointer has moved to another cell since the press: a press alone picks nothing
+    pub moved: bool,
+}
+
+impl Pick {
+    pub fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        self.from.0.min(self.to.0)..=self.from.0.max(self.to.0)
+    }
+
+    pub fn cols(&self) -> std::ops::RangeInclusive<usize> {
+        self.from.1.min(self.to.1)..=self.from.1.max(self.to.1)
+    }
+
+    pub fn has(&self, row: usize, col: usize) -> bool {
+        self.rows().contains(&row) && self.cols().contains(&col)
+    }
+}
+
+/// The picked cells as rows of tab-separated words (a tab or new line in a cell a space), as TablePicks copies them.
+pub fn tsv(words: &[Vec<String>], pick: &Pick) -> String {
+    pick.rows()
+        .filter_map(|r| words.get(r))
+        .map(|row| pick.cols().map(|c| row.get(c).map(|w| w.replace(['\t', '\n'], " ")).unwrap_or_default()).collect::<Vec<_>>().join("\t"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The cell nearest a point: the row it's level with (else the nearest), then that row's column it's over (else the
+/// nearest).
+pub fn cell_at(cells: &[Vec<Bounds<Pixels>>], at: Point<Pixels>) -> Option<(usize, usize)> {
+    let away = |lo: Pixels, hi: Pixels, v: Pixels| if v < lo { lo - v } else if v > hi { v - hi } else { px(0.) };
+    let row = (0..cells.len()).filter(|r| !cells[*r].is_empty()).min_by_key(|r| away(cells[*r][0].top(), cells[*r][0].bottom(), at.y))?;
+    let col = (0..cells[row].len()).min_by_key(|c| away(cells[row][*c].left(), cells[row][*c].right(), at.x))?;
+    Some((row, col))
+}
+
+/// A press on a table's cells, painted at `cells`: a pick starts there (any words' selection let go).
+pub fn press_cell(ctx: &Rc<PostCtx>, table: &str, cells: &[Vec<Bounds<Pixels>>], at: Point<Pixels>, cx: &mut App) {
+    let Some(c) = cell_at(cells, at) else { return };
+    ctx.selection.borrow_mut().take();
+    *ctx.pick.borrow_mut() = Some(Pick { table: table.to_string(), from: c, to: c, dragging: true, moved: false });
+    (ctx.redraw)(cx);
+}
+
+/// While a drag across `table` is on: its pick follows the pointer to the cell nearest it, until the button comes up
+/// (a press with no move picks nothing).
+pub fn follow_pick(ctx: &Rc<PostCtx>, table: &str, cells: Vec<Vec<Bounds<Pixels>>>, window: &mut Window) {
+    let (c1, t1) = (ctx.clone(), table.to_string());
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Bubble || e.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let at = cell_at(&cells, e.position);
+        let moved = match (c1.pick.borrow_mut().as_mut(), at) {
+            (Some(p), Some(at)) if p.dragging && p.table == t1 && p.to != at => {
+                p.to = at;
+                p.moved = true;
+                true
+            }
+            _ => false,
+        };
+        if moved {
+            (c1.redraw)(cx);
+        }
+    });
+    let c2 = ctx.clone();
+    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+        if phase != DispatchPhase::Bubble || e.button != MouseButton::Left {
+            return;
+        }
+        let keep = match c2.pick.borrow_mut().as_mut() {
+            Some(p) => {
+                p.dragging = false;
+                p.moved
+            }
+            None => true,
+        };
+        if !keep {
+            c2.pick.borrow_mut().take();
+        }
+        (c2.redraw)(cx);
+    });
 }
 
 /// Behind a run's words: says where it was laid out (for `hit`), paints its part of the selection, and, in the run a
@@ -219,6 +322,25 @@ mod tests {
         }
         assert_eq!(sel((0, 5), (0, 2)).part("post_1", 0, 10), Some(2..5));
         assert!(sel((0, 5), (0, 5)).is_empty() && sel((0, 5), (0, 5)).part("post_1", 0, 10).is_none());
+    }
+
+    /// A pick is the block between its corners, either way it was dragged; it copies as tab-separated rows, a tab or
+    /// a new line in a cell a space.
+    #[test]
+    fn a_tables_pick_is_the_block_between_its_corners_and_copies_tab_separated() {
+        let words: Vec<Vec<String>> = [["Check", "Result", "Note"], ["iOS", "pass", "a\tb"], ["Mac", "fail", "c"]]
+            .iter()
+            .map(|r| r.iter().map(|w| w.to_string()).collect())
+            .collect();
+        let p = Pick { table: "post_1-b0".into(), from: (2, 2), to: (1, 1), dragging: false, moved: true };
+        assert!(p.has(1, 1) && p.has(2, 2) && !p.has(0, 1) && !p.has(1, 0));
+        assert_eq!(tsv(&words, &p), "pass\ta b\nfail\tc");
+        let all = Pick { from: (0, 0), to: (2, 2), ..p.clone() };
+        assert_eq!(tsv(&words, &all), "Check\tResult\tNote\niOS\tpass\ta b\nMac\tfail\tc");
+        let b = |x: f32, y: f32| Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(50.), px(20.)));
+        let cells = vec![vec![b(0., 0.), b(60., 0.)], vec![b(0., 25.), b(60., 25.)]];
+        assert_eq!(cell_at(&cells, gpui::point(px(70.), px(30.))), Some((1, 1)));
+        assert_eq!(cell_at(&cells, gpui::point(px(-40.), px(-40.))), Some((0, 0)), "past its edge: the nearest");
     }
 
     /// The copied words: each run's part in the post's order, a new line between them, each run once.

@@ -676,7 +676,9 @@ fn table_body(c: &Chart, t: &Table, bx: &Bx, key: &SharedString) -> AnyElement {
         })
         .collect();
     let mut col = div().flex().flex_col().text_size(rems(0.8125));
-    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()));
+    // its cells pick by drag, ⌘C copying them (select.rs)
+    let tint: gpui::Hsla = with_alpha(p.accent, 0.25).into();
+    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()).picks(bx.ctx.clone(), key.to_string(), tint));
     if t.rows.len() > SHOWN {
         let (ctx, index) = (bx.ctx.clone(), bx.index);
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", t.rows.len()) };

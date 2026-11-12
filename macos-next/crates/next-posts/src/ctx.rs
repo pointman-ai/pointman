@@ -82,6 +82,9 @@ pub struct PostCtx {
     /// dd-posts (VEL-101, select.rs): the runs of words as last painted, the words selected, and how to draw again
     pub runs: RefCell<Vec<crate::select::Run>>,
     pub selection: RefCell<Option<crate::select::Selection>>,
+    /// a table's picked cells, and each table's cells as last painted, by its key
+    pub pick: RefCell<Option<crate::select::Pick>>,
+    pub tables: RefCell<HashMap<String, crate::select::TableMap>>,
     pub redraw: Rc<dyn Fn(&mut App)>,
 }
 
@@ -106,6 +109,8 @@ impl PostCtx {
             refresh: Rc::new(|_, _| {}),
             runs: RefCell::default(),
             selection: RefCell::default(),
+            pick: RefCell::default(),
+            tables: RefCell::default(),
             redraw: Rc::new(|_| {}),
         }
     }

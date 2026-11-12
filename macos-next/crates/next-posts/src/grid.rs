@@ -33,6 +33,9 @@ pub struct Grid {
     /// the text style it's laid out in, taken when it asks for its layout (taffy measures after its parents' styles are
     /// gone from the window)
     style: Option<TextStyle>,
+    /// dd-posts (VEL-101, select.rs): a post's table picks its cells by drag: its post's state, its key, the pick's
+    /// colour
+    picks: Option<(Rc<crate::ctx::PostCtx>, String, Hsla)>,
 }
 
 /// The rows as laid out at one width.
@@ -54,7 +57,15 @@ struct Row {
 }
 
 pub fn grid(header: Vec<SharedString>, rows: Vec<Vec<SharedString>>, numeric: Vec<bool>, dim: Hsla, edge: Hsla) -> Grid {
-    Grid { header, rows, numeric, dim, edge, laid: Rc::default(), style: None }
+    Grid { header, rows, numeric, dim, edge, laid: Rc::default(), style: None, picks: None }
+}
+
+impl Grid {
+    /// Its cells pick by drag (select.rs), kept in the post's state under `key`, painted in `color`.
+    pub fn picks(mut self, ctx: Rc<crate::ctx::PostCtx>, key: String, color: Hsla) -> Grid {
+        self.picks = Some((ctx, key, color));
+        self
+    }
 }
 
 impl Grid {
@@ -125,7 +136,8 @@ impl IntoElement for Grid {
 
 impl Element for Grid {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    /// where a press picks cells, when it picks
+    type PrepaintState = Option<gpui::Hitbox>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -167,11 +179,12 @@ impl Element for Grid {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
+        self.picks.is_some().then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal))
     }
 
     fn paint(
@@ -180,7 +193,7 @@ impl Element for Grid {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        hitbox: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -194,15 +207,27 @@ impl Element for Grid {
         let laid = self.laid.borrow();
         let Some(l) = laid.iter().find(|l| near(l)) else { return };
         let pad = rems(PAD).to_pixels(window.rem_size());
-        for row in &l.rows {
+        // dd-posts: the picked cells, and each cell's place for a press to find (select.rs)
+        let pick = self.picks.as_ref().and_then(|(ctx, key, _)| ctx.pick.borrow().clone().filter(|p| &p.table == key));
+        let mut places: Vec<Vec<Bounds<Pixels>>> = vec![];
+        for (r, row) in l.rows.iter().enumerate() {
             let mut y = bounds.top() + row.top;
             if !row.header {
                 window.paint_quad(fill(Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(1.))), self.edge));
                 y += px(1.) + pad;
             }
+            places.push(vec![]);
             for (i, cell) in row.cells.iter().enumerate() {
                 let x = bounds.left() + (l.col + l.gap) * i as f32;
                 let cell_bounds = Bounds::new(point(x, y), size(l.col, row.height));
+                places[r].push(cell_bounds);
+                if let (Some(p), Some((_, _, color))) = (&pick, &self.picks)
+                    && p.has(r, i)
+                {
+                    let half = l.gap * 0.5;
+                    let around = Bounds::from_corners(point(x - half, y - pad), point(x + l.col + half, y + row.height + pad));
+                    window.paint_quad(fill(around, *color));
+                }
                 let align = if self.numeric.get(i).copied().unwrap_or(false) { TextAlign::Right } else { TextAlign::Left };
                 let mut line_y = y;
                 for line in cell {
@@ -210,6 +235,21 @@ impl Element for Grid {
                     line_y += line.size(l.line_height).height;
                 }
             }
+        }
+        let Some((ctx, key, _)) = self.picks.clone() else { return };
+        let words: Vec<Vec<String>> =
+            std::iter::once(&self.header).chain(self.rows.iter()).map(|r| r.iter().map(|w| w.to_string()).collect()).collect();
+        ctx.tables.borrow_mut().insert(key.clone(), crate::select::TableMap { cells: places.clone(), words });
+        if let Some(hitbox) = hitbox.clone() {
+            let (c, k, cells) = (ctx.clone(), key.clone(), places.clone());
+            window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Bubble && e.button == gpui::MouseButton::Left && hitbox.is_hovered(window) {
+                    crate::select::press_cell(&c, &k, &cells, e.position, cx);
+                }
+            });
+        }
+        if pick.is_some_and(|p| p.dragging) {
+            crate::select::follow_pick(&ctx, &key, places, window);
         }
     }
 }
