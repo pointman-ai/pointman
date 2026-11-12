@@ -41,6 +41,12 @@ impl Root {
     /// Today's is its title alone.
     pub(super) fn list_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut trailing = vec![];
+        // dd-calls (VEL-109): the call you're in, as a pill, while ⌘B hides the sidebar and its bar (calls.rs)
+        if !self.sidebar_shown
+            && let Some(pill) = self.call_bar_element(true, cx)
+        {
+            trailing.push(pill);
+        }
         if matches!(self.place, Place::Channel(_)) {
             // ThreadListView.swift:95-104: New Thread, then Mark All Read, grouped on the toolbar's glass
             trailing.push(

@@ -1986,7 +1986,14 @@ impl FixtureBoard {
         };
         add("ch_2", "thr_28818", "Planning", "james", 2, 1, posts_of(PLANNING));
         add("ch_2", "thr_17421", "Updates", "velocity", 1, 0, posts_of(UPDATES));
-        add("ch_2", "thr_30001", "VEL-29 shell: window and sidebar", "velocity", 0, 0, synth("velocity", &["Starting the GPUI shell.", "Sidebar and thread list first."]));
+        // dd-calls (VEL-109): its live call's card (calls_fixture.rs's LIVE_CALL), between its two posts so the thread's
+        // first and last posts are as they were
+        add("ch_2", "thr_30001", "VEL-29 shell: window and sidebar", "velocity", 0, 0, {
+            let mut list = synth("velocity", &["Starting the GPUI shell.", "Sidebar and thread list first."]);
+            list.insert(1, from(json!({"id": calls_fixture::LIVE_CARD, "author": {"id": "mem_3", "name": "james-briggs"},
+                                        "createdAt": "2026-11-06T10:30:00Z", "call": {"id": calls_fixture::LIVE_CALL}})));
+            list
+        });
         add("ch_2", "thr_30002", "Spike results", "vel23", 0, 0, synth("vel23", &["Thread view in GPUI: 60 fps, IME works.", "Accessibility tree reads in agent-desktop."]));
         add("ch_3", "thr_31001", "Release 18", "airlane", 1, 0, synth("airlane", &["Release 18 is out.", "Notarised and live."]));
         add("ch_3", "thr_31002", "Node settings", "james", 0, 0, synth("james", &["Where do node settings live?"]));

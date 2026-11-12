@@ -11,7 +11,14 @@
 //!     archived thread with no call
 //!   - the picker: under the Call button, or over the window (a row's menu, ⇧⌘H with no button on screen); its keys
 //!     before the window's (⌘ keys go on); a start core turns down says why in it, and it stays up
-//! Bringing a call forward is call_panel.rs's `open_call_panel` (⌥⌘3, the Call button's time, a row's Open the Call);
+//!   - a post's call card (next-posts' call_card.rs): Join joins; Open, and a "Shown in the call" line, bring the call
+//!     forward where you're in it (else the line opens the call's card)
+//!   - the call bar at the sidebar's foot, and the toolbar's pill while ⌘B hides the sidebar (next-call's bar.rs):
+//!     Open, Mute, Raise Hand and Leave; its clock drawn again once a second
+//!   - Show in Call: a post's menu's first item while you're in a call (post_menu.rs), and C on the selected post
+//!     (post.show_in_call; a post with secrets takes C first, secret_keys.rs): its blocks shown in your call, "Shown in
+//!     the call" once core has them; "You're not in a call", "A deleted post can't be shown"
+//! Bringing a call forward is panels.rs's `open_call_panel` (⌥⌘3, the Call button's time, a row's Open the Call);
 //! after a start or a join its `bring_calls_forward` takes the board's `take_call_open` itself.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
@@ -20,6 +27,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, Corner, Edges, Keystroke, Pixels, Point, Window, anchored, point, prelude::*, px};
 use next_board::calls::{self as board_calls, CallStore, Phase, Toggle};
+use next_call::bar::{self, Bar, BarAct};
 use next_call::start::{self, Asked, Click, Picker};
 use next_theme::palette;
 use next_ui::accesskit::{Node, NodeId};
@@ -33,8 +41,11 @@ pub const START_REFUSED: &str = "Couldn't start the call";
 /// what a join that fails says
 pub const JOIN_FAILED: &str = "Couldn't join the call";
 
+/// Show in Call on a post that's gone (ShowInCallKeys.press)
+pub const DELETED_POST: &str = "A deleted post can't be shown";
+
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 2] = ["thread.start_call", "go.call"];
+pub const RUNS: [&str; 3] = ["thread.start_call", "go.call", "post.show_in_call"];
 
 /// A thread row's call items (CallMenuItem) put in its menu before Archive (else before Copy Link): the line over that
 /// item goes over the first of them.
@@ -75,8 +86,103 @@ impl Root {
                 self.toggle_call(thread, at, cx)
             }
             "go.call" => self.go_to_call(window, cx),
+            "post.show_in_call" => {
+                let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
+                let Some(post) = self.board.borrow().posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
+                self.show_post_in_call(&thread, &post);
+                cx.notify();
+                true
+            }
             _ => false,
         }
+    }
+
+    /// Show in Call (ShowInCallKeys.press, the post menu's ShowInCallItem): the post's words and files shown in your
+    /// call, under your face, and posted in the call's thread; "Shown in the call" comes once core has it
+    /// (`take_call_notice`). A post that's gone, or no call: says so.
+    pub(super) fn show_post_in_call(&mut self, thread: &str, post: &str) {
+        let gone = self.board.borrow().post_gone(post);
+        let Some(p) = self.find(thread, post).filter(|_| !gone) else {
+            self.status = DELETED_POST.into();
+            return;
+        };
+        let done = self.board.borrow_mut().show_in_call(board_calls::show::post(&p), None);
+        if let Err(why) = done {
+            self.status = why;
+        }
+    }
+
+    /// A call card's Join (JoinCall).
+    pub(crate) fn card_join(&mut self, call: &str, cx: &mut Context<Self>) {
+        self.join_call_here(call);
+        cx.notify();
+    }
+
+    /// A call card's Open, or a "Shown in the call" line: the call's panel where you're in it (on the next draw, where
+    /// there's a window); else the call's card, its post in its thread.
+    pub(crate) fn card_open(&mut self, call: &str, cx: &mut Context<Self>) {
+        let s = self.call_store().unwrap_or_default();
+        if s.may_open(call) {
+            self.call_open_wanted = Some(call.to_string());
+        } else if let Some(post) = s.call(call).and_then(|c| c.post.as_option().map(|r| r.id.clone())) {
+            self.open_link(&format!("pm:post:{post}"), cx);
+        } else {
+            self.status = board_calls::NOT_IN_CALL.into();
+        }
+        cx.notify();
+    }
+
+    /// The call bar (the sidebar's foot) or its pill (the toolbar's, `pill`): while you're in a call.
+    pub(super) fn call_bar_element(&self, pill: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let b = Bar::of(&self.board)?;
+        let p = palette(cx).clone();
+        let me = cx.entity().downgrade();
+        let on: Rc<dyn Fn(BarAct, &mut Window, &mut App)> = Rc::new(move |a, window, cx| {
+            let _ = me.update(cx, |r, cx| r.call_bar_act(a, window, cx));
+        });
+        let now = next_board::unix_now();
+        Some(if pill { bar::pill(&b, &p, &self.rects, now, on) } else { bar::sidebar(&b, &p, &self.rects, now, on) })
+    }
+
+    /// A click on the bar: Open brings the call forward; Mute, Raise Hand and Leave go to the board as the call's
+    /// panel sends them.
+    pub(super) fn call_bar_act(&mut self, a: BarAct, window: &mut Window, cx: &mut Context<Self>) {
+        match a {
+            BarAct::Open => {
+                self.go_to_call(window, cx);
+            }
+            _ => {
+                if let Some(b) = Bar::of(&self.board) {
+                    bar::act(&self.board, &b, a);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The bar's nodes, or the pill's, while it's drawn: for their parent's children.
+    pub(super) fn call_bar_nodes(&self, pill: bool, nodes: &mut Vec<(NodeId, Node)>) -> Vec<NodeId> {
+        match Bar::of(&self.board) {
+            Some(b) => bar::nodes(&b, &self.rects, next_board::unix_now(), pill, nodes),
+            None => vec![],
+        }
+    }
+
+    /// One of the bar's nodes pressed from the accessibility tree: as a click (Open on the next draw, where there's a
+    /// window). False: not the bar's, or you're in no call.
+    pub(super) fn call_bar_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let (Some(a), Some(b)) = (bar::press(id), Bar::of(&self.board)) else { return false };
+        match a {
+            BarAct::Open => self.call_open_wanted = Some(b.call.id.clone()),
+            _ => bar::act(&self.board, &b, a),
+        }
+        cx.notify();
+        true
+    }
+
+    /// What the sidebar and the toolbar draw of the bar: they're drawn again when it changes (its clock each second).
+    pub(super) fn call_bar_sig(&self) -> String {
+        Bar::of(&self.board).map(|b| b.sig(next_board::unix_now())).unwrap_or_default()
     }
 
     /// CallToggle.run: leave the call you're in; else join the thread's live call; else the picker (under the Call
@@ -322,6 +428,16 @@ impl Root {
             self.call_seen = seen;
             self.posts_stale = true;
         }
+        // in a call: the bar's clock, once a second
+        if calls.as_ref().is_some_and(|s| s.mine().is_some()) && self.call_tick.is_none() {
+            self.call_tick = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let _ = this.update(cx, |r, cx| {
+                    r.call_tick = None;
+                    cx.notify();
+                });
+            }));
+        }
     }
 }
 
@@ -525,4 +641,82 @@ mod tests {
         draw(cx);
         assert_eq!(acts(&fixture).first().map(String::as_str), Some(format!("StartCall {ENDED_THREAD}").as_str()));
     }
+
+    /// A call card's Join joins (JoinCall) and brings the call forward; its Open brings it forward again, nothing more
+    /// asked.
+    #[gpui::test]
+    fn a_cards_join_and_open(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, LIVE_THREAD);
+        emit(&root, cx, next_posts::PostEvent::JoinCall { call: LIVE_CALL.into() });
+        poll(&root, cx);
+        assert_eq!(acts(&fixture), [format!("JoinCall {LIVE_CALL}")]);
+        assert_eq!(shown(&root, cx).as_deref(), Some(LIVE_CALL));
+        emit(&root, cx, next_posts::PostEvent::OpenCall { call: LIVE_CALL.into() });
+        assert_eq!(shown(&root, cx).as_deref(), Some(LIVE_CALL));
+        assert_eq!(acts(&fixture).len(), 1, "nothing more asked");
+    }
+
+    /// Show in Call (C, and the post menu's first item while you're in a call): in no call, "You're not in a call";
+    /// in one, ShowCall with the post's blocks and "Shown in the call".
+    #[gpui::test]
+    fn show_in_call_by_c_and_the_menu(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, LIVE_THREAD);
+        root.update(cx, |r, _| r.post_ix = Some(0));
+        assert!(run(&root, cx, "post.show_in_call"));
+        assert_eq!(status(&root, cx), board_calls::NOT_IN_CALL);
+        let post = fixture.borrow().posts(LIVE_THREAD)[0].id.clone();
+        emit(&root, cx, next_posts::PostEvent::Menu { post: post.clone(), at: point(px(200.), px(200.)) });
+        let first = root.read_with(cx, |r, _| r.post_menu.as_ref().and_then(|m| m.items.first().map(|i| i.title.clone())));
+        assert_ne!(first.as_deref(), Some("Show in Call"), "in no call: not there");
+        root.update(cx, |r, _| r.post_menu = None);
+        fixture.borrow_mut().join_call(LIVE_CALL).unwrap();
+        draw(cx);
+        emit(&root, cx, next_posts::PostEvent::Menu { post: post.clone(), at: point(px(200.), px(200.)) });
+        let first = root.read_with(cx, |r, _| r.post_menu.as_ref().and_then(|m| m.items.first().map(|i| (i.title.clone(), i.run.clone()))));
+        assert_eq!(first, Some(("Show in Call".to_string(), crate::root::post_menu::Run::ShowInCall)), "first while you're in a call");
+        root.update(cx, |r, _| r.post_menu = None);
+        root.update(cx, |r, _| r.post_ix = Some(0));
+        assert!(run(&root, cx, "post.show_in_call"));
+        assert_eq!(acts(&fixture).last(), Some(&format!("ShowCall {LIVE_CALL} 1 block")));
+        assert_eq!(status(&root, cx), "Shown in the call");
+    }
+
+    /// The call bar at the sidebar's foot while you're in a call, with Swift's ids; its Mute goes to the board. With the
+    /// sidebar hidden, the toolbar's pill instead.
+    #[gpui::test]
+    fn the_call_bar_shows_while_youre_in_a_call(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, LIVE_THREAD);
+        let ids = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext| -> Vec<String> {
+            let tree = root.read_with(cx, |r, cx| {
+                use next_ui::a11y::Screen;
+                r.fragment(cx)
+            });
+            tree.nodes.iter().filter_map(|(_, n)| n.author_id().map(str::to_string)).collect()
+        };
+        assert!(!ids(&root, cx).iter().any(|i| i == "call-bar"), "in no call: no bar");
+        fixture.borrow_mut().join_call(LIVE_CALL).unwrap();
+        draw(cx);
+        draw(cx);
+        let got = ids(&root, cx);
+        for want in ["call-bar", "call-bar-open", "call-bar-mute", "call-bar-hand", "call-bar-leave", "call-bar-busy"] {
+            assert!(got.iter().any(|i| i == want), "{want} in {got:?}");
+        }
+        assert!(root.update(cx, |r, cx| r.call_bar_press(bar::A_BAR_MUTE, cx)));
+        assert_eq!(acts(&fixture).last(), Some(&format!("UpdateCallMember {LIVE_CALL} muted=true")));
+        assert!(run(&root, cx, "view.sidebar"));
+        draw(cx);
+        let got = ids(&root, cx);
+        assert!(got.iter().any(|i| i == "call-bar") && !got.iter().any(|i| i == "call-bar-mute"), "the pill: open and leave, {got:?}");
+    }
+
+    /// Show in Call is the post menu's first item while you're in a call, a right-click's (Swift's `full`) only.
+    #[test]
+    fn show_in_call_comes_first_in_a_call() {
+        use crate::root::post_menu::{Facts, Run as MenuRun, items};
+        let f = Facts { full: true, in_call: true, ..Default::default() };
+        assert_eq!(items(&f).first().map(|i| (i.title.as_str(), i.run.clone())), Some(("Show in Call", MenuRun::ShowInCall)));
+        assert!(items(&Facts { full: false, ..f.clone() }).iter().all(|i| i.run != MenuRun::ShowInCall), "not the hover's ⋯");
+        assert!(items(&Facts { in_call: false, ..f }).iter().all(|i| i.run != MenuRun::ShowInCall));
+    }
+
 }

@@ -1002,6 +1002,8 @@ impl Render for ThreadView {
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         // dd-chips (VEL-102): the chips' nodes as this frame draws them
         forget(&self.ctx.rects, secret::A_SECRET0..secret::A_SECRET0 + secret::RANGE);
+        // dd-calls (VEL-109): the call cards' nodes as this frame draws them (call_card.rs)
+        forget(&self.ctx.rects, call_card::A_CARD0..call_card::A_CARD0 + call_card::CARD_RANGE);
         self.ctx.chip_nodes.borrow_mut().clear();
         self.watch_chips(window, cx);
         // dd-calls (VEL-109): the Call button's clock moves once a second (call_card.rs)
@@ -1110,9 +1112,25 @@ impl Render for ThreadView {
 
 /// dd-calls (VEL-109): the thread's calls (call_card.rs)
 impl ThreadView {
-    /// While you're in the thread's live call, its Call button's clock: drawn again once a second.
+    /// While you're in the thread's live call its Call button's clock, and while a live call's card is here its clock:
+    /// drawn again once a second. A card whose look changed (it went live, someone joined, it ended) is measured again.
     fn watch_calls(&mut self, cx: &mut Context<Self>) {
-        if self.side_of.is_some() || !call_card::ticking(&self.ctx) || self.calls.tick.is_some() {
+        let mut live_card = false;
+        for (ix, p) in self.posts.iter().enumerate() {
+            if p.call.as_option().is_none() {
+                continue;
+            }
+            let Some((look, own)) = call_card::card_look(&self.ctx, p) else { continue };
+            live_card |= own && look.phase == next_board::calls::Phase::Live;
+            let shape = if own { look.shape() } else { "shown".to_string() };
+            if let Some(was) = self.calls.shapes.insert(p.id.clone(), shape.clone())
+                && was != shape
+            {
+                self.list.splice(ix..ix + 1, 1);
+            }
+        }
+        let button = self.side_of.is_none() && call_card::ticking(&self.ctx);
+        if !(button || live_card) || self.calls.tick.is_some() {
             return;
         }
         self.calls.tick = Some(cx.spawn(async move |this, cx| {
@@ -1285,6 +1303,10 @@ impl Screen for ThreadView {
             }
             // dd-chips (VEL-102): its secrets' chips, as they were drawn (secret.rs)
             kids.extend(self.chip_nodes(base, &rects, &mut nodes));
+            // dd-calls (VEL-109): its call card, as Swift's call-card-live or -ended (call_card.rs)
+            if post.call.as_option().is_some() {
+                kids.extend(call_card::card_nodes(&self.ctx, post, ix, now, &rects, &mut nodes));
+            }
             // a long post's Show more / Show less (Swift's fold-post)
             if let Some(b) = rects.get(&fold_node(ix)) {
                 let mut k = Node::new(Role::Button);
@@ -1415,6 +1437,17 @@ impl Screen for ThreadView {
             }
             let on = self.ctx.on_event.clone();
             cx.defer(move |cx| on(PostEvent::Secret { post, name, act }, cx));
+            return true;
+        }
+        // dd-calls (VEL-109): a call card's Join or Open, or a "Shown in the call" line: as their clicks (call_card.rs)
+        if (call_card::A_CARD0..call_card::A_CARD0 + call_card::CARD_RANGE).contains(&id) {
+            let slots = |slot: usize| {
+                let ix = self.ctx.seen.borrow().values().copied().find(|i| i % crate::post::WRAP == slot)?;
+                Some((ix, self.posts.get(ix)?.clone()))
+            };
+            let Some(e) = call_card::card_press(id, &slots, &self.ctx).filter(|_| req.action == A11yAction::Click) else { return false };
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(e, cx));
             return true;
         }
         // dd-calls (VEL-109): the Call button, pressed: as its click (call_card.rs)
