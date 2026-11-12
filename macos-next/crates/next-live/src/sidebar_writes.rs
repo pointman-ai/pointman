@@ -35,12 +35,12 @@ pub(crate) fn rename(shared: &Arc<Shared>, client: &Client, channel: &str, typed
         method: "UpdateChannel",
         req: sg::rename_request(channel, typed.trim()),
         late: None,
+        // the old name back unless it isn't this one's now (a later rename, or core's list read again since); the
+        // refusal is said either way
         back: Box::new(move |st, e| {
-            let c = st.channels.iter_mut().find(|c| c.id == back_id)?;
-            if c.name.as_deref() != Some(name.as_str()) {
-                return None;
+            if let Some(c) = st.channels.iter_mut().find(|c| c.id == back_id && c.name.as_deref() == Some(name.as_str())) {
+                c.name = was;
             }
-            c.name = was;
             Some(format!("{}: {}", sg::RENAME_REFUSED, words(e)))
         }),
         took: Box::new(move |st, v| {
@@ -140,22 +140,38 @@ mod tests {
     type Sent = Arc<Mutex<Vec<(String, String, Value)>>>;
 
     /// A stand-in core with two channels and your groups in your settings; it notes every write and turns down a
-    /// rename to "taken".
+    /// rename to "taken". It keeps the channels as a real core does: a rename it takes and a delete are in its next
+    /// list (the board lists them again whenever its stream breaks, and this one has no stream, so it breaks often).
     fn core() -> (String, Sent) {
         let sent: Sent = Arc::default();
         let seen = sent.clone();
+        let kept = Mutex::new(vec![("ch_2", "board-eng".to_string()), ("ch_3", "ops".to_string())]);
         let (url, _) = next_device::stand_in::core(move |method, path, body| {
+            let said = format!("{path} {body}");
             let path = path.split('?').next().unwrap().to_string();
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [
-                    {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}, {"id": "ch_3", "kind": "KIND_CHANNEL", "name": "ops"}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    let list: Vec<Value> =
+                        kept.lock().unwrap().iter().map(|(id, name)| json!({"id": id, "kind": "KIND_CHANNEL", "name": name})).collect();
+                    (200, json!({"channels": list}))
+                }
                 ("GET", r) if r.ends_with("/config") => (200, json!({"config": {"version": 3, "values": {
                     "app.sidebar.groups": [{"name": "Work", "channels": [3], "folded": true}]}}})),
                 ("GET", _) => (200, json!({})),
                 (m, p) => {
+                    let taken = body.to_string().contains("taken");
+                    // (kept before it's noted: a test that sees the write noted sees core's list with it)
+                    let mut k = kept.lock().unwrap();
+                    let at = k.iter().position(|(id, _)| said.contains(id));
+                    match (m, at, body.get("name").and_then(Value::as_str)) {
+                        ("PATCH", Some(at), Some(name)) if !taken => k[at].1 = next_board::sidebar_groups::channel_name(name),
+                        ("DELETE", Some(at), _) => drop(k.remove(at)),
+                        _ => {}
+                    }
+                    drop(k);
                     seen.lock().unwrap().push((m.to_string(), p.to_string(), body.clone()));
-                    if body.to_string().contains("taken") {
+                    if taken {
                         return (409, json!({"error": {"code": "conflict", "message": "#taken is taken"}}));
                     }
                     (200, json!({}))
@@ -185,8 +201,14 @@ mod tests {
         assert_eq!(name(&b).as_deref(), Some("look-dev"), "at once, as core keeps it");
         wait_for("core told", || !sent.lock().unwrap().is_empty());
         b.rename_channel("ch_2", "taken").unwrap();
+        // (core's list may come again first, with the name it kept: the refusal is waited for, not the name)
+        let mut refused = vec![];
+        wait_for("the refusal", || {
+            refused.extend(b.take_refused());
+            !refused.is_empty()
+        });
+        assert!(refused.iter().any(|l| l.starts_with("Couldn't rename the channel")), "{refused:?}");
         wait_for("put back", || name(&b).as_deref() == Some("look-dev"));
-        assert!(b.take_refused().iter().any(|l| l.starts_with("Couldn't rename the channel")));
         b.delete_channel("ch_3").unwrap();
         assert_eq!(b.channels().len(), 1, "off the list at once");
     }
