@@ -97,6 +97,9 @@ pub struct Permissions {
     /// It may post text in a thread as this machine (`board.post`).
     #[serde(default)]
     pub post: bool,
+    /// It reads the board's posts, as its robot member sees them (`core.call` GET `/v1/node/ext/…`; EXT-151).
+    #[serde(default)]
+    pub read: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

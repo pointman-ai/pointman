@@ -391,6 +391,7 @@ struct TrustCard: View {
             // first: what it may do as your machine's agents and in your threads (thread 6914 [15602])
             if p.agents { bullet("person.2", "Reads this machine's agents and their sessions") }
             if p.post { bullet("text.bubble", "Posts in threads as this machine") }
+            if p.read { bullet("text.magnifyingglass", "Reads the board's posts, as its own account sees them") }
             if p.network { bullet("network", "Uses the network") }
             ForEach(p.secrets, id: \.self) { s in bullet("key", TrustWords.secret(s)) }
             if !p.rules.isEmpty {

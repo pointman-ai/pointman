@@ -81,6 +81,11 @@ final class MarketplaceTests: XCTestCase {
         let posts = try JSONDecoder().decode(Marketplace.Manifest.Permissions.self, from: Data(#"{"post": true}"#.utf8))
         XCTAssertTrue(posts.post && !posts.agents)
         XCTAssertFalse(posts.asksForNothing, "posting as the machine is asked for")
+        // reading the board's posts as its robot sees them (EXT-151)
+        let reads = try JSONDecoder().decode(Marketplace.Manifest.Permissions.self, from: Data(#"{"read": true}"#.utf8))
+        XCTAssertTrue(reads.read && !reads.post && !reads.agents)
+        XCTAssertFalse(reads.asksForNothing, "reading posts is asked for")
+        XCTAssertFalse(try fixture().contains { $0.manifest.permissions.read })
         XCTAssertFalse(try fixture().contains { $0.manifest.permissions.agents || $0.manifest.permissions.post })
     }
 
