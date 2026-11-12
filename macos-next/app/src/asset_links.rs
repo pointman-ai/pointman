@@ -137,6 +137,10 @@ mod tests {
     fn a_file_tile_in_a_side_thread_opens_its_file_in_a_panel(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        root.update(cx, |r, cx| {
+            r.open_link("pointman://thread/30003", cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
         let side = root.update_in(cx, |r, window, cx| r.make_side("thr_30003", "post_70008", window, cx));
         let ctx = side.posts.read_with(cx, |v, _| v.ctx().clone());
         cx.update(|_, cx| ctx.emit(next_posts::PostEvent::OpenFile { file: "file_9001".into(), version: Some("ver_9101".into()) }, cx));

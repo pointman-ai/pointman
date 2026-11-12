@@ -566,7 +566,6 @@ pub fn owns(ks: &gpui::Keystroke, v: &TodayView, window: &Window, cx: &App) -> b
         || (m.platform && m.alt && !m.shift && !m.control && matches!(key, "up" | "down") && matches!(v.at, Some(At::Row(_))))
 }
 
-/// A list block's item gone that a swipe took (Waiting on you's Done), as core will do it.
 /// A file's link at a version (none: its newest), as the app's links read it (`pointman://asset/file_9001?v=ver_9101`).
 fn file_link(file: &str, version: Option<&str>) -> String {
     match version {
@@ -575,6 +574,7 @@ fn file_link(file: &str, version: Option<&str>) -> String {
     }
 }
 
+/// A list block's item gone that a swipe took (Waiting on you's Done), as core will do it.
 fn without_swiped(s: &pb::TodaySection, block: &str, input: &TodayInput) -> pb::TodaySection {
     use pb::__buffa::oneof::block::Family;
     use pb::__buffa::oneof::today_input::Kind as In;
