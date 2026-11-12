@@ -63,6 +63,31 @@ pub enum Run {
     CopyData,
     Edit,
     Delete,
+    /// another module's item (`open_items_menu`): what it does, given the window
+    Call(MenuCall),
+}
+
+/// An item another module puts in a menu of its own drawn as a post's (dd-files' file tiles: Open File, Open in New
+/// Window…): run with the window when it's picked, by a click, ↩ or VoiceOver's press.
+#[derive(Clone)]
+pub struct MenuCall(pub std::rc::Rc<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>);
+
+impl MenuCall {
+    pub fn new(f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static) -> MenuCall {
+        MenuCall(std::rc::Rc::new(f))
+    }
+}
+
+impl std::fmt::Debug for MenuCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MenuCall")
+    }
+}
+
+impl PartialEq for MenuCall {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// One item: its words, what it does, the destructive one in the alert's colour, a line above it (Swift's Divider), or
@@ -76,7 +101,8 @@ pub struct Item {
     pub heading: Option<&'static str>,
 }
 
-fn item(title: impl Into<String>, run: Run) -> Item {
+/// An item: its words and what it does (no line above it, not the destructive one).
+pub fn item(title: impl Into<String>, run: Run) -> Item {
     Item { title: title.into(), run, alert: false, line: false, heading: None }
 }
 
@@ -200,13 +226,26 @@ pub fn post_link(thread: &str, post: &str) -> String {
 impl Root {
     /// A post's Menu (a right-click, VoiceOver's Show Menu) or More (its hover ⋯) from a thread's posts: its menu there.
     /// `thread`: the posts' own (None: the window's open thread); `side`: the side thread's root, from one.
+    /// And a reaction right-clicked (who reacted, each opening their profile: ReactionsRow's menu), and a decision's
+    /// Other… (your own words in the reply box, post_keys.rs).
     pub(crate) fn post_menu_event(&mut self, e: next_posts::PostEvent, thread: Option<String>, side: Option<String>, cx: &mut Context<Self>) {
+        let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
         let (post, at, full) = match e {
             next_posts::PostEvent::Menu { post, at } => (post, at, true),
             next_posts::PostEvent::More { post, at } => (post, at, false),
+            next_posts::PostEvent::Reactors { post, at, who } => {
+                let items = who.into_iter().map(|h| item(format!("Open @{h}"), Run::OpenAuthor(h))).collect();
+                self.post_menu = Some(PostMenu { thread, post, at, mine: false, items, react: false, side });
+                cx.notify();
+                return;
+            }
+            next_posts::PostEvent::Other { post } => {
+                self.post_keys.answer = Some((thread, post, side));
+                cx.notify();
+                return;
+            }
             _ => return,
         };
-        let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
         self.open_post_menu(&thread, &post, at, full, side, cx);
     }
 
@@ -224,6 +263,13 @@ impl Root {
         let Some(thread) = held else { return };
         self.press_wanted = Some(view);
         self.post_menu_event(e, Some(thread), None, cx);
+    }
+
+    /// A menu of another module's items at `at`, on a post (dd-files' file tiles), drawn and keyed as a post's menu
+    /// is: each `item(title, Run::Call(MenuCall::new(…)))`, a line above one with `line: true`.
+    pub(crate) fn open_items_menu(&mut self, thread: &str, post: &str, at: Point<Pixels>, items: Vec<Item>, cx: &mut Context<Self>) {
+        self.post_menu = Some(PostMenu { thread: thread.to_string(), post: post.to_string(), at, mine: false, items, react: false, side: None });
+        cx.notify();
     }
 
     /// A post's menu, at `at`; `full`: a right-click's.
@@ -316,8 +362,8 @@ impl Root {
         if let Some((menu, run)) = self.post_menu_deferred.take() {
             self.post_menu_run(&menu, run, window, cx);
         }
-        // and a workflow w asked for, once its view is there (post_keys.rs)
-        self.post_keys_frame(cx);
+        // and a workflow w asked for once its view is there, a decision's Other… (post_keys.rs)
+        self.post_keys_frame(window, cx);
         forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
     }
 
@@ -481,6 +527,7 @@ impl Root {
             }
             Run::Edit => self.edit_where_shown(thread, post, window, cx),
             Run::Delete => self.ask_delete(thread, post, window, cx),
+            Run::Call(f) => (f.0)(self, window, cx),
         }
         cx.notify();
     }
@@ -903,6 +950,49 @@ mod tests {
         emit(&root, cx, next_posts::PostEvent::More { post: need.post.clone(), at });
         assert_eq!(menu(&root, cx).map(|m| m.post), Some(need.post.clone()), "the ⋯ opens its menu");
         assert!(!labels(&root, cx, A_POST_MENU).contains(&"Mark Complete".to_string()));
+    }
+
+    /// A reaction right-clicked: who put it there, each opening their profile; a decision's Other…: the reply box takes
+    /// your own words as its answer, the keys in it.
+    #[gpui::test]
+    fn who_reacted_opens_their_profiles_and_other_answers_in_your_words(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _, _, decision) = window(cx);
+        let at = gpui::point(px(200.), px(150.));
+        emit(&root, cx, next_posts::PostEvent::Reactors { post: decision.clone(), at, who: vec!["velocity".into(), "cairn".into()] });
+        assert_eq!(labels(&root, cx, A_POST_MENU), ["Open @velocity", "Open @cairn"]);
+        let asked = cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let m = r.post_menu.clone().unwrap();
+                r.post_menu_run(&m, Run::OpenAuthor("cairn".into()), window, cx);
+                r.refs_deferred.as_ref().map(|x| x.title.clone())
+            })
+        });
+        assert_eq!(asked.as_deref(), Some("cairn"), "their profile asked for");
+        emit(&root, cx, next_posts::PostEvent::Other { post: decision.clone() });
+        draw(cx);
+        let reply = root.read_with(cx, |r, _| r.reply.clone());
+        assert_eq!(reply.read_with(cx, |r, _| r.editing().map(|e| (e.post.clone(), e.answer))), Some((decision, true)));
+    }
+
+    /// Another module's menu (dd-files' file tiles): its items drawn and in the tree as a post menu's, the one pressed
+    /// run with the window on the next frame.
+    #[gpui::test]
+    fn another_modules_items_open_as_a_menu_and_run_when_pressed(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _, thread, decision) = window(cx);
+        let at = gpui::point(px(200.), px(150.));
+        root.update(cx, |r, cx| {
+            let said = |words: &'static str| MenuCall::new(move |r: &mut Root, _, cx| {
+                r.status = words.into();
+                cx.notify();
+            });
+            let items = vec![item("Open File", Run::Call(said("opened"))), item("Copy Link", Run::Call(said("copied")))];
+            r.open_items_menu(&thread, &decision, at, items, cx);
+        });
+        draw(cx);
+        assert_eq!(labels(&root, cx, A_POST_MENU), ["Open File", "Copy Link"]);
+        press(&root, cx, "Copy Link");
+        assert_eq!(status(&root, cx), "copied");
+        assert!(menu(&root, cx).is_none());
     }
 
     /// Copy Text, Copy Link: on the clipboard, the status line saying so (Swift's notices).

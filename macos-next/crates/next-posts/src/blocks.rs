@@ -112,6 +112,14 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
         Some(Family::ExtensionAnswer(a)) => extension_view(a, p),
+        // an extension's own block: its standard fallback blocks, as the apps draw it where its page doesn't fit
+        // (blocks.proto's Custom); none to fall back on, a word for it
+        Some(Family::Custom(c)) if !c.fallback.is_empty() => div()
+            .flex()
+            .flex_col()
+            .gap(rems(0.5))
+            .children(c.fallback.iter().enumerate().map(|(j, f)| block_view(f, bx, block_ix * 100 + 50 + j)))
+            .into_any_element(),
         Some(Family::Custom(_)) => small(p, "[an extension's block]").into_any_element(),
         _ => div().into_any_element(),
     }
@@ -1030,6 +1038,25 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     false,
                     move |cx| c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx),
                 ));
+            }
+            // Other…: your own words as the answer, in the reply box (DecisionCard.swift's yourWords)
+            if open && me_decides {
+                let (c3, post) = (ctx.clone(), bx.post.to_string());
+                col = col.child(
+                    div()
+                        .id(SharedString::from(format!("{key}-other")))
+                        .debug_selector({
+                            let k = key.clone();
+                            move || format!("decision-other {k}")
+                        })
+                        .pl(pt(8.))
+                        .text_size(rems(0.8125))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.accent)
+                        .cursor_pointer()
+                        .child("Other…")
+                        .on_click(move |_, _, cx| c3.emit(PostEvent::Other { post: post.clone() }, cx)),
+                );
             }
             if let Some(text) = a.answer.as_option().and_then(|x| x.text.clone()).filter(|_| chosen.is_none()) {
                 col = col.child(small(p, format!("“{text}”")));

@@ -7,6 +7,7 @@
 //!   - o replies in its side thread, its box ready (in a side thread: that side thread's box)
 //!   - u goes to the post it answers, as a click on its quote does
 //!   - z opens every long changed file folded in it, or folds them again (FoldKeys)
+//!
 //! With no post picked, each picks the newest first (PostKeys.picksFirst). In an archived thread, r and o say so
 //! (ThreadArchiveKeys). ⇧T opens Link to Task…'s picker (link_task.rs), whose keys come first while it's up.
 //!
@@ -44,6 +45,9 @@ pub struct PostKeys {
     pub workflow: Option<String>,
     /// Link to Task…'s picker, while it's up (link_task.rs)
     pub link: Option<super::link_task::LinkTask>,
+    /// a decision's Other…, for the next frame (a thread panel takes the keys first): its thread, its post, and the
+    /// side thread it was in
+    pub answer: Option<(String, String, Option<String>)>,
 }
 
 /// The workflow a post links: the first core found in its words (WorkflowRefs.links), by name.
@@ -66,7 +70,7 @@ impl Root {
 
     /// One of KEYS on a side thread's selected post (its panel `key`); none picked: its newest is picked first.
     pub(super) fn run_side_post_key(&mut self, key: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let side = self.panels.inside.get(key).or(match self.panels.held.get(key) {
+        let side = self.panels.inside.get(key).or_else(|| match self.panels.held.get(key) {
             Some(super::panels::Panel::Side(s)) => Some(s),
             _ => None,
         });
@@ -224,11 +228,42 @@ impl Root {
     fn show_workflow(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.run("go.workflows", window, cx);
         self.post_keys.workflow = Some(name);
-        self.post_keys_frame(cx);
+        self.post_keys_frame(window, cx);
     }
 
-    /// Each frame: a workflow w asked for, shown once its Workflows view is there.
-    pub(super) fn post_keys_frame(&mut self, cx: &mut Context<Self>) {
+    /// A decision's Other… (DecisionCard.swift): the reply box of the thread or side thread it's in, the keys in it,
+    /// takes your own words as its answer (next-reply's `answer_in_words`).
+    fn answer_in_words(&mut self, thread: &str, post: &str, side: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(root) = side {
+            self.open_side(thread, root, (root != post).then_some(post), super::panels::SidePlace::Inside, true, window, cx);
+            let reply = self.panels.inside.values().chain(self.panels.held.values().filter_map(|h| match h {
+                super::panels::Panel::Side(s) => Some(s),
+                _ => None,
+            })).find(|s| s.thread == thread && s.root == root).map(|s| s.reply.clone());
+            if let Some(r) = reply {
+                r.update(cx, |r, cx| {
+                    r.answer_in_words(thread, post, cx);
+                    r.focus(cx);
+                });
+            }
+            return;
+        }
+        if !self.show_thread(thread, cx) {
+            return;
+        }
+        self.ring_off(cx);
+        self.area = super::Area::Thread;
+        self.reply.update(cx, |r, cx| {
+            r.answer_in_words(thread, post, cx);
+            r.focus(cx);
+        });
+    }
+
+    /// Each frame: a decision's Other…, and a workflow w asked for, shown once its Workflows view is there.
+    pub(super) fn post_keys_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((thread, post, side)) = self.post_keys.answer.take() {
+            self.answer_in_words(&thread, &post, side.as_deref(), window, cx);
+        }
         let Some(name) = self.post_keys.workflow.clone() else { return };
         let panel = self.panels.focused_key().and_then(|k| match self.panels.held.get(&k) {
             Some(super::panels::Panel::Workflows(v)) => Some(v.clone()),

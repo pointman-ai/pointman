@@ -211,11 +211,14 @@ impl Root {
                 })
                 .on_click(cx.listener(move |root, _, _, cx| root.link_pick(&row, cx)))
         });
-        let said = match () {
-            _ if !rows.is_empty() => None,
-            _ if waiting => Some("Finding tasks…"),
-            _ if l.query.trim().is_empty() => Some("No suggestions: type to find a task"),
-            _ => Some("No task matches"),
+        let said = if !rows.is_empty() {
+            None
+        } else if waiting {
+            Some("Finding tasks…")
+        } else if l.query.trim().is_empty() {
+            Some("No suggestions: type to find a task")
+        } else {
+            Some("No task matches")
         };
         let field = div()
             .relative()
@@ -370,14 +373,20 @@ mod tests {
         assert_eq!(picker(&root, cx).map(|l| l.post), Some(decision.clone()));
         let s = fixture.borrow().task_suggestions(&decision).unwrap();
         assert!(s.len() >= 2, "{s:?}");
-        let tree = root.read_with(cx, |r, cx| next_ui::a11y::Screen::fragment(r, cx));
+        let tree = root.read_with(cx, |r, cx| {
+            use next_ui::a11y::Screen;
+            r.fragment(cx)
+        });
         assert_eq!(tree.focus, Some(NodeId(A_LINK_FIELD)), "the field has the focus");
         assert!(key(&root, cx, "down"));
         assert!(key(&root, cx, "enter"));
         assert!(picker(&root, cx).is_none(), "closed");
-        assert_eq!(task_ids(&fixture, &thread, &decision), [s[1].task.clone()]);
+        assert_eq!(task_ids(&fixture, &thread, &decision), std::slice::from_ref(&s[1].task));
         assert_eq!(status(&root, cx), post_tasks::linked_said(&s[1].task_ref));
+        // the decision again (a board change can move the window's pick), then ⇧T
+        select(&root, cx, &fixture, &thread, &decision);
         assert!(run(&root, cx, "post.link_task"));
+        assert_eq!(picker(&root, cx).map(|l| (l.post, l.linked)), Some((decision.clone(), vec![s[1].task.clone()])), "on the decision, its task known");
         let name = s[1].task_ref.clone();
         root.update(cx, |r, _| {
             if let Some(l) = r.post_keys.link.as_mut() {
@@ -392,7 +401,7 @@ mod tests {
         root.update(cx, |r, _| r.post_keys.link.as_mut().unwrap().at = ix);
         assert!(key(&root, cx, "enter"));
         assert_eq!(status(&root, cx), "Already linked");
-        assert_eq!(task_ids(&fixture, &thread, &decision), [s[1].task.clone()], "nothing more");
+        assert_eq!(task_ids(&fixture, &thread, &decision), std::slice::from_ref(&s[1].task), "nothing more");
         assert!(key(&root, cx, "escape"));
         assert!(picker(&root, cx).is_none(), "Esc: backed out");
     }

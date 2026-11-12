@@ -2973,7 +2973,7 @@ impl Root {
                         next_posts::ctx::PostEvent::Decide { post, approve } => {
                             let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                         }
-                        e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. }) => {
+                        e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));
                         }
                         _ => {}

@@ -2,6 +2,10 @@
 //! post's words in the box under an "Editing your post" line; Return saves them to the post (`Board::edit_post`, Swift's
 //! EditPostSheet's Save), Esc or the line's × leaves them as they were. The draft that was in the box waits meanwhile
 //! and comes back after, as it was: an edit is never saved as a draft, and never sent as a new post.
+//!
+//! A decision answered in your own words (VEL-101, DecisionCard.swift's "Other…") is the same: the box empties under
+//! a "Your answer" line, Return sends its words as the decision's answer (`Board::answer_ask` with words), ⇧↩ starting
+//! a line as the reply box's keys do (MB-853), and Esc leaves it unanswered, the draft back.
 
 use gpui::{AnyElement, Context, div, prelude::*};
 use next_theme::palette;
@@ -16,6 +20,8 @@ pub const A_EDIT_CANCEL: u64 = 110_007;
 
 /// What the box says while it edits (its placeholder, the line over it).
 pub const EDITING: &str = "Editing your post";
+/// What it says while it answers a decision in your own words.
+pub const ANSWERING: &str = "Your answer";
 
 /// The post being edited, and what the box had before.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +30,8 @@ pub struct Editing {
     pub post: String,
     /// the box's text before the edit (its draft): back after
     pub draft: String,
+    /// a decision answered in your own words (`post` asks it), not your post edited
+    pub answer: bool,
 }
 
 /// The edit went: its post's id.
@@ -43,7 +51,7 @@ impl ReplyBox {
             Some(e) => e.draft,
             None => draft,
         };
-        self.editing = Some(Editing { thread: thread.to_string(), post: post.to_string(), draft });
+        self.editing = Some(Editing { thread: thread.to_string(), post: post.to_string(), draft, answer: false });
         self.input.update(cx, |t, cx| {
             t.set_text(words, cx);
             t.set_placeholder(EDITING, cx);
@@ -52,6 +60,17 @@ impl ReplyBox {
         self.input.update(cx, |t, _| t.set_menu_open(false));
         self.error = None;
         self.want_focus = true;
+        cx.notify();
+    }
+
+    /// "Other…" on a decision (`post`, in `thread`): the box empties for your own words, Return sending them as its
+    /// answer; the draft waits meanwhile, as an edit's does.
+    pub fn answer_in_words(&mut self, thread: &str, post: &str, cx: &mut Context<Self>) {
+        self.edit(thread, post, "", cx);
+        if let Some(e) = self.editing.as_mut() {
+            e.answer = true;
+        }
+        self.input.update(cx, |t, cx| t.set_placeholder(ANSWERING, cx));
         cx.notify();
     }
 
@@ -65,11 +84,11 @@ impl ReplyBox {
         let Some(e) = self.editing.clone() else { return };
         let words = self.input.read(cx).value().trim().to_string();
         if words.is_empty() {
-            self.error = Some("A post needs some words: Esc leaves it as it was".into());
+            self.error = Some(if e.answer { "An answer needs some words: Esc leaves it unanswered" } else { "A post needs some words: Esc leaves it as it was" }.into());
             cx.notify();
             return;
         }
-        let done = self.board.borrow_mut().edit_post(&e.post, &words);
+        let done = if e.answer { self.board.borrow_mut().answer_ask(&e.post, None, Some(&words)) } else { self.board.borrow_mut().edit_post(&e.post, &words) };
         match done {
             Ok(()) => {
                 self.end_edit(cx);
@@ -108,7 +127,7 @@ impl ReplyBox {
 
     /// The line over the box while it edits, in the quote's place and look: what it's doing, and × to stop.
     pub(crate) fn edit_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.editing.as_ref()?;
+        let answer = self.editing.as_ref()?.answer;
         let p = palette(cx);
         Some(
             div()
@@ -121,8 +140,12 @@ impl ReplyBox {
                 .border_l_2()
                 .border_color(p.highlight)
                 .child(track(&self.rects, A_EDIT))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(EDITING))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(p.dim).child("Return saves · Esc leaves it as it was"))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(if answer { ANSWERING } else { EDITING }))
+                .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(p.dim).child(if answer {
+                    "Return sends it as your answer · ⇧↩ new line · Esc leaves it unanswered"
+                } else {
+                    "Return saves · Esc leaves it as it was"
+                }))
                 .child(
                     div()
                         .id("reply-edit-cancel")
@@ -142,11 +165,13 @@ impl ReplyBox {
 
     /// Its nodes for the accessibility tree: the line, and its button.
     pub(crate) fn edit_nodes(&self, bounds: &dyn Fn(&mut Node, u64), add: &mut dyn FnMut(u64, Node)) {
-        if self.editing.is_none() {
-            return;
-        }
+        let Some(e) = self.editing.as_ref() else { return };
         let mut n = Node::new(Role::GenericContainer);
-        n.set_label(format!("{EDITING}: Return saves, Escape leaves it as it was"));
+        n.set_label(if e.answer {
+            format!("{ANSWERING}: Return sends it, Escape leaves it unanswered")
+        } else {
+            format!("{EDITING}: Return saves, Escape leaves it as it was")
+        });
         bounds(&mut n, A_EDIT);
         add(A_EDIT, n);
         let mut c = Node::new(Role::Button);
@@ -186,6 +211,33 @@ mod tests {
 
     fn press(w: &WindowHandle<ReplyBox>, cx: &mut TestAppContext) {
         w.update(cx, |r, window, cx| r.input.update(cx, |t, cx| t.dispatch_submit(window, cx))).unwrap();
+    }
+
+    /// VEL-101, "Other…": the box empties under "Your answer" (the draft waiting); Return sends its words as the
+    /// decision's answer, not as a post of its own, and the draft comes back; Esc leaves a decision unanswered.
+    #[gpui::test]
+    fn other_answers_a_decision_in_your_own_words(cx: &mut TestAppContext) {
+        let (w, board) = setup(cx);
+        // the fixture's first open decision (setup's board is a fixture as it starts)
+        let (thread, decision) = FixtureBoard::new().first_open_decision().unwrap();
+        w.update(cx, |r, _, cx| r.open(Target::thread(&thread), cx)).unwrap();
+        type_text(&w, cx, "half a reply");
+        w.update(cx, |r, _, cx| r.answer_in_words(&thread, &decision, cx)).unwrap();
+        assert_eq!(text(&w, cx), "", "emptied for your words");
+        assert_eq!(w.read_with(cx, |r, _| (r.placeholder(), r.editing().map(|e| e.answer))).unwrap(), (ANSWERING.to_string(), Some(true)));
+        // Esc: unanswered, the draft back
+        assert!(w.update(cx, |r, _, cx| r.cancel_edit(cx)).unwrap());
+        assert_eq!(text(&w, cx), "half a reply");
+        w.update(cx, |r, _, cx| r.answer_in_words(&thread, &decision, cx)).unwrap();
+        type_text(&w, cx, "Neither: ship on Monday");
+        let before = board.borrow().posts(&thread).len();
+        press(&w, cx);
+        let p = board.borrow().posts(&thread).into_iter().find(|p| p.id == decision).unwrap();
+        let ans = posts::ask_of(&p).and_then(|a| a.answer.as_option().cloned()).expect("answered");
+        assert_eq!((ans.choice, ans.text.as_deref()), (None, Some("Neither: ship on Monday")));
+        assert_eq!(board.borrow().posts(&thread).len(), before + 1, "your answer, as core posts it: no post of its own besides");
+        assert_eq!(text(&w, cx), "half a reply", "the draft back");
+        assert!(w.read_with(cx, |r, _| r.editing().is_none()).unwrap());
     }
 
     /// your reply in thr_30001, to edit
