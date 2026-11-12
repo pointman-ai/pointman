@@ -3,7 +3,7 @@
 //! of MenuItems, the first with the focus; a click outside, or Esc, closes it. Edit from the tree waits for the next
 //! draw, which has the window its text box needs.
 
-use gpui::{AnyElement, Context, Pixels, Point, div, prelude::*, px};
+use gpui::{AnyElement, Context, Pixels, Point, anchored, deferred, div, prelude::*, px};
 use next_theme::palette;
 use next_theme::tokens::{self, Fill, Radius, Space, pt};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -142,23 +142,28 @@ impl TodayView {
                     v.menu = None;
                     cx.notify();
                 }))
+                // `at` is in the window's points (the click's, its row's box): there, kept inside the window, and over
+                // the panels beside Today, as the post menu is
                 .child(
-                    div()
-                        .id("todo-menu")
-                        .occlude()
-                        .absolute()
-                        .child(track(&self.rects, A_MENU))
-                        .left(at.x)
-                        .top(at.y)
-                        .min_w(pt(160.))
-                        .p(pt(Space::XS))
-                        .rounded(pt(Radius::CONTROL))
-                        .border_1()
-                        .border_color(p.edge)
-                        .bg(p.surface)
-                        .shadow_md()
-                        .text_color(p.text)
-                        .children(rows),
+                    deferred(
+                        anchored().position(at).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(
+                            div()
+                                .id("todo-menu")
+                                .occlude()
+                                .relative()
+                                .child(track(&self.rects, A_MENU))
+                                .min_w(pt(160.))
+                                .p(pt(Space::XS))
+                                .rounded(pt(Radius::CONTROL))
+                                .border_1()
+                                .border_color(p.edge)
+                                .bg(p.surface)
+                                .shadow_md()
+                                .text_color(p.text)
+                                .children(rows),
+                        ),
+                    )
+                    .with_priority(1),
                 )
                 .into_any_element(),
         )
