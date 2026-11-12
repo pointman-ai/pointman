@@ -18,6 +18,8 @@ pub mod task_close;
 pub mod task_pick;
 // dd-tasks: a project's settings, ⌘I (VEL-104)
 pub mod project_settings;
+// dd-tasks: the Roadmap, every open project's plan on one chart (VEL-104)
+pub mod roadmap;
 
 use std::collections::HashMap;
 
@@ -153,6 +155,8 @@ enum Page {
     List,
     Project,
     Task(String),
+    /// dd-tasks (VEL-104): every open project's plan (roadmap.rs)
+    Roadmap,
 }
 
 /// What a node says, noted as the view draws it, for the accessibility tree.
@@ -288,6 +292,8 @@ pub struct ProjectsView {
     /// dd-tasks: the open board's settings are up, and core's refusal of the last change (project_settings.rs)
     settings_open: bool,
     settings_failed: Option<String>,
+    /// dd-tasks: the Roadmap's opened projects and where Back goes from it (roadmap.rs)
+    road: roadmap::Road,
 }
 
 /// The screen: the projects list.
@@ -332,6 +338,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             pick: None,
             settings_open: false,
             settings_failed: None,
+            road: roadmap::Road::default(),
         }
     })
 }
@@ -423,6 +430,10 @@ impl ProjectsView {
     /// `projects.back`: from a task to its board, from a board to the list behind it. A board with no list behind it
     /// stays.
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        // dd-tasks: from the Roadmap, where it was opened from (roadmap.rs)
+        if self.page == Page::Roadmap {
+            return self.leave_roadmap(cx);
+        }
         self.page = match self.page {
             Page::Task(_) => Page::Project,
             Page::Project if self.from_list => Page::List,
@@ -517,7 +528,7 @@ impl ProjectsView {
         match r.kind {
             RowKind::Task => self.items.iter().any(|i| i.id == r.id),
             RowKind::Epic => self.items.iter().any(|i| i.id == r.id && i.scheduled()),
-            RowKind::Unscheduled => false,
+            RowKind::Unscheduled | RowKind::Initiative | RowKind::Project => false,
         }
     }
 
@@ -580,6 +591,10 @@ impl ProjectsView {
     /// `projects.zoom_in` / `projects.zoom_out`: the Timeline's days across, one step.
     pub fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
         let mid = self.origin.adding((self.days / 2.0) as i32);
+        // dd-tasks: past Quarter the Timeline turns into the Roadmap, and back (roadmap.rs)
+        if self.rezoom(gantt::zoom::clamp(self.days * factor, true), mid, cx) {
+            return;
+        }
         self.days = gantt::zoom::clamp(self.days * factor, false);
         self.origin = mid.adding(-((self.days / 2.0) as i32));
         cx.notify();
@@ -587,6 +602,10 @@ impl ProjectsView {
 
     pub fn set_stop(&mut self, stop: Stop, cx: &mut Context<Self>) {
         let mid = self.origin.adding((self.days / 2.0) as i32);
+        // dd-tasks: the Roadmap's stop, or a nearer one from the Roadmap (roadmap.rs)
+        if self.rezoom(stop.days(), mid, cx) {
+            return;
+        }
         self.days = gantt::zoom::clamp(stop.days(), false);
         self.origin = mid.adding(-((self.days / 2.0) as i32));
         cx.notify();
@@ -644,6 +663,7 @@ impl ProjectsView {
         match &self.page {
             Page::List => "Projects".into(),
             Page::Project => format!("{} · {}", self.key, self.tab.title()),
+            Page::Roadmap => "Roadmap".into(),
             Page::Task(id) => self.tasks.iter().find(|t| &t.id == id).map(|t| t.r#ref.clone()).unwrap_or_default(),
         }
     }
@@ -853,6 +873,7 @@ impl ProjectsView {
         let title = match &self.page {
             Page::List => Some("Projects".to_string()),
             Page::Project => None,
+            Page::Roadmap => Some("Roadmap".to_string()),
             Page::Task(_) => Some(self.task().map(|t| format!("{} · {}", t.r#ref, task_title(t))).unwrap_or_default()),
         };
         // the board's picker stands on the board with no line under it (ProjectBoard.swift, mac-board-*.png); the list's and
@@ -867,6 +888,7 @@ impl ProjectsView {
         let back = match self.page {
             Page::Task(_) => Some("Back to the board"),
             Page::Project if self.from_list => Some("Back to Projects"),
+            Page::Roadmap => self.roadmap_back(),
             _ => None,
         };
         if let Some(what) = back {
@@ -877,6 +899,10 @@ impl ProjectsView {
             row = row.child(
                 div().relative().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_size(rems(1.1)).child(head).child(title),
             );
+        }
+        // dd-tasks: the projects list opens the Roadmap (roadmap.rs)
+        if self.page == Page::List && !self.chooser {
+            row = row.child(self.roadmap_button(p, cx));
         }
         if self.page == Page::Project {
             // the view's picker as ProjectBoard's (ProjectBoard.swift:231), a segmented control: the picked segment in the
@@ -1372,6 +1398,8 @@ impl ProjectsView {
             bar = bar.child(self.button(A_STOP0 + i as u64, stop.title(), on, p, cx, move |v, cx| v.set_stop(stop, cx)));
         }
         bar = bar
+            // dd-tasks: the fourth stop, the Roadmap (roadmap.rs)
+            .child(self.roadmap_stop(p, cx))
             .child(self.button(A_ZOOM_OUT, "Zoom out", false, p, cx, |v, cx| v.zoom_by(gantt::zoom::STEP, cx)))
             .child(self.button(A_ZOOM_IN, "Zoom in", false, p, cx, |v, cx| v.zoom_by(1.0 / gantt::zoom::STEP, cx)))
             .child(div().flex_1())
@@ -1494,7 +1522,7 @@ impl ProjectsView {
                             cx.notify();
                         }
                         RowKind::Task => v.open_task(&id, cx),
-                        RowKind::Epic => {}
+                        RowKind::Epic | RowKind::Initiative | RowKind::Project => {}
                     })),
             );
         }
@@ -1884,6 +1912,8 @@ impl Render for ProjectsView {
             (Page::Project, Tab::Board) => self.board(&p, cx),
             (Page::Project, Tab::Timeline) => self.timeline(&p, cx),
             (Page::Project, Tab::Schedule) => self.schedule(&p, cx),
+            // dd-tasks (roadmap.rs)
+            (Page::Roadmap, _) => self.roadmap_el(&p, cx),
         };
         let toast = self.toast(&p, cx);
         let root = self.node(A_ROOT, Role::Group, self.page_title(), false, false);
@@ -2024,6 +2054,7 @@ impl Screen for ProjectsView {
             i if card::clicks(i) => return self.card_click(i, cx),
             i if task_pick::clicks(i) => return self.pick_click(i, cx),
             i if project_settings::clicks(i) => return self.settings_click(i, cx),
+            i if roadmap::clicks(i) => return self.road_click(i, cx),
             i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
                 let rows = self.plan().timeline(self.today, self.unscheduled);
                 if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {

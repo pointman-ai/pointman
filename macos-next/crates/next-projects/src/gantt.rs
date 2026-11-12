@@ -513,6 +513,10 @@ pub enum RowKind {
     Epic,
     Task,
     Unscheduled,
+    /// dd-tasks (VEL-104): the Roadmap's heading over an initiative's projects (roadmap.rs)
+    Initiative,
+    /// dd-tasks (VEL-104): a project's lane on the Roadmap, one bar until it's opened onto its epics
+    Project,
 }
 
 /// One row of the Timeline: an epic, a task, or the heading of Not scheduled.
@@ -539,6 +543,8 @@ impl Row {
             RowKind::Epic => 1.9,
             RowKind::Task => 1.75,
             RowKind::Unscheduled => 2.25,
+            RowKind::Initiative => 1.9,
+            RowKind::Project => 2.125,
         }
     }
 }

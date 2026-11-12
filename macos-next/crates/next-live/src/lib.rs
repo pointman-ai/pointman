@@ -87,6 +87,8 @@ enum Want {
     Tasks(String),
     /// a project's epics (task_writes.rs)
     Epics(String),
+    /// dd-tasks (VEL-104): the open initiatives, for the Roadmap's headings (ListInitiatives; task_close.rs)
+    Initiatives,
     Attention,
     Read(String),
     /// your terminals open now (ListTerminals)
@@ -244,6 +246,8 @@ struct State {
     post_writes: posts::PostWrites,
     /// dd-tasks (VEL-104): Open the Mention's finds (thread_writes.rs)
     lists: thread_writes::Kept,
+    /// dd-tasks (VEL-104): the open initiatives once read, for the Roadmap (task_close.rs)
+    initiatives: Option<Vec<next_board::pb::Initiative>>,
 }
 
 struct Shared {
@@ -872,6 +876,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::WorkflowEvents(n) => workflow_writes::events_of(shared, client, n),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
+        Want::Initiatives => task_close::initiatives_of(shared, client),
         Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
         Want::File(f) => files::file_of(shared, client, f),
         Want::Search(q) => search::search_of(shared, client, q),
@@ -2493,6 +2498,19 @@ impl Board for LiveBoard {
             return Err(why);
         }
         task_close::set_auto(&self.shared, &self.client, key, on)
+    }
+
+    /// dd-tasks (VEL-104): asked for the first time the Roadmap draws, then kept
+    fn initiatives(&self) -> Vec<next_board::pb::Initiative> {
+        let st = self.shared.state.lock().unwrap();
+        match &st.initiatives {
+            Some(got) => got.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Initiatives);
+                vec![]
+            }
+        }
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)

@@ -1502,6 +1502,11 @@ pub trait Board {
     fn set_project_auto(&mut self, _key: &str, _on: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// The open initiatives in their order (ListInitiatives), that the Roadmap puts projects under (next-projects
+    /// roadmap.rs); none until they've come
+    fn initiatives(&self) -> Vec<pb::Initiative> {
+        vec![]
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and

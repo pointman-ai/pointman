@@ -196,6 +196,13 @@ pub(crate) fn set_auto(shared: &Arc<Shared>, client: &Client, key: &str, on: boo
     Ok(())
 }
 
+/// The open initiatives in core's order (ListInitiatives): the Roadmap's headings (next-projects roadmap.rs).
+pub(crate) fn initiatives_of(shared: &Shared, client: &Client) -> Result<(), String> {
+    let got: next_board::pb::ListInitiativesResponse = crate::call(client, "ListInitiatives", serde_json::json!({"page": {"limit": 100}}))?;
+    shared.state.lock().unwrap().initiatives = Some(got.initiatives);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
