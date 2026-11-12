@@ -141,8 +141,9 @@ mod tests {
             r.open_link("pointman://thread/30003", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
-        let side = root.update_in(cx, |r, window, cx| r.make_side("thr_30003", "post_70008", window, cx));
-        let ctx = side.posts.read_with(cx, |v, _| v.ctx().clone());
+        root.update_in(cx, |r, window, cx| r.open_side("thr_30003", "post_70008", None, panels::SidePlace::Inside, false, window, cx));
+        let posts = root.read_with(cx, |r, _| r.keyed_side().map(|(_, s)| s.posts.clone())).expect("the side thread is open");
+        let ctx = posts.read_with(cx, |v, _| v.ctx().clone());
         cx.update(|_, cx| ctx.emit(next_posts::PostEvent::OpenFile { file: "file_9001".into(), version: Some("ver_9101".into()) }, cx));
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("thr_30003".into()))));
