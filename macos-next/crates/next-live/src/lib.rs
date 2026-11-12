@@ -35,6 +35,7 @@ mod search;
 mod settings;
 mod sides;
 mod profiles;
+mod task_close;
 mod task_writes;
 mod tasks;
 mod thread_writes;
@@ -2420,6 +2421,24 @@ impl Board for LiveBoard {
 
     fn take_mention(&mut self, thread: &str) -> Option<next_board::thread_writes::Found> {
         self.shared.state.lock().unwrap().lists.found.remove(thread)
+    }
+
+    fn close_task(&mut self, task: &str, how: next_board::task_close::TaskClose) -> Result<(), String> {
+        if let Some(why) = self.withheld("closing the task", None) {
+            return Err(why);
+        }
+        task_close::close(&self.shared, &self.client, task, how)
+    }
+
+    fn delete_task(&mut self, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the task", None) {
+            return Err(why);
+        }
+        task_close::delete(&self.shared, &self.client, task)
+    }
+
+    fn can_delete_tasks(&self) -> bool {
+        self.shared.state.lock().unwrap().owns_workspace.unwrap_or(false)
     }
 
     /// a machine's settings change: never from a client held to one thread (it names no thread)

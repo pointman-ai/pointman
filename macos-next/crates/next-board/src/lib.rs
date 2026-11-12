@@ -40,6 +40,7 @@ pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod profiles;
+pub mod task_close;
 pub mod task_writes;
 pub mod tasks;
 pub mod terminal_stream;
@@ -1443,6 +1444,19 @@ pub trait Board {
     /// on its way (or nothing was asked)
     fn take_mention(&mut self, _thread: &str) -> Option<thread_writes::Found> {
         None
+    }
+    /// Closes an open task as done, not needed or a duplicate (TransitionTask {task, to: done, outcome, duplicate_of};
+    /// task_close.rs), shown closed at once
+    fn close_task(&mut self, _task: &str, _how: task_close::TaskClose) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Deletes a task for good (DeleteTask), gone at once; asked first by the window
+    fn delete_task(&mut self, _task: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Whether you can delete tasks: the workspace's owners and admins (core's rule; others don't see Delete…)
+    fn can_delete_tasks(&self) -> bool {
+        false
     }
 }
 
@@ -3056,6 +3070,15 @@ impl Board for FixtureBoard {
     }
     fn take_mention(&mut self, thread: &str) -> Option<thread_writes::Found> {
         self.take_mention_now(thread)
+    }
+    fn close_task(&mut self, task: &str, how: task_close::TaskClose) -> Result<(), String> {
+        self.write_close(task, &how)
+    }
+    fn delete_task(&mut self, task: &str) -> Result<(), String> {
+        self.write_delete(task)
+    }
+    fn can_delete_tasks(&self) -> bool {
+        self.workspace.owns()
     }
     // dd-notify
     fn inbox_items(&self) -> Option<Vec<notify::Item>> {
