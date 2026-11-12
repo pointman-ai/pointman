@@ -2898,6 +2898,13 @@ impl Root {
                         next_posts::ctx::PostEvent::Open(link) => {
                             let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
                         }
+                        // dd-files: a file tile, in its panel (asset_links.rs)
+                        next_posts::ctx::PostEvent::OpenFile { file, version } => {
+                            let _ = root.update(cx, |r, cx| {
+                                let thread = r.current_thread();
+                                r.open_post_file(&file, version, thread, cx)
+                            });
+                        }
                         next_posts::ctx::PostEvent::Pressed => {
                             let _ = root.update(cx, |r, cx| {
                                 r.press_wanted = Some(view);

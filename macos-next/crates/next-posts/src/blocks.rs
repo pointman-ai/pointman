@@ -919,11 +919,12 @@ pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
         let tile_id = SharedString::from(format!("{}-f{block_ix}-{i}", bx.post));
         let c2 = ctx.clone();
         let f2 = file.clone();
+        let v2 = fr.version.as_option().map(|v| v.id.clone());
         let tile = div()
             .id(tile_id)
             .relative()
             .cursor_pointer()
-            .on_click(move |_, _, cx| c2.emit(PostEvent::OpenFile(f2.clone()), cx))
+            .on_click(move |_, _, cx| c2.emit(PostEvent::OpenFile { file: f2.clone(), version: v2.clone() }, cx))
             .child(track(&ctx.rects, node))
             .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {file}")), |d| d.child(crate::ring::mark(ctx, p, false)));
         let el = if is_image {

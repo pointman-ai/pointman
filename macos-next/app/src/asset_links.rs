@@ -3,6 +3,9 @@
 //! a video or audio at that moment once its player has it (next-files' asset_link.rs). A panel needs the window, so the
 //! link waits for the frame, as a task ref's card does.
 //!
+//! A file tile in a post (VEL-102) opens the same way, at the version the post attached, its Files screen on the post's
+//! thread (Swift's Attachment.route: `.asset(…, thread:)`): `open_post_file`, which every view of posts calls.
+//!
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use gpui::{Context, Window};
@@ -15,19 +18,28 @@ pub struct At {
     pub file: String,
     pub version: Option<String>,
     pub seek: Option<f64>,
+    /// the thread whose files its Files screen lists (none: the thread you were last in)
+    pub thread: Option<String>,
 }
 
 impl Root {
     /// The file's panel, as the frame draws.
     pub(super) fn open_asset(&mut self, file: &str, version: Option<String>, seek: Option<f64>, cx: &mut Context<Self>) {
-        self.asset_at = Some(At { file: file.to_string(), version, seek });
+        self.asset_at = Some(At { file: file.to_string(), version, seek, thread: None });
+        cx.notify();
+    }
+
+    /// A file tile clicked in a post (`PostEvent::OpenFile`), or Enter on it ringed: its panel, as the frame draws, at
+    /// the version the post attached, its Files screen on `thread` (the post's).
+    pub(super) fn open_post_file(&mut self, file: &str, version: Option<String>, thread: Option<String>, cx: &mut Context<Self>) {
+        self.asset_at = Some(At { file: file.to_string(), version, seek: None, thread });
         cx.notify();
     }
 
     /// The frame: a file link waiting, opened in its panel (one already showing the file comes forward at the version).
     pub(super) fn open_asset_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(at) = self.asset_at.take()
-            && self.open_file_panel(&at.file, at.version, at.seek, None, window, cx).is_none()
+            && self.open_file_panel(&at.file, at.version, at.seek, at.thread.as_deref(), window, cx).is_none()
         {
             self.status = "Couldn't open that file".into();
         }
@@ -38,6 +50,7 @@ impl Root {
 mod tests {
     use super::super::panels::{self, task_panels::Card};
     use super::*;
+    use gpui::Entity;
 
     /// A file link in a post opens the file in a panel beside the thread, at the version it names; another link to it,
     /// with a moment, brings the same panel forward, the moment waiting for its player.
@@ -75,6 +88,69 @@ mod tests {
         });
         assert_eq!(seek, Some(("file_9001".to_string(), 12.5)), "the moment waits for its player");
         assert!(root.read_with(cx, |r, _| r.status.is_empty()), "no line saying it can't: {:?}", root.read_with(cx, |r, _| r.status.clone()));
+    }
+
+    /// The File panel beside the thread (none, or one), as (its file, the version it shows, the thread its Files lists).
+    fn file_panel(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        root.read_with(cx, |r, cx| {
+            r.panels.held.values().find_map(|p| match p {
+                panels::Panel::Card(Card::File(v, s)) => {
+                    Some((v.read(cx).file().map(|f| f.id.clone()), v.read(cx).shown_version().map(|v| v.id.clone()), s.thread.clone()))
+                }
+                _ => None,
+            })
+        })
+    }
+
+    /// A file tile clicked in a post (VEL-102): its file in a panel beside the thread, its Files on the post's thread, as
+    /// Swift's tile opens (Attachment.route); at the version the post attached, else its newest. Before, the click did
+    /// nothing: no view of posts took `OpenFile`.
+    #[gpui::test]
+    fn a_file_tile_in_a_post_opens_its_file_in_a_panel(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        root.update(cx, |r, cx| {
+            r.open_link("pointman://thread/30003", cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(file_panel(&root, cx), None, "none yet");
+        let tap = |file: &str, version: Option<&str>, cx: &mut gpui::VisualTestContext| {
+            let v = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts view");
+            let ctx = v.read_with(cx, |v, _| v.ctx().clone());
+            let e = next_posts::PostEvent::OpenFile { file: file.into(), version: version.map(Into::into) };
+            cx.update(|_, cx| ctx.emit(e, cx));
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        // post_70008's file, attached with no version: its newest
+        tap("file_9001", None, cx);
+        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9102".into()), Some("thr_30003".into()))));
+        // attached at its older version: that one, in the same panel
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        tap("file_9001", Some("ver_9101"), cx);
+        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("thr_30003".into()))));
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count, "the same panel, forward");
+        assert!(root.read_with(cx, |r, _| r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
+    }
+
+    /// The same in a side thread's posts: the side thread's handler takes the tile too.
+    #[gpui::test]
+    fn a_file_tile_in_a_side_thread_opens_its_file_in_a_panel(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        let side = root.update_in(cx, |r, window, cx| r.make_side("thr_30003", "post_70008", window, cx));
+        let ctx = side.posts.read_with(cx, |v, _| v.ctx().clone());
+        cx.update(|_, cx| ctx.emit(next_posts::PostEvent::OpenFile { file: "file_9001".into(), version: Some("ver_9101".into()) }, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(file_panel(&root, cx), Some((Some("file_9001".into()), Some("ver_9101".into()), Some("thr_30003".into()))));
+    }
+
+    /// Today's posts send a file tile on as its link (next-today's `file_link`): the link names the file and the version.
+    #[test]
+    fn todays_file_link_names_the_file_and_its_version() {
+        use crate::links::{Link, parse};
+        let want = |v: Option<&str>| Link::File { file: "file_9001".into(), version: v.map(Into::into), seek: None };
+        assert_eq!(parse("pointman://asset/file_9001?v=ver_9101"), want(Some("ver_9101")));
+        assert_eq!(parse("pointman://asset/file_9001"), want(None));
     }
 
     /// `POINTMAN_NEXT_OPEN=asset-panel`, as main.rs opens it, for stills: a thread, and the link's panel beside it.

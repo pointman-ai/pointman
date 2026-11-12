@@ -75,7 +75,8 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
             for fr in &f.files {
                 let Some(file) = fr.file.as_option().map(|x| x.id.clone()) else { continue };
                 let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
-                out.push(Item { id: format!("file {file}"), kind: Kind::File, opens: PostEvent::OpenFile(file), label: format!("File: {name}") });
+                let version = fr.version.as_option().map(|v| v.id.clone());
+                out.push(Item { id: format!("file {file}"), kind: Kind::File, opens: PostEvent::OpenFile { file, version }, label: format!("File: {name}") });
             }
         }
     }
@@ -215,6 +216,28 @@ mod tests {
             labels(files, true),
             ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: report.pdf"]
         );
-        assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile("file_3711".into()));
+        assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile { file: "file_3711".into(), version: None });
+    }
+
+    /// A file the post attached at a version opens at that version, as Swift's tile does (Attachment.route), not its
+    /// newest.
+    #[test]
+    fn a_file_attached_at_a_version_opens_at_it() {
+        use next_board::pb::__buffa::oneof::block::Family;
+        let board = next_board::fixture();
+        let ctx = PostCtx::new(board.clone(), "thr_30003");
+        let mut post = board.borrow().posts("thr_30003").into_iter().find(|p| p.id == "post_70008").unwrap();
+        for b in &mut post.blocks {
+            if let Some(Family::Files(f)) = &mut b.family {
+                for fr in &mut f.files {
+                    if fr.file.as_option().is_some_and(|x| x.id == "file_9001") {
+                        fr.version = next_board::pb::FileVersionRef { id: "ver_9101".into(), ..Default::default() }.into();
+                    }
+                }
+            }
+        }
+        let opens: Vec<_> = items(&post, false, &ctx).into_iter().filter(|i| i.kind == Kind::File).map(|i| i.opens).collect();
+        assert!(opens.contains(&PostEvent::OpenFile { file: "file_9001".into(), version: Some("ver_9101".into()) }), "{opens:?}");
+        assert!(opens.contains(&PostEvent::OpenFile { file: "file_3711".into(), version: None }), "none attached: its newest");
     }
 }

@@ -26,8 +26,9 @@ pub enum PostEvent {
     Decide { post: String, approve: bool },
     /// the quote above a reply: go to the post it answers
     GoTo(String),
-    /// a file tile: open it
-    OpenFile(String),
+    /// a file tile: open it, at the version the post attached (none: its newest), as Swift's tile opens
+    /// (Attachment.route's `.asset`)
+    OpenFile { file: String, version: Option<String> },
     /// a post pressed from the accessibility tree (VoiceOver's press): it's picked, and the keys come to these posts, as
     /// a click on its panel brings them (a row tapped in ThreadView.swift focuses its posts)
     Pressed,
