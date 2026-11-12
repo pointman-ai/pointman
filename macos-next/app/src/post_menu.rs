@@ -266,7 +266,9 @@ impl Root {
     }
 
     /// A menu of another module's items at `at`, on a post (dd-files' file tiles), drawn and keyed as a post's menu
-    /// is: each `item(title, Run::Call(MenuCall::new(…)))`, a line above one with `line: true`.
+    /// is: each `item(title, Run::Call(MenuCall::new(…)))`, a line above one with `line: true`. Its caller is dd-files'
+    /// file_menu.rs, on its own branch until the two merge.
+    #[allow(dead_code)]
     pub(crate) fn open_items_menu(&mut self, thread: &str, post: &str, at: Point<Pixels>, items: Vec<Item>, cx: &mut Context<Self>) {
         self.post_menu = Some(PostMenu { thread: thread.to_string(), post: post.to_string(), at, mine: false, items, react: false, side: None });
         cx.notify();

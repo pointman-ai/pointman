@@ -1431,6 +1431,42 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None);
     }
 
+    /// VEL-101: a drag across a post's fenced code selects its lines as they are written, a new line between them.
+    #[gpui::test]
+    fn a_drag_across_a_posts_code_selects_its_lines(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79501", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Try:\n\n```\nlet a = 1;\nlet b = 2;\n```"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let code = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().find(|r| r.post == "post_79501" && r.text.starts_with("let a")).map(|r| r.layout.bounds()))
+                .expect("the code's run, painted")
+        };
+        let b = code(cx);
+        let from = gpui::point(b.left() + px(1.), b.top() + px(4.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        let b = code(cx);
+        let to = gpui::point(b.right() - px(1.), b.bottom() - px(4.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("let a = 1;\nlet b = 2;"));
+    }
+
     /// VEL-101 (VEL-62): a drag across a table's cells picks the block between (TablePicks), painted behind them, and
     /// `selected_text` has it as tab-separated rows; a press on a cell with no drag picks nothing.
     #[gpui::test]

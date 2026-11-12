@@ -111,7 +111,7 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Chart(c)) => chart_view(c, bx, &key),
         Some(Family::List(l)) => list_view(l, bx, &key),
         Some(Family::Files(f)) => files_view(f, bx, block_ix),
-        Some(Family::Code(c)) => post_code_view(c, bx, &key),
+        Some(Family::Code(c)) => post_code_view(c, bx, &key, block_ix),
         Some(Family::Layout(l)) => layout_view(l, bx, &key, block_ix),
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
@@ -250,16 +250,50 @@ fn code_row(p: &Palette, numbers: &[Option<i64>], digits: usize, marker: Option<
 /// numbered lines, the lines `picked` tinted in the highlight. Without, a post's fenced code (PostBody.swift:185):
 /// its language and Copy over the lines, on the theme's track.
 pub fn code_card(text: &str, language: Option<&str>, header: Option<&str>, first_line: Option<i32>, p: &Palette, id: SharedString) -> AnyElement {
-    file_or_code(text, language, header, first_line, None, p, id)
+    file_or_code(text, language, header, first_line, None, p, id, None)
 }
 
-fn file_or_code(text: &str, language: Option<&str>, path: Option<&str>, first_line: Option<i32>, picked: Option<(i32, i32)>, p: &Palette, id: SharedString) -> AnyElement {
+/// A post's code (dd-posts, VEL-101): its words selectable by drag, as the post's run `region` (select.rs).
+pub fn code_card_in(text: &str, language: Option<&str>, p: &Palette, id: SharedString, sel: Option<(&Rc<PostCtx>, &str, usize)>) -> AnyElement {
+    file_or_code(text, language, None, None, None, p, id, sel)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_or_code(
+    text: &str,
+    language: Option<&str>,
+    path: Option<&str>,
+    first_line: Option<i32>,
+    picked: Option<(i32, i32)>,
+    p: &Palette,
+    id: SharedString,
+    sel: Option<(&Rc<PostCtx>, &str, usize)>,
+) -> AnyElement {
     let text = text.strip_suffix('\n').unwrap_or(text);
     let lines: Vec<&str> = text.split('\n').collect();
     if path.is_none() && first_line.is_none() && picked.is_none() {
         let mut col = code_text(div()).flex().flex_col().whitespace_nowrap().px(pt(Space::M)).pb(pt(Space::S));
-        for l in &lines {
-            col = col.child(div().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
+        match sel {
+            // in a post: its words one run, selectable by drag as the post's words are (select.rs)
+            Some((ctx, post, region)) => {
+                let words = lines.iter().map(|l| l.replace('\t', "    ")).collect::<Vec<_>>().join("\n");
+                let styled = gpui::StyledText::new(words.clone());
+                let layout = styled.layout().clone();
+                let (c, at) = (ctx.clone(), post.to_string());
+                let color = crate::text::hsla(with_alpha(p.accent, 0.3));
+                col = col.child(
+                    div()
+                        .relative()
+                        .child(crate::select::behind(ctx, post, region, layout, words, color))
+                        .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| crate::select::press(&c, &at, e, cx))
+                        .child(styled),
+                );
+            }
+            None => {
+                for l in &lines {
+                    col = col.child(div().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
+                }
+            }
         }
         return div()
             .id(id.clone())
@@ -443,7 +477,7 @@ pub fn code_view(c: &Code, p: &Palette, key: &SharedString) -> AnyElement {
 
 fn source_view(s: &pb::code::Source, p: &Palette, key: &SharedString) -> AnyElement {
     let picked = s.from_line.map(|a| (a, s.to_line.unwrap_or(a)));
-    file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone())
+    file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone(), None)
 }
 
 /// dd-posts (VEL-101): a post's changed files over DIFF_FOLDS lines, each by the id its fold is kept under (the one
@@ -467,9 +501,17 @@ pub fn long_files(post: &next_board::Post) -> Vec<String> {
 
 /// A code block in a post: a changed file over 20 lines starts folded to its header, and a click on a header folds or
 /// opens it (CodeBoxes.swift:290, PaneBlocksView.swift:656's PaneDiff).
-fn post_code_view(c: &Code, bx: &Bx, key: &SharedString) -> AnyElement {
+fn post_code_view(c: &Code, bx: &Bx, key: &SharedString, block_ix: usize) -> AnyElement {
     use pb::__buffa::oneof::code::Kind;
     let (p, ctx) = (bx.p, bx.ctx);
+    // plain code, no file or lines to it: its words selectable by drag (dd-posts), the block's own run
+    if let Some(Kind::Source(s)) = &c.kind
+        && s.path.is_none()
+        && s.first_line.is_none()
+        && s.from_line.is_none()
+    {
+        return code_card_in(&s.text, s.language.as_deref(), p, key.clone(), Some((ctx, bx.post, block_ix * 1000)));
+    }
     let Some(Kind::Diff(d)) = &c.kind else { return code_view(c, p, key) };
     let mut col = div().flex().flex_col().gap(pt(Space::M));
     for (fi, f) in d.files.iter().enumerate() {
