@@ -370,6 +370,48 @@ fn a_todos_menu_ticks_edits_and_deletes_it(cx: &mut TestAppContext) {
     assert!(v.read_with(cx, |v, _| v.menu.is_none()), "Esc closes it");
 }
 
+/// Today beside a 300 pt sidebar, as the window has it: not at the window's corner.
+struct Beside(Entity<TodayView>);
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().child(div().flex_none().w(px(300.)).h_full()).child(div().flex_1().h_full().child(self.0.clone()))
+    }
+}
+
+/// dd-tasks (VEL-104): a todo's menu opens where it was right-clicked in the window, with Today away from the window's
+/// corner too (it was off by Today's own place, under the panels beside it), and one opened at the window's foot is
+/// moved up into it.
+#[gpui::test]
+fn a_todos_menu_opens_where_it_was_right_clicked(cx: &mut TestAppContext) {
+    cx.update(|cx| next_theme::install(cx, "night"));
+    let board: SharedBoard = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (host, cx) = cx.add_window_view(|_, cx| Beside(view(board, cx)));
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    cx.run_until_parked();
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.run_until_parked();
+    let row = v.read_with(cx, |v, _| *v.rects.borrow().get(&A_ROW0).unwrap());
+    assert!(row.origin.x >= px(300.), "Today beside the sidebar: {row:?}");
+    let at = row.center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.run_until_parked();
+    let menu = v.read_with(cx, |v, _| v.rects.borrow().get(&menu::A_MENU).copied()).expect("the menu's box");
+    // its box is inside its 1 pt edge
+    let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() <= px(2.);
+    assert!(near(menu.origin.x, at.x) && near(menu.origin.y, at.y), "at the click {at:?}: {menu:?}");
+    let id = v.read_with(cx, |v, _| v.todos()[0].id.clone());
+    let foot = gpui::point(px(860.), px(796.));
+    v.update(cx, |v, cx| v.open_menu(&id, foot, cx));
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.run_until_parked();
+    let menu = v.read_with(cx, |v, _| v.rects.borrow().get(&menu::A_MENU).copied()).expect("the menu's box");
+    assert!(menu.origin.y + menu.size.height <= px(800.) && menu.origin.x + menu.size.width <= px(900.), "inside the window: {menu:?}");
+}
+
 /// dd-tasks (VEL-104): a todo dragged onto another's row takes its place: before it from below, after it from above,
 /// as ⌥⌘↑ ⌥⌘↓ write it; dropped on itself, nothing goes.
 #[gpui::test]
