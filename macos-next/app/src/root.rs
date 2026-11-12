@@ -267,6 +267,8 @@ pub struct Root {
     pub machines_seen_at: i64,
     /// your sidebar's items as the last launch read them from your settings, kept beside the panels (`Store`)
     pub sidebar_kept: Option<Vec<String>>,
+    /// your keys as core last gave them on this Mac, kept beside the panels (`Store`) for the next launch to start from
+    pub keys_kept: Option<std::collections::HashMap<String, Vec<String>>>,
     /// whether a Machines panel was in the window at the last look
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
@@ -419,6 +421,7 @@ impl Root {
             deferred: None,
             machines_seen_at: 0,
             sidebar_kept: None,
+            keys_kept: None,
             machines_shown: false,
             machine_here: None,
             banner: None,
@@ -639,6 +642,11 @@ impl Root {
         let mine = self.board.borrow().your_keys();
         if self.keys.adopt(&mine) {
             self.install_menus(cx);
+        }
+        // and kept on this Mac once core has said, for the next launch to start from (offline too)
+        if self.board.borrow().config_load() == next_board::ListLoad::Loaded && self.keys_kept.as_ref() != Some(&mine) {
+            self.panels.store.set_your_keys(&mine);
+            self.keys_kept = Some(mine);
         }
         self.today.update(cx, |t, cx| t.reload(cx));
         // Pinned and Machines panels read the board again

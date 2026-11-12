@@ -216,7 +216,8 @@ struct State {
     look_config: next_board::LookConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
-    /// your `app.keys.*` that are lists (GetConfig, and again on `config.updated`); none until core has said
+    /// your `app.keys.*` that are lists (GetConfig, and again on `config.updated`); until core has said, the ones this
+    /// Mac kept from it (`start_with_keys`), else none
     your_keys: std::collections::HashMap<String, Vec<String>>,
     /// your settings as core last said them (GetConfig, UpdateConfig): the version a change goes at, where each key
     /// comes from, this device's name; None until core has said
@@ -2191,6 +2192,14 @@ impl Board for LiveBoard {
 
     fn your_keys(&self) -> std::collections::HashMap<String, Vec<String>> {
         self.shared.state.lock().unwrap().your_keys.clone()
+    }
+
+    fn start_with_keys(&mut self, kept: std::collections::HashMap<String, Vec<String>>) {
+        let mut st = self.shared.state.lock().unwrap();
+        // core's, once it has said, are newer than any this Mac kept
+        if st.config.is_none() {
+            st.your_keys = kept;
+        }
     }
 
     fn set_config(&mut self, values: Vec<(String, serde_json::Value)>) -> Result<(), String> {

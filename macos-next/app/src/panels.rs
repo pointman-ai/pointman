@@ -3679,6 +3679,14 @@ impl Root {
         let saved = store.read().and_then(|b| Saved::read(&b));
         self.machines_seen_at = store.seen_at();
         self.sidebar_kept = store.sidebar_items();
+        // your keys as core last gave them here, in force from the first key until core says (VEL-108); main installs
+        // the menus with them next
+        self.keys_kept = store.your_keys();
+        if let Some(kept) = self.keys_kept.clone() {
+            self.board.borrow_mut().start_with_keys(kept);
+            let mine = self.board.borrow().your_keys();
+            self.keys.adopt(&mine);
+        }
         self.panels.store = store;
         self.refresh_rows();
         let Some(saved) = saved else { return };
@@ -4779,6 +4787,69 @@ mod tests {
             assert_eq!(r.saved_panels(cx).tree.leaves()[0].content.as_ref().and_then(|c| c.get("project")).and_then(Value::as_str), Some("VEL"));
         });
         std::fs::remove_file(file).ok();
+    }
+
+    /// VEL-108: your keys as core last gave them on this Mac are in force from the first key, with core unreachable: a
+    /// launch starts from them, so your ⌥H moves the keys to the panel on the left before core has said anything.
+    #[gpui::test]
+    fn your_kept_keys_are_in_force_at_launch_with_core_unreachable(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("next-panels-kept-keys-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("panels.json");
+        Store::File(file.clone()).set_your_keys(&HashMap::from([("app.keys.panels.focus_left".to_string(), vec!["opt+h".to_string()])]));
+        // nobody at core's address
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_live::LiveBoard::open("http://127.0.0.1:9", "tok")));
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), Settings::default(), window, cx)
+        });
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        assert_eq!(board.borrow().config_load(), next_board::ListLoad::Loading, "core hasn't said");
+        assert_eq!(root.read_with(cx, |r, _| r.keys.label("panels.focus_left")), "⌥H", "this Mac's kept keys");
+        act(&root, cx, "panels.split_right");
+        let (left, right) = root.read_with(cx, |r, _| {
+            let leaves = r.panels.tiles.leaves();
+            (leaves[0].id, leaves[1].id)
+        });
+        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.focused), right, "the new panel has the keys");
+        let opt_h = Keystroke::parse("alt-h").unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&opt_h, window, cx)));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.focused), left, "⌥H moved the keys to the panel on the left");
+        // and nothing was kept over them while core hasn't said
+        assert_eq!(Store::File(file).your_keys().map(|k| k.len()), Some(1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// VEL-108: your keys are kept on this Mac once core has said them, for the next launch to start from, and not
+    /// before (a launch that hasn't heard from core keeps what it had).
+    #[gpui::test]
+    fn your_keys_are_kept_on_this_mac_once_core_has_said(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("next-panels-keeps-keys-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("panels.json");
+        let _ = std::fs::remove_file(file.with_file_name("your_keys.json"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().loads.insert("config".into(), next_board::ListLoad::Loading);
+        let (root, cx) = open_on(cx, fixture.clone());
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        // a change on the board while core hasn't said: nothing kept
+        let key = |k: &str, list: &[&str]| vec![(format!("{}{k}", next_board::KEYS_PREFIX), serde_json::json!(list))];
+        next_board::Board::set_config(&mut *fixture.borrow_mut(), key("go.search", &["opt+cmd+8"])).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        assert_eq!(Store::File(file.clone()).your_keys(), None, "core hasn't said");
+        // core says
+        fixture.borrow_mut().loads.remove("config");
+        next_board::Board::set_config(&mut *fixture.borrow_mut(), key("go.inbox", &["opt+cmd+9"])).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        let kept = Store::File(file).your_keys().expect("kept");
+        assert_eq!(kept, fixture.borrow().your_keys, "core's, kept");
+        assert_eq!(kept["app.keys.go.inbox"], ["opt+cmd+9"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Several panels go up into the window's header, with no band over them (each names itself on its strip), and a

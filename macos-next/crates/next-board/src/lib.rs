@@ -1002,6 +1002,9 @@ pub trait Board {
     fn your_keys(&self) -> std::collections::HashMap<String, Vec<String>> {
         Default::default()
     }
+    /// Your keys as core last gave them on this Mac (the app keeps them between launches): `your_keys` gives them until
+    /// core has said, offline too, and core's replace them once it does. A board with no core to wait for has its own.
+    fn start_with_keys(&mut self, _kept: std::collections::HashMap<String, Vec<String>>) {}
     /// who controls this Mac's panes from another device, as core's `pane.controlled` events have said (controlled.rs)
     fn controlled(&self) -> controlled::Controlled {
         Default::default()

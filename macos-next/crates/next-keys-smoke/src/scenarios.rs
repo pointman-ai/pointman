@@ -627,7 +627,7 @@ fn in_the_posts(s: &mut harness::Smoke, n: usize) {
     assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
 }
 
-/// ⌥H and ⌥L as yours, from the settings file (the Mac app's config.updated)
+/// ⌥H and ⌥L as yours, from your settings in core (`app.keys.<id>`, as the Swift app keeps them)
 const OPT_H_L: [(&str, &[&str]); 2] = [("panels.focus_left", &["opt+h"]), ("panels.focus_right", &["opt+l"])];
 
 /// 3. ⌃W v adds a panel and gives it the keys; ⌃W h moves them to the panel on the left

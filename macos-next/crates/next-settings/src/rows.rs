@@ -810,7 +810,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 }
             }
             out.push(Row::note(
-                "↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then H. Keys follow you to each of your devices and to ~/.config/pointman/app.toml.",
+                "↑↓ to move, Return to record a key in place of its keys, + to add one, ⌫ for none, D for its own, Esc to stop recording. A second key within a second makes a sequence, as ⌃W then H. Keys follow you to each of your devices.",
             ));
         }
         Page::Terminals => {

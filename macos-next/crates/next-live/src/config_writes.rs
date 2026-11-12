@@ -433,6 +433,28 @@ mod tests {
         until("core took it", || !kept.lock().unwrap().values.contains_key("app.keys.go.inbox"));
     }
 
+    /// VEL-108: the keys this Mac kept from core are yours from the start, with core unreachable too; once core says,
+    /// its own replace them, and keys kept after that change nothing.
+    #[test]
+    fn keys_this_mac_kept_are_yours_until_core_says_offline_too() {
+        let here = || std::collections::HashMap::from([("app.keys.panels.focus_left".to_string(), vec!["opt+h".to_string()])]);
+        // nobody at core's address: they stay
+        let mut b = LiveBoard::open("http://127.0.0.1:9", "tok");
+        b.start_with_keys(here());
+        assert_eq!(b.your_keys(), here(), "at once");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((b.your_keys(), b.config_load()), (here(), next_board::ListLoad::Loading), "while core can't be reached");
+        // core says: its keys, not this Mac's (an action it has none for has its own)
+        let (url, _, kept) = core(0, true);
+        kept.lock().unwrap().values.insert("app.keys.go.inbox".into(), json!(["opt+cmd+9"]));
+        let mut b = LiveBoard::open(&url, "tok");
+        b.start_with_keys(here());
+        until("core's keys", || b.your_keys().contains_key("app.keys.go.inbox"));
+        assert!(!b.your_keys().contains_key("app.keys.panels.focus_left"), "{:?}", b.your_keys());
+        b.start_with_keys(here());
+        assert!(!b.your_keys().contains_key("app.keys.panels.focus_left"), "kept after core said: nothing changes");
+    }
+
     #[test]
     fn this_macs_own_needs_its_name_from_core() {
         let (mut b, seen, _) = board(0, false);
