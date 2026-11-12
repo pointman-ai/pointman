@@ -9,8 +9,9 @@
 //! Swift: ios/MessageBoard/Support/Today.swift, ios/MessageBoard/Today/*.swift. Node ids 200_000 to 209_999.
 //!
 //! Keys on a todo, as the Swift app's: Space ticks it, ↩ edits it, ⌘⌫ deletes it, ↑↓ (k j) move through the rows and
-//! on to Add a todo, ⌥⌘↑ ⌥⌘↓ move it, ← (h) back to the sidebar. Not here yet: an extension's section (a pane its node
-//! draws: VEL-44), drag to reorder, the row's right-click menu, and keeping the page on disk for an offline launch.
+//! on to Add a todo, ⌥⌘↑ ⌥⌘↓ move it, ← (h) back to the sidebar. A todo's right-click menu does the same (menu.rs,
+//! VEL-104). Not here yet: an extension's section (a pane its node draws: VEL-44), drag to reorder, and keeping the
+//! page on disk for an offline launch.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -139,6 +140,10 @@ pub struct TodayView {
     texts: HashMap<(String, String), (Entity<TextInput>, String)>,
     /// a text box's Esc or Return gave the keys back: the next render gives Today its focus
     keys_back: bool,
+    /// dd-tasks (VEL-104): a todo's menu, open where it was right-clicked: its id (menu.rs)
+    pub menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// its Edit pressed from the tree: the next render starts it (it needs the window)
+    edit_wanted: Option<String>,
 }
 
 /// The screen, on the board's Today.
@@ -195,6 +200,8 @@ impl TodayView {
             pane_state: PaneState::default(),
             texts: HashMap::new(),
             keys_back: false,
+            menu: None,
+            edit_wanted: None,
         }
     }
 }
@@ -473,6 +480,12 @@ impl TodayView {
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.typing(window, cx) {
             return; // what's typed goes in the box
+        }
+        // dd-tasks: Esc closes a todo's menu first (menu.rs)
+        if self.menu.is_some() && e.keystroke.key == "escape" {
+            self.menu = None;
+            cx.notify();
+            return;
         }
         let k = &e.keystroke;
         let m = k.modifiers;
@@ -886,13 +899,15 @@ impl TodayView {
         for (n, item) in c.items.iter().enumerate().take(ROWS) {
             let on = keys_here && self.at == Some(At::Row(item.id.clone()));
             let id = item.id.clone();
-            let (tick_id, text_id) = (id.clone(), id.clone());
+            let (tick_id, text_id, menu_id) = (id.clone(), id.clone(), id.clone());
             let link = item.link.clone();
             let editing = self.editing.as_deref() == Some(item.id.as_str());
             col = col.child(
                 row(on)
                     .id(SharedString::from(format!("todo-{id}")))
                     .child(track(&self.rects, A_ROW0 + n as u64))
+                    // dd-tasks: its menu where it's right-clicked (menu.rs)
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| v.open_menu(&menu_id, e.position, cx)))
                     .child(
                         tick_mark(&p, Mark::of(item.done))
                             .id(SharedString::from(format!("todo-tick-{id}")))
@@ -1103,6 +1118,10 @@ impl Render for TodayView {
         if std::mem::take(&mut self.keys_back) {
             window.focus(&self.focus);
         }
+        // dd-tasks: a todo's Edit from its menu, now that there's a window (menu.rs)
+        if let Some(id) = self.edit_wanted.take() {
+            self.start_edit(&id, window, cx);
+        }
         let p = palette(cx).clone();
         let (page, loaded) = self.drawn_page();
         let day = shown_day(&page);
@@ -1188,6 +1207,7 @@ impl Render for TodayView {
             .child(track(&self.rects, A_ROOT))
             .child(scroll.children(stale).child(col))
             .children(history)
+            .children(self.menu_el(cx))
     }
 }
 
@@ -1267,6 +1287,7 @@ impl Screen for TodayView {
                     node.set_toggled(if item.done { accesskit::Toggled::True } else { accesskit::Toggled::False });
                     node.set_author_id(format!("pane-check-{TODOS}-{}", item.id));
                     node.add_action(A11yAction::Click);
+                    node.add_action(A11yAction::ShowContextMenu);
                     sk.extend(put(&mut nodes, A_ROW0 + n as u64, node));
                 }
                 if self.editing.is_some() {
@@ -1350,6 +1371,8 @@ impl Screen for TodayView {
             dialog.set_children(hk);
             kids.extend(put(&mut nodes, A_HISTORY, dialog));
         }
+        // dd-tasks: a todo's menu, its first item with the focus (menu.rs)
+        let focus = self.menu_nodes(&mut nodes, &mut kids);
         let mut root = Node::new(Role::Group);
         root.set_label("Today");
         root.set_children(kids);
@@ -1357,13 +1380,20 @@ impl Screen for TodayView {
             root.set_bounds(arect(*b));
         }
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
         if !(A_ROOT..A_END).contains(&id) {
             return false;
+        }
+        // dd-tasks: a todo's menu (menu.rs): its items, and Show Menu on a row
+        if menu::owns(id) {
+            return req.action == A11yAction::Click && self.menu_press(id, cx);
+        }
+        if req.action == A11yAction::ShowContextMenu && (A_ROW0..A_HISTORY).contains(&id) {
+            return self.show_menu((id - A_ROW0) as usize, cx);
         }
         match (id, req.action) {
             (A_ADD, _) => {
@@ -1394,6 +1424,9 @@ impl Screen for TodayView {
         }
     }
 }
+
+// dd-tasks: a todo's row menu (VEL-104)
+mod menu;
 
 #[cfg(test)]
 mod tests;

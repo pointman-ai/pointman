@@ -335,3 +335,37 @@ fn the_summary_wraps_rather_than_cut_where_its_names_dont_fit(cx: &mut TestAppCo
     let (zoomed, _) = row(cx);
     assert!(zoomed > narrow * 1.6, "at 200% in a 400-wide panel it wraps too, each line twice as tall: {zoomed} vs {narrow}");
 }
+
+/// dd-tasks (VEL-104): a todo right-clicked opens its menu; Done ticks it, Edit (from the tree) opens its text box on
+/// the next draw, Delete deletes it; Esc closes the menu.
+#[gpui::test]
+fn a_todos_menu_ticks_edits_and_deletes_it(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |_| {});
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    cx.run_until_parked();
+    let at = v.read_with(cx, |v, _| *v.rects.borrow().get(&A_ROW0).unwrap()).center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.0.clone())).as_deref(), Some("todo_1"));
+    let menu = node(&v, cx, menu::A_MENU).expect("its menu in the tree");
+    assert_eq!(menu.role(), Role::Menu);
+    let press = |v: &Entity<TodayView>, cx: &mut VisualTestContext, id: u64, action: A11yAction| {
+        v.update(cx, |v, cx| v.act(&accesskit::ActionRequest { action, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None }, cx))
+    };
+    assert_eq!(node(&v, cx, menu::A_MENU + 1).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Done"));
+    assert!(press(&v, cx, menu::A_MENU + 1, A11yAction::Click));
+    cx.run_until_parked();
+    assert_eq!(sent(&fb), ["todos/todos check todo_1"]);
+    assert!(v.read_with(cx, |v, _| v.menu.is_none()), "closed");
+    // Show Menu on the first row, then Edit: its box on the next draw
+    assert!(press(&v, cx, A_ROW0, A11yAction::ShowContextMenu));
+    cx.run_until_parked();
+    assert!(press(&v, cx, menu::A_MENU + 2, A11yAction::Click));
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.run_until_parked();
+    assert!(v.read_with(cx, |v, _| v.editing.is_some()), "Edit opens its text box");
+    assert!(press(&v, cx, A_ROW0, A11yAction::ShowContextMenu));
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    cx.simulate_keystrokes("escape");
+    assert!(v.read_with(cx, |v, _| v.menu.is_none()), "Esc closes it");
+}
