@@ -364,6 +364,12 @@ pub trait CallFeed: Send + Sync {
     fn set_hand(&self, up: bool);
     /// the call's panel let it go (Leave, Close, the call ended): its paths and its sound stop
     fn close(&self);
+    /// the node says where it listens now (`paneCtl direct`): with no path attached, try there at once
+    fn direct(&self, _direct: Direct) {}
+    /// core or the node closed the pane (`paneCtl closed`), and why: it stops, and says so
+    fn closed(&self, _reason: &str) {
+        self.close()
+    }
 }
 
 /// The sound one way, as the node's `opened` says it (call.md): `opus`, its rate and channels.

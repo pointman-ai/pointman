@@ -3690,6 +3690,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-call"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-theme",
+ "next-ui",
+]
+
+[[package]]
 name = "next-device"
 version = "0.0.0"
 dependencies = [
@@ -5053,6 +5065,7 @@ dependencies = [
  "libc",
  "next-actions",
  "next-board",
+ "next-call",
  "next-example",
  "next-files",
  "next-live",
