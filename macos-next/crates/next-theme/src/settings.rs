@@ -1,8 +1,7 @@
 //! The app's own settings, a TOML file: `theme` (a theme's id, or "automatic"), `zoom` (a fraction, 0.5-2.0),
 //! `notifications` (banners for mentions, DMs and replies; on unless false), `compose.vim` (vim keys in the reply box;
-//! off unless true) and `[keys]`, where an action's id is a list of keys: `go.inbox = ["opt+cmd+9"]` or
-//! `"go.inbox" = [...]`. `[test_board] url` points the app at a test board in place of the real one, read once a
-//! launch (VEL-44; next-live's test_board).
+//! off unless true). `[test_board] url` points the app at a test board in place of the real one, read once a launch
+//! (VEL-44; next-live's test_board).
 //! `[board] url` is the board Next opens as the app (James's own, VEL-44; next-live's board.rs), signed in by a pairing
 //! link from the current app; `[board] writes` names the one thread Next may write in. Empty or missing: Next is
 //! read-only, every write refused.
@@ -10,10 +9,10 @@
 //! pause, for a quicker first frame, at a cost in battery (VEL-56 round 7); never in Low Power Mode.
 //! `[window]` is the main window's frame as you last left it (VEL-78; `WindowFrame`): the app writes it once a move or
 //! resize settles and opens there next launch. It isn't a setting the app takes while it runs.
-//! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
-//! Later this is core's `app.toml` through the client; the shape (`app.keys.<id>`) is the same.
+//! The app looks at the file every couple of seconds and takes what changed.
+//! Your keys aren't here: they're core's (`app.keys.<id>`, as the Swift app keeps them; the board's `your_keys`,
+//! VEL-108). A `[keys]` table left in the file isn't read.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +24,6 @@ pub struct Settings {
     pub vim: bool,
     /// `[performance] warm_up`: see warm.rs in the app
     pub warm_up: bool,
-    pub keys: HashMap<String, Vec<String>>,
     /// `[terminal]`: the terminals' font (a family name; none: Ghostty's own, JetBrains Mono) and its size in points
     pub terminal_font: Option<String>,
     pub terminal_font_size: f32,
@@ -59,7 +57,6 @@ impl Default for Settings {
             notifications: true,
             vim: false,
             warm_up: false,
-            keys: HashMap::new(),
             terminal_font: None,
             terminal_font_size: TERMINAL_FONT_SIZE,
             terminal_option_as_meta: TERMINAL_OPTION_AS_META.into(),
@@ -79,24 +76,6 @@ pub fn path() -> PathBuf {
     PathBuf::from(home).join("Library/Application Support/Pointman Next/settings.toml")
 }
 
-fn flatten(prefix: &str, v: &toml::Value, out: &mut HashMap<String, Vec<String>>) {
-    match v {
-        toml::Value::Table(t) => {
-            for (k, v) in t {
-                let name = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
-                flatten(&name, v, out);
-            }
-        }
-        toml::Value::Array(a) => {
-            out.insert(prefix.to_string(), a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
-        }
-        toml::Value::String(s) => {
-            out.insert(prefix.to_string(), vec![s.clone()]);
-        }
-        _ => {}
-    }
-}
-
 impl Settings {
     pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
@@ -112,9 +91,6 @@ impl Settings {
         }
         s.vim = v.get("compose").and_then(|c| c.get("vim")).and_then(|b| b.as_bool()).unwrap_or(false);
         s.warm_up = v.get("performance").and_then(|c| c.get("warm_up")).and_then(|b| b.as_bool()).unwrap_or(false);
-        if let Some(k) = v.get("keys") {
-            flatten("", k, &mut s.keys);
-        }
         if let Some(t) = v.get("terminal") {
             s.terminal_font = t.get("font").and_then(|f| f.as_str()).map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
             if let Some(z) = t.get("font_size").and_then(|z| z.as_float().or_else(|| z.as_integer().map(|i| i as f64))) {
@@ -150,7 +126,7 @@ impl Settings {
         std::fs::read_to_string(p).map(|t| Settings::parse(&t)).unwrap_or_default()
     }
 
-    /// Writes `theme`, `zoom` or `notifications` into the file, keeping everything else in it (your keys, your
+    /// Writes `theme`, `zoom` or `notifications` into the file, keeping everything else in it (your
     /// comments). `value` is TOML: `"day"`, `1.25`, `false`.
     pub fn save_field(key: &str, value: &str) {
         let _ = edit(&path(), |text| Ok(with_field(text, key, value)));
@@ -294,69 +270,16 @@ pub fn with_table_field(text: &str, table: &str, key: &str, value: &str) -> Resu
     Ok(doc.to_string())
 }
 
-/// `text` with your keys for the action `id` in `[keys]`, as `"go.inbox" = ["opt+cmd+9"]` (an empty list: no key at
-/// all), or with none of yours for it (`None`: its own keys again). Wherever the file had it (`go.inbox = …`, or
-/// `inbox` in `[keys.go]`) it goes, so the action is said once; comments and the rest stay. A file that isn't TOML
-/// is left alone: the error says so.
-pub fn with_keys(text: &str, id: &str, keys: Option<&[String]>) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut =
-        text.parse().map_err(|e: toml_edit::TomlError| format!("the settings file isn't TOML: {}", e.message()))?;
-    if !doc.contains_key("keys") {
-        if keys.is_none() {
-            return Ok(text.to_string());
-        }
-        doc.insert("keys", toml_edit::table());
-    }
-    let table = doc["keys"].as_table_like_mut().ok_or("keys in the settings file isn't a table")?;
-    table.remove(id);
-    let path: Vec<&str> = id.split('.').collect();
-    remove_path(table, &path);
-    if let Some(list) = keys {
-        let mut a = toml_edit::Array::new();
-        for k in list {
-            a.push(k.as_str());
-        }
-        table.insert(id, toml_edit::value(a));
-    }
-    Ok(doc.to_string())
-}
-
-/// Removes `path` (a dotted id's parts) from `t`, and the tables it leaves empty.
-fn remove_path(t: &mut dyn toml_edit::TableLike, path: &[&str]) {
-    match path {
-        [] => {}
-        [last] => {
-            t.remove(last);
-        }
-        [first, rest @ ..] => {
-            let empty = match t.get_mut(first).and_then(|i| i.as_table_like_mut()) {
-                Some(inner) => {
-                    remove_path(inner, rest);
-                    inner.is_empty()
-                }
-                None => return,
-            };
-            if empty {
-                t.remove(first);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn reads_theme_zoom_and_keys_either_way() {
-        let s = Settings::parse(
-            "theme = \"day\"\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n\"go.search\" = [\"cmd+f\"]\n[keys.thread]\nreply = [\"cmd+r\"]\n",
-        );
+    fn reads_theme_and_zoom_and_an_old_keys_table_changes_nothing() {
+        let s = Settings::parse("theme = \"day\"\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n");
         assert_eq!(s.theme, "day");
         assert_eq!(s.zoom, 1.5);
-        assert_eq!(s.keys["go.inbox"], vec!["opt+cmd+9"]);
-        assert_eq!(s.keys["go.search"], vec!["cmd+f"]);
-        assert_eq!(s.keys["thread.reply"], vec!["cmd+r"]);
+        assert_eq!(s, Settings::parse("theme = \"day\"\nzoom = 1.5\n"), "your keys are core's (VEL-108)");
     }
 
     #[test]
@@ -379,31 +302,6 @@ mod tests {
         let t = with_field("theme = \"day\"\n", "notifications", "false");
         assert!(!Settings::parse(&t).notifications);
         assert_eq!(Settings::parse(&t).theme, "day");
-    }
-
-    #[test]
-    fn your_keys_are_written_once_and_the_rest_kept() {
-        let before = "# mine\ntheme = \"day\"\n\n[keys]\n# inbox\ngo.inbox = [\"opt+cmd+9\"]\n\"go.search\" = [\"cmd+f\"]\n[keys.thread]\nreply = [\"cmd+r\"]\n";
-        let t = with_keys(before, "go.inbox", Some(&["ctrl+cmd+i".to_string()])).unwrap();
-        let s = Settings::parse(&t);
-        assert_eq!(s.keys["go.inbox"], vec!["ctrl+cmd+i"]);
-        assert_eq!(s.keys["go.search"], vec!["cmd+f"]);
-        assert_eq!(s.keys["thread.reply"], vec!["cmd+r"]);
-        assert_eq!(s.theme, "day");
-        assert!(t.contains("# mine"), "{t}");
-        assert_eq!(t.lines().filter(|l| l.contains("inbox") && l.contains('=')).count(), 1, "said once: {t}");
-        // a table's entry, and back to the defaults
-        let t = with_keys(&t, "thread.reply", None).unwrap();
-        assert!(!Settings::parse(&t).keys.contains_key("thread.reply"), "{t}");
-        // none at all
-        let t = with_keys(&t, "go.search", Some(&[])).unwrap();
-        assert_eq!(Settings::parse(&t).keys["go.search"], Vec::<String>::new());
-        // a file without [keys]
-        let t = with_keys("zoom = 1.5\n", "view.sidebar", Some(&["cmd+b".to_string()])).unwrap();
-        assert_eq!(Settings::parse(&t).keys["view.sidebar"], vec!["cmd+b"]);
-        assert_eq!(Settings::parse(&t).zoom, 1.5);
-        assert_eq!(with_keys("zoom = 1.5\n", "view.sidebar", None).unwrap(), "zoom = 1.5\n");
-        assert!(with_keys("not toml [", "go.inbox", None).is_err());
     }
 
     #[test]
@@ -433,8 +331,8 @@ mod tests {
         let t = with_table_field("# mine\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n", "compose", "vim", "true").unwrap();
         let s = Settings::parse(&t);
         assert!(s.vim, "{t}");
-        assert_eq!((s.zoom, s.keys["go.inbox"].clone()), (1.5, vec!["opt+cmd+9".to_string()]));
-        assert!(t.contains("# mine"), "{t}");
+        assert_eq!(s.zoom, 1.5);
+        assert!(t.contains("# mine") && t.contains("go.inbox"), "the rest kept as written: {t}");
         let t = with_table_field(&t, "compose", "vim", "false").unwrap();
         assert!(!Settings::parse(&t).vim);
         assert_eq!(t.matches("vim").count(), 1, "said once: {t}");

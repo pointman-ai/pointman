@@ -37,7 +37,7 @@ pub struct Draw<'a> {
 
 impl Draw<'_> {
     fn bx(&self) -> Bx<'_> {
-        Bx { ctx: self.ctx, p: self.p, post: self.key, base: POST_BASE, index: 0 }
+        Bx { ctx: self.ctx, p: self.p, post: self.key, base: POST_BASE, index: 0, files: Default::default(), chart: None }
     }
 }
 

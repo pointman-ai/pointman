@@ -16,16 +16,25 @@
 //! Sizes are rems; colours come from `next_theme::palette(cx)`; data comes only from `Board`.
 
 pub mod blocks;
+/// dd-files: a chart post and its open-in-window button
+pub mod chart_post;
 pub mod ctx;
 pub mod fmt;
 pub mod fold;
 pub mod grid;
 pub mod hover;
 pub mod md;
+pub mod picture;
 pub mod post;
 pub mod ring;
+// dd-chips (VEL-102): secrets' chips in a post's words
+pub mod secret;
+/// dd-files: an agent's ask for a secret, its card and Add it
+pub mod secret_ask;
+pub mod select;
 pub mod status;
 pub mod text;
+pub mod tiles;
 
 use std::rc::Rc;
 
@@ -44,7 +53,7 @@ use next_ui::{Rects, arect, forget};
 pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
 pub use post::post_view;
 
-use blocks::{OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
+use blocks::{FILE_NODES, OFF_APPROVE, OFF_CHART, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
 use post::{A_FOLD0, A_OFF0, A_PILL, A_POST0, A_ROOT, A_STATUS0, FOLDS, PER_POST, fold_node};
 
 /// A post by the same person within this many seconds of the one before it has no name or face of its own.
@@ -101,6 +110,8 @@ pub struct ThreadView {
     /// whether it draws its own header: not in a panel, whose bar carries the title, the where-line, Archived and the
     /// loading word instead (VEL-75's panel headers, a: one bar)
     header: bool,
+    /// dd-chips (VEL-102): the posts with secrets, and how their chips were last drawn (secret.rs)
+    chips: secret::Watch,
 }
 
 /// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
@@ -151,6 +162,13 @@ impl ThreadView {
         let mut ctx = PostCtx::new(board.clone(), thread);
         // a tab or "Show all" changes a post's height: measure that row again
         let (l2, w2) = (list.clone(), weak.clone());
+        // a selection changed: drawn again (select.rs)
+        let w5 = weak.clone();
+        ctx.redraw = Rc::new(move |cx| {
+            if let Some(v) = w5.upgrade() {
+                v.update(cx, |_, cx| cx.notify());
+            }
+        });
         ctx.refresh = Rc::new(move |ix, cx| {
             l2.splice(ix..ix + 1, 1);
             if let Some(v) = w2.upgrade() {
@@ -210,6 +228,7 @@ impl ThreadView {
             flash: None,
             reduce_motion,
             header: true,
+            chips: Default::default(),
         };
         v.load(thread);
         v
@@ -289,6 +308,10 @@ impl ThreadView {
     /// `open`, from inside a frame's draw that draws this view afresh after it (the app's `Window::redraw_in_this_frame`):
     /// no notify, which made mid-draw would draw it once more in the next frame
     pub fn open_in_draw(&mut self, thread: &str, cx: &mut Context<Self>) {
+        // dd-chips (VEL-102): leaving a thread hides its secrets' values (SecretChip's onDisappear)
+        if thread != self.ctx.thread {
+            self.hide_chips();
+        }
         let s1 = gpui::frame_stats::span("open: fresh_ctx");
         self.ctx = Rc::new(self.fresh_ctx(thread));
         drop(s1);
@@ -443,6 +466,43 @@ impl ThreadView {
     /// yet, "loading older…" while older pages come
     pub fn loading_word(&self) -> Option<&'static str> {
         self.loading.then_some(if self.posts.is_empty() { "loading posts…" } else { "loading older…" })
+    }
+
+    /// dd-posts (VEL-101): the words selected in these posts by drag (select.rs), as ⌘C copies them; None: none.
+    pub fn selected_text(&self) -> Option<String> {
+        // a table's picked cells, as tab-separated rows
+        if let Some(p) = self.ctx.pick.borrow().clone().filter(|p| p.moved)
+            && let Some(t) = self.ctx.tables.borrow().get(&p.table)
+        {
+            return Some(select::tsv(&t.words, &p));
+        }
+        let sel = self.ctx.selection.borrow().clone()?;
+        let runs: Vec<(usize, String)> = self.ctx.runs.borrow().iter().filter(|r| r.post == sel.post).map(|r| (r.region, r.text.clone())).collect();
+        Some(select::text(&sel, &runs)).filter(|t| !t.is_empty())
+    }
+
+    /// dd-posts (VEL-101), z: a post's long changed files all opened, or (all open already) folded again, its row
+    /// measured again. False: it has none.
+    pub fn toggle_files(&mut self, post: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.posts.iter().position(|p| p.id == post) else { return false };
+        let files = blocks::long_files(&self.posts[ix]);
+        if files.is_empty() {
+            return false;
+        }
+        {
+            let mut s = self.ctx.state.borrow_mut();
+            let open = files.iter().any(|f| !s.expanded.contains(f));
+            for f in files {
+                if open {
+                    s.expanded.insert(f);
+                } else {
+                    s.expanded.remove(&f);
+                }
+            }
+        }
+        self.list.splice(ix..ix + 1, 1);
+        cx.notify();
+        true
     }
 
     /// whether the thread is archived (ThreadArchive.swift:188's ArchivedMark shows)
@@ -720,6 +780,15 @@ impl ThreadView {
     pub fn ring_open(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = self.ringed() else { return false };
         self.ring_off(cx);
+        // a grid's "+n": all its files, here, as a click on it shows them (tiles.rs)
+        if let ring::Kind::More(key) = &item.kind {
+            self.ctx.state.borrow_mut().expanded.insert(key.clone());
+            if let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) {
+                self.list.splice(ix..ix + 1, 1);
+            }
+            cx.notify();
+            return true;
+        }
         let on = self.ctx.on_event.clone();
         cx.defer(move |cx| on(item.opens, cx));
         true
@@ -808,6 +877,95 @@ impl ThreadView {
     }
 }
 
+/// dd-chips (VEL-102): its secrets' chips (secret.rs)
+impl ThreadView {
+    /// Chips that changed by themselves (a value came, one hid after 30 s) have their posts measured again; while one
+    /// is asking, every frame is drawn (its light), and while a value shows, one each half second (its countdown).
+    fn watch_chips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let looked = {
+            let b = self.board.borrow();
+            self.chips.look(&self.posts, &*b)
+        };
+        for ix in looked.changed.into_iter().filter(|ix| *ix < self.posts.len()) {
+            self.list.splice(ix..ix + 1, 1);
+        }
+        if looked.asking {
+            window.request_animation_frame();
+        } else if looked.shown && self.chips.tick.is_none() {
+            self.chips.tick = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.chips.tick = None;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// Every value shown in this thread's posts hidden again, and let go: leaving the thread.
+    fn hide_chips(&mut self) {
+        let b = self.board.borrow();
+        for post in self.chips.posts() {
+            b.hide_secret(post, None);
+        }
+    }
+
+    /// The nodes of the chips drawn in the post whose first node is `base`, added to `nodes`: hidden (or asking, or why
+    /// not), a button that reveals it, as Swift's `secret-chip`; shown, Swift's `secret-shown` with its Copy, Hide and
+    /// value.
+    fn chip_nodes(&self, base: u64, rects: &std::collections::HashMap<u64, gpui::Bounds<gpui::Pixels>>, nodes: &mut Vec<(NodeId, Node)>) -> Vec<NodeId> {
+        let drawn = self.ctx.chip_nodes.borrow();
+        let mut out = vec![];
+        for (block, j) in (0..8).flat_map(|b| (0..8).map(move |j| (b, j))) {
+            let Some(id) = secret::node(base, block, j) else { continue };
+            let (Some((post, name)), Some(b)) = (drawn.get(&id), rects.get(&id)) else { continue };
+            let chip = self.board.borrow().secret_chip(post, name);
+            let mut n = Node::new(if matches!(chip.phase, next_board::secrets::Phase::Shown { .. }) { Role::Group } else { Role::Button });
+            n.set_bounds(arect(*b));
+            n.set_label(chip.phase.spoken(name));
+            if let next_board::secrets::Phase::Shown { value, .. } = &chip.phase {
+                n.set_author_id("secret-shown");
+                let mut kids = vec![];
+                for (part, author, label) in [
+                    (secret::PART_COPY, "secret-copy", if chip.copied { "Copied".to_string() } else { "Copy".to_string() }),
+                    (secret::PART_HIDE, "secret-hide", format!("Hide {name}")),
+                ] {
+                    let Some(b) = rects.get(&(id + part)) else { continue };
+                    let mut k = Node::new(Role::Button);
+                    k.set_label(label);
+                    k.set_author_id(author);
+                    k.add_action(A11yAction::Click);
+                    k.set_bounds(arect(*b));
+                    nodes.push((NodeId(id + part), k));
+                    kids.push(NodeId(id + part));
+                }
+                // its value, as Swift's `secret-value` (accessibilityValue): VoiceOver reads it while it's shown
+                if let Some(b) = rects.get(&(id + secret::PART_VALUE)) {
+                    let mut k = Node::new(Role::Label);
+                    k.set_label(format!("secret {name}"));
+                    k.set_value(value.as_str());
+                    k.set_author_id("secret-value");
+                    k.set_bounds(arect(*b));
+                    nodes.push((NodeId(id + secret::PART_VALUE), k));
+                    kids.push(NodeId(id + secret::PART_VALUE));
+                }
+                n.set_children(kids);
+            } else {
+                n.set_author_id("secret-chip");
+                if !chip.phase.hint().is_empty() {
+                    n.set_description(chip.phase.hint());
+                }
+                if chip.phase.can_ask() {
+                    n.add_action(A11yAction::Click);
+                }
+            }
+            nodes.push((NodeId(id), n));
+            out.push(NodeId(id));
+        }
+        out
+    }
+}
+
 /// The first post you haven't read (ReadPlace.swift's firstUnread): walking back from the newest, the `unread`-th post
 /// by someone else, as the board counts unread. None when there's nothing new, or the count doesn't fit the posts.
 fn first_unread(posts: &[Post], unread: usize, mine: impl Fn(&Post) -> bool) -> Option<usize> {
@@ -837,8 +995,13 @@ impl Render for ThreadView {
             self.flash = None;
         }
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
+        // dd-chips (VEL-102): the chips' nodes as this frame draws them
+        forget(&self.ctx.rects, secret::A_SECRET0..secret::A_SECRET0 + secret::RANGE);
+        self.ctx.chip_nodes.borrow_mut().clear();
+        self.watch_chips(window, cx);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
+        self.ctx.runs.borrow_mut().clear();
         a11y::request(window, cx);
         let p = palette(cx);
         let me = cx.entity();
@@ -854,11 +1017,19 @@ impl Render for ThreadView {
         } else {
             status::status_rows(&self.status, &self.ctx, p)
         };
+        let (c1, c2) = (self.ctx.clone(), self.ctx.clone());
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
+            // a press anywhere lets go of the selected words, before a press on words starts another (select.rs)
+            .capture_any_mouse_down(move |e, _, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    select::clear(&c1, cx);
+                }
+            })
+            .on_mouse_down_out(move |_, _, cx| select::clear(&c2, cx))
             // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
             // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs), and a panel
             // its bar (VEL-75)
@@ -913,7 +1084,8 @@ impl Render for ThreadView {
 }
 
 fn text_of(p: &Post) -> String {
-    next_board::post_text(p)
+    // dd-chips (VEL-102): a secret's pointer as "🔒 NAME" (Swift's PostLinks.shorten)
+    next_board::secrets::shorten(&next_board::post_text(p))
 }
 
 /// a post's words, as the server keeps them in its body: its text blocks, with no word for its other blocks
@@ -1039,15 +1211,29 @@ impl Screen for ThreadView {
                     o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => k.set_label(self.option_label(post, (o - OFF_OPTION) as usize)),
                     OFF_APPROVE => k.set_label("Approve"),
                     OFF_DECLINE => k.set_label("Not now"),
-                    o if (OFF_FILE..OFF_FILE + 5).contains(&o) => {
-                        k.set_role(Role::Image);
-                        k.set_label(self.file_label(post, (o - OFF_FILE) as usize));
+                    // a file tile: what it showed as it was drawn (tiles.rs), pressed to open it (dd-files)
+                    o if (OFF_FILE..OFF_FILE + FILE_NODES).contains(&o) => match self.ctx.file_nodes.borrow().get(&id) {
+                        Some(f) => {
+                            k.set_label(f.label());
+                            // VoiceOver's Show Menu: the file's own menu (dd-files)
+                            if matches!(f, ctx::FileNode::File { .. }) {
+                                k.add_action(A11yAction::ShowContextMenu);
+                            }
+                        }
+                        None => continue,
+                    },
+                    // a chart post's open-in-window button (dd-files)
+                    OFF_CHART => {
+                        k.set_label(chart_post::OPEN);
+                        k.set_description(chart_post::OPEN_HELP);
                     }
                     _ => continue,
                 }
                 nodes.push((NodeId(id), k));
                 kids.push(NodeId(id));
             }
+            // dd-chips (VEL-102): its secrets' chips, as they were drawn (secret.rs)
+            kids.extend(self.chip_nodes(base, &rects, &mut nodes));
             // a long post's Show more / Show less (Swift's fold-post)
             if let Some(b) = rects.get(&fold_node(ix)) {
                 let mut k = Node::new(Role::Button);
@@ -1072,6 +1258,39 @@ impl Screen for ThreadView {
                 }
                 nodes.push((NodeId(ring::A_RING), k));
                 kids.push(NodeId(ring::A_RING));
+            }
+            // its tables, for VoiceOver: a Table of Rows of Cells, where they were painted (VEL-62; select.rs)
+            let prefix = format!("{}-b", post.id);
+            let mut tables: Vec<(String, select::TableMap)> =
+                self.ctx.tables.borrow().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, t)| (k.clone(), t.clone())).collect();
+            tables.sort_by(|a, b| a.0.cmp(&b.0));
+            for (t, (_, map)) in tables.iter().enumerate().take(10) {
+                let mut rows = vec![];
+                for (r, (cells, words)) in map.cells.iter().zip(&map.words).enumerate().take(49) {
+                    let mut kids_r = vec![];
+                    for (c, (b, w)) in cells.iter().zip(words).enumerate().take(39) {
+                        let id = select::table_node(ix, t, Some((r, Some(c))));
+                        let mut cell = Node::new(Role::Cell);
+                        cell.set_label(w.clone());
+                        cell.set_bounds(arect(*b));
+                        nodes.push((NodeId(id), cell));
+                        kids_r.push(NodeId(id));
+                    }
+                    let id = select::table_node(ix, t, Some((r, None)));
+                    let mut row = Node::new(Role::Row);
+                    if let (Some(a), Some(z)) = (cells.first(), cells.last()) {
+                        row.set_bounds(arect(a.union(z)));
+                    }
+                    row.set_children(kids_r);
+                    nodes.push((NodeId(id), row));
+                    rows.push(NodeId(id));
+                }
+                let id = select::table_node(ix, t, None);
+                let mut table = Node::new(Role::Table);
+                table.set_label("Table");
+                table.set_children(rows);
+                nodes.push((NodeId(id), table));
+                kids.push(NodeId(id));
             }
             n.set_children(kids);
             nodes.push((NodeId(base), n));
@@ -1123,6 +1342,22 @@ impl Screen for ThreadView {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
+        // dd-chips (VEL-102): a secret's chip, its Copy or its Hide
+        if let Some((chip, part)) = secret::chip_of(id) {
+            let Some((post, name)) = self.ctx.chip_nodes.borrow().get(&chip).cloned() else { return false };
+            let act = match part {
+                0 if self.board.borrow().secret_chip(&post, &name).phase.can_ask() => ctx::SecretAct::Reveal,
+                secret::PART_COPY => ctx::SecretAct::Copy,
+                secret::PART_HIDE => ctx::SecretAct::Hide,
+                _ => return false,
+            };
+            if req.action != A11yAction::Click {
+                return false;
+            }
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(PostEvent::Secret { post, name, act }, cx));
+            return true;
+        }
         // the status pill, and a long post's Show more: before the posts' ids, whose range they're in
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
@@ -1186,6 +1421,17 @@ impl Screen for ThreadView {
         let off = id - base;
         let Some(ix) = self.ctx.seen.borrow().get(&base).copied() else { return false };
         let Some(post) = self.posts.get(ix).cloned() else { return false };
+        // dd-files: Show Menu on a file tile opens its own menu over it, as a right-click there would
+        if req.action == A11yAction::ShowContextMenu && (OFF_FILE..OFF_FILE + FILE_NODES).contains(&off) {
+            let Some(ctx::FileNode::File { file, version, .. }) = self.ctx.file_nodes.borrow().get(&id).cloned() else { return false };
+            let Some(b) = self.ctx.rects.borrow().get(&id).copied() else { return false };
+            let at = b.origin + gpui::point(gpui::px(24.), gpui::px(24.));
+            let page = self.ctx.shown(&file, version.as_deref()).kind == "page";
+            let on = self.ctx.on_event.clone();
+            let post = post.id.clone();
+            cx.defer(move |cx| on(PostEvent::FileMenu { post, file, version, page, at }, cx));
+            return true;
+        }
         if req.action != A11yAction::Click {
             return false;
         }
@@ -1196,11 +1442,27 @@ impl Screen for ThreadView {
                 let Some(r) = act.and_then(|a| a.reactions.get((o - OFF_REACT) as usize).cloned()) else { return false };
                 PostEvent::React { post: post.id.clone(), emoji: r.emoji }
             }
+            // dd-files: a secret's ask: its Add it (secret_ask.rs)
+            OFF_OPTION if secret_ask::of(&post).is_some() => {
+                let Some((name, by)) = secret_ask::of(&post) else { return false };
+                PostEvent::AddSecret { post: post.id.clone(), name, by }
+            }
             o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => PostEvent::Answer { post: post.id.clone(), option: (o - OFF_OPTION) as i32 + 1 },
             OFF_APPROVE => PostEvent::Decide { post: post.id.clone(), approve: true },
             OFF_DECLINE => PostEvent::Decide { post: post.id.clone(), approve: false },
-            o if (OFF_FILE..OFF_FILE + 5).contains(&o) => match self.file_id(&post, (o - OFF_FILE) as usize) {
-                Some(f) => PostEvent::OpenFile(f),
+            o if (OFF_FILE..OFF_FILE + FILE_NODES).contains(&o) => match self.ctx.file_nodes.borrow().get(&id).cloned() {
+                Some(ctx::FileNode::File { file, version, .. }) => PostEvent::OpenFile { file, version },
+                // a grid's "+n": all its files, here, as a click on it shows them
+                Some(ctx::FileNode::More { key, .. }) => {
+                    self.ctx.state.borrow_mut().expanded.insert(key);
+                    self.list.splice(ix..ix + 1, 1);
+                    cx.notify();
+                    return true;
+                }
+                None => return false,
+            },
+            OFF_CHART => match chart_post::of(&post) {
+                Some((b, _)) => PostEvent::OpenChart { post: post.id.clone(), block: b.id.clone() },
                 None => return false,
             },
             _ => return false,
@@ -1219,41 +1481,9 @@ impl ThreadView {
                 match &a.kind {
                     Some(Kind::Choice(c)) => return c.options.get(i).cloned().unwrap_or_default(),
                     Some(Kind::Question(q)) => return q.options.get(i).map(|o| o.label.clone()).unwrap_or_default(),
+                    // dd-files: a secret's ask has one button, Add it (secret_ask.rs)
+                    Some(Kind::Secret(_)) if i == 0 => return secret_ask::ADD.into(),
                     _ => {}
-                }
-            }
-        }
-        String::new()
-    }
-
-    fn file_id(&self, post: &Post, i: usize) -> Option<String> {
-        use next_board::pb::__buffa::oneof::block::Family;
-        let mut n = 0;
-        for b in &post.blocks {
-            if let Some(Family::Files(f)) = &b.family {
-                for fr in &f.files {
-                    if n == i {
-                        return fr.file.as_option().map(|x| x.id.clone());
-                    }
-                    n += 1;
-                }
-            }
-        }
-        None
-    }
-
-    fn file_label(&self, post: &Post, i: usize) -> String {
-        use next_board::pb::__buffa::oneof::block::Family;
-        let mut n = 0;
-        for b in &post.blocks {
-            if let Some(Family::Files(f)) = &b.family {
-                for fr in &f.files {
-                    if n == i {
-                        let id = fr.file.as_option().map(|x| x.id.clone()).unwrap_or_default();
-                        // its name, never its id (file_9001 says nothing to VoiceOver)
-                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or_else(|| "File".into());
-                    }
-                    n += 1;
                 }
             }
         }
@@ -1289,6 +1519,227 @@ mod tests {
             assert!(seen > 0, "posts were drawn");
             assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
         });
+    }
+
+    /// VEL-101 (VEL-62): a drag from a post's first paragraph into its second selects the words between, drawn
+    /// behind them, and `selected_text` has them a line apart; a press elsewhere lets them go.
+    #[gpui::test]
+    fn a_drag_across_a_posts_paragraphs_selects_their_words(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79201", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "alpha beta\n\ngamma delta"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let mut regions: Vec<TextRegion> = view.read_with(cx, |v, _| v.ctx().text_regions()).into_iter().filter(|r| r.post == "post_79201").collect();
+        regions.sort_by_key(|r| r.block);
+        assert_eq!(regions.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["alpha beta", "gamma delta"]);
+        // where its runs were painted last, as the pointer finds them (pressing picks the post, which can move it)
+        let painted = |cx: &mut gpui::VisualTestContext| {
+            let mut r: Vec<(usize, gpui::Bounds<gpui::Pixels>)> =
+                view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().filter(|r| r.post == "post_79201").map(|r| (r.region, r.layout.bounds())).collect());
+            r.sort_by_key(|(region, _)| *region);
+            r.dedup_by_key(|(region, _)| *region);
+            (r[0].1, r[1].1)
+        };
+        let (a, _) = painted(cx);
+        let from = gpui::point(a.left() + px(1.), a.center().y);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.ctx().selection.borrow().clone().map(|s| s.anchor)), Some((regions[0].block, 0)), "from its start");
+        let (_, b) = painted(cx);
+        let to = gpui::point(b.right() - px(1.), b.center().y);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("alpha beta\ngamma delta"));
+        // a press elsewhere in the posts (no drag): let go
+        let below = gpui::point(b.center().x, b.bottom() + px(200.));
+        cx.simulate_mouse_down(below, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None);
+    }
+
+    /// VEL-101: a drag across a post's fenced code selects its lines as they are written, a new line between them.
+    #[gpui::test]
+    fn a_drag_across_a_posts_code_selects_its_lines(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79501", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Try:\n\n```\nlet a = 1;\nlet b = 2;\n```"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let code = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| v.ctx().runs.borrow().iter().find(|r| r.post == "post_79501" && r.text.starts_with("let a")).map(|r| r.layout.bounds()))
+                .expect("the code's run, painted")
+        };
+        let b = code(cx);
+        let from = gpui::point(b.left() + px(1.), b.top() + px(4.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        let b = code(cx);
+        let to = gpui::point(b.right() - px(1.), b.bottom() - px(4.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("let a = 1;\nlet b = 2;"));
+    }
+
+    /// VEL-101 (VEL-62): a drag across a table's cells picks the block between (TablePicks), painted behind them, and
+    /// `selected_text` has it as tab-separated rows; a press on a cell with no drag picks nothing.
+    #[gpui::test]
+    fn a_drag_across_a_tables_cells_picks_them_and_copies_tab_separated(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79301", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"chart": {"type": "TYPE_TABLE", "title": "Checks",
+                "data": {"columns": ["Check", "Result", "Note"], "rows": [["iOS", "pass", "ok"], ["Mac", "fail", "flaky"]]}}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let cell = |cx: &mut gpui::VisualTestContext, r: usize, c: usize| {
+            view.read_with(cx, |v, _| v.ctx().tables.borrow().get("post_79301-b0").map(|t| t.cells[r][c].center())).expect("the table painted")
+        };
+        // a press alone: nothing picked
+        let at = cell(cx, 1, 0);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()), None, "a press picks nothing");
+        // iOS·pass to Mac·fail
+        let from = cell(cx, 1, 0);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        let to = cell(cx, 2, 1);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.selected_text()).as_deref(), Some("iOS\tpass\nMac\tfail"));
+        // for VoiceOver: a Table of Rows of Cells, the header's first (VEL-62)
+        let tree = view.read_with(cx, |v, cx| v.fragment(cx));
+        let id = |ix: usize, at| tree.nodes.iter().find(|(n, _)| n.0 == select::table_node(ix, 0, at)).map(|(_, n)| n.clone());
+        let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == "post_79301")).unwrap();
+        let table = id(ix, None).expect("its table's node");
+        assert_eq!((table.role(), table.children().len()), (Role::Table, 3), "a header and two rows");
+        let row = id(ix, Some((1, None))).expect("its first row");
+        assert_eq!(row.role(), Role::Row);
+        let cells: Vec<String> = row.children().iter().filter_map(|c| tree.nodes.iter().find(|(n, _)| n == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
+        assert_eq!(cells, ["iOS", "pass", "ok"]);
+    }
+
+    /// VEL-101: a reaction says who put it there (its help tag, and its right-click: Reactors with their handles, not
+    /// the post's menu); an open decision you decide has Other…, which asks for your own words; an extension's block
+    /// draws its fallback blocks.
+    #[gpui::test]
+    fn who_reacted_other_and_an_extensions_fallback(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let custom: Post = serde_json::from_value(json!({"id": "post_79401", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"custom": {"type": "resolve.timeline", "fallback": [{"text": {"markdown": "Timeline: 3 clips"}}]}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        let (thread, decision) = f.first_open_decision().unwrap();
+        f.arrive(custom);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, &thread, cx));
+        let seen: Rc<std::cell::RefCell<Vec<PostEvent>>> = Rc::default();
+        let s2 = seen.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| s2.borrow_mut().push(e)));
+        cx.simulate_resize(gpui::size(px(900.), px(2400.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        let words: Vec<String> = view.read_with(cx, |v, _| v.ctx().text_regions().into_iter().filter(|r| r.post == "post_79401").map(|r| r.text).collect());
+        assert_eq!(words, ["Timeline: 3 clips"], "the extension's fallback, drawn");
+        let chip = cx.debug_bounds(Box::leak(format!("reaction {decision} ✅").into_boxed_str())).expect("its ✅").center();
+        cx.simulate_mouse_down(chip, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        let got = seen.borrow().clone();
+        assert!(got.iter().any(|e| matches!(e, PostEvent::Reactors { post, who, .. } if *post == decision && who == &vec!["velocity".to_string()])), "{got:?}");
+        assert!(!got.iter().any(|e| matches!(e, PostEvent::Menu { .. })), "not the post's menu");
+        let key = view.read_with(cx, |v, _| {
+            let p = v.posts().iter().find(|p| p.id == decision).unwrap();
+            let ix = p.blocks.iter().position(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Ask(_)))).unwrap();
+            format!("{}-b{ix}", p.id)
+        });
+        let other = cx.debug_bounds(Box::leak(format!("decision-other {key}").into_boxed_str())).expect("Other…").center();
+        cx.simulate_click(other, Modifiers::none());
+        cx.run_until_parked();
+        assert!(seen.borrow().iter().any(|e| *e == PostEvent::Other { post: decision.clone() }));
+    }
+
+    /// VEL-101: a post's line, area, scatter, pie and heatmap charts draw their marks (next-trace's chart::draw, the
+    /// telemetry board's), at the plot's height; they fell back to a table before. A bar keeps its bars, a table its
+    /// table, and one with no rows says No data in its plot.
+    #[gpui::test]
+    fn a_posts_line_area_scatter_pie_and_heatmap_charts_draw_their_marks(cx: &mut TestAppContext) {
+        use gpui::px;
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let xy = |t: &str, rows: serde_json::Value| json!({"chart": {"type": t, "title": t,
+            "data": {"columns": ["day", "runs", "size"], "rows": rows},
+            "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"},
+                "size": {"field": "size", "type": "FIELD_TYPE_QUANTITATIVE"}}}});
+        let rows = json!([["Mon", 12, 1], ["Tue", 9, 2], ["Wed", 14, 3]]);
+        let kinds = ["TYPE_LINE", "TYPE_AREA", "TYPE_SCATTER", "TYPE_PIE", "TYPE_HEATMAP"];
+        let mut blocks: Vec<serde_json::Value> = kinds.iter().map(|k| xy(k, rows.clone())).collect();
+        blocks.push(xy("TYPE_LINE", json!([])));
+        blocks.push(xy("TYPE_TABLE", rows.clone()));
+        let post: Post = serde_json::from_value(json!({"id": "post_79101", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": blocks})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(2600.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        }
+        assert_eq!(view.read_with(cx, |v, _| v.posts().last().map(|p| p.id.clone())), Some("post_79101".into()));
+        let plot = |cx: &mut gpui::VisualTestContext, i: usize| cx.debug_bounds(Box::leak(format!("post_79101-b{i}-plot").into_boxed_str()));
+        for (i, k) in kinds.iter().enumerate() {
+            let b = plot(cx, i).unwrap_or_else(|| panic!("{k} drew no plot"));
+            assert!(b.size.height > px(150.) && b.size.width > px(150.), "{k}: a plot's room, {b:?}");
+            assert_ne!(next_trace::chart::form(&serde_json::from_value(xy(k, rows.clone())["chart"].clone()).unwrap()), next_trace::chart::Form::Table, "{k}");
+        }
+        assert!(plot(cx, 5).is_some(), "no rows: its plot, saying No data");
+        assert!(plot(cx, 6).is_none(), "a table stays a table");
     }
 
     /// VEL-83: an open permission card offers Approve and Not now on a Mac that can sign, and with no key to sign with
@@ -1912,8 +2363,200 @@ mod tests {
         view.read_with(cx, |v, _| assert_eq!(v.selected, Some(last)));
     }
 
+    /// Every file tile in a post is a node of its own, named as Swift's PostKeys names it ("File: <name>"), numbered
+    /// across the post's blocks (a grid, then cards), and pressed from the tree it opens that file (velocity's Air
+    /// run of c9161a02: a PDF's tile had no node, and a second block's tiles took the first's).
+    #[gpui::test]
+    fn every_file_tile_is_a_node_of_its_own_and_a_press_opens_its_file(cx: &mut TestAppContext) {
+        use next_board::pb::__buffa::oneof::block::Family;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let opened = Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = opened.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if let PostEvent::OpenFile { file, .. } = e {
+                    seen.borrow_mut().push(file);
+                }
+            })
+        });
+        let (ix, files) = view.read_with(cx, |v, _| {
+            let ix = v.posts().iter().position(|p| p.id == "post_70008").expect("Every block's files post");
+            let files: Vec<String> = v.posts()[ix]
+                .blocks
+                .iter()
+                .filter_map(|b| match &b.family {
+                    Some(Family::Files(f)) => Some(f.files.iter().filter_map(|r| r.file.as_option().map(|x| x.id.clone())).collect::<Vec<_>>()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            (ix, files)
+        });
+        assert!(files.len() >= 4, "a grid and cards: {files:?}");
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let base = post::base_of(ix);
+        let nodes: Vec<(u64, String)> = view.read_with(cx, |v, cx| {
+            let f = v.fragment(cx);
+            let mut n: Vec<(u64, String)> = f
+                .nodes
+                .iter()
+                .filter(|(id, _)| (base + OFF_FILE..base + OFF_FILE + FILE_NODES).contains(&id.0))
+                .map(|(id, n)| {
+                    assert_eq!(n.role(), Role::Button);
+                    assert!(n.supports_action(A11yAction::Click), "pressed to open it");
+                    (id.0, n.label().unwrap_or_default().to_string())
+                })
+                .collect();
+            n.sort();
+            n
+        });
+        assert_eq!(nodes.len(), files.len(), "a node for each tile: {nodes:?}");
+        assert!(nodes.iter().all(|(_, l)| l.starts_with("File: ") && !l.starts_with("File: file_")), "named by the file's name: {nodes:?}");
+        let (last, _) = nodes.last().cloned().unwrap();
+        assert!(view.update(cx, |v, cx| v.act(&click(last), cx)));
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().last(), files.last(), "the last tile opens the last file, not the first block's");
+    }
+
+    /// dd-files: a chart post's card has its open-in-window button, a node of its own, and a press asks for its chart's
+    /// window; a chart among a post's other blocks has none (Every block's post_70002 has four).
+    #[gpui::test]
+    fn a_chart_posts_card_opens_its_window_and_other_charts_dont(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79001", "thread": {"id": "thr_30003"},
+            "author": {"id": "mem_2", "name": "James"}, "createdAt": "2026-11-12T10:00:00Z", "blocks": [
+                {"id": "block_79001", "text": {"markdown": "Builds this week"}},
+                {"id": "block_79002", "chart": {"type": "TYPE_BAR", "title": "Builds", "palette": "PALETTE_CATEGORICAL",
+                    "data": {"columns": ["day", "builds"], "rows": [["Mon", 3], ["Tue", 5]]}}}]}))
+        .unwrap();
+        board.borrow_mut().put_post("thr_30003", post);
+        let shared: next_board::SharedBoard = board.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(shared, "thr_30003", cx));
+        let asked = Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = asked.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if let PostEvent::OpenChart { post, block } = e {
+                    seen.borrow_mut().push((post, block));
+                }
+            })
+        });
+        let button = |view: &Entity<ThreadView>, post: &str, cx: &mut gpui::VisualTestContext| {
+            let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == post)).expect("the post");
+            view.update(cx, |v, cx| v.select(Some(ix), cx));
+            cx.update(|window, cx| window.draw(cx).clear());
+            let id = post::base_of(ix) + OFF_CHART;
+            view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| (id, n.label().unwrap_or_default().to_string())))
+        };
+        let (id, label) = button(&view, "post_79001", cx).expect("the chart post's button, in the tree");
+        assert_eq!(label, chart_post::OPEN);
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
+        cx.run_until_parked();
+        assert_eq!(asked.borrow().as_slice(), [("post_79001".to_string(), "block_79002".to_string())], "its chart's window asked for");
+        assert_eq!(button(&view, "post_70002", cx), None, "four charts among a post's blocks: no button");
+    }
+
+    /// dd-files: Every block's ask for linear.work is the Mac's secret card: its Add it is a node of its own (the post's
+    /// first option's), and a press asks for the store form with the name and who asked.
+    #[gpui::test]
+    fn a_secret_asks_add_it_is_a_node_and_asks_for_the_form(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        let asked = Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = asked.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if let PostEvent::AddSecret { post, name, by } = e {
+                    seen.borrow_mut().push((post, name, by));
+                }
+            })
+        });
+        let ix = view.read_with(cx, |v, _| v.posts().iter().position(|p| p.id == "post_70007")).expect("Every block's secret ask");
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let id = post::base_of(ix) + OFF_OPTION;
+        let label = view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.label().unwrap_or_default().to_string()));
+        assert_eq!(label.as_deref(), Some(secret_ask::ADD));
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
+        cx.run_until_parked();
+        assert_eq!(asked.borrow().as_slice(), [("post_70007".to_string(), "linear.work".to_string(), "patchbay".to_string())]);
+    }
+
     fn click(id: u64) -> accesskit::ActionRequest {
         accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None }
+    }
+
+    /// dd-chips (VEL-102): a post's `pointman://secret/NAME` draws as its chip, a node of its own ("secret NAME, hidden",
+    /// Swift's `secret-chip`) whose press asks to reveal it; shown, its card's Copy and Hide and its value are nodes, and
+    /// the post was measured again for its taller card. The post's own label reads "🔒 NAME", never the pointer.
+    #[gpui::test]
+    fn a_secrets_pointer_draws_as_its_chip_with_a_node(cx: &mut TestAppContext) {
+        use gpui::px;
+        use next_board::Board as _;
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let post: Post = serde_json::from_value(json!({"id": "post_79301", "thread": {"id": "thr_30003"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-12T04:00:00Z", "blocks": [{"text": {"markdown": "Stored as pointman://secret/GRAFANA_API_KEY; use it.\n```sh\nexport K=pointman://secret/IN_CODE\n```"}}]})).unwrap();
+        let mut f = next_board::FixtureBoard::new();
+        f.arrive(post);
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let board: next_board::SharedBoard = fixture.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(900.)));
+        let asked: std::rc::Rc<std::cell::RefCell<Vec<PostEvent>>> = Default::default();
+        let got = asked.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| got.borrow_mut().push(e)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        let chips = |cx: &mut gpui::VisualTestContext, author: &str| -> Vec<(u64, String)> {
+            view.read_with(cx, |v, cx| {
+                v.fragment(cx).nodes.iter().filter(|(_, n)| n.author_id() == Some(author)).map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string())).collect()
+            })
+        };
+        let hidden = chips(cx, "secret-chip");
+        assert_eq!(hidden.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(), ["secret GRAFANA_API_KEY, hidden"], "one chip: the one in code is code");
+        let (id, _) = hidden[0].clone();
+        assert!(secret::chip_of(id).is_some(), "in the chips' range");
+        let label = view.read_with(cx, |v, cx| {
+            v.fragment(cx).nodes.iter().find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("GRAFANA"))).and_then(|(_, n)| n.label().map(str::to_string))
+        });
+        assert!(label.as_deref().is_some_and(|l| l.contains("Stored as 🔒 GRAFANA_API_KEY; use it.") && !l.contains("pointman://")), "{label:?}");
+        // its press asks for it
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
+        draw(cx);
+        assert_eq!(asked.borrow().as_slice(), [PostEvent::Secret { post: "post_79301".into(), name: "GRAFANA_API_KEY".into(), act: ctx::SecretAct::Reveal }]);
+        // shown (as the app's answer to that event makes it): a card, its Copy, Hide and value
+        let tall = view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).map(|b| b.size.height)).unwrap();
+        fixture.borrow().reveal_secret("post_79301", "GRAFANA_API_KEY");
+        view.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        draw(cx);
+        assert!(chips(cx, "secret-chip").is_empty());
+        assert_eq!(chips(cx, "secret-shown"), [(id, "secret GRAFANA_API_KEY".to_string())]);
+        assert_eq!(chips(cx, "secret-copy").len() + chips(cx, "secret-hide").len(), 2);
+        let value = view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(_, n)| n.author_id() == Some("secret-value")).and_then(|(_, n)| n.value().map(str::to_string)));
+        assert_eq!(value.as_deref(), Some("stand-in value of GRAFANA_API_KEY"), "VoiceOver reads the value shown, as Swift's");
+        let card = view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).map(|b| b.size.height)).unwrap();
+        assert!(card > tall, "the card is taller than the chip: {card:?} vs {tall:?}");
+        let (copy, _) = chips(cx, "secret-copy")[0].clone();
+        assert!(view.update(cx, |v, cx| v.act(&click(copy), cx)));
+        draw(cx);
+        assert_eq!(asked.borrow().last(), Some(&PostEvent::Secret { post: "post_79301".into(), name: "GRAFANA_API_KEY".into(), act: ctx::SecretAct::Copy }));
+        // hidden again: the chip, measured again
+        fixture.borrow().hide_secret("post_79301", None);
+        view.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        draw(cx);
+        assert_eq!(chips(cx, "secret-chip").len(), 1);
     }
 
     #[gpui::test]

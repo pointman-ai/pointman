@@ -246,6 +246,8 @@ impl Root {
             CommentEvent::Post(next_posts::ctx::PostEvent::Open(link)) => {
                 r.open_link(link, cx);
             }
+            // dd-files: a file tile in a comment, in its panel, on the comment's thread (asset_links.rs)
+            CommentEvent::Post(next_posts::ctx::PostEvent::OpenFile { file, version }) => r.open_post_file(file, version.clone(), None, cx),
             CommentEvent::Post(next_posts::ctx::PostEvent::React { post, emoji }) => r.react(post, emoji, cx),
             CommentEvent::Post(next_posts::ctx::PostEvent::OpenSide(post)) => {
                 let thread = r.board.borrow().post_thread(post);
@@ -315,6 +317,8 @@ impl Root {
                 r.open_link(link, cx);
             }
             ProfileEvent::Post(next_posts::ctx::PostEvent::React { post, emoji }) => r.react(post, emoji, cx),
+            // dd-files: a file tile in their posts, in its panel (asset_links.rs)
+            ProfileEvent::Post(next_posts::ctx::PostEvent::OpenFile { file, version }) => r.open_post_file(file, version.clone(), None, cx),
             ProfileEvent::Post(_) => {}
         })
         .detach();

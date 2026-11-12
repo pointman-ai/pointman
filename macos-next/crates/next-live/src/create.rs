@@ -34,6 +34,11 @@ pub(crate) fn request_id() -> String {
 /// (none when there are none: a title alone starts a thread), a request id.
 pub(crate) fn thread_request(channel: &str, title: &str, text: &str) -> Value {
     let blocks = if text.is_empty() { json!([]) } else { json!([{"text": {"markdown": text}}]) };
+    blocks_request(channel, title, blocks)
+}
+
+/// CreateThreadRequest with its first post's blocks as given (its words and its files: uploads.rs's `blocks`).
+pub(crate) fn blocks_request(channel: &str, title: &str, blocks: Value) -> Value {
     json!({"channel": ws(channel), "title": title, "blocks": blocks, "requestId": request_id()})
 }
 
@@ -47,7 +52,12 @@ pub(crate) fn channel_request(name: &str, topic: Option<&str>) -> Value {
 }
 
 pub(crate) fn start_thread(shared: &Shared, client: &Client, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
-    let got: pb::CreateThreadResponse = call(client, "CreateThread", thread_request(channel, title, text))?;
+    made_thread(shared, client, channel, thread_request(channel, title, text))
+}
+
+/// CreateThread as `req` asks, the thread kept and the lists asked for again.
+pub(crate) fn made_thread(shared: &Shared, client: &Client, channel: &str, req: Value) -> Result<Thread, String> {
+    let got: pb::CreateThreadResponse = call(client, "CreateThread", req)?;
     let thread = got.thread.into_option().ok_or("Core's answer had no thread.")?;
     {
         let mut st = shared.state.lock().unwrap();

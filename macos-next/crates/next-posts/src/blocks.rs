@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Font, FontWeight, IntoElement, ObjectFit, Pixels, Rgba, SharedString, StyledImage, TextRun, Window, canvas, div, img, prelude::*, px,
+    AnyElement, Font, FontWeight, IntoElement, Pixels, Rgba, SharedString, TextRun, Window, canvas, div, prelude::*, px,
     relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
@@ -25,7 +25,11 @@ pub const OFF_REACT: u64 = 2; // 2..=7
 pub const OFF_OPTION: u64 = 8; // 8..=12
 pub const OFF_APPROVE: u64 = 13;
 pub const OFF_DECLINE: u64 = 14;
-pub const OFF_FILE: u64 = 15; // 15..=19
+pub const OFF_FILE: u64 = 15; // 15..=28
+/// a node for each of a post's first 14 files, numbered across its blocks (a grid shows 8)
+pub const FILE_NODES: u64 = 14;
+/// dd-files: a chart post's open-in-window button (chart_post.rs)
+pub const OFF_CHART: u64 = 29;
 
 /// What a block is drawn with. `post` is the id of what holds the blocks: a post's, or a pane's key (next-panes
 /// draws its lists and files with these).
@@ -35,6 +39,10 @@ pub struct Bx<'a> {
     pub post: &'a str,
     pub base: u64,
     pub index: usize,
+    /// the post's files drawn so far, this frame: a Files block's tiles take the nodes after them
+    pub files: std::cell::Cell<usize>,
+    /// dd-files: the block of a chart post's chart, whose card opens in a window (chart_post.rs)
+    pub chart: Option<&'a str>,
 }
 
 pub fn tone_color(p: &Palette, tone: i32) -> Rgba {
@@ -91,7 +99,8 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Text(t)) => {
             let refs = refs_in(&b.id, bx);
             let heading = t.heading.as_option().map(|h| h.level.clamp(1, 3) as u8);
-            let el = crate::text::markdown(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading);
+            // dd-chips (VEL-102): its secrets' chips take nodes from the post's
+            let el = crate::text::markdown_at(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading, Some(bx.base));
             // PaneHeading's subtitle: subheadline, secondary, 2 pt under it (PaneBlocksView.swift:456)
             match t.heading.as_option().and_then(|h| h.subtitle.clone()) {
                 Some(sub) => div()
@@ -104,14 +113,22 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
                 None => el,
             }
         }
-        Some(Family::Chart(c)) => chart_view(c, bx, &key),
+        Some(Family::Chart(c)) => chart_view(c, bx, &key, &b.id),
         Some(Family::List(l)) => list_view(l, bx, &key),
         Some(Family::Files(f)) => files_view(f, bx, block_ix),
-        Some(Family::Code(c)) => post_code_view(c, bx, &key),
+        Some(Family::Code(c)) => post_code_view(c, bx, &key, block_ix),
         Some(Family::Layout(l)) => layout_view(l, bx, &key, block_ix),
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
         Some(Family::ExtensionAnswer(a)) => extension_view(a, p),
+        // an extension's own block: its standard fallback blocks, as the apps draw it where its page doesn't fit
+        // (blocks.proto's Custom); none to fall back on, a word for it
+        Some(Family::Custom(c)) if !c.fallback.is_empty() => div()
+            .flex()
+            .flex_col()
+            .gap(rems(0.5))
+            .children(c.fallback.iter().enumerate().map(|(j, f)| block_view(f, bx, block_ix * 100 + 50 + j)))
+            .into_any_element(),
         Some(Family::Custom(_)) => small(p, "[an extension's block]").into_any_element(),
         _ => div().into_any_element(),
     }
@@ -238,16 +255,50 @@ fn code_row(p: &Palette, numbers: &[Option<i64>], digits: usize, marker: Option<
 /// numbered lines, the lines `picked` tinted in the highlight. Without, a post's fenced code (PostBody.swift:185):
 /// its language and Copy over the lines, on the theme's track.
 pub fn code_card(text: &str, language: Option<&str>, header: Option<&str>, first_line: Option<i32>, p: &Palette, id: SharedString) -> AnyElement {
-    file_or_code(text, language, header, first_line, None, p, id)
+    file_or_code(text, language, header, first_line, None, p, id, None)
 }
 
-fn file_or_code(text: &str, language: Option<&str>, path: Option<&str>, first_line: Option<i32>, picked: Option<(i32, i32)>, p: &Palette, id: SharedString) -> AnyElement {
+/// A post's code (dd-posts, VEL-101): its words selectable by drag, as the post's run `region` (select.rs).
+pub fn code_card_in(text: &str, language: Option<&str>, p: &Palette, id: SharedString, sel: Option<(&Rc<PostCtx>, &str, usize)>) -> AnyElement {
+    file_or_code(text, language, None, None, None, p, id, sel)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_or_code(
+    text: &str,
+    language: Option<&str>,
+    path: Option<&str>,
+    first_line: Option<i32>,
+    picked: Option<(i32, i32)>,
+    p: &Palette,
+    id: SharedString,
+    sel: Option<(&Rc<PostCtx>, &str, usize)>,
+) -> AnyElement {
     let text = text.strip_suffix('\n').unwrap_or(text);
     let lines: Vec<&str> = text.split('\n').collect();
     if path.is_none() && first_line.is_none() && picked.is_none() {
         let mut col = code_text(div()).flex().flex_col().whitespace_nowrap().px(pt(Space::M)).pb(pt(Space::S));
-        for l in &lines {
-            col = col.child(div().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
+        match sel {
+            // in a post: its words one run, selectable by drag as the post's words are (select.rs)
+            Some((ctx, post, region)) => {
+                let words = lines.iter().map(|l| l.replace('\t', "    ")).collect::<Vec<_>>().join("\n");
+                let styled = gpui::StyledText::new(words.clone());
+                let layout = styled.layout().clone();
+                let (c, at) = (ctx.clone(), post.to_string());
+                let color = crate::text::hsla(with_alpha(p.accent, 0.3));
+                col = col.child(
+                    div()
+                        .relative()
+                        .child(crate::select::behind(ctx, post, region, layout, words, color))
+                        .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| crate::select::press(&c, &at, e, cx))
+                        .child(styled),
+                );
+            }
+            None => {
+                for l in &lines {
+                    col = col.child(div().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
+                }
+            }
         }
         return div()
             .id(id.clone())
@@ -431,14 +482,41 @@ pub fn code_view(c: &Code, p: &Palette, key: &SharedString) -> AnyElement {
 
 fn source_view(s: &pb::code::Source, p: &Palette, key: &SharedString) -> AnyElement {
     let picked = s.from_line.map(|a| (a, s.to_line.unwrap_or(a)));
-    file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone())
+    file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone(), None)
+}
+
+/// dd-posts (VEL-101): a post's changed files over DIFF_FOLDS lines, each by the id its fold is kept under (the one
+/// `post_code_view` gives it): what z opens and folds again (CodeBoxes.swift's FoldKeys).
+pub fn long_files(post: &next_board::Post) -> Vec<String> {
+    use pb::__buffa::oneof::code::Kind;
+    let mut out = vec![];
+    for (bi, b) in post.blocks.iter().enumerate() {
+        if let Some(Family::Code(c)) = &b.family
+            && let Some(Kind::Diff(d)) = &c.kind
+        {
+            for (fi, f) in d.files.iter().enumerate() {
+                if diff_lines(&f.patch).len() > DIFF_FOLDS {
+                    out.push(format!("{}-b{bi}-f{fi}", post.id));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A code block in a post: a changed file over 20 lines starts folded to its header, and a click on a header folds or
 /// opens it (CodeBoxes.swift:290, PaneBlocksView.swift:656's PaneDiff).
-fn post_code_view(c: &Code, bx: &Bx, key: &SharedString) -> AnyElement {
+fn post_code_view(c: &Code, bx: &Bx, key: &SharedString, block_ix: usize) -> AnyElement {
     use pb::__buffa::oneof::code::Kind;
     let (p, ctx) = (bx.p, bx.ctx);
+    // plain code, no file or lines to it: its words selectable by drag (dd-posts), the block's own run
+    if let Some(Kind::Source(s)) = &c.kind
+        && s.path.is_none()
+        && s.first_line.is_none()
+        && s.from_line.is_none()
+    {
+        return code_card_in(&s.text, s.language.as_deref(), p, key.clone(), Some((ctx, bx.post, block_ix * 1000)));
+    }
     let Some(Kind::Diff(d)) = &c.kind else { return code_view(c, p, key) };
     let mut col = div().flex().flex_col().gap(pt(Space::M));
     for (fi, f) in d.files.iter().enumerate() {
@@ -527,12 +605,17 @@ fn cell_text(c: &Cell, fmt_: Option<&pb::chart::NumberFormat>) -> String {
     }
 }
 
-fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
+fn chart_view(c: &Chart, bx: &Bx, key: &SharedString, block: &str) -> AnyElement {
     let p = bx.p;
+    // dd-files: a chart post's card opens in a window, by a button at its top right (chart_post.rs)
+    let opens = bx.chart == Some(block);
     let t = table(c);
+    // dd-posts (VEL-101): lines, areas, scatters, pies and heatmaps as the telemetry board draws them
+    let plot = matches!(c.r#type.to_i32(), 2 | 3 | 5 | 6 | 8);
     let body = match c.r#type.to_i32() {
         7 => stat_body(c, &t, p),
         4 => bar_body(c, &t, p),
+        _ if plot => plot_body(c, p, key),
         _ => table_body(c, &t, bx, key),
     };
     let stat = c.r#type.to_i32() == 7;
@@ -554,6 +637,7 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
             .border_1()
             .border_color(edge)
             .child(body)
+            .when(opens, |d| d.relative().child(crate::chart_post::open_button(bx, block, key)))
             .into_any_element();
     }
     div()
@@ -567,9 +651,19 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         .border_1()
         .border_color(p.edge)
         .max_w(rems(40.0))
+        // a plot has no width of its own: the card's, up to its most
+        .when(plot, |d| d.w_full())
         .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
         .child(body)
+        .when(opens, |d| d.relative().child(crate::chart_post::open_button(bx, block, key)))
         .into_any_element()
+}
+
+/// A line, area, scatter, pie or heatmap chart (ChartView.swift's marks): next-trace's `chart::draw`, the telemetry
+/// board's, at its plot's height (200 pt); one with no rows says "No data" there.
+fn plot_body(c: &Chart, p: &Palette, key: &SharedString) -> AnyElement {
+    let id = format!("{key}-plot");
+    div().debug_selector(move || id.clone()).w_full().h(rems(next_trace::chart::height(c))).child(next_trace::chart::draw(p, c)).into_any_element()
 }
 
 /// A stat on its own: its title, its number in its tone, what sits beneath, and against `options.max` a bar (a meter).
@@ -645,7 +739,9 @@ fn table_body(c: &Chart, t: &Table, bx: &Bx, key: &SharedString) -> AnyElement {
         })
         .collect();
     let mut col = div().flex().flex_col().text_size(rems(0.8125));
-    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()));
+    // its cells pick by drag, ⌘C copying them (select.rs)
+    let tint: gpui::Hsla = with_alpha(p.accent, 0.25).into();
+    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()).picks(bx.ctx.clone(), key.to_string(), tint));
     if t.rows.len() > SHOWN {
         let (ctx, index) = (bx.ctx.clone(), bx.index);
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", t.rows.len()) };
@@ -907,66 +1003,9 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Files as a strip; a single image is drawn large. A tile opens through `PostEvent::OpenFile`.
+/// A Files block: one file as a card, several as a grid of tiles (tiles.rs, dd-files VEL-102).
 pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
-    let (p, ctx) = (bx.p, bx.ctx);
-    let single = f.files.len() == 1;
-    let mut row = div().flex().flex_wrap().gap(rems(0.5));
-    for (i, fr) in f.files.iter().enumerate() {
-        let Some(file) = fr.file.as_option().map(|x| x.id.clone()) else { continue };
-        let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
-        let is_image = ctx.file_kind(&file).map(|k| k == "image").unwrap_or_else(|| ctx.board.borrow().image(&file).is_some());
-        let node = bx.base + OFF_FILE + (i.min(4)) as u64;
-        let tile_id = SharedString::from(format!("{}-f{block_ix}-{i}", bx.post));
-        let c2 = ctx.clone();
-        let f2 = file.clone();
-        let tile = div()
-            .id(tile_id)
-            .relative()
-            .cursor_pointer()
-            .on_click(move |_, _, cx| c2.emit(PostEvent::OpenFile(f2.clone()), cx))
-            .child(track(&ctx.rects, node))
-            .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {file}")), |d| d.child(crate::ring::mark(ctx, p, false)));
-        let el = if is_image {
-            match ctx.image(&file) {
-                Some(image) => {
-                    let size = ctx.board.borrow().image(&file).and_then(|b| png_size(&b));
-                    let (w, h) = match (fr.width, fr.height, size) {
-                        (Some(w), Some(h), _) => (w as f32, h as f32),
-                        (_, _, Some((w, h))) => (w as f32, h as f32),
-                        _ => (400.0, 250.0),
-                    };
-                    if single {
-                        let rw = (w / 16.0).min(28.0);
-                        let rh = rw * h / w;
-                        tile.child(img(image).w(rems(rw)).h(rems(rh)).object_fit(ObjectFit::Contain).rounded(rems(0.5)).border_1().border_color(p.edge))
-                    } else {
-                        tile.child(img(image).w(rems(9.0)).h(rems(6.5)).object_fit(ObjectFit::Cover).rounded(rems(0.5)).border_1().border_color(p.edge))
-                    }
-                }
-                None => tile.child(
-                    div().w(rems(if single { 20.0 } else { 9.0 })).h(rems(if single { 12.0 } else { 6.5 })).rounded(rems(0.5)).bg(p.surface).flex().items_center().justify_center().child(small(p, "Loading…")),
-                ),
-            }
-        } else {
-            tile.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.5))
-                    .px(rems(0.75))
-                    .py(rems(0.5))
-                    .rounded(rems(0.5))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.edge)
-                    .text_size(rems(0.8125))
-                    .child("📄")
-                    .child(name),
-            )
-        };
-        row = row.child(el);
-    }
-    row.into_any_element()
+    crate::tiles::files_view(f, bx, block_ix)
 }
 
 // ---- asks
@@ -1055,6 +1094,25 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     move |cx| c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx),
                 ));
             }
+            // Other…: your own words as the answer, in the reply box (DecisionCard.swift's yourWords)
+            if open && me_decides {
+                let (c3, post) = (ctx.clone(), bx.post.to_string());
+                col = col.child(
+                    div()
+                        .id(SharedString::from(format!("{key}-other")))
+                        .debug_selector({
+                            let k = key.clone();
+                            move || format!("decision-other {k}")
+                        })
+                        .pl(pt(8.))
+                        .text_size(rems(0.8125))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.accent)
+                        .cursor_pointer()
+                        .child("Other…")
+                        .on_click(move |_, _, cx| c3.emit(PostEvent::Other { post: post.clone() }, cx)),
+                );
+            }
             if let Some(text) = a.answer.as_option().and_then(|x| x.text.clone()).filter(|_| chosen.is_none()) {
                 col = col.child(small(p, format!("“{text}”")));
             }
@@ -1101,11 +1159,8 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 col = col.child(small(p, r));
             }
         }
-        Some(Kind::Secret(s)) => {
-            col = col
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(rems(0.8125)).child(format!("A secret is needed: {}", s.name)))
-                .child(small(p, s.why.clone()));
-        }
+        // dd-files (VEL-102): the Mac's SecretRequestCard, its Add it opening the store form (secret_ask.rs)
+        Some(Kind::Secret(s)) => return crate::secret_ask::card(a, &s.name, &s.why, &asker, bx, key),
         Some(Kind::Question(q)) => {
             col = col.child(div().text_size(rems(0.875)).child(q.text.clone()));
             let (answer, chosen) = (a.answer.as_option(), next_board::posts::question_chosen(a));

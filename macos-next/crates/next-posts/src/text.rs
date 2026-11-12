@@ -174,7 +174,16 @@ pub fn rich(
     let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx: &mut App| {
         c.emit(PostEvent::Open(targets[ix].clone()), cx);
     });
-    let mut el = div().relative().child(text);
+    let mut el = div().relative();
+    // a post's words select by drag (select.rs): their part of the selection behind them, a press starting one
+    if let Some((post, block)) = region {
+        let (c, at) = (ctx.clone(), post.to_string());
+        let color = hsla(with_alpha(p.accent, 0.3));
+        el = el
+            .child(crate::select::behind(ctx, post, block, layout.clone(), inl.text.clone(), color))
+            .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| crate::select::press(&c, &at, e, cx));
+    }
+    let mut el = el.child(text);
     if let Some(range) = ringed {
         let (rects, color) = (ctx.rects.clone(), p.accent);
         el = el.child(
@@ -236,12 +245,38 @@ pub fn markdown(
     block_ix: usize,
     heading: Option<u8>,
 ) -> AnyElement {
+    markdown_at(src, refs, p, ctx, post, block_ix, heading, None)
+}
+
+/// dd-chips (VEL-102): `markdown`, its secrets' pointers drawn as chips (secret.rs); `node` is the post's first
+/// accessibility node, which its chips' nodes are numbered from (none: chips with no node, as the reply box's preview).
+#[allow(clippy::too_many_arguments)]
+pub fn markdown_at(
+    src: &str,
+    refs: &[md::Ref],
+    p: &Palette,
+    ctx: &Rc<PostCtx>,
+    post: &str,
+    block_ix: usize,
+    heading: Option<u8>,
+    node: Option<u64>,
+) -> AnyElement {
     let src = md::link_refs(src, refs);
+    if next_board::secrets::has(&src) {
+        return crate::secret::words(&src, p, ctx, post, block_ix, heading, node);
+    }
+    md_blocks(&src, p, ctx, post, block_ix, heading, 0)
+}
+
+/// A text's markdown blocks, one under the other; `first`: the number of its first in the text map's regions (a
+/// secret's line takes a number of its own between them).
+pub(crate) fn md_blocks(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, block_ix: usize, heading: Option<u8>, first: usize) -> AnyElement {
     let base = Base::new(p);
     // body: 14 pt on 1.55 (MessageViews.swift:327, Type.swift's body)
     let mut col = div().flex().flex_col().gap(rems(0.4)).typed(TypeStyle::Body, p);
     let key = format!("{post}-{block_ix}");
-    for (i, b) in md::blocks(&src).into_iter().enumerate() {
+    for (i, b) in md::blocks(src).into_iter().enumerate() {
+        let i = first + i;
         let region = Some((post, block_ix * 1000 + i));
         let id = SharedString::from(format!("{key}-{i}"));
         let el: AnyElement = match b {
@@ -282,7 +317,7 @@ pub fn markdown(
                 .child(div().flex_none().w(rems(0.18)).rounded_full().bg(p.dim))
                 .child(div().flex_1().min_w_0().child(rich(id, &inl, &base, p, ctx, region)))
                 .into_any_element(),
-            Block::Code { language, text } => crate::blocks::code_card(&text, language.as_deref(), None, None, p, id),
+            Block::Code { language, text } => crate::blocks::code_card_in(&text, language.as_deref(), p, id, region.map(|(post, r)| (ctx, post, r))),
             Block::Rule => div().h(px(1.)).my(rems(0.3)).bg(p.edge).into_any_element(),
         };
         col = col.child(el);

@@ -38,6 +38,9 @@ pub mod arranged;
 /// dd-tasks: task and file panels (a child of this module)
 #[path = "task_panels.rs"]
 pub mod task_panels;
+/// dd-files: a page that's a file, live in a panel and following its newest version (a child of this module)
+#[path = "artifact.rs"]
+pub mod artifact;
 pub use sides::{Side, SidePlace};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
@@ -642,6 +645,8 @@ pub struct Panels {
     pub near_top: Option<TileId>,
     /// each panel's bounds as last laid out, kept before the window's rects are forgotten for the next draw
     pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
+    /// dd-files: the page panels that are artifacts, and what each follows (artifact.rs)
+    pub artifacts: artifact::Artifacts,
     next: u64,
 }
 
@@ -680,6 +685,7 @@ impl Panels {
             lifted: None,
             near_top: None,
             laid: HashMap::new(),
+            artifacts: Default::default(),
             next: 2,
         }
     }
@@ -1110,7 +1116,6 @@ impl Root {
             Kind::Terminal => return self.terminal_panel(None, window, cx),
             Kind::Pinned => {
                 let v = next_pinned::view(board, cx);
-                v.update(cx, |v, _| v.adopt_keys(&self.settings.keys));
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 Root::watch_pinned(&v, window, cx);
                 Panel::Pinned(v)
@@ -1837,8 +1842,12 @@ impl Root {
                         d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
-                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
-                    .child(div().relative().child(slot.reply.clone()));
+                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift); an
+                    // archived thread's bar in its place (thread_writes.rs)
+                    .child(match self.archived_bar(slot.thread.as_deref(), false, cx) {
+                        Some(bar) => bar,
+                        None => div().relative().child(slot.reply.clone()).into_any_element(),
+                    });
                 (title, col.into_any_element())
             }
             Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),
@@ -2942,6 +2951,8 @@ impl Root {
             SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
             SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
+            // dd-tasks (VEL-104): a Project panel on the Roadmap
+            SidePanel::Roadmap => matches!(p, Some(Panel::Project(v)) if v.read(cx).on_roadmap()),
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -2956,8 +2967,12 @@ impl Root {
                     SidePanel::Extensions => Kind::Extensions,
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
+                    SidePanel::Roadmap => Kind::Project,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
+                if let (SidePanel::Roadmap, Panel::Project(v)) = (which, &panel) {
+                    v.update(cx, |v, cx| v.open_roadmap(cx));
+                }
                 let axis = self.room_for_new();
                 let tile = self.panels.tiles.split(axis);
                 let key = self.panels.fresh_key();
@@ -3342,6 +3357,8 @@ impl Root {
         match self.panels.held.get(key)? {
             Panel::Thread(None) => Some(What::Thread(self.current_thread())),
             Panel::Thread(Some(slot)) => Some(What::Thread(slot.thread.clone())),
+            // dd-tasks (VEL-104)
+            Panel::Project(v) if v.read(cx).on_roadmap() => Some(What::Roadmap),
             Panel::Project(v) => {
                 Some(What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(key).cloned())))
             }
@@ -3592,6 +3609,8 @@ impl Root {
         let what = match self.panels.held.get(&key)? {
             Panel::Thread(None) => What::Thread(self.current_thread()),
             Panel::Thread(Some(slot)) => What::Thread(slot.thread.clone()),
+            // dd-tasks (VEL-104)
+            Panel::Project(v) if v.read(cx).on_roadmap() => What::Roadmap,
             Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
             Panel::Workflows(_) => What::Workflows,
             Panel::Traces(_) => What::Traces,
@@ -3600,7 +3619,8 @@ impl Root {
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
-            Panel::Page(v) => What::Page(v.read(cx).content()),
+            // dd-files: an artifact's page is kept as Swift's artifact (artifact.rs)
+            Panel::Page(v) => What::Page(self.artifact_content(v).unwrap_or_else(|| v.read(cx).content())),
             Panel::Inbox => What::Inbox,
             Panel::NeedsYou => What::NeedsYou,
             Panel::Side(s) => What::Side(s.thread.clone(), s.root.clone()),
@@ -3666,6 +3686,14 @@ impl Root {
         let saved = store.read().and_then(|b| Saved::read(&b));
         self.machines_seen_at = store.seen_at();
         self.sidebar_kept = store.sidebar_items();
+        // your keys as core last gave them here, in force from the first key until core says (VEL-108); main installs
+        // the menus with them next
+        self.keys_kept = store.your_keys();
+        if let Some(kept) = self.keys_kept.clone() {
+            self.board.borrow_mut().start_with_keys(kept);
+            let mine = self.board.borrow().your_keys();
+            self.keys.adopt(&mine);
+        }
         self.panels.store = store;
         self.refresh_rows();
         let Some(saved) = saved else { return };
@@ -3861,6 +3889,14 @@ impl Root {
                         }
                         made
                     }
+                    // dd-tasks (VEL-104): a Project panel on the Roadmap
+                    What::Roadmap => {
+                        let made = self.make_panel(Kind::Project, window, cx);
+                        if let Some(Panel::Project(v)) = &made {
+                            v.update(cx, |v, cx| v.open_roadmap(cx));
+                        }
+                        made
+                    }
                     What::Workflows => self.make_panel(Kind::Workflows, window, cx),
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
@@ -3908,6 +3944,27 @@ impl Root {
                     next_posts::ctx::PostEvent::Open(link) => {
                         let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
                     }
+                    // dd-files: a file tile, in its panel, on this panel's thread (asset_links.rs); its own menu (file_menu.rs)
+                    next_posts::ctx::PostEvent::OpenFile { file, version } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.open_post_file(&file, version, Some(thread), cx));
+                    }
+                    e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
+                        let _ = root.update(cx, |r, cx| {
+                            r.press_wanted = Some(view);
+                            r.file_menu_event(e, Some(thread.clone()), cx)
+                        });
+                    }
+                    // dd-files: a chart post's chart in its window (chart_window.rs)
+                    next_posts::ctx::PostEvent::OpenChart { post, block } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
+                    }
+                    // dd-files: a secret ask's Add it (secret_form.rs)
+                    next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
+                    }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {
                             r.press_wanted = Some(view);
@@ -3930,6 +3987,17 @@ impl Root {
                     }
                     next_posts::ctx::PostEvent::Decide { post, approve } => {
                         let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
+                    }
+                    // dd-chips (VEL-102): a secret's chip (secret_keys.rs)
+                    next_posts::ctx::PostEvent::Secret { post, name, act } => {
+                        let _ = root.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
+                    }
+                    // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
+                    e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
+                        let _ = root.update(cx, |r, cx| {
+                            r.press_wanted = Some(view);
+                            r.post_menu_event(e, Some(thread.clone()), None, cx)
+                        });
                     }
                     _ => {}
                 })
@@ -4740,6 +4808,69 @@ mod tests {
             assert_eq!(r.saved_panels(cx).tree.leaves()[0].content.as_ref().and_then(|c| c.get("project")).and_then(Value::as_str), Some("VEL"));
         });
         std::fs::remove_file(file).ok();
+    }
+
+    /// VEL-108: your keys as core last gave them on this Mac are in force from the first key, with core unreachable: a
+    /// launch starts from them, so your ⌥H moves the keys to the panel on the left before core has said anything.
+    #[gpui::test]
+    fn your_kept_keys_are_in_force_at_launch_with_core_unreachable(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("next-panels-kept-keys-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("panels.json");
+        Store::File(file.clone()).set_your_keys(&HashMap::from([("app.keys.panels.focus_left".to_string(), vec!["opt+h".to_string()])]));
+        // nobody at core's address
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_live::LiveBoard::open("http://127.0.0.1:9", "tok")));
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), Settings::default(), window, cx)
+        });
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        assert_eq!(board.borrow().config_load(), next_board::ListLoad::Loading, "core hasn't said");
+        assert_eq!(root.read_with(cx, |r, _| r.keys.label("panels.focus_left")), "⌥H", "this Mac's kept keys");
+        act(&root, cx, "panels.split_right");
+        let (left, right) = root.read_with(cx, |r, _| {
+            let leaves = r.panels.tiles.leaves();
+            (leaves[0].id, leaves[1].id)
+        });
+        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.focused), right, "the new panel has the keys");
+        let opt_h = Keystroke::parse("alt-h").unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&opt_h, window, cx)));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.focused), left, "⌥H moved the keys to the panel on the left");
+        // and nothing was kept over them while core hasn't said
+        assert_eq!(Store::File(file).your_keys().map(|k| k.len()), Some(1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// VEL-108: your keys are kept on this Mac once core has said them, for the next launch to start from, and not
+    /// before (a launch that hasn't heard from core keeps what it had).
+    #[gpui::test]
+    fn your_keys_are_kept_on_this_mac_once_core_has_said(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("next-panels-keeps-keys-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("panels.json");
+        let _ = std::fs::remove_file(file.with_file_name("your_keys.json"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().loads.insert("config".into(), next_board::ListLoad::Loading);
+        let (root, cx) = open_on(cx, fixture.clone());
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        // a change on the board while core hasn't said: nothing kept
+        let key = |k: &str, list: &[&str]| vec![(format!("{}{k}", next_board::KEYS_PREFIX), serde_json::json!(list))];
+        next_board::Board::set_config(&mut *fixture.borrow_mut(), key("go.search", &["opt+cmd+8"])).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        assert_eq!(Store::File(file.clone()).your_keys(), None, "core hasn't said");
+        // core says
+        fixture.borrow_mut().loads.remove("config");
+        next_board::Board::set_config(&mut *fixture.borrow_mut(), key("go.inbox", &["opt+cmd+9"])).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        let kept = Store::File(file).your_keys().expect("kept");
+        assert_eq!(kept, fixture.borrow().your_keys, "core's, kept");
+        assert_eq!(kept["app.keys.go.inbox"], ["opt+cmd+9"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Several panels go up into the window's header, with no band over them (each names itself on its strip), and a

@@ -59,10 +59,31 @@ impl Root {
         let posts = cx.new(|cx| ThreadView::new_side(board, thread, root, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &posts);
         let me = cx.weak_entity();
+        let (on, side_root) = (thread.to_string(), root.to_string());
+        let side_thread = thread.to_string();
         posts.update(cx, |v, _| {
             v.on_event(move |e, cx| match e {
                 next_posts::ctx::PostEvent::Open(link) => {
                     let _ = me.update(cx, |r, cx| r.open_link(&link, cx));
+                }
+                // dd-files: a file tile, in its panel, on the side thread's thread (asset_links.rs)
+                next_posts::ctx::PostEvent::OpenFile { file, version } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.open_post_file(&file, version, Some(thread), cx));
+                }
+                e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.file_menu_event(e, Some(thread), cx));
+                }
+                // dd-files: a chart post's chart in its window (chart_window.rs)
+                next_posts::ctx::PostEvent::OpenChart { post, block } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
+                }
+                // dd-files: a secret ask's Add it (secret_form.rs)
+                next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                    let thread = side_thread.clone();
+                    let _ = me.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
                 }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));
@@ -73,6 +94,14 @@ impl Root {
                 }
                 next_posts::ctx::PostEvent::Decide { post, approve } => {
                     let _ = me.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
+                }
+                // dd-chips (VEL-102): a secret's chip (secret_keys.rs)
+                next_posts::ctx::PostEvent::Secret { post, name, act } => {
+                    let _ = me.update(cx, |r, cx| r.secret_event(&post, &name, act, cx));
+                }
+                // dd-posts: a post's menu (post_menu.rs)
+                e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
+                    let _ = me.update(cx, |r, cx| r.post_menu_event(e, Some(on.clone()), Some(side_root.clone()), cx));
                 }
                 _ => {}
             })
@@ -293,6 +322,8 @@ impl Root {
                 let reply = post != root;
                 self.pin_key(id, &post, !reply, reply, cx)
             }
+            // y ⇧Y r t o w p u z, as in the thread (post_keys.rs)
+            k if super::super::post_keys::KEYS.contains(&k) => self.run_side_post_key(key, k, window, cx),
             // h and l ring the selected reply's items, as in the thread
             "post.item_next" | "post.item_previous" => {
                 if posts.read(cx).selected().is_none() {

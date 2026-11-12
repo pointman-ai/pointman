@@ -12,6 +12,8 @@ next-board.workspace = true
 next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
+# a post's line, area, scatter, pie and heatmap charts, as the telemetry board draws them (VEL-101)
+next-trace.workspace = true
 serde_json.workspace = true
 jiff = "0.2"
 

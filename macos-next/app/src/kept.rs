@@ -9,6 +9,7 @@
 //! terminal, a file or a page panel it can't show yet. Next's own trace panels are `pane` panels whose spec has a kind
 //! of Next's (`next.traces`, `next.trace`): Swift keeps a spec it doesn't know as it is.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,9 @@ pub const MOST_LAYOUTS: usize = 9;
 /// Your sidebar's items as the last launch read them from your settings: Next's own key (the Mac app opens on its whole
 /// config, kept in its disk cache's config.json, which Next doesn't keep yet).
 pub const SIDEBAR_KEPT_KEY: &str = "next.sidebar.items.v1";
+/// Your keys as core last gave them on this Mac (`app.keys.<id>`): Next's own key, as [`SIDEBAR_KEPT_KEY`], so a launch
+/// has them from its first key, before core answers and offline too (VEL-108).
+pub const KEYS_KEPT_KEY: &str = "next.keys.v1";
 
 /// Panels.swift's `Saved`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,6 +139,8 @@ pub enum What {
     Thread(Option<String>),
     /// a Project panel on this project's board (its key), or asking which
     Project(Option<String>),
+    /// dd-tasks (VEL-104): a Project panel on the Roadmap (`roadmap: true`)
+    Roadmap,
     Workflows,
     /// your pinned posts and side threads (an Inbox panel on its Pinned list)
     Pinned,
@@ -176,6 +182,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
             What::Side(format!("thr_{}", n("thread").unwrap_or_default()), format!("post_{}", n("root").unwrap_or_default()))
         }
         "project" if c.get("roadmap").and_then(Value::as_bool) != Some(true) => What::Project(s("project").map(str::to_string)),
+        "project" => What::Roadmap,
         "inbox" if s("list") == Some("workflows") => What::Workflows,
         "inbox" if s("list") == Some("pinned") => What::Pinned,
         "inbox" if s("list") == Some("machines") => What::Machines,
@@ -215,6 +222,7 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         },
         What::Project(Some(k)) => json!({"kind": "project", "project": k}),
         What::Project(None) => json!({"kind": "project"}),
+        What::Roadmap => json!({"kind": "project", "roadmap": true}),
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
         What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
         What::Machines => json!({"kind": "inbox", "list": "machines"}),
@@ -403,6 +411,29 @@ impl Store {
             Store::Defaults(_) => defaults::write(SIDEBAR_KEPT_KEY, &bytes),
         }
     }
+
+    /// Your keys as core last gave them on this Mac (by `app.keys.<id>`; None: never), for the next launch to start from
+    /// until core answers; kept where the panels are: [`KEYS_KEPT_KEY`] in UserDefaults, else `your_keys.json` beside the
+    /// panels' file.
+    pub fn your_keys(&self) -> Option<HashMap<String, Vec<String>>> {
+        let bytes = match self {
+            Store::None => None,
+            Store::File(p) => std::fs::read(p.with_file_name("your_keys.json")).ok(),
+            Store::Defaults(_) => defaults::read(KEYS_KEPT_KEY),
+        }?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn set_your_keys(&self, keys: &HashMap<String, Vec<String>>) {
+        let Ok(bytes) = serde_json::to_vec(keys) else { return };
+        match self {
+            Store::None => {}
+            Store::File(p) => {
+                let _ = std::fs::write(p.with_file_name("your_keys.json"), bytes);
+            }
+            Store::Defaults(_) => defaults::write(KEYS_KEPT_KEY, &bytes),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -490,7 +521,7 @@ mod tests {
                 What::Empty
             ]
         );
-        assert_eq!(what(s.layouts[1].tree.leaves()[0].content.as_ref()), What::Kept("Roadmap".into()), "Next has no roadmap yet");
+        assert_eq!(what(s.layouts[1].tree.leaves()[0].content.as_ref()), What::Roadmap, "a Project panel on the Roadmap");
         let sides = s.sides.as_ref().expect("the side thread open in the thread panel");
         assert_eq!(sides["keyed"][0], "11111111-1111-4111-8111-111111111111");
     }
@@ -521,7 +552,7 @@ mod tests {
         assert_eq!(what(json!({"kind": "inbox", "list": "needs_you"}).as_object()), What::NeedsYou);
         assert_eq!(what(json!({"kind": "inbox", "list": "usage"}).as_object()), What::Kept("Telemetry".into()), "not in Next yet");
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
-        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Workflows, What::Inbox, What::NeedsYou, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
+        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");
@@ -589,6 +620,21 @@ mod tests {
         store.set_sidebar_items(&items);
         assert_eq!(store.sidebar_items().as_deref(), Some(&items[..]));
         assert_eq!(Store::None.sidebar_items(), None);
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// Your keys are kept beside the panels' file, and read back as they were ([]: none); none kept, none read.
+    #[test]
+    fn your_keys_are_kept_beside_the_panels() {
+        let f = std::env::temp_dir().join(format!("next-kept-keys-{}", std::process::id())).join("panels.json");
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::remove_file(f.with_file_name("your_keys.json"));
+        let store = Store::File(f.clone());
+        assert_eq!(store.your_keys(), None, "never kept");
+        let keys = HashMap::from([("app.keys.panels.focus_left".to_string(), vec!["opt+h".to_string()]), ("app.keys.go.search".to_string(), vec![])]);
+        store.set_your_keys(&keys);
+        assert_eq!(store.your_keys(), Some(keys));
+        assert_eq!(Store::None.your_keys(), None);
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 

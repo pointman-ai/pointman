@@ -25,6 +25,9 @@ pub enum Kind {
     Author,
     Chip,
     File,
+    /// a grid's "+n" tile: ↩ shows all its files, as a click on it does; the key the posts keep once it has
+    /// (tiles.rs `more_key`)
+    More(String),
     Words,
 }
 
@@ -70,12 +73,19 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
     for l in &post.links {
         out.push(Item { id: format!("link {l}"), kind: Kind::Chip, opens: PostEvent::Open(l.clone()), label: format!("Link: {}", place(l)) });
     }
-    for b in &post.blocks {
+    for (block_ix, b) in post.blocks.iter().enumerate() {
         if let Some(Family::Files(f)) = &b.family {
-            for fr in &f.files {
-                let Some(file) = fr.file.as_option().map(|x| x.id.clone()) else { continue };
-                let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
-                out.push(Item { id: format!("file {file}"), kind: Kind::File, opens: PostEvent::OpenFile(file), label: format!("File: {name}") });
+            // the tiles its grid draws: the first eight, the last "+n" for the rest, until that's clicked (PostKeys.swift)
+            let files: Vec<_> = f.files.iter().filter_map(|fr| Some((fr.file.as_option()?.id.clone(), fr.version.as_option().map(|v| v.id.clone())))).collect();
+            let key = crate::tiles::more_key(&post.id, block_ix);
+            let (count, more) = crate::tiles::grid_count(files.len(), ctx.state.borrow().expanded.contains(&key));
+            for (i, (file, version)) in files.into_iter().take(count).enumerate() {
+                let (kind, label) = if more > 0 && i == count - 1 {
+                    (Kind::More(key.clone()), format!("{more} more files"))
+                } else {
+                    (Kind::File, format!("File: {}", ctx.file_name(&file).unwrap_or_else(|| file.clone())))
+                };
+                out.push(Item { id: format!("file {file}"), kind, opens: PostEvent::OpenFile { file, version }, label });
             }
         }
     }
@@ -213,8 +223,30 @@ mod tests {
         let files = posts.iter().find(|p| p.id == "post_70008").unwrap();
         assert_eq!(
             labels(files, true),
-            ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: report.pdf"]
+            ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: render.jpg"]
         );
-        assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile("file_3711".into()));
+        assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile { file: "file_3711".into(), version: None });
+    }
+
+    /// A file the post attached at a version opens at that version, as Swift's tile does (Attachment.route), not its
+    /// newest.
+    #[test]
+    fn a_file_attached_at_a_version_opens_at_it() {
+        use next_board::pb::__buffa::oneof::block::Family;
+        let board = next_board::fixture();
+        let ctx = PostCtx::new(board.clone(), "thr_30003");
+        let mut post = board.borrow().posts("thr_30003").into_iter().find(|p| p.id == "post_70008").unwrap();
+        for b in &mut post.blocks {
+            if let Some(Family::Files(f)) = &mut b.family {
+                for fr in &mut f.files {
+                    if fr.file.as_option().is_some_and(|x| x.id == "file_9001") {
+                        fr.version = next_board::pb::FileVersionRef { id: "ver_9101".into(), ..Default::default() }.into();
+                    }
+                }
+            }
+        }
+        let opens: Vec<_> = items(&post, false, &ctx).into_iter().filter(|i| i.kind == Kind::File).map(|i| i.opens).collect();
+        assert!(opens.contains(&PostEvent::OpenFile { file: "file_9001".into(), version: Some("ver_9101".into()) }), "{opens:?}");
+        assert!(opens.contains(&PostEvent::OpenFile { file: "file_3711".into(), version: None }), "none attached: its newest");
     }
 }

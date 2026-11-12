@@ -79,10 +79,15 @@ pub fn sized_width(r: &Rendition, max_px: u32) -> Option<u32> {
 
 /// A picture of it: the image itself, else a poster or a thumbnail.
 pub fn picture(v: &FileVersion) -> Option<&Rendition> {
-    v.renditions
+    picture_of(&v.renditions)
+}
+
+/// `picture`, from a version's renditions as a summary of it has them (a post's linked files).
+pub fn picture_of(renditions: &[Rendition]) -> Option<&Rendition> {
+    renditions
         .iter()
         .find(|r| r.role == "image")
-        .or_else(|| v.renditions.iter().find(|r| matches!(r.role.as_str(), "poster" | "thumb" | "thumbnail")))
+        .or_else(|| renditions.iter().find(|r| matches!(r.role.as_str(), "poster" | "thumb" | "thumbnail")))
 }
 
 /// What a Files block draws for a file, at a version (the latest when unset).
@@ -337,6 +342,22 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// dd-files: a post of a test's own in `thread`, or one there already put back as given (an agent's update_block):
+    /// the board changes, as with a post coming in or changing.
+    pub fn put_post(&mut self, thread: &str, post: Post) {
+        match self.posts.iter_mut().find(|(t, _)| t == thread) {
+            Some((_, ps)) => {
+                let ps = std::sync::Arc::make_mut(ps);
+                match ps.iter_mut().find(|p| p.id == post.id) {
+                    Some(p) => *p = post,
+                    None => ps.push(post),
+                }
+            }
+            None => self.posts.push((thread.to_string(), std::sync::Arc::new(vec![post]))),
+        }
+        self.changes += 1;
+    }
+
     /// A test's own images, on a new post in `thread` (made if the fixture hasn't it): each an image file at one
     /// version, its bytes at its path. Their ids, in order.
     pub fn post_images(&mut self, thread: &str, paths: &[PathBuf]) -> Vec<String> {
@@ -547,7 +568,7 @@ mod tests {
         assert!(mp4.ends_with("demo-cut.mp4") && mp4.exists());
         let real = b.file("file_2610").unwrap();
         assert!(b.media(main(real.latest.as_option().unwrap()).unwrap()).is_some(), "fixtures/img's picture");
-        let tgz = b.file("file_3711").unwrap();
+        let tgz = b.file("file_3791").unwrap();
         assert!(b.media(main(tgz.latest.as_option().unwrap()).unwrap()).is_none(), "bytes this Mac hasn't got");
     }
 

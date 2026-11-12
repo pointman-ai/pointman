@@ -14,18 +14,18 @@ use crate::ctx::{PostEvent, PostItem};
 use crate::{fmt, fold, ring};
 use crate::text::with_alpha;
 
-/// Where a post's accessibility nodes start: the range is 100_000..110_000, 20 ids a post, and the index wraps
-/// (only the posts on screen are in the tree, far fewer than 490).
+/// Where a post's accessibility nodes start: the range is 100_000..110_000, 30 ids a post, and the index wraps
+/// (only the posts on screen are in the tree, far fewer than 290).
 pub const A_ROOT: u64 = 100_000;
 pub const A_POST0: u64 = 100_100;
 pub const A_STATUS0: u64 = 109_000;
-pub const PER_POST: u64 = 20;
+pub const PER_POST: u64 = 30;
 /// Posts not on screen get one node each, at A_OFF0 + their index in the thread (above the 100_000..110_000 range,
-/// since a thread can run past the 490 posts the wrapped ids hold).
+/// since a thread can run past the 290 posts the wrapped ids hold).
 pub const A_OFF0: u64 = 1_000_000;
-pub const WRAP: usize = 490;
+pub const WRAP: usize = 290;
 /// A long post's Show more / Show less: A_FOLD0 + its index mod FOLDS (fewer posts than that are ever on screen at
-/// once), past the last post's ids (109_899) and before the reply box's (110_000).
+/// once), past the last post's ids (108_799) and before the reply box's (110_000).
 pub const A_FOLD0: u64 = 109_900;
 pub const FOLDS: usize = 90;
 /// the status lines' pill, when two or more fold into it
@@ -56,7 +56,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let (ctx, post) = (&item.ctx, &item.post);
     let base = base_of(item.index);
     ctx.seen.borrow_mut().insert(base, item.index);
-    let bx = Bx { ctx, p, post: &post.id, base, index: item.index };
+    let bx = Bx { ctx, p, post: &post.id, base, index: item.index, files: Default::default(), chart: crate::chart_post::of(post).map(|(b, _)| b.id.as_str()) };
     let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
     let author = post.author.as_option();
     let handle = author.map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
@@ -461,6 +461,10 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
     for (i, r) in a.reactions.iter().enumerate() {
         let mine = r.by.iter().any(|m| m.name == ctx.me);
         let (c2, post, emoji) = (ctx.clone(), item.post.id.clone(), r.emoji.clone());
+        // who reacted: in its help tag, and its right-click's menu (ReactionsRow: `help`, `contextMenu`)
+        let who: Vec<String> = r.by.iter().map(|m| ctx.member_handle(&m.id, &m.name)).collect();
+        let tip = who.iter().map(|h| format!("@{h}")).collect::<Vec<_>>().join(", ");
+        let (c3, post3, sel) = (ctx.clone(), item.post.id.clone(), format!("reaction {} {}", item.post.id, r.emoji));
         let node = base + OFF_REACT + (i.min(5)) as u64;
         row = row.child(
             div()
@@ -482,6 +486,13 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
                 .child(track(&ctx.rects, node))
                 .child(r.emoji.clone())
                 .child(div().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).child(r.by.len().to_string()))
+                .debug_selector(move || sel.clone())
+                .tooltip(next_ui::tip(tip))
+                .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| {
+                    // its own menu, not the post's
+                    cx.stop_propagation();
+                    c3.emit(PostEvent::Reactors { post: post3.clone(), at: e.position, who: who.clone() }, cx)
+                })
                 .on_click(move |_, _, cx| c2.emit(PostEvent::React { post: post.clone(), emoji: emoji.clone() }, cx)),
         );
     }

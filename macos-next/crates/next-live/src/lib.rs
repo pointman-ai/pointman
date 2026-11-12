@@ -31,12 +31,18 @@ mod pane_edits;
 mod panes;
 mod pins;
 mod posts;
+mod post_tasks;
 mod search;
+// dd-chips (VEL-102): a secret's value revealed to this device
+pub mod secret_reveal;
 mod settings;
+mod sidebar_writes;
 mod sides;
 mod profiles;
+mod task_close;
 mod task_writes;
 mod tasks;
+mod thread_writes;
 mod today;
 pub mod board;
 pub mod sign_in;
@@ -45,11 +51,15 @@ pub mod terminal;
 mod traces;
 mod workflow_writes;
 mod writes;
+// dd-files: a secret stored from the app (VaultWrite)
+mod vault_write;
 // dd-files
 mod image_prep;
 mod note_writes;
 mod uploads;
 mod video_prep;
+mod video;
+mod sound;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -84,6 +94,10 @@ enum Want {
     Tasks(String),
     /// a project's epics (task_writes.rs)
     Epics(String),
+    /// dd-tasks (VEL-104): the open initiatives, for the Roadmap's headings (ListInitiatives; task_close.rs)
+    Initiatives,
+    /// dd-tasks (VEL-104): a run a link names, not among the recent ones (GetRun; task_close.rs)
+    Run(String),
     Attention,
     Read(String),
     /// your terminals open now (ListTerminals)
@@ -134,6 +148,8 @@ enum Want {
     Profile(String),
     /// dd-tasks: the posts about a task outside its thread (ListPosts {task, elsewhere}; tasks.rs)
     TaskPosts(String),
+    /// dd-posts (VEL-101): core's tasks for a post's Link to Task… (SuggestTasks; post_tasks.rs)
+    Suggest(String),
     Stop,
 }
 
@@ -204,6 +220,9 @@ struct State {
     look_config: next_board::LookConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
+    /// your `app.keys.*` that are lists (GetConfig, and again on `config.updated`); until core has said, the ones this
+    /// Mac kept from it (`start_with_keys`), else none
+    your_keys: std::collections::HashMap<String, Vec<String>>,
     /// your settings as core last said them (GetConfig, UpdateConfig): the version a change goes at, where each key
     /// comes from, this device's name; None until core has said
     config: Option<config_writes::Config>,
@@ -221,6 +240,8 @@ struct State {
     follows: Option<Vec<String>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
+    /// dd-files: what the secrets stored came to, not yet taken (vault_write.rs)
+    secrets_stored: Vec<next_board::vault::SecretStored>,
     /// everyone in the workspace (ListMembers); None until it's asked for and core has said
     members: Option<Vec<pb::Member>>,
     /// task id -> the move core answered its last move from here with, for Undo (UndoMove; task_writes.rs)
@@ -239,6 +260,16 @@ struct State {
     layout: layout::Layout,
     /// answers and your posts' edits and deletes on their way, and the "/" list (posts.rs)
     post_writes: posts::PostWrites,
+    /// dd-posts (VEL-101): post id -> core's tasks for its Link to Task…, best first (post_tasks.rs)
+    suggestions: HashMap<String, Vec<next_board::post_tasks::Suggestion>>,
+    /// dd-tasks (VEL-104): Open the Mention's finds (thread_writes.rs)
+    lists: thread_writes::Kept,
+    /// dd-tasks (VEL-104): the open initiatives once read, for the Roadmap (task_close.rs)
+    initiatives: Option<Vec<next_board::pb::Initiative>>,
+    /// dd-tasks (VEL-104): runs links named, as GetRun answered (task_close.rs)
+    runs_asked: HashMap<String, Result<next_board::pb::Run, String>>,
+    /// dd-tasks (VEL-104): how the last ListPostPins went, for Pinned's stale banner (pins.rs)
+    pins_load: Option<ListLoad>,
 }
 
 struct Shared {
@@ -286,6 +317,10 @@ struct Shared {
     panic_once: AtomicBool,
     /// files' bytes fetched to this Mac (media.rs)
     media: media::Media,
+    /// the video panes opened from here, and their pictures (video.rs)
+    videos: Mutex<video::Videos>,
+    /// dd-chips (VEL-102): secrets' chips in posts, their values in memory while shown (secret_reveal.rs)
+    reveals: next_board::secrets::Reveals,
 }
 
 impl Shared {
@@ -407,6 +442,8 @@ impl LiveBoard {
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
             media: media::Media::default(),
+            videos: Mutex::default(),
+            reveals: Default::default(),
             #[cfg(test)]
             panic_once: AtomicBool::new(false),
         });
@@ -867,11 +904,14 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::WorkflowEvents(n) => workflow_writes::events_of(shared, client, n),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
+        Want::Initiatives => task_close::initiatives_of(shared, client),
+        Want::Run(r) => task_close::run_of(shared, client, r),
         Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
         Want::File(f) => files::file_of(shared, client, f),
         Want::Search(q) => search::search_of(shared, client, q),
         Want::Profile(h) => profiles::profile_of(shared, client, h),
         Want::TaskPosts(t) => tasks::posts_about(shared, client, t),
+        Want::Suggest(p) => post_tasks::suggest_of(shared, client, p),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -1347,9 +1387,9 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().channels.clone()
     }
 
-    /// Core keeps no channel groups for the API yet: every channel is in none, listed in its order.
+    /// Your groups (VEL-104): your setting `app.sidebar.groups`, as GetConfig gave it (sidebar_writes.rs).
     fn groups(&self) -> Vec<Group> {
-        vec![]
+        sidebar_writes::kept(&self.shared.state.lock().unwrap()).into_iter().map(|g| Group { name: g.name, channels: g.channels }).collect()
     }
 
     fn threads(&self, channel: &str) -> Vec<Thread> {
@@ -1577,6 +1617,12 @@ impl Board for LiveBoard {
 
     fn holds_terminal(&self, id: &str) -> bool {
         self.shared.opened.lock().unwrap().contains_key(id)
+    }
+
+    // dd-files
+    /// a video pane opened from here: its pictures as its direct path brings them (video.rs)
+    fn video_feed(&self, pane: &str) -> Option<Arc<dyn next_board::VideoFeed>> {
+        video::feed(&self.shared, pane).map(|f| f as Arc<dyn next_board::VideoFeed>)
     }
 
     /// Only once this Mac's device is in; then on a thread of its own, since the person may be asked to check the
@@ -1851,6 +1897,22 @@ impl Board for LiveBoard {
         create::start_thread(&self.shared, &self.client, channel, title, text)
     }
 
+    // dd-files (VEL-102)
+    /// New Thread with files: each up already (or sent now, one that wasn't started), then CreateThread with the words
+    /// and a Files block naming them, as a reply's are named (uploads.rs)
+    fn start_thread_with(&mut self, channel: &str, title: &str, out: &Outgoing, tickets: &[u64]) -> Result<Thread, String> {
+        if out.files.is_empty() {
+            return self.start_thread(channel, title, &out.text);
+        }
+        if let Some(why) = self.withheld("a new thread", None) {
+            return Err(why);
+        }
+        let blocks = uploads::blocks(self, "", out, tickets)?;
+        let made = create::made_thread(&self.shared, &self.client, channel, create::blocks_request(channel, title, blocks))?;
+        uploads::sent(tickets);
+        Ok(made)
+    }
+
     fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
         if let Some(why) = self.withheld("a new channel", None) {
             return Err(why);
@@ -2043,6 +2105,10 @@ impl Board for LiveBoard {
         self.file_read(id).and_then(|r| r.file)
     }
 
+    fn file_again(&self, id: &str) {
+        self.shared.want(Want::File(id.to_string()));
+    }
+
     fn notes(&self, file: &str) -> Vec<pb::Note> {
         self.file_read(file).map(|r| r.notes).unwrap_or_default()
     }
@@ -2135,6 +2201,18 @@ impl Board for LiveBoard {
 
     fn mac_updates(&self) -> bool {
         self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
+    }
+
+    fn your_keys(&self) -> std::collections::HashMap<String, Vec<String>> {
+        self.shared.state.lock().unwrap().your_keys.clone()
+    }
+
+    fn start_with_keys(&mut self, kept: std::collections::HashMap<String, Vec<String>>) {
+        let mut st = self.shared.state.lock().unwrap();
+        // core's, once it has said, are newer than any this Mac kept
+        if st.config.is_none() {
+            st.your_keys = kept;
+        }
     }
 
     fn set_config(&mut self, values: Vec<(String, serde_json::Value)>) -> Result<(), String> {
@@ -2241,11 +2319,30 @@ impl Board for LiveBoard {
     }
 
     /// CreatePane, on the writer (pane_open.rs): an extension's pane belongs to no thread, so only with every write.
+    // dd-files: a secret sealed here and stored (vault_write.rs)
+    fn store_secret(&mut self, draft: next_board::vault::SecretDraft) -> Result<(), String> {
+        if let Some(why) = self.withheld("a secret", draft.thread.as_deref()) {
+            return Err(why);
+        }
+        vault_write::store(&self.shared, &self.client, draft)
+    }
+
+    fn take_secret_stored(&mut self) -> Option<next_board::vault::SecretStored> {
+        let mut st = self.shared.state.lock().unwrap();
+        (!st.secrets_stored.is_empty()).then(|| st.secrets_stored.remove(0))
+    }
+
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         if let Some(why) = self.withheld("an extension's pane", None) {
             return Err(why);
         }
-        pane_open::open(&self.shared, &self.client, spec)
+        // dd-files: a video pane opens with a key of its own, signed by this Mac's device (video.rs)
+        let device = match self.device_state() {
+            Some(DeviceState::In) => Ok(()),
+            Some(DeviceState::Problem(why)) => Err(why),
+            _ => Err(next_board::APPROVE.to_string()),
+        };
+        video::open_pane(&self.shared, &self.client, spec, device)
     }
 
     // dd-tasks
@@ -2365,6 +2462,169 @@ impl Board for LiveBoard {
         None
     }
 
+    // dd-tasks (VEL-104; thread_writes.rs): a thread's Rename…, Archive and Unarchive, Stop Auto-Sync and Stop the Agent
+
+    fn thread_info(&self, thread: &str) -> Option<Thread> {
+        find(&self.shared.state.lock().unwrap(), thread).cloned()
+    }
+
+    fn started_it(&self, t: &Thread) -> bool {
+        let st = self.shared.state.lock().unwrap();
+        next_board::thread_writes::started_by(t, &st.me, Some(st.me_id.as_str()))
+    }
+
+    fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the thread", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::rename(&self.shared, &self.client, thread, title)
+    }
+
+    fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if archive { "archiving the thread" } else { "unarchiving the thread" }, Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::archive(&self.shared, &self.client, thread, archive)
+    }
+
+    fn stop_sync(&mut self, thread: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping its auto-sync", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::stop_sync(&self.shared, &self.client, thread)
+    }
+
+    fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
+            return Err(why);
+        }
+        thread_writes::stop_agent(&self.shared, &self.client, thread)
+    }
+
+    fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking it off Needs you", None) {
+            return Err(why);
+        }
+        thread_writes::clear_record(&self.shared, &self.client, record, version, done)
+    }
+
+    fn find_mention(&mut self, channel: &str, thread: &str) {
+        thread_writes::find_mention(&self.shared, &self.client, channel, thread)
+    }
+
+    fn take_mention(&mut self, thread: &str) -> Option<next_board::thread_writes::Found> {
+        self.shared.state.lock().unwrap().lists.found.remove(thread)
+    }
+
+    fn close_task(&mut self, task: &str, how: next_board::task_close::TaskClose) -> Result<(), String> {
+        if let Some(why) = self.withheld("closing the task", None) {
+            return Err(why);
+        }
+        task_close::close(&self.shared, &self.client, task, how)
+    }
+
+    fn delete_task(&mut self, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the task", None) {
+            return Err(why);
+        }
+        task_close::delete(&self.shared, &self.client, task)
+    }
+
+    fn can_delete_tasks(&self) -> bool {
+        self.shared.state.lock().unwrap().owns_workspace.unwrap_or(false)
+    }
+
+    fn move_to_project(&mut self, task: &str, project: &str, epic: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("moving the task", None) {
+            return Err(why);
+        }
+        task_close::move_project(&self.shared, &self.client, task, project, epic)
+    }
+
+    fn kept_groups(&self) -> Vec<next_board::sidebar_groups::Kept> {
+        sidebar_writes::kept(&self.shared.state.lock().unwrap())
+    }
+
+    fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("renaming the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::rename(&self.shared, &self.client, channel, name)
+    }
+
+    fn delete_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting the channel", None) {
+            return Err(why);
+        }
+        sidebar_writes::delete(&self.shared, &self.client, channel)
+    }
+
+    fn restore_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("bringing the channel back", None) {
+            return Err(why);
+        }
+        sidebar_writes::restore(&self.shared, &self.client, channel)
+    }
+
+    fn read_channel(&mut self, channel: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("marking the channel read", None) {
+            return Err(why);
+        }
+        sidebar_writes::read(&self.shared, &self.client, channel)
+    }
+
+    fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if archive { "archiving the project" } else { "restoring the project" }, None) {
+            return Err(why);
+        }
+        task_close::archive_project(&self.shared, &self.client, key, archive)
+    }
+
+    fn set_project_auto(&mut self, key: &str, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("a project's auto mode", None) {
+            return Err(why);
+        }
+        task_close::set_auto(&self.shared, &self.client, key, on)
+    }
+
+    /// dd-tasks (VEL-104): asked for the first time the Roadmap draws, then kept
+    fn initiatives(&self) -> Vec<next_board::pb::Initiative> {
+        let st = self.shared.state.lock().unwrap();
+        match &st.initiatives {
+            Some(got) => got.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Initiatives);
+                vec![]
+            }
+        }
+    }
+
+    /// dd-tasks (VEL-104): Loading until the first read, then how the last one went
+    fn pins_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().pins_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    fn reload_pins(&mut self) {
+        self.shared.want(Want::Pins);
+    }
+
+    /// dd-tasks (VEL-104): one of the recent runs, else GetRun's answer, asked once
+    fn run_place(&self, id: &str) -> Option<Result<next_board::pb::Run, String>> {
+        if let Some(r) = self.recent_runs().into_iter().find(|r| r.id == id) {
+            return Some(Ok(r));
+        }
+        let st = self.shared.state.lock().unwrap();
+        match st.runs_asked.get(id) {
+            Some(got) => Some(got.clone()),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Run(id.to_string()));
+                None
+            }
+        }
+    }
+
     /// a machine's settings change: never from a client held to one thread (it names no thread)
     fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
         if let Some(why) = self.withheld(if approve { "approving it" } else { "declining it" }, None) {
@@ -2376,6 +2636,74 @@ impl Board for LiveBoard {
     /// this Mac's device key while it's in: what `decide_permission`'s Approve signs with
     fn signs(&self) -> bool {
         posts::signer(&self.shared).is_some()
+    }
+
+    // dd-chips (VEL-102): secrets' chips (secret_reveal.rs)
+    fn secret_chip(&self, post: &str, name: &str) -> next_board::secrets::Chip {
+        self.shared.reveals.chip(post, name)
+    }
+
+    /// On a thread of its own, signed by this Mac's device key once it's in: a machine holding it answers, which can
+    /// take a moment. The chip says Asking meanwhile, and the board changes when the answer's in.
+    fn reveal_secret(&self, post: &str, name: &str) {
+        let Some(asked) = self.shared.reveals.ask(post, name) else { return };
+        self.shared.changed();
+        let refused = |why: String| next_board::secrets::Phase::CantShow(why);
+        if let Some(why) = self.withheld("revealing a secret", None) {
+            return self.shared.reveals.answer(post, name, asked, Err(refused(why)));
+        }
+        let Some(key) = posts::signer(&self.shared) else {
+            return self.shared.reveals.answer(post, name, asked, Err(refused(secret_reveal::NO_KEY.into())));
+        };
+        let (shared, client, on, secret) = (self.shared.clone(), self.client.clone(), post.to_string(), name.to_string());
+        let spawned = std::thread::Builder::new().name("live-reveal".into()).spawn(move || {
+            let got = (|| {
+                let me: Value = call_as(&client, "GetMe", json!({})).map_err(secret_reveal::Failure::of)?;
+                let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or_else(|| secret_reveal::Failure::Refused("You're in no workspace here.".into()))?;
+                secret_reveal::reveal(&client, ws, &key, &secret)
+            })();
+            shared.reveals.answer(&on, &secret, asked, got.map_err(secret_reveal::Failure::phase));
+            shared.changed();
+        });
+        if let Err(e) = spawned {
+            self.shared.reveals.answer(post, name, asked, Err(next_board::secrets::Phase::Failed(e.to_string())));
+        }
+    }
+
+    fn hide_secret(&self, post: &str, name: Option<&str>) {
+        self.shared.reveals.hide(post, name);
+        self.shared.changed();
+    }
+
+    fn copy_secret(&self, post: &str, name: &str) -> Option<String> {
+        self.shared.reveals.copy(post, name)
+    }
+
+    fn secrets_busy(&self) -> bool {
+        self.shared.reveals.busy()
+    }
+
+    // dd-posts (VEL-101): Link to Task… (post_tasks.rs)
+    fn task_suggestions(&self, post: &str) -> Option<Vec<next_board::post_tasks::Suggestion>> {
+        if let Some(s) = self.shared.state.lock().unwrap().suggestions.get(post) {
+            return Some(s.clone());
+        }
+        self.shared.want_once(Want::Suggest(post.to_string()));
+        None
+    }
+
+    fn link_post(&mut self, post: &str, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("the task", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        post_tasks::link(&self.shared, &self.client, post, task, true)
+    }
+
+    fn unlink_post(&mut self, post: &str, task: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("the task", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        post_tasks::link(&self.shared, &self.client, post, task, false)
     }
 }
 

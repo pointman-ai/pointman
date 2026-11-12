@@ -21,8 +21,11 @@ pub struct HoverRow {
     pub post: String,
 }
 
+/// Swift's MessageRow.quickReactions: the post menu's React has all six, R then 1 to 6 picks one (VEL-101)
+pub const REACTIONS: [&str; 6] = ["👍", "👀", "✅", "❤️", "😂", "🔥"];
+
 /// The quick reactions on a hovered post's corner (MessageViews.swift:236 and :396: the first four)
-pub const QUICK_REACTIONS: [&str; 4] = ["👍", "👀", "✅", "❤️"];
+pub const QUICK_REACTIONS: [&str; 4] = [REACTIONS[0], REACTIONS[1], REACTIONS[2], REACTIONS[3]];
 
 #[derive(Default)]
 pub struct RowHover {
@@ -86,7 +89,7 @@ impl Render for RowHover {
 
 /// Slack's way, as MessageRow has it (MessageViews.swift:393): the quick reactions in a small bar over the post's
 /// top corner, on the surface with a hairline and a soft shadow. At the row's top, inside it, so reaching for it keeps
-/// the post hovered. (Its ⋯ menu waits for Next's post menu.)
+/// the post hovered. Then a line and the ⋯, which opens the post's menu under it (VEL-101: `PostEvent::More`).
 fn actions(post: &str, emit: Emit, p: &next_theme::Palette) -> impl IntoElement + use<> {
     let mut bar = div()
         .absolute()
@@ -121,5 +124,23 @@ fn actions(post: &str, emit: Emit, p: &next_theme::Palette) -> impl IntoElement 
                 .on_click(move |_, _, cx| emit(PostEvent::React { post: post.clone(), emoji: e.to_string() }, cx)),
         );
     }
-    bar
+    // Swift's Divider().frame(height: 16) and its ⋯ ("More actions"): the menu opens at its foot
+    let post = post.to_string();
+    bar.child(div().mx(pt(2.)).w(gpui::px(1.)).h(pt(16.)).bg(alpha(p.text, 0.12))).child(
+        div()
+            .id("hover-more")
+            .debug_selector(|| "hover-more".to_string())
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(pt(26.))
+            .h(pt(24.))
+            .rounded(pt(5.))
+            .cursor_pointer()
+            .hover(|d| d.bg(alpha(p.text, 0.08)))
+            .typed(TypeStyle::Body, p)
+            .text_color(p.dim)
+            .child("⋯")
+            .on_click(move |e, _, cx| emit(PostEvent::More { post: post.clone(), at: e.position() }, cx)),
+    )
 }

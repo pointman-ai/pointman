@@ -465,6 +465,14 @@ impl WorkflowsView {
         }
     }
 
+    /// dd-tasks (VEL-104): opens the workflow named `name`, as a link to it does, its row picked; false: the list hasn't it.
+    pub fn open_by_name(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.shown.iter().position(|i| self.rows[*i].name == name) else { return false };
+        self.open_row(ix, cx);
+        self.list.scroll_to_reveal_item(ix);
+        true
+    }
+
     /// Opens a row's workflow beside the list, on Steps.
     pub fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(w) = self.shown.get(ix).map(|i| self.rows[*i].clone()) else { return };

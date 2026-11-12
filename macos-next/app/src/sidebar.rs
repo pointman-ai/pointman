@@ -44,6 +44,8 @@ pub enum SidePanel {
     Inbox,
     /// Needs you's list, in a panel (`.list(.needsYou)`), red while something waits on you
     NeedsYou,
+    /// dd-tasks (VEL-104): every open project's plan, in a Project panel (the Mac app's `panelRow(.roadmap)`)
+    Roadmap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,14 +155,26 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
 /// Projects: its heading, then each project (folding), while there are any, not indented: a `Label` row each, as the
 /// places' (MainWindow.swift:768).
 fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
-    let projects = board.projects();
-    if !projects.is_empty() {
+    // dd-tasks (VEL-104, MB-537): archived boards under their own Archived heading, folded each time the app starts
+    let (archived, projects): (Vec<_>, Vec<_>) = board.projects().into_iter().partition(next_board::project_writes::archived);
+    if !projects.is_empty() || !archived.is_empty() {
         let f = folded.contains("projects");
         out.push(Row::Heading { id: "projects".into(), title: "Projects".into(), folded: f, count: None, unread: 0, mentions: 0 });
         if !f {
-            for p in &projects {
+            // dd-tasks (VEL-104): the Roadmap first, as the Mac app has it (SidebarArrange.swift's projects rows)
+            out.push(Row::Panel { panel: SidePanel::Roadmap, title: "Roadmap".into(), badge: None, tone: Tone::Plain, icon: "chart.bar.doc.horizontal".into() });
+            let row = |p: &next_board::Project, indent: u8| {
                 let name = p.work.as_option().map(|w| w.title.clone()).unwrap_or_else(|| p.key.clone());
-                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 0, new: None, mentions: 0 });
+                Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent, new: None, mentions: 0 }
+            };
+            out.extend(projects.iter().map(|p| row(p, 0)));
+            if !archived.is_empty() {
+                // its fold is the other way about: open once you've opened it (`archived` in `folded`)
+                let open = folded.contains("archived");
+                out.push(Row::Heading { id: "archived".into(), title: "Archived".into(), folded: !open, count: Some(archived.len()), unread: 0, mentions: 0 });
+                if open {
+                    out.extend(archived.iter().map(|p| row(p, 1)));
+                }
             }
         }
     }
@@ -186,14 +200,15 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
             mentions: c.mentions.max(0) as u32,
         };
         let mut grouped: HashSet<&str> = HashSet::new();
-        for g in board.groups() {
+        // dd-tasks (VEL-104): each group's fold is kept in your settings (`app.sidebar.groups`), or here
+        for g in board.kept_groups() {
             let members: Vec<&next_board::Channel> =
                 g.channels.iter().filter_map(|id| channels.iter().find(|c| &c.id == id)).collect();
             for m in &members {
                 grouped.insert(&m.id);
             }
             let gid = format!("group:{}", g.name);
-            let gf = folded.contains(&gid);
+            let gf = g.folded || folded.contains(&gid);
             let unread = members.iter().map(|c| c.unread.max(0) as u32).sum();
             let mentions = members.iter().map(|c| c.mentions.max(0) as u32).sum();
             out.push(Row::Heading { id: gid, title: g.name.clone(), folded: gf, count: Some(members.len()), unread, mentions });
@@ -302,7 +317,7 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "James Briggs", "Airlane"
             ]
@@ -325,7 +340,7 @@ mod tests {
         assert_eq!(top(&b), ["Today", "Needs you", "Extensions", "Pinned", "Workflows"], "Swift's default (SidebarLayout.defaultItems)");
         assert!(matches!(rows(&b, None, &HashSet::new(), 0)[2], Row::Panel { panel: SidePanel::Extensions, .. }), "Extensions opens its panel");
         b.sidebar_items = ["today", "needs_you", "inbox", "pinned", "machines", "projects", "rota", "board"].map(String::from).to_vec();
-        assert_eq!(top(&b), ["Today", "Needs you", "Inbox", "Pinned", "Machines", "Projects"], "the looks set's, in its order; rota isn't Next's");
+        assert_eq!(top(&b), ["Today", "Needs you", "Inbox", "Pinned", "Machines", "Projects", "Roadmap"], "the looks set's, in its order; rota isn't Next's");
         b.sidebar_items = vec![];
         assert_eq!(titles(&rows(&b, None, &HashSet::new(), 0)), ["Today"]);
     }

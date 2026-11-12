@@ -88,6 +88,18 @@ pub fn epic_item(e: &Epic) -> Item {
     i
 }
 
+/// dd-tasks (VEL-104): a project as the Roadmap's maths reads it (roadmap.rs): its own days, its state, and its tasks'
+/// progress
+pub fn project_item(p: &next_board::Project) -> Item {
+    let mut i = work_item(&p.id, &p.key, Level::Project, p.work.as_option());
+    if i.title.is_empty() {
+        i.title = p.key.clone();
+    }
+    i.rank = p.rank.clone();
+    i.progress = p.progress.as_option().map(|g| [g.triage, g.backlog, g.todo, g.active, g.review, g.done, g.dropped]);
+    i
+}
+
 pub fn sprint(s: &pb::Sprint) -> Option<Sprint> {
     Some(Sprint {
         id: s.id.clone(),

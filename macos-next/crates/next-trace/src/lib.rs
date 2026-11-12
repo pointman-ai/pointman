@@ -77,10 +77,10 @@ pub(crate) fn tz_offset(secs: i64) -> i64 {
     }
 }
 
-/// The keys keys.toml gives, with the user's own over them.
-pub(crate) fn keys() -> next_actions::Keys {
+/// The keys keys.toml gives, with yours from core over them (the board's `your_keys`, VEL-108).
+pub(crate) fn keys(board: &SharedBoard) -> next_actions::Keys {
     let mut k = next_actions::Keys::builtin();
-    k.adopt(&next_theme::settings::Settings::load().keys);
+    k.adopt(&board.borrow().your_keys());
     k
 }
 

@@ -26,13 +26,40 @@ pub enum PostEvent {
     Decide { post: String, approve: bool },
     /// the quote above a reply: go to the post it answers
     GoTo(String),
-    /// a file tile: open it
-    OpenFile(String),
+    /// a file tile: open it, at the version the post attached (none: its newest), as Swift's tile opens
+    /// (Attachment.route's `.asset`)
+    OpenFile { file: String, version: Option<String> },
     /// a post pressed from the accessibility tree (VoiceOver's press): it's picked, and the keys come to these posts, as
     /// a click on its panel brings them (a row tapped in ThreadView.swift focuses its posts)
     Pressed,
     /// dd-posts (VEL-83): a post right-clicked, where (window points): its menu (Swift's PostMenu)
     Menu { post: String, at: gpui::Point<gpui::Pixels> },
+    /// dd-posts (VEL-101): the ⋯ on a hovered post's corner, where: its menu without Needs You (Swift's `full: false`)
+    More { post: String, at: gpui::Point<gpui::Pixels> },
+    /// dd-posts (VEL-101): a reaction right-clicked, where, and who put it there (their handles): each one's profile
+    /// to open (ReactionsRow's menu)
+    Reactors { post: String, at: gpui::Point<gpui::Pixels>, who: Vec<String> },
+    /// dd-posts (VEL-101): a decision's Other…: your own words as its answer (DecisionCard.swift)
+    Other { post: String },
+    /// dd-files (VEL-102): a file tile right-clicked (or VoiceOver's Show Menu on it), where: its own menu, as Swift's
+    /// attachment menu (MessageViews.swift:639); `page`: a page (an HTML artifact)
+    FileMenu { post: String, file: String, version: Option<String>, page: bool, at: gpui::Point<gpui::Pixels> },
+    /// dd-files (VEL-102): a chart post's open-in-window button: its chart (`block`) in a window of its own (Swift's
+    /// ChartWindow)
+    OpenChart { post: String, block: String },
+    /// dd-files (VEL-102): a secret ask's Add it: the store form for `name`, which `by` (a handle) asked for on `post`
+    AddSecret { post: String, name: String, by: String },
+    /// dd-chips (VEL-102): a secret's chip in a post (secret.rs): a click on it reveals it, its Copy copies the value
+    /// shown, its eye hides it again
+    Secret { post: String, name: String, act: SecretAct },
+}
+
+/// dd-chips (VEL-102): what a press on a secret's chip asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretAct {
+    Reveal,
+    Copy,
+    Hide,
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the
@@ -60,6 +87,25 @@ pub struct UiState {
     pub spawn_fit: HashMap<String, u8>,
 }
 
+/// What a file tile's accessibility node is, as it was last drawn (tiles.rs), so VoiceOver's press opens what's there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileNode {
+    /// "File: <name>": opens it at the version its post attached
+    File { file: String, version: Option<String>, name: String },
+    /// a grid's "+n": "<n> more files", shows them all (its `UiState.expanded` key)
+    More { key: String, more: usize },
+}
+
+impl FileNode {
+    /// What VoiceOver says of it (Swift's PostKeys: "File: <title>", "<n> more files").
+    pub fn label(&self) -> String {
+        match self {
+            FileNode::File { name, .. } => format!("File: {name}"),
+            FileNode::More { more, .. } => format!("{more} more files"),
+        }
+    }
+}
+
 pub struct PostCtx {
     pub board: SharedBoard,
     /// who you are, as posts say it (your own @mentions are marked)
@@ -73,10 +119,21 @@ pub struct PostCtx {
     pub state: RefCell<UiState>,
     /// the item h/l have ringed (ring.rs): its post's id and its own
     pub ring: RefCell<Option<(String, String)>>,
+    /// each file tile's node (a post's base + OFF_FILE + its place among the post's files) and what it is
+    pub file_nodes: RefCell<HashMap<u64, FileNode>>,
+    /// dd-chips (VEL-102): each secret chip's node as it was drawn (secret.rs's `node`): its post and the secret's name
+    pub chip_nodes: RefCell<HashMap<u64, (String, String)>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
     pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
     pub refresh: Rc<dyn Fn(usize, &mut App)>,
+    /// dd-posts (VEL-101, select.rs): the runs of words as last painted, the words selected, and how to draw again
+    pub runs: RefCell<Vec<crate::select::Run>>,
+    pub selection: RefCell<Option<crate::select::Selection>>,
+    /// a table's picked cells, and each table's cells as last painted, by its key
+    pub pick: RefCell<Option<crate::select::Pick>>,
+    pub tables: RefCell<HashMap<String, crate::select::TableMap>>,
+    pub redraw: Rc<dyn Fn(&mut App)>,
 }
 
 impl PostCtx {
@@ -95,9 +152,16 @@ impl PostCtx {
             seen: Rc::default(),
             state: RefCell::default(),
             ring: RefCell::default(),
+            file_nodes: RefCell::default(),
+            chip_nodes: RefCell::default(),
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),
+            runs: RefCell::default(),
+            selection: RefCell::default(),
+            pick: RefCell::default(),
+            tables: RefCell::default(),
+            redraw: Rc::new(|_| {}),
         }
     }
 

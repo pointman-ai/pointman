@@ -1,0 +1,565 @@
+//! A thread's own commands (VEL-104), as the Mac app does them (ThreadView.swift, ThreadArchive.swift,
+//! ThreadMenu.swift):
+//!   - Rename… (F2, its More menu): UpdateThread {thread, title}; only whoever started it, while it's open and not a
+//!     task's own thread ("Only its author can rename a thread"); the new title shows at once
+//!   - Archive and Unarchive (⌃⌘E, its More menu, a row's menu; MB-638): ArchiveThread or RestoreThread; at once, back
+//!     as it was if core doesn't take it ("Couldn't archive it: …"); a guest can't ("Guests can't archive threads")
+//!   - Stop Auto-Sync (its More menu): DeleteSync {sync}; its folder line goes at once
+//!   - Stop the Agent Working Here (⌘., ⌃C): StopRun on the run at work in it (the first running one, as Swift's
+//!     `runs.first { $0.status == "running" }`), else "No agent is working here"
+//!   - a row's Mark Complete and Dismiss: ClearNeedsYou on each of its Needs-you and Asked-of-you posts (MB-623)
+//!   - a Needs you record's Mark Complete or Dismiss (NeedsActions.swift's NeedsTarget.record): AcknowledgeNeedRecord
+//!     {record, version} for a done one (seen), else DismissNeedRecord, at the version shown; off Needs you at once
+//!   - ⇧↩ on a thread's row with @N (Open the Mention, MB-859): the oldest post in it that @mentions you and you haven't
+//!     read (ListUnreadMentions {channel, thread}), or "No mentions of you left in this thread"
+//!
+//! Each shows at once and core is told after; one core turns down is put back unless it's been changed since, its line
+//! in `take_refused` (writes.rs). An Err: nothing changed, nothing sent.
+
+use crate::writes::Back;
+use crate::{FixtureBoard, StatusLine, Thread, pb};
+
+/// Swift's words for core's refusals (ThreadView.swift's `attempt`, AppModel.archive).
+pub const RENAME_REFUSED: &str = "Couldn't rename";
+pub const ARCHIVE_REFUSED: &str = "Couldn't archive it";
+pub const UNARCHIVE_REFUSED: &str = "Couldn't unarchive it";
+pub const SYNC_REFUSED: &str = "Couldn't stop the sync";
+pub const STOP_REFUSED: &str = "Couldn't stop it";
+/// Mark Complete's and Dismiss's (Needs you's banners say the same, notify.rs)
+pub const COMPLETE_REFUSED: &str = "It wasn't marked complete";
+pub const DISMISS_REFUSED: &str = "It wasn't dismissed";
+
+/// What's said instead (ThreadView.swift's `threadCommand`).
+pub const ONLY_AUTHOR: &str = "Only its author can rename a thread";
+pub const TASK_TITLE: &str = "A task's thread keeps its task's title";
+pub const GUESTS: &str = "Guests can't archive threads";
+pub const NO_AGENT: &str = "No agent is working here";
+pub const NO_SYNC: &str = "This thread isn't auto-synced";
+pub const EMPTY_TITLE: &str = "A thread needs a title";
+/// a run's link core can't show (gone, or not yours to see)
+pub const RUN_GONE: &str = "That run isn't on this board";
+/// a run's link to a run with no thread
+pub const RUN_NO_THREAD: &str = "That run has no thread to open";
+
+/// Where a run's link opens (RefLink.swift's `follow(.run)`): its thread at the post that started it, else its thread.
+pub fn run_link(run: &crate::pb::Run) -> Option<String> {
+    let thread = run.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())?;
+    match run.trigger.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()) {
+        Some(post) => Some(format!("pm:post:{post}")),
+        None => Some(format!("pm:thread:{thread}")),
+    }
+}
+
+/// Whether it's archived (MB-638).
+pub fn archived(t: &Thread) -> bool {
+    t.archived_at.as_option().is_some()
+}
+
+/// Who archived it, as Swift's ThreadArchive.who: "you", their @handle, or "someone".
+pub fn archived_by(t: &Thread, me: &str) -> String {
+    match t.archived_by.as_option().map(|m| m.name.as_str()).filter(|h| !h.is_empty()) {
+        Some(h) if h == me => "you".into(),
+        Some(h) => format!("@{h}"),
+        None => "someone".into(),
+    }
+}
+
+/// "Archived by @james": where its reply box was, and its mark.
+pub fn archived_line(t: &Thread, me: &str) -> String {
+    format!("Archived by {}", archived_by(t, me))
+}
+
+/// What a change to an archived thread says instead (ThreadArchiveKeys.refused): "Archived by you: unarchive it first".
+pub fn unarchive_first(t: &Thread, me: &str) -> String {
+    format!("{}: unarchive it first", archived_line(t, me))
+}
+
+/// Whether `me` started it (its `started_by`, by handle or id).
+pub fn started_by(t: &Thread, me: &str, me_id: Option<&str>) -> bool {
+    t.started_by.as_option().is_some_and(|m| (!m.name.is_empty() && m.name == me) || me_id.is_some_and(|id| !id.is_empty() && m.id == id))
+}
+
+/// Whether Rename… may be asked for, as Swift's More menu has it (`mine && lead == nil && archive == nil`): Err, what's
+/// said instead.
+pub fn can_rename(t: &Thread, mine: bool, me: &str) -> Result<(), String> {
+    if archived(t) {
+        return Err(unarchive_first(t, me));
+    }
+    if t.item.as_option().is_some() {
+        return Err(TASK_TITLE.into());
+    }
+    if !mine {
+        return Err(ONLY_AUTHOR.into());
+    }
+    Ok(())
+}
+
+/// A new title as core takes it: trimmed, at most 200 characters (UpdateThreadRequest's `title`). Err: blank.
+pub fn title_of(typed: &str) -> Result<String, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err(EMPTY_TITLE.into());
+    }
+    Ok(t.chars().take(200).collect())
+}
+
+/// The run Stop the Agent stops: the first status line at work here with its run (one at work in another thread, as
+/// its `thread` says, isn't this one's to stop).
+pub fn running_run(lines: &[StatusLine], thread: &str) -> Option<String> {
+    lines
+        .iter()
+        .filter(|l| l.thread.as_option().is_none_or(|t| t.id == thread))
+        .filter(|l| l.state.as_known() != Some(pb::status_line::State::STATE_OFFLINE))
+        .find_map(|l| l.run.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()))
+}
+
+/// The request for each write, as the Mac app sends them.
+pub fn rename_request(thread: &str, title: &str) -> serde_json::Value {
+    serde_json::json!({"thread": {"id": thread}, "title": title})
+}
+
+pub fn archive_request(thread: &str) -> serde_json::Value {
+    serde_json::json!({"thread": {"id": thread}})
+}
+
+pub fn archive_method(archive: bool) -> &'static str {
+    if archive { "ArchiveThread" } else { "RestoreThread" }
+}
+
+pub fn sync_request(sync: &str) -> serde_json::Value {
+    serde_json::json!({"sync": {"id": sync}})
+}
+
+pub fn stop_request(run: &str) -> serde_json::Value {
+    serde_json::json!({"run": {"id": run}})
+}
+
+/// A thread's Needs-you posts of yours, as a row's Mark Complete and Dismiss act on them: Needs you's and Asked of
+/// you's in it (ThreadMenu.swift's `needsItems` for a thread), each once.
+pub fn needs_posts(needs: &[crate::notify::Item], asked: &[crate::notify::Item], thread: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for i in needs.iter().chain(asked).filter(|i| i.thread == thread) {
+        if !out.contains(&i.post) {
+            out.push(i.post.clone());
+        }
+    }
+    out
+}
+
+pub const NO_MENTION: &str = "No mentions of you left in this thread";
+pub const MENTION_REFUSED: &str = "Couldn't find your mentions";
+
+/// A record's act (NeedsTarget.record): a done one is seen (AcknowledgeNeedRecord), a blocked or failed one dismissed
+/// (DismissNeedRecord), whichever of Mark Complete or Dismiss asked.
+pub fn record_method(done: bool) -> &'static str {
+    if done { "AcknowledgeNeedRecord" } else { "DismissNeedRecord" }
+}
+
+pub fn record_request(record: &str, version: i64) -> serde_json::Value {
+    serde_json::json!({"record": {"id": record}, "version": version.max(1)})
+}
+
+/// ListUnreadMentions' request for one thread (none: the whole channel): its oldest first, one is enough.
+pub fn mentions_request(channel: &str, thread: &str) -> serde_json::Value {
+    let mut v = serde_json::json!({"channel": {"id": channel}, "page": {"limit": 1}});
+    if !thread.is_empty() {
+        v["thread"] = serde_json::json!({"id": thread});
+    }
+    v
+}
+
+/// What a find is kept by: its thread, else (a whole channel's) its channel.
+pub fn mention_key<'a>(channel: &'a str, thread: &'a str) -> &'a str {
+    if thread.is_empty() { channel } else { thread }
+}
+
+/// The first post ListUnreadMentions answered (None: none left).
+pub fn first_mention(v: &serde_json::Value) -> Option<String> {
+    v.pointer("/unreadMentions/0/post/id").and_then(serde_json::Value::as_str).filter(|p| !p.is_empty()).map(str::to_string)
+}
+
+/// What a find for a thread's next mention came to: the post, none left, or core's words.
+pub type Found = Result<Option<String>, String>;
+
+/// What the fixture keeps of these writes.
+#[derive(Debug, Default)]
+pub struct ListsFixture {
+    /// the Needs-you posts marked complete or dismissed here: off Needs you and Asked of you
+    pub cleared: Vec<String>,
+    /// the runs stopped here
+    pub stopped: Vec<String>,
+    /// the records taken off Needs you here
+    pub cleared_records: Vec<String>,
+    /// a thread's next mention, as a find came to it, until it's taken
+    pub mentions: Vec<(String, Found)>,
+}
+
+impl FixtureBoard {
+    /// A thread by its id, wherever the fixture has it.
+    pub(crate) fn thread_mut(&mut self, thread: &str) -> Option<&mut Thread> {
+        self.threads.iter_mut().map(|(_, t)| t).find(|t| t.id == thread)
+    }
+
+    /// A test's: `thread` auto-synced from `path` (its sync's id `sync`), as core's ListThreads would say.
+    pub fn set_sync(&mut self, thread: &str, sync: &str, path: &str) {
+        let with: Thread = crate::from(serde_json::json!({"sync": {"id": sync, "path": path}}));
+        if let Some(t) = self.thread_mut(thread) {
+            t.sync = with.sync;
+        }
+        self.changes += 1;
+    }
+
+    /// A test's: who started `thread` (a handle).
+    pub fn set_started_by(&mut self, thread: &str, handle: &str) {
+        if let Some(t) = self.thread_mut(thread) {
+            t.started_by = pb::MemberRef { id: "mem_7".into(), name: handle.into(), ..Default::default() }.into();
+        }
+        self.changes += 1;
+    }
+
+    /// Puts a thread's change back, unless it's been changed since (`made`: as the write left it).
+    pub(crate) fn put_back_thread(&mut self, was: Thread, made: Thread) -> bool {
+        let Some(t) = self.thread_mut(&made.id) else { return false };
+        if *t != made {
+            return false;
+        }
+        *t = was;
+        self.changes += 1;
+        true
+    }
+
+    /// One change to a thread: made at once, core told after (`act`), back as it was if core turns it down.
+    fn change_thread(&mut self, thread: &str, act: String, line: &str, change: impl FnOnce(&mut Thread)) -> Result<(), String> {
+        let Some(t) = self.thread_mut(thread) else { return Err("That thread isn't on this board".into()) };
+        let was = t.clone();
+        change(t);
+        let made = t.clone();
+        self.changes += 1;
+        self.answer(act, Some(Back::Thread { was: Box::new(was), made: Box::new(made) }), line);
+        Ok(())
+    }
+
+    pub(crate) fn write_rename(&mut self, thread: &str, title: &str) -> Result<(), String> {
+        let title = title_of(title)?;
+        let me = crate::Board::me(self);
+        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        can_rename(t, started_by(t, &me, Some("mem_2")), &me)?;
+        if t.title == title {
+            return Ok(());
+        }
+        self.change_thread(thread, format!("UpdateThread {thread} title={title}"), RENAME_REFUSED, |t| t.title = title)
+    }
+
+    pub(crate) fn write_archive(&mut self, thread: &str, archive: bool) -> Result<(), String> {
+        if self.workspace.role == pb::member::Role::ROLE_GUEST {
+            return Err(GUESTS.into());
+        }
+        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        if archived(t) == archive {
+            return Ok(());
+        }
+        let me = pb::MemberRef { id: "mem_2".into(), name: crate::Board::me(self), ..Default::default() };
+        let now = crate::unix_now();
+        let line = if archive { ARCHIVE_REFUSED } else { UNARCHIVE_REFUSED };
+        self.change_thread(thread, format!("{} {thread}", archive_method(archive)), line, |t| {
+            if archive {
+                t.archived_at = buffa_types::google::protobuf::Timestamp { seconds: now, ..Default::default() }.into();
+                t.archived_by = me.into();
+            } else {
+                t.archived_at = Default::default();
+                t.archived_by = Default::default();
+            }
+        })
+    }
+
+    pub(crate) fn write_stop_sync(&mut self, thread: &str) -> Result<(), String> {
+        let t = self.threads.iter().map(|(_, t)| t).find(|t| t.id == thread).ok_or("That thread isn't on this board")?;
+        let Some(sync) = t.sync.as_option().and_then(|s| s.id.clone()) else { return Err(NO_SYNC.into()) };
+        self.change_thread(thread, format!("DeleteSync {sync}"), SYNC_REFUSED, |t| t.sync = Default::default())
+    }
+
+    pub(crate) fn write_stop_agent(&mut self, thread: &str) -> Result<(), String> {
+        let lines = crate::Board::status(self, thread);
+        let Some(run) = running_run(&lines, thread) else { return Err(NO_AGENT.into()) };
+        self.lists.stopped.push(run.clone());
+        self.answer(format!("StopRun {run}"), Some(Back::Request), STOP_REFUSED);
+        Ok(())
+    }
+
+    pub(crate) fn write_clear_needs(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
+        if self.lists.cleared.iter().any(|p| p == post) {
+            return Ok(());
+        }
+        self.lists.cleared.push(post.to_string());
+        self.changes += 1;
+        let line = if dismissed { DISMISS_REFUSED } else { COMPLETE_REFUSED };
+        let reason = if dismissed { "REASON_DISMISSED" } else { "REASON_COMPLETE" };
+        self.answer(format!("ClearNeedsYou {post} {reason}"), Some(Back::Needs(post.to_string())), line);
+        Ok(())
+    }
+
+    /// A Needs-you post cleared here back on Needs you and Asked of you.
+    pub(crate) fn put_back_needs(&mut self, post: &str) -> bool {
+        let n = self.lists.cleared.len();
+        self.lists.cleared.retain(|p| p != post);
+        if self.lists.cleared.len() == n {
+            return false;
+        }
+        self.changes += 1;
+        true
+    }
+
+    /// Whether a Needs-you post is still there (not cleared here).
+    pub(crate) fn needs_shown(&self, post: &str) -> bool {
+        !self.lists.cleared.iter().any(|p| p == post)
+    }
+
+    pub(crate) fn write_clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
+        if self.lists.cleared_records.iter().any(|r| r == record) {
+            return Ok(());
+        }
+        self.lists.cleared_records.push(record.to_string());
+        self.changes += 1;
+        let line = if done { COMPLETE_REFUSED } else { DISMISS_REFUSED };
+        self.answer(format!("{} {record} v{version}", record_method(done)), Some(Back::Record(record.to_string())), line);
+        Ok(())
+    }
+
+    /// A record cleared here back on Needs you.
+    pub(crate) fn put_back_record(&mut self, record: &str) -> bool {
+        let n = self.lists.cleared_records.len();
+        self.lists.cleared_records.retain(|r| r != record);
+        if self.lists.cleared_records.len() == n {
+            return false;
+        }
+        self.changes += 1;
+        true
+    }
+
+    /// Whether a record is still on Needs you (not cleared here).
+    pub(crate) fn record_shown(&self, record: &str) -> bool {
+        !self.lists.cleared_records.iter().any(|r| r == record)
+    }
+
+    /// The fixture's unread mentions of you in a thread (none: in its channel's threads): their posts that @mention you,
+    /// while they show @N; the oldest.
+    pub(crate) fn find_mention_now(&mut self, channel: &str, thread: &str) {
+        let me = format!("@{}", crate::Board::me(self));
+        let threads: Vec<String> = self
+            .threads
+            .iter()
+            .filter(|(c, t)| t.mentions > 0 && if thread.is_empty() { c == channel } else { t.id == thread })
+            .map(|(_, t)| t.id.clone())
+            .collect();
+        let found = threads.iter().find_map(|t| crate::Board::posts(self, t).iter().find(|p| crate::post_text(p).contains(&me)).map(|p| p.id.clone()));
+        let key = mention_key(channel, thread).to_string();
+        self.lists.mentions.retain(|(t, _)| *t != key);
+        self.lists.mentions.push((key, Ok(found)));
+        self.changes += 1;
+    }
+
+    pub(crate) fn take_mention_now(&mut self, thread: &str) -> Option<Found> {
+        let at = self.lists.mentions.iter().position(|(t, _)| t == thread)?;
+        Some(self.lists.mentions.remove(at).1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Board;
+
+    fn board() -> FixtureBoard {
+        FixtureBoard::new()
+    }
+
+    /// A run's link opens its thread at the post that started it; one not on the board says so.
+    #[test]
+    fn a_runs_link_goes_to_the_post_that_started_it() {
+        let b = board();
+        let run = b.run_place("run_9301").expect("a recent run is known at once").expect("on the board");
+        assert_eq!(run_link(&run).as_deref(), Some("pm:post:post_42260"));
+        assert_eq!(b.run_place("run_1"), Some(Err(RUN_GONE.to_string())));
+        let bare: crate::pb::Run = crate::from(serde_json::json!({"id": "run_2", "thread": {"id": "thr_40"}}));
+        assert_eq!(run_link(&bare).as_deref(), Some("pm:thread:thr_40"), "no trigger: its thread");
+        let none: crate::pb::Run = crate::from(serde_json::json!({"id": "run_3"}));
+        assert_eq!(run_link(&none), None);
+    }
+
+    fn thread(b: &FixtureBoard, id: &str) -> Thread {
+        b.thread_info(id).expect("on the fixture")
+    }
+
+    fn line(run: Option<&str>, state: &str, elsewhere: Option<&str>) -> StatusLine {
+        let mut v = serde_json::json!({"member": {"id": "mem_9", "name": "scene"}, "state": state});
+        if let Some(r) = run {
+            v["run"] = serde_json::json!({"id": r});
+        }
+        if let Some(t) = elsewhere {
+            v["thread"] = serde_json::json!({"id": t});
+        }
+        crate::from(v)
+    }
+
+    #[test]
+    fn rename_is_for_whoever_started_it_and_shows_at_once() {
+        let mut b = board();
+        b.set_started_by("thr_28818", "someone-else");
+        assert_eq!(b.rename_thread("thr_28818", "New name"), Err(ONLY_AUTHOR.into()));
+        assert!(b.acts().is_empty(), "nothing sent");
+        b.set_started_by("thr_28818", &b.me());
+        assert_eq!(b.rename_thread("thr_28818", "  "), Err(EMPTY_TITLE.into()));
+        b.rename_thread("thr_28818", "  Planning, again ").unwrap();
+        assert_eq!(thread(&b, "thr_28818").title, "Planning, again");
+        assert_eq!(b.acts(), ["UpdateThread thr_28818 title=Planning, again"]);
+    }
+
+    #[test]
+    fn a_rename_core_turns_down_is_put_back_with_its_words() {
+        let mut b = board();
+        b.set_started_by("thr_28818", &b.me());
+        let was = thread(&b, "thr_28818").title;
+        b.refuse_writes(Some("core is down"));
+        b.rename_thread("thr_28818", "Gone wrong").unwrap();
+        assert_eq!(thread(&b, "thr_28818").title, "Gone wrong", "at once");
+        assert_eq!(b.take_refused(), ["Couldn't rename: core is down"]);
+        assert_eq!(thread(&b, "thr_28818").title, was, "back");
+    }
+
+    #[test]
+    fn archive_and_unarchive_show_at_once_and_say_who() {
+        let mut b = board();
+        b.archive_thread("thr_28818", true).unwrap();
+        let t = thread(&b, "thr_28818");
+        assert!(archived(&t));
+        assert_eq!(archived_line(&t, &b.me()), "Archived by you");
+        // an archived thread keeps its title
+        b.set_started_by("thr_28818", &b.me());
+        assert_eq!(b.rename_thread("thr_28818", "x"), Err("Archived by you: unarchive it first".into()));
+        b.archive_thread("thr_28818", false).unwrap();
+        assert!(!archived(&thread(&b, "thr_28818")));
+        assert_eq!(b.acts(), ["ArchiveThread thr_28818", "RestoreThread thr_28818"]);
+    }
+
+    #[test]
+    fn an_archive_core_turns_down_comes_back_open() {
+        let mut b = board();
+        b.refuse_writes(Some("no"));
+        b.archive_thread("thr_17421", true).unwrap();
+        assert_eq!(b.take_refused(), ["Couldn't archive it: no"]);
+        assert!(!archived(&thread(&b, "thr_17421")));
+    }
+
+    #[test]
+    fn a_guest_cant_archive() {
+        let mut b = board();
+        b.workspace.role = pb::member::Role::ROLE_GUEST;
+        assert!(!b.can_archive());
+        assert_eq!(b.archive_thread("thr_17421", true), Err(GUESTS.into()));
+        assert!(b.acts().is_empty());
+    }
+
+    #[test]
+    fn stop_auto_sync_deletes_its_sync_and_its_line_goes() {
+        let mut b = board();
+        assert_eq!(b.stop_sync("thr_17421"), Err(NO_SYNC.into()));
+        b.set_sync("thr_17421", "sync_4", "renders/today");
+        b.stop_sync("thr_17421").unwrap();
+        assert!(thread(&b, "thr_17421").sync.as_option().is_none());
+        assert_eq!(b.acts(), ["DeleteSync sync_4"]);
+        // turned down: the sync is back
+        b.set_sync("thr_17421", "sync_5", "renders/today");
+        b.refuse_writes(Some("offline"));
+        b.stop_sync("thr_17421").unwrap();
+        assert_eq!(b.take_refused(), ["Couldn't stop the sync: offline"]);
+        assert_eq!(thread(&b, "thr_17421").sync.as_option().and_then(|s| s.id.clone()).as_deref(), Some("sync_5"));
+    }
+
+    #[test]
+    fn stop_the_agent_stops_the_run_at_work_here() {
+        let mut b = board();
+        b.set_status("thr_17421", vec![]);
+        assert_eq!(b.stop_agent("thr_17421"), Err(NO_AGENT.into()));
+        b.set_status("thr_17421", vec![
+            line(Some("run_8"), "STATE_WORKING", Some("thr_1")),
+            line(None, "STATE_WAITING", None),
+            line(Some("run_9"), "STATE_QUIET", None),
+        ]);
+        b.stop_agent("thr_17421").unwrap();
+        assert_eq!(b.acts(), ["StopRun run_9"], "not the run at work in another thread");
+    }
+
+    #[test]
+    fn a_rows_needs_posts_are_its_threads_from_both_lists_once() {
+        use crate::notify::{Item, Why};
+        let item = |post: &str, thread: &str| Item { post: post.into(), thread: thread.into(), why: Why::Decision, ..Item::default() };
+        let needs = [item("post_1", "thr_1"), item("post_2", "thr_2")];
+        let asked = [item("post_1", "thr_1"), item("post_3", "thr_1")];
+        assert_eq!(needs_posts(&needs, &asked, "thr_1"), ["post_1", "post_3"]);
+    }
+
+    #[test]
+    fn mark_complete_takes_it_off_needs_you_and_a_refusal_puts_it_back() {
+        let mut b = board();
+        let post = b.needs_items()[0].post.clone();
+        b.clear_needs_you(&post, false).unwrap();
+        assert!(b.needs_items().iter().all(|i| i.post != post), "off at once");
+        assert_eq!(b.acts(), [format!("ClearNeedsYou {post} REASON_COMPLETE")]);
+        let asked = b.asked_items()[0].post.clone();
+        b.refuse_writes(Some("down"));
+        b.clear_needs_you(&asked, true).unwrap();
+        assert!(b.asked_items().is_empty());
+        assert_eq!(b.take_refused(), ["It wasn't dismissed: down"]);
+        assert_eq!(b.asked_items()[0].post, asked, "back");
+    }
+
+    #[test]
+    fn a_done_record_is_seen_and_a_blocked_one_dismissed_and_a_refusal_puts_it_back() {
+        let mut b = board();
+        let records = b.need_records().unwrap();
+        let blocked = records.iter().find(|r| r.state != crate::notify::RecordState::Done).expect("a blocked record").clone();
+        b.clear_record(&blocked.id, blocked.version, false).unwrap();
+        assert!(b.need_records().unwrap().iter().all(|r| r.id != blocked.id), "off at once");
+        assert_eq!(b.acts(), [format!("DismissNeedRecord {} v{}", blocked.id, blocked.version)]);
+        b.refuse_writes(Some("no"));
+        let other = b.need_records().unwrap()[0].clone();
+        b.clear_record(&other.id, other.version, true).unwrap();
+        assert_eq!(b.take_refused(), ["It wasn't marked complete: no"]);
+        assert!(b.need_records().unwrap().iter().any(|r| r.id == other.id), "back");
+        assert_eq!(record_method(true), "AcknowledgeNeedRecord");
+        assert_eq!(record_request("mac-m4/x", 3), serde_json::json!({"record": {"id": "mac-m4/x"}, "version": 3}));
+    }
+
+    #[test]
+    fn the_next_mention_is_the_oldest_post_that_names_you_while_it_shows_at_n() {
+        let mut b = board();
+        let thread = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions > 0).expect("a thread with @N");
+        b.find_mention(&thread.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), &thread.id);
+        let me = format!("@{}", b.me());
+        match b.take_mention(&thread.id) {
+            Some(Ok(Some(post))) => {
+                let p = b.posts(&thread.id).into_iter().find(|p| p.id == post).unwrap();
+                assert!(crate::post_text(&p).contains(&me));
+            }
+            other => panic!("its mention: {other:?}"),
+        }
+        assert_eq!(b.take_mention(&thread.id), None, "taken");
+        let quiet = b.threads.iter().map(|(_, t)| t.clone()).find(|t| t.mentions == 0).unwrap();
+        b.find_mention("", &quiet.id);
+        assert_eq!(b.take_mention(&quiet.id), Some(Ok(None)), "none left");
+        // a whole channel's: the sidebar's @
+        let channel = b.threads.iter().find(|(_, t)| t.id == thread.id).map(|(c, _)| c.clone()).expect("its channel");
+        b.find_mention(&channel, "");
+        assert!(matches!(b.take_mention(&channel), Some(Ok(Some(_)))), "its channel's mention");
+        assert!(mentions_request("ch_2", "").get("thread").is_none());
+        assert_eq!(first_mention(&serde_json::json!({"unreadMentions": [{"post": {"id": "post_4"}}]})).as_deref(), Some("post_4"));
+        assert_eq!(first_mention(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn running_run_skips_offline_and_elsewhere() {
+        let lines = [line(Some("run_1"), "STATE_OFFLINE", None), line(Some("run_2"), "STATE_WORKING", Some("thr_9")), line(Some("run_3"), "STATE_WORKING", Some("thr_5"))];
+        assert_eq!(running_run(&lines, "thr_5").as_deref(), Some("run_3"));
+        assert_eq!(running_run(&lines[..2], "thr_5"), None);
+    }
+}
