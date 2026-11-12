@@ -551,8 +551,8 @@ fn close_pane(shared: &Shared, call: &str) {
 
 /// The feed of a pane its node has opened: the direct path and the sound (call_feed.rs, dd-calls-media's, takes this
 /// place). Until then, one that says this build has no call sound.
-fn make_feed(_pane: CallPane) -> Arc<dyn CallFeed> {
-    Arc::new(NoSound::new(NO_SOUND))
+fn make_feed(pane: CallPane) -> Arc<dyn CallFeed> {
+    crate::call_feed::feed(pane)
 }
 
 /// A call pane with no sound: it says why, and keeps your mute and hand.

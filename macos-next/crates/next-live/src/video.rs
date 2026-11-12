@@ -51,8 +51,21 @@ use crate::locks::Mutex;
 use crate::sound::{self, AudioInfo, Output, PicturesOnClock, SOUND};
 use crate::{Shared, open};
 
-/// the attach key's HKDF info
-const ATTACH_INFO: &[u8] = b"pointman-video-attach-v1";
+/// What tells a video pane's paths from a call pane's (call_path.rs; Swift's DirectKind): the listener's route, the
+/// attach's message names and its key's HKDF info. The handshake is one.
+pub(crate) struct Kind {
+    /// `/video` or `/call` on the node's listener
+    pub route: &'static str,
+    /// the app's message and the node's answer
+    pub attach: &'static str,
+    pub attached: &'static str,
+    /// the attach key's HKDF info
+    pub info: &'static [u8],
+}
+
+pub(crate) const VIDEO: Kind = Kind { route: "video", attach: "video_attach", attached: "video_attached", info: b"pointman-video-attach-v1" };
+/// a call pane's (docs/dev/call.md, "On the direct paths"): after its attach, sealed frames both ways
+pub(crate) const CALL: Kind = Kind { route: "call", attach: "call_attach", attached: "call_attached", info: b"pointman-call-attach-v1" };
 /// at most this many bytes a frame on the wire
 const MOST: usize = 4 << 20;
 /// the nonce's direction for pictures from the node (its sound's is sound.rs's)
@@ -75,10 +88,10 @@ const TICK: Duration = Duration::from_millis(100);
 
 // ---- the wire: pure, so it's tested against video.md's known answers without a socket
 
-/// HKDF-SHA256 of the pane's key, no salt, info `pointman-video-attach-v1`.
-pub(crate) fn attach_key(key: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+/// HKDF-SHA256 of the pane's key, no salt, the kind's info (`pointman-video-attach-v1`, `pointman-call-attach-v1`).
+pub(crate) fn attach_key(key: &[u8; 32], kind: &Kind) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
-    hkdf::Hkdf::<Sha256>::new(None, key).expand(ATTACH_INFO, out.as_mut()).expect("32 bytes is HKDF-SHA256's to give");
+    hkdf::Hkdf::<Sha256>::new(None, key).expand(kind.info, out.as_mut()).expect("32 bytes is HKDF-SHA256's to give");
     out
 }
 
@@ -95,9 +108,9 @@ pub(crate) fn proof(who: &str, challenge: &[u8], id: &str, attach: &[u8; 32]) ->
     B64.encode(proof_mac(who, challenge, id, attach).finalize().into_bytes())
 }
 
-/// This app's attach, once the node's hello has given its challenge.
-pub(crate) fn attach_line(id: &str, mine: &[u8; 16], theirs: &[u8], attach: &[u8; 32]) -> String {
-    json!({"t": "video_attach", "id": id, "challenge": B64.encode(mine), "proof": proof("app", theirs, id, attach)}).to_string()
+/// This app's attach (`video_attach`, `call_attach`), once the node's hello has given its challenge.
+pub(crate) fn attach_line(kind: &Kind, id: &str, mine: &[u8; 16], theirs: &[u8], attach: &[u8; 32]) -> String {
+    json!({"t": kind.attach, "id": id, "challenge": B64.encode(mine), "proof": proof("app", theirs, id, attach)}).to_string()
 }
 
 /// The node's challenge from its hello: 16 bytes, base64. None for anything else.
@@ -108,9 +121,10 @@ pub(crate) fn hello_challenge(hello: &Value) -> Option<Vec<u8>> {
     B64.decode(hello["challenge"].as_str()?).ok().filter(|c| c.len() == 16)
 }
 
-/// Whether the node's answer proves it holds the pane's key: `video_attached` for this pane, its proof of ours.
-pub(crate) fn node_proves(reply: &Value, id: &str, mine: &[u8; 16], attach: &[u8; 32]) -> bool {
-    if reply["t"] != "video_attached" || reply["id"].as_str() != Some(id) {
+/// Whether the node's answer proves it holds the pane's key: `video_attached` (`call_attached`) for this pane, its
+/// proof of ours.
+pub(crate) fn node_proves(kind: &Kind, reply: &Value, id: &str, mine: &[u8; 16], attach: &[u8; 32]) -> bool {
+    if reply["t"] != kind.attached || reply["id"].as_str() != Some(id) {
         return false;
     }
     let Some(proof) = reply["proof"].as_str().and_then(|p| B64.decode(p).ok()) else { return false };
@@ -218,20 +232,21 @@ impl Direct {
         Some(Direct { port: Some(port), addrs })
     }
 
-    /// `ws://host:port/video`: only what an address is made of (no zone, no host names), as Swift's.
-    fn url(&self, host: &str) -> Option<String> {
+    /// `ws://host:port/video` (`/call`): only what an address is made of (no zone, no host names), as Swift's.
+    pub(crate) fn url(&self, host: &str, kind: &Kind) -> Option<String> {
         let port = self.port?;
         if host.is_empty() || !host.chars().all(|c| c.is_ascii_hexdigit() || c == '.' || c == ':') {
             return None;
         }
-        Some(if host.contains(':') { format!("ws://[{host}]:{port}/video") } else { format!("ws://{host}:{port}/video") })
+        let route = kind.route;
+        Some(if host.contains(':') { format!("ws://[{host}]:{port}/{route}") } else { format!("ws://{host}:{port}/{route}") })
     }
 
     /// What to try, in order: this Mac's listener when the pane is on this Mac, then the machine's addresses
     /// (together). Each with what the view calls it.
-    pub(crate) fn tries(&self, this_mac: bool) -> (Option<(String, String)>, Vec<(String, String)>) {
-        let first = (this_mac || self.addrs.is_empty()).then(|| self.url("127.0.0.1")).flatten().map(|u| ("this Mac".to_string(), u));
-        let lan = self.addrs.iter().filter_map(|a| self.url(a)).map(|u| ("home".to_string(), u)).collect();
+    pub(crate) fn tries(&self, this_mac: bool, kind: &Kind) -> (Option<(String, String)>, Vec<(String, String)>) {
+        let first = (this_mac || self.addrs.is_empty()).then(|| self.url("127.0.0.1", kind)).flatten().map(|u| ("this Mac".to_string(), u));
+        let lan = self.addrs.iter().filter_map(|a| self.url(a, kind)).map(|u| ("home".to_string(), u)).collect();
         (first, lan)
     }
 }
@@ -519,9 +534,9 @@ fn attach(url: &str, feed: &Feed) -> Result<Socket, String> {
     let theirs = hello_challenge(&line(&mut ws)?).ok_or("no hello")?;
     let mut mine = [0u8; 16];
     OsRng.fill_bytes(&mut mine);
-    let ak = attach_key(&feed.key);
-    ws.send(tungstenite::Message::text(attach_line(&feed.id, &mine, &theirs, &ak))).map_err(|e| e.to_string())?;
-    if !node_proves(&line(&mut ws)?, &feed.id, &mine, &ak) {
+    let ak = attach_key(&feed.key, &VIDEO);
+    ws.send(tungstenite::Message::text(attach_line(&VIDEO, &feed.id, &mine, &theirs, &ak))).map_err(|e| e.to_string())?;
+    if !node_proves(&VIDEO, &line(&mut ws)?, &feed.id, &mine, &ak) {
         return Err("the node didn't prove it".into());
     }
     ws.get_ref().set_read_timeout(Some(TICK)).map_err(|e| e.to_string())?;
@@ -560,7 +575,7 @@ fn paths(feed: Arc<Feed>) {
     let mut tries = 0u32;
     while !feed.stopped.load(Ordering::Relaxed) {
         let direct = feed.inner.lock().unwrap().direct.clone().unwrap_or_default();
-        let (first, lan) = direct.tries(feed.this_mac);
+        let (first, lan) = direct.tries(feed.this_mac, &VIDEO);
         let won = first.and_then(|f| race(vec![f], &feed)).or_else(|| race(lan, &feed));
         match won {
             Some((socket, label)) => {
@@ -876,13 +891,13 @@ mod tests {
         let f = open_frame(&wire, &KEY).expect("it opens");
         assert_eq!(f, Frame { captured_ms: 1760576400123, seq: 7, width: 1280, height: 720, jpeg: vec![0xff, 0xd8, 0xff, 0xd9] });
         assert_eq!(seal_frame(&KEY, &f), wire, "the tests' node seals it as the node does");
-        let ak = attach_key(&KEY);
+        let ak = attach_key(&KEY, &VIDEO);
         assert_eq!(ak.as_slice(), hex("b46a5827981dd50a2d78a7106f7817700b6ed3b0404b0e33f751779ca3bb2662").as_slice());
         assert_eq!(proof("app", &counting(0x10), "pane_31", &ak), "9fBCl7AeN4bh4ukPztTMp8v3lzPqKrSQ8CeG4SoKk90=");
         let node = json!({"t": "video_attached", "id": "pane_31", "proof": "YoDhlcc086VOrJmvIaqzrLJpZdoMfC1HT5Dzq/15pGA="});
-        assert!(node_proves(&node, "pane_31", &counting(0x20), &ak));
-        assert!(!node_proves(&node, "pane_32", &counting(0x20), &ak), "another pane's");
-        assert!(!node_proves(&node, "pane_31", &counting(0x21), &ak), "a proof of another challenge");
+        assert!(node_proves(&VIDEO, &node, "pane_31", &counting(0x20), &ak));
+        assert!(!node_proves(&VIDEO, &node, "pane_32", &counting(0x20), &ak), "another pane's");
+        assert!(!node_proves(&VIDEO, &node, "pane_31", &counting(0x21), &ak), "a proof of another challenge");
     }
 
     #[test]
@@ -917,10 +932,10 @@ mod tests {
     #[test]
     fn this_mac_is_tried_first_only_for_a_pane_on_this_mac() {
         let d = Direct::of(&json!({"port": 7744, "addrs": ["192.168.1.20", "fd7a::1", "host.local"], "iroh": "abc"})).unwrap();
-        let (first, lan) = d.tries(true);
+        let (first, lan) = d.tries(true, &VIDEO);
         assert_eq!(first, Some(("this Mac".into(), "ws://127.0.0.1:7744/video".into())));
         assert_eq!(lan.iter().map(|(_, u)| u.as_str()).collect::<Vec<_>>(), ["ws://192.168.1.20:7744/video", "ws://[fd7a::1]:7744/video"], "no host names");
-        assert_eq!(d.tries(false).0, None, "another machine's: not this Mac's own node");
+        assert_eq!(d.tries(false, &VIDEO).0, None, "another machine's: not this Mac's own node");
         assert_eq!(Direct::of(&json!({"iroh": "abc"})), None, "iroh only: nothing this app can reach yet");
     }
 
@@ -944,7 +959,7 @@ mod tests {
             let challenge = counting(0x40);
             ws.send(tungstenite::Message::text(json!({"t": "hello", "v": 1, "challenge": B64.encode(challenge)}).to_string())).unwrap();
             let attach: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
-            let ak = attach_key(&key);
+            let ak = attach_key(&key, &VIDEO);
             assert_eq!(attach["t"], "video_attach");
             assert_eq!(attach["proof"].as_str().unwrap(), proof("app", &challenge, id, &ak), "the app proves it holds the key");
             let theirs = B64.decode(attach["challenge"].as_str().unwrap()).unwrap();
@@ -1054,7 +1069,7 @@ mod tests {
                     ws.send(tungstenite::Message::text(json!({"t": "hello", "v": 1, "challenge": B64.encode(counting(1))}).to_string())).unwrap();
                     let attach: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
                     let theirs = B64.decode(attach["challenge"].as_str().unwrap()).unwrap();
-                    let _ = ws.send(tungstenite::Message::text(json!({"t": "video_attached", "id": "pane_9", "proof": proof("node", &theirs, "pane_9", &attach_key(&other))}).to_string()));
+                    let _ = ws.send(tungstenite::Message::text(json!({"t": "video_attached", "id": "pane_9", "proof": proof("node", &theirs, "pane_9", &attach_key(&other, &VIDEO))}).to_string()));
                     let _ = ws.send(tungstenite::Message::binary(seal_frame(&other, &Frame { captured_ms: 1, seq: 1, width: 2, height: 2, jpeg: jpeg(2, 2, [9, 9, 9]) })));
                 }
             });
