@@ -13,6 +13,8 @@
 //! previous page from anywhere. / or ⌘F search every setting: ↑↓ through what's found, Return lands on it.
 
 pub mod awake;
+// dd-notify (VEL-105 step 2): Account's buttons, questions and Pair a Device's sheet
+pub mod account;
 pub mod mcp_form;
 // dd-security (VEL-105 step 3): Privacy & Security's machine keys and vault
 pub mod security;
@@ -427,11 +429,14 @@ impl SettingsView {
     fn read_board(&mut self) {
         let (storage, updates, test_board) = (self.data.storage.take(), self.data.updates.take(), self.data.test_board.take());
         let here = std::mem::take(&mut self.data.awake);
+        // VEL-105 step 2: Account's question or sheet stays up while the board's read again (account.rs)
+        let account = std::mem::take(&mut self.data.account);
         let security = security::keep(&mut self.data, &mut *self.board.borrow_mut());
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
         security::put(&mut self.data, &*board, security);
+        self.data.account = account;
         // your keys as core has them now (VEL-108)
         self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
@@ -468,6 +473,7 @@ impl SettingsView {
             self.data.awake.open = None;
             self.data.awake.asking = false;
             self.security_show(page);
+            self.account_show(page);
         }
         self.drop_mcp(cx);
         self.page = page;
@@ -480,7 +486,10 @@ impl SettingsView {
     /// window opens on it, any search cleared and the keys in the sidebar. A sheet or question that's up stays, and so
     /// does its page: they're modal here, as they are to the keys.
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.asking.is_some() || self.mcp.github || self.mcp.removing.is_some() || self.data.security.asking.is_some() {
+        if self.editing.is_some() || self.asking.is_some() || self.mcp.github || self.mcp.removing.is_some() || self.data.security.asking.is_some()
+            || self.data.account.asking.is_some()
+            || self.data.account.pairing
+        {
             return;
         }
         self.set_query("", cx);
@@ -555,6 +564,10 @@ impl SettingsView {
                     return;
                 }
             }
+        }
+        // VEL-105 step 2: Account's buttons (account.rs)
+        if self.page == Page::Account && row.id.as_deref().is_some_and(|id| self.account_activate(id, cx)) {
+            return;
         }
         if self.page == Page::Security && row.id.as_deref().is_some_and(|id| self.security_activate(id, cx)) {
             return;
@@ -1161,6 +1174,10 @@ impl SettingsView {
             }
             return true;
         }
+        // VEL-105 step 2: Account's question and Pair a Device's sheet (account.rs)
+        if let Some(handled) = self.account_key(&s, cx) {
+            return handled;
+        }
         // the GitHub sheet, a removal's question, the MCP server form and its field (mcp_form.rs)
         if let Some(handled) = self.mcp_key(&s, window, cx) {
             return handled;
@@ -1474,6 +1491,9 @@ impl SettingsView {
         }
         if self.editing.is_some() {
             return vec![("↑↓", "pick"), ("⌥↑↓", "move"), ("Space", "hide or show"), ("Return", "save"), ("Esc", "cancel")];
+        }
+        if let Some(h) = self.account_hints() {
+            return h;
         }
         if let Some(h) = self.mcp_hints() {
             return h;
@@ -2048,6 +2068,7 @@ impl Render for SettingsView {
         let status = self.status.clone();
         let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
         let edit = self.editing.is_some().then(|| self.edit_el(&p, cx));
+        let account = self.account_overlay(&p, cx);
         let mcp = self.mcp_overlay(&p, cx);
         let security = self.security_overlay(&p, cx);
         div()
@@ -2124,6 +2145,7 @@ impl Render for SettingsView {
             )
             .children(ask)
             .children(edit)
+            .children(account)
             .children(mcp)
             .children(security)
     }
@@ -2599,6 +2621,7 @@ impl Screen for SettingsView {
             // the default button, as an alert's: ↩ presses it
             focus = Some(NodeId(A_ASK_YES));
         }
+        self.account_fragment(&mut nodes, &mut kids, &mut focus, &rects);
         self.mcp_fragment(&mut nodes, &mut kids, &mut focus, &rects);
         self.security_fragment(&mut nodes, &mut kids, &mut focus, &rects);
 
@@ -2670,6 +2693,9 @@ impl Screen for SettingsView {
             Some(ActionData::Value(v)) => Some(v.to_string()),
             _ => None,
         };
+        if let Some(r) = self.account_act(id, req.action, cx) {
+            return r;
+        }
         if let Some(r) = self.mcp_act(id, req.action, cx) {
             return r;
         }

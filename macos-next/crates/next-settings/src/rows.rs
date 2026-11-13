@@ -63,6 +63,8 @@ pub struct Data {
     pub test_board: Option<TestBoard>,
     /// dd-security (VEL-105 step 3): what Privacy & Security has open, kept while the board is read again (security.rs)
     pub security: crate::security::Here,
+    /// dd-notify (VEL-105 step 2): what Account has up, kept while the board is read again (account.rs)
+    pub account: crate::account::Here,
 }
 
 /// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
@@ -130,6 +132,7 @@ impl Data {
             awake: crate::awake::Here { now: next_board::unix_now(), ..Default::default() },
             test_board: None,
             security: Default::default(),
+            account: Default::default(),
         }
     }
 
@@ -667,6 +670,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 vec![board],
                 Some(if c.live { ("Live".into(), Tone::Good) } else { ("Polling".into(), Tone::Warm) }),
             ));
+            // VEL-105 step 2: Pair a Device…, its sheet over the page (account.rs)
+            out.push(Row::stop(crate::account::PAIR, Kind::Button { title: "Pair a Device…".into(), role: ButtonRole::Plain, enabled: true }));
             out.push(Row::section("This device"));
             match data.devices.iter().find(|d| d.current) {
                 Some(d) => out.push(Row {
@@ -688,8 +693,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                     lines.push(format!("Let in by {by}"));
                 }
                 out.push(Row { id: Some(id), kind: Kind::Info { title: d.label.clone(), lines, badge: Some(device_state(d)), mono: false } });
+                // VEL-105 step 2: Let in, Remove… (account.rs)
+                crate::account::device_buttons(d, &data.devices, &mut out);
             }
-            out.push(Row::note("Letting a device in and removing one are signed by this device: not in Pointman Next yet."));
+            out.push(Row::note(&crate::account::devices_footer(&data.devices)));
             out.push(Row::section("Apps signed in as you"));
             for (i, a) in data.apps.iter().enumerate() {
                 let id = if i == 0 { "account.sign-ins".to_string() } else { format!("account.app.{}", a.id) };
@@ -702,10 +709,14 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 }
                 let badge = a.current.then(|| ("This app".to_string(), Tone::Plain));
                 out.push(Row::info(Some(id), &a.name, lines, badge));
+                // VEL-105 step 2: Sign Out, for each but this app (account.rs)
+                crate::account::app_button(a, &mut out);
             }
             if data.apps.is_empty() {
                 out.push(Row::info(Some("account.sign-ins".into()), "None", vec![], None));
             }
+            // VEL-105 step 2: a write's line, then Sign Out of This Mac… (account.rs)
+            crate::account::foot(data, &mut out);
         }
         Page::General => {
             // the Mac's first section has no header: where links open, Today's sections and the zoom, one footer under
