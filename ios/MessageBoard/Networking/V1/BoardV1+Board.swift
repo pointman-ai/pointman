@@ -884,10 +884,11 @@ extension BoardV1 {
     /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node it's
     /// on (thread 10562 [10785]) unless `nodes` names some, and a form's (`form`, its item `label`): core seals the
     /// token to each, and to a node that joins later. Core waits up to 20 s for the link, so call it on
-    /// `BoardV1.following(_:)`.
-    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil,
+    /// `BoardV1.following(_:)`. `start`: the https page a form's Sign in yourself opens at (EXT-156).
+    func signIn(_ ext: String, nodes: [String]? = nil, form: String? = nil, label: String? = nil, start: String? = nil,
                 in ws: String) async throws -> ExtensionSignIn.State {
-        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) })
+        let body = Components.Schemas.CreateSignInRequest(_extension: .init(ext), form: form, label: label, nodes: nodes?.map { .init($0) },
+                                                          start: start)
         switch try await client.createSignIn(path: .init(workspace_id: ws), body: .json(body)) {
         case .created(let made): return try ExtensionSignIn.State(made.body.json.signIn).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)

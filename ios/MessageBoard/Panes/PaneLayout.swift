@@ -197,8 +197,11 @@ struct PaneLayout: Codable, Hashable {
             return Spec(r)
         }
 
-        static func ext(_ name: String, open: String, target: JSONValue) -> Spec {
-            Spec(["extension": .string(name), "open": .string(open), "target": target])
+        /// `machine`: the one it opens on (a sign-in's, EXT-156); nil: where the app picks
+        static func ext(_ name: String, open: String, target: JSONValue, machine: String? = nil) -> Spec {
+            var r: [String: JSONValue] = ["extension": .string(name), "open": .string(open), "target": target]
+            if let machine { r["machine"] = .string(machine) }
+            return Spec(r)
         }
 
         /// A call's panel (VOICE-16): the call, and the machine that hosts it.

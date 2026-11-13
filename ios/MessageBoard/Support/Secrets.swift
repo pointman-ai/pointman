@@ -62,15 +62,16 @@ enum VaultSeal {
         try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": [name: value]], options: [.sortedKeys])
     }
 
-    /// What's sealed for a form with several fields (MB-912): the item's one record, every variable by name. An empty
-    /// optional field is left out.
+    /// What's sealed for a form with several fields (MB-912) or named values (MB-926): the item's one record, every
+    /// variable by name, and `plain`, the shown ones' names, sorted (a name not in it is hidden). An empty one is left out.
     /// `plain` names the fields whose entries lose the whitespace around them first; the others are sealed as typed.
     static func payload(vars: [String: String], plain: Set<String> = []) throws -> Data {
         let kept = vars.reduce(into: [String: String]()) { out, v in
             let value = plain.contains(v.key) ? v.value.trimmingCharacters(in: .whitespacesAndNewlines) : v.value
             if !value.isEmpty { out[v.key] = value }
         }
-        return try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": kept], options: [.sortedKeys])
+        let shown = plain.filter { kept[$0] != nil }.sorted()
+        return try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": kept, "plain": shown], options: [.sortedKeys])
     }
 
     enum SealError: LocalizedError {
@@ -97,6 +98,8 @@ struct SecretDraft: Identifiable {
     var label = ""
     /// what's typed in a form's fields (MB-912), by the field's name
     var vars: [String: String] = [:]
+    /// an open form's values (MB-926), each named by the person: an extension's open form, or an agent's ask with `fields`
+    var rows: OpenRows? = nil
     /// why storing it at once didn't work: the form then opens with it, the value still there
     var problem: String? = nil
 
@@ -114,6 +117,7 @@ struct SecretDraft: Identifiable {
     init(form: ExtensionForm) {
         self.name = form.form.asksLabel ? "" : form.form.item
         self.form = form
+        if form.form.isOpen { rows = OpenRows(starting: form.form.fields ?? []) }
     }
 }
 
@@ -131,6 +135,9 @@ final class KeptSecretForm {
     @ObservationIgnored var signIn: ExtensionSignIn.State?
     @ObservationIgnored var opened: String?
     @ObservationIgnored var code = ""
+    /// Sign in yourself (EXT-156): the Sign-in page typed, and the pane its sign-in opened beside the form
+    @ObservationIgnored var start = ""
+    @ObservationIgnored var pane: PaneRequest?
 
     init(_ draft: SecretDraft) { self.draft = draft }
 }
@@ -168,7 +175,9 @@ enum VaultWrite {
         }
         guard let number = Int(made.id.split(separator: "_").last ?? "") else { throw Problem("Core's answer had no secret number.") }
         let payload: Data
-        if let form = draft.form?.form, let rows = form.rows {
+        if let rows = draft.rows {                                  // named values (MB-926): one record, the shown ones in `plain`
+            payload = try VaultSeal.payload(vars: rows.vars, plain: Set(rows.plain))
+        } else if let form = draft.form?.form, let rows = form.rows {
             payload = try VaultSeal.payload(vars: draft.vars.filter { v in rows.contains { $0.name == v.key } },
                                             plain: Set(rows.filter(\.plain).map(\.name)))
         } else {
@@ -265,6 +274,15 @@ enum HandleList {
     }
 }
 
+/// An open form's field with the cursor (MB-926): a row's name or its value.
+enum OpenFocus: Hashable {
+    case name(UUID), value(UUID)
+
+    var row: UUID {
+        switch self { case .name(let id), .value(let id): id }
+    }
+}
+
 /// The form: the name, the value in a hidden field, who else may use it, and Store. Nothing here
 /// is posted; once it's stored the value is gone from the app too. A sheet on the phone; on the Mac
 /// it opens in place, in the panel it was asked from (`secretForm`), so the rest of the app stays free.
@@ -290,15 +308,20 @@ struct SecretSheet: View {
     @FocusState private var labelFocused: Bool
     /// the form's field with the cursor (MB-912), by name
     @FocusState private var fieldFocused: String?
+    /// an open form's name or value with the cursor (MB-926), by row
+    @FocusState private var openFocus: OpenFocus?
     /// Return in the label of a form that signs in: Sign in, without reaching for the button
     @State private var signInGo = 0
+    /// Sign in yourself's pane (EXT-156): beside the form on the Mac, over it on the phone, until it's saved or cancelled
+    @State private var pane: PaneRequest?
 
     private var canStore: Bool {
         if let form = draft.form?.form {
-            let fits = form.rows != nil ? form.fieldsReady(draft.vars) : form.accepts(draft.value)
+            let fits = draft.rows.map(\.ready) ?? (form.rows != nil ? form.fieldsReady(draft.vars) : form.accepts(draft.value))
             return !storing && fits && form.labelOK(draft.label)
         }
-        return !storing && !draft.value.isEmpty && draft.name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_.\-]*/) != nil
+        let filled = draft.rows.map(\.ready) ?? !draft.value.isEmpty
+        return !storing && filled && draft.name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_.\-]*/) != nil
     }
 
     private var title: String {
@@ -310,17 +333,23 @@ struct SecretSheet: View {
         inPlace
         #else
         NavigationStack {
-            fields
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if storing { MarkLoader() } else {
-                            Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }.disabled(!canStore).accessibilityIdentifier("secret-store")
-                        }
+            VStack(spacing: 0) {
+                if let pane {                                // Sign in yourself: the page, with the form under it to Save
+                    SignInPaneView(request: pane)
+                    Divider()
+                }
+                fields
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if storing { MarkLoader() } else {
+                        Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }.disabled(!canStore).accessibilityIdentifier("secret-store")
                     }
                 }
+            }
         }
         #endif
     }
@@ -334,15 +363,23 @@ struct SecretSheet: View {
         }
         .onChange(of: [draft.name, draft.label, draft.value]) { _, _ in kept?.typed = draft }
         .onChange(of: draft.vars) { _, _ in kept?.typed = draft }
+        .onChange(of: draft.rows) { _, _ in kept?.typed = draft }
+        .background(rowKeys)
         .onAppear {
             others = draft.access.map { "@" + $0 + " " }.joined()
             if problem == nil { problem = draft.problem }     // storing it at once didn't work
+            if pane == nil { pane = kept?.pane }               // made again beside its sign-in's pane (the Mac)
             guard kept?.signIn == nil else { return }         // back as its sign-in's page opened: the keys stay there
-            if draft.form?.form.asksLabel == true, !(draft.form?.form.rows != nil && !draft.label.isEmpty && draft.form?.form.labelOK(draft.label) == true) {
+            let fielded = draft.form?.form.rows != nil || draft.rows != nil
+            if draft.form?.form.asksLabel == true, !(fielded && !draft.label.isEmpty && draft.form?.form.labelOK(draft.label) == true) {
                 labelFocused = true      // a label that came with the command (/browser add work) is done: on to the first field
             } else if let first = draft.form?.form.rows?.first {
                 fieldFocused = first.name
-            } else if draft.value.isEmpty && draft.form?.form.signIn != true {
+            } else if draft.form?.form.signIn == true {
+                return                   // Sign in first (an open form's Sign-in page takes the cursor there)
+            } else if let first = draft.rows?.rows.first {
+                openFocus = first.fixed ? .value(first.id) : .name(first.id)
+            } else if draft.value.isEmpty {
                 valueFocused = true
             }
         }
@@ -386,7 +423,22 @@ struct SecretSheet: View {
     private func cancel() {
         draft.value = ""
         draft.vars = [:]
+        draft.rows = nil
+        showPane(nil)                                  // Sign in yourself's session ends with its pane (EXT-156)
         finish()
+    }
+
+    /// Sign in yourself's pane (EXT-156), or none: on the Mac it opens in a panel beside the thread through the panes'
+    /// own open (SignInPanes), on the phone over the form (SignInPaneView).
+    private func showPane(_ request: PaneRequest?) {
+        let was = pane ?? kept?.pane
+        guard request != was else { return }
+        #if os(macOS)
+        if let was { SignInPanes.close(was) }
+        if let request { SignInPanes.open(request, beside: draft.thread) }
+        #endif
+        pane = request
+        kept?.pane = request
     }
 
     /// What a link in the form does first: the iPhone's and iPad's sheet goes, as Cancel, so what it opens isn't behind
@@ -421,9 +473,19 @@ struct SecretSheet: View {
             if f.form.asksLabel {
                 Section { labelField } footer: { labelProblem(f) }
             }
-            SignInSection(form: f, label: draft.label, go: signInGo, kept: kept, beforeLink: beforeLink) { signedIn($0, f) }
+            SignInSection(form: f, label: draft.label, go: signInGo, kept: kept, beforeLink: beforeLink,
+                          onPane: { showPane($0) }) { signedIn($0, f) }
         }
-        if let rows = f.form.rows {
+        if f.form.isOpen {
+            if f.form.asksLabel && !signs { Section { labelField } footer: { labelProblem(f) } }
+            openRows(header: signs ? "Or add the values yourself" : "Values")
+            Section {} footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !f.form.asksLabel { labelProblem(f) }      // a fixed item's label came with the command
+                    itemFooter(f)
+                }
+            }
+        } else if let rows = f.form.rows {
             if f.form.asksLabel && !signs { Section { labelField } footer: { labelProblem(f) } }
             ForEach(rows) { row in fieldRow(row, rows: rows) }
             Section {} footer: {
@@ -492,6 +554,144 @@ struct SecretSheet: View {
         }
     }
 
+    /// An open form's rows (MB-926): each its name, its value (shown as it's typed, or hidden), Shown/Hidden and Remove;
+    /// a required one it started with keeps its name. Then + Add a value. All from the keys: Tab goes name, value, next row;
+    /// Return the same, and in the last value adds the form; ⌥⌘A adds a value, ⇧⌘. shows or hides the one with the cursor,
+    /// ⇧⌘⌫ removes it.
+    @ViewBuilder private func openRows(header: String) -> some View {
+        let rows = draft.rows ?? OpenRows()
+        ForEach(Array(rows.rows.enumerated()), id: \.element.id) { i, row in
+            openRow(row, at: i, in: rows, header: i == 0 ? header : nil)
+        }
+        Section {
+            Button(action: addRow) { Label("Add a value", systemImage: "plus") }
+                .buttonStyle(.borderless)
+                .disabled(!rows.canAdd)
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .help(rows.canAdd ? "Add a value (⌥⌘A)" : "\(OpenRows.most) values at most")
+                .accessibilityIdentifier("secret-add-value")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Agents use each value by its name. A hidden one is never shown to them or in their answers.")
+                #if os(macOS)
+                Text("⌥⌘A adds a value · ⇧⌘. shows or hides one · ⇧⌘⌫ removes it").foregroundStyle(.tertiary)
+                #endif
+            }
+        }
+    }
+
+    @ViewBuilder private func openRow(_ row: OpenRow, at i: Int, in rows: OpenRows, header: String?) -> some View {
+        let name = Binding(get: { draft.rows?.row(row.id)?.name ?? "" }, set: { draft.rows?.rename(row.id, $0) })
+        let value = Binding(get: { draft.rows?.row(row.id)?.value ?? "" }, set: { draft.rows?.set(row.id, value: $0) })
+        let placeholder = row.title ?? "Value"
+        Section {
+            HStack(spacing: 8) {
+                if row.fixed {                               // asked for by name: it stays
+                    Text(row.name).font(.mono(.body)).accessibilityIdentifier("secret-row-name-\(i)")
+                    if let title = row.title { Text(title).foregroundStyle(.secondary).lineLimit(1) }
+                } else {
+                    TextField("Name", text: name, prompt: Text("NAME, like EMAIL"))
+                        .labelsHidden()                     // the Mac's form would draw its label left of the name
+                        .font(.mono(.body))
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.characters)
+                        #endif
+                        .focused($openFocus, equals: .name(row.id))
+                        .onSubmit { openFocus = .value(row.id) }
+                        .accessibilityIdentifier("secret-row-name-\(i)")
+                }
+                Spacer(minLength: 4)
+                Button { toggleRow(row.id) } label: {
+                    Label(row.plain ? "Shown" : "Hidden", systemImage: row.plain ? "eye" : "eye.slash")
+                        .font(.callout)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(row.plain ? Tone.warm : .secondary)
+                .help(row.plain ? "Shown as it's typed, and agents may see it (⇧⌘. hides it)"
+                                : "Hidden: agents use it but never see it (⇧⌘. shows it)")
+                .accessibilityIdentifier("secret-row-shown-\(i)")
+                if !row.fixed {
+                    Button { removeRow(row.id) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Remove it (⇧⌘⌫)")
+                        .accessibilityLabel(row.name.isEmpty ? "Remove this value" : "Remove \(row.name)")
+                        .accessibilityIdentifier("secret-row-remove-\(i)")
+                }
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }   // the line under it spans the row, not from Shown
+            Group {
+                if row.plain {
+                    TextField(placeholder, text: value)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                } else {
+                    SecureField(placeholder, text: value)
+                }
+            }
+            .focused($openFocus, equals: .value(row.id))
+            .onSubmit { returnInValue(row.id) }
+            .accessibilityIdentifier("secret-row-value-\(i)")
+        } header: {
+            if let header { Text(header) }
+        } footer: {
+            if let trouble = rows.problem(row) { Text(trouble).foregroundStyle(Tone.needsYou) }
+            else if row.optional { Text("Optional: left out when it's empty.") }
+        }
+    }
+
+    /// The keys for the row with the cursor, wherever it is in the form: ⇧⌘. shows or hides it, ⇧⌘⌫ removes it.
+    @ViewBuilder private var rowKeys: some View {
+        if draft.rows != nil {
+            ZStack {
+                Button("Show or hide") { if let id = openFocus?.row { toggleRow(id) } }
+                    .keyboardShortcut(".", modifiers: [.command, .shift])
+                Button("Remove") { if let id = openFocus?.row { removeRow(id) } }
+                    .keyboardShortcut(.delete, modifiers: [.command, .shift])
+            }
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// + Add a value: a new hidden row at the end, its name with the cursor.
+    private func addRow() {
+        guard let id = draft.rows?.add() else { return }
+        Task { @MainActor in openFocus = .name(id) }            // once it's drawn
+    }
+
+    /// Shown or hidden; the cursor stays in its value, which is drawn again as the other kind of field.
+    private func toggleRow(_ id: UUID) {
+        let had = openFocus
+        draft.rows?.toggle(id)
+        if had?.row == id { Task { @MainActor in openFocus = .value(id) } }
+    }
+
+    /// Gone (not a required one), the cursor on to the row after it, else the one before.
+    private func removeRow(_ id: UUID) {
+        guard let rows = draft.rows, let i = rows.rows.firstIndex(where: { $0.id == id }) else { return }
+        guard draft.rows?.remove(id) == true else { return }
+        let left = draft.rows?.rows ?? []
+        let next = i < left.count ? left[i] : left.last
+        openFocus = next.map { $0.fixed ? .value($0.id) : .name($0.id) }
+    }
+
+    /// Return in a value: on to the next row (its value when it's a required one), and in the last, add the form.
+    private func returnInValue(_ id: UUID) {
+        let rows = draft.rows?.rows ?? []
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        if i + 1 < rows.count {
+            let next = rows[i + 1]
+            openFocus = next.fixed ? .value(next.id) : .name(next.id)
+        } else {
+            submitValue()
+        }
+    }
+
     private var labelField: some View {
         TextField("Label, like work", text: $draft.label)
             .autocorrectionDisabled()
@@ -503,6 +703,7 @@ struct SecretSheet: View {
             .onSubmit {                                  // a form that signs in: Sign in; else on to the value
                 if draft.form?.form.signIn == true, CredentialForm.validLabel(draft.label) { signInGo += 1
                 } else if let first = draft.form?.form.rows?.first { fieldFocused = first.name
+                } else if let first = draft.rows?.rows.first { openFocus = first.fixed ? .value(first.id) : .name(first.id)
                 } else { valueFocused = true }
             }
             .accessibilityIdentifier("credential-label")
@@ -520,8 +721,10 @@ struct SecretSheet: View {
     }
 
     private func signedIn(_ s: ExtensionSignIn.State, _ f: ExtensionForm) {
+        showPane(nil)
         draft.value = ""
         model.notice = "Signed in: \(s.item ?? item(f))\(s.version.map { " v\($0)" } ?? "") is in the vault"
+            + (s.note.map { ". \($0)" } ?? "")                 // what the extension says of it (EXT-156)
         onStored()
         finish()
     }
@@ -537,10 +740,12 @@ struct SecretSheet: View {
                 #endif
                 .disabled(draft.request != nil)          // the name the agent asked for
                 .accessibilityIdentifier("secret-name")
-            SecureField("Value", text: $draft.value)
-                .focused($valueFocused)
-                .onSubmit(submitValue)
-                .accessibilityIdentifier("secret-value")
+            if draft.rows == nil {                       // an ask with `fields` (MB-926): its rows, below
+                SecureField("Value", text: $draft.value)
+                    .focused($valueFocused)
+                    .onSubmit(submitValue)
+                    .accessibilityIdentifier("secret-value")
+            }
         } footer: {
             if let asker = draft.asker {                 // who asked opens their profile (MB-660)
                 Text(AttributedString("Sealed on this device for the machines that may open it. ") + RefLinks.words("@\(asker)", Ref.member(asker))
@@ -550,6 +755,7 @@ struct SecretSheet: View {
                 Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
             }
         }
+        if draft.rows != nil { openRows(header: "Values") }
         Section {
             TextField("@handles, e.g. @boardsmith", text: $others)
                 .autocorrectionDisabled()
@@ -606,6 +812,7 @@ struct SecretSheet: View {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
             draft.value = ""
             draft.vars = [:]
+            draft.rows = nil
             model.notice = "Stored \(made.item ?? d.name)\(made.version.map { " v\($0)" } ?? "") in the vault"
             onStored()
             if d.form == nil, let onPointer { onPointer(made.item ?? d.name) }
@@ -630,6 +837,8 @@ struct SignInSection: View {
     let kept: KeptSecretForm?
     /// what a link in it does first (its form's: the iPhone's sheet goes)
     var beforeLink: () -> Void = {}
+    /// Sign in yourself's pane to show beside the form, once its sign-in answers with one; nil once it's over (EXT-156)
+    var onPane: (PaneRequest?) -> Void = { _ in }
     var onDone: (ExtensionSignIn.State) -> Void
     @State private var now: ExtensionSignIn.State?
     @State private var code = ""
@@ -637,24 +846,40 @@ struct SignInSection: View {
     @State private var problem: String?
     @State private var opened: String?
     @State private var finishing = false          // its page is in the sign-in window, or it's finishing (MB-820)
+    /// an open form's Sign-in page (EXT-156): where Sign in yourself starts
+    @State private var start = ""
     @FocusState private var codeFocused: Bool
+    @FocusState private var startFocused: Bool
     @Environment(\.webAuthenticationSession) private var webSession
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
     init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
-         beforeLink: @escaping () -> Void = {}, onDone: @escaping (ExtensionSignIn.State) -> Void) {
+         beforeLink: @escaping () -> Void = {}, onPane: @escaping (PaneRequest?) -> Void = { _ in },
+         onDone: @escaping (ExtensionSignIn.State) -> Void) {
         self.form = form
         self.label = label
         self.go = go
         self.kept = kept
         self.beforeLink = beforeLink
+        self.onPane = onPane
         self.onDone = onDone
         _now = State(initialValue: kept?.signIn ?? now)
         _opened = State(initialValue: kept?.opened)
         _code = State(initialValue: kept?.code ?? "")
+        _start = State(initialValue: kept?.start ?? "")
     }
 
     private var labelOK: Bool { form.form.labelOK(label) }
+    /// where Sign in yourself's pane opens: a panel beside the form on the Mac, over it on the phone
+    #if os(macOS)
+    private static let paneSide = "beside"
+    #else
+    private static let paneSide = "above"
+    #endif
+    /// Sign in yourself (EXT-156): an open form that signs in starts in the extension's own pane, at the page typed
+    private var yourself: Bool { form.form.isOpen }
+    /// the Sign-in page will do: empty (the extension's own start), or an https link
+    private var startOK: Bool { start.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || ExtensionSignIn.start(start) != nil }
     /// the extension by its own name ("GitHub"), as its manifest has it
     private var site: String { model.extensions?.first { $0.id == form.ext }?.name ?? form.ext.capitalized }
 
@@ -662,7 +887,22 @@ struct SignInSection: View {
         Section {
             switch now?.state {
             case "starting":
-                Label { Text("Asking \(MachineNames.shared.name(form.machine)) for a sign-in link…") } icon: { MarkLoader().controlSize(.small) }
+                Label { Text(yourself ? "Opening a browser on \(MachineNames.shared.name(form.machine))…"
+                             : "Asking \(MachineNames.shared.name(form.machine)) for a sign-in link…") } icon: { MarkLoader().controlSize(.small) }
+            case "code" where now?.pane != nil:          // Sign in yourself: in the pane, then Save (EXT-156)
+                #if os(macOS)
+                Label("Sign in on the page beside this form", systemImage: "rectangle.righthalf.inset.filled")
+                #else
+                Label("Sign in on the page above", systemImage: "rectangle.tophalf.inset.filled")
+                #endif
+                Button { Task { await send(ExtensionSignIn.save) } } label: {
+                    if busy { MarkLoader().controlSize(.small) } else { Label("Save", systemImage: "checkmark") }
+                }
+                .inkButton()
+                .disabled(busy)
+                .keyboardShortcut("s", modifiers: .command)
+                .help("Save the signed-in session as this login (⌘S)")
+                .accessibilityIdentifier("sign-in-save")
             case "code":
                 if let url = now?.url.flatMap(URL.init(string:)) {
                     Button { openPage(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
@@ -695,23 +935,45 @@ struct SignInSection: View {
             case "storing", "done":
                 Label { Text("\(MachineNames.shared.name(form.machine)) is storing it in the vault…") } icon: { MarkLoader().controlSize(.small) }
             default:                                    // not started, or failed
-                Button { Task { await start() } } label: {
-                    Label(now == nil ? "Sign in" : "Start again", systemImage: "person.badge.key")
+                if yourself {
+                    TextField("Sign-in page, https://…", text: $start)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .focused($startFocused)
+                        .onSubmit { if startOK && labelOK && !busy { Task { await begin() } } }
+                        .onChange(of: start) { _, typed in kept?.start = typed }
+                        .accessibilityIdentifier("sign-in-page")
                 }
-                .disabled(busy || !labelOK)
+                Button { Task { await begin() } } label: {
+                    Label(yourself ? (now == nil ? "Sign in yourself" : "Start again") : (now == nil ? "Sign in" : "Start again"),
+                          systemImage: "person.badge.key")
+                }
+                .disabled(busy || !labelOK || !startOK)
                 .accessibilityIdentifier("sign-in-start")
             }
         } header: {
-            Text("Sign in")
+            Text(yourself ? "Sign in yourself" : "Sign in")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if let trouble = problem ?? (now?.state == "failed" ? now?.error ?? "The sign-in didn't finish." : nil) {
                     Text(trouble).foregroundStyle(Tone.needsYou)
                 }
-                if now?.state == "code" {
+                if yourself && !start.isEmpty && !startOK {
+                    Text("The sign-in page is an https:// link.").foregroundStyle(Tone.needsYou)
+                }
+                if now?.state == "code" && now?.pane != nil {
+                    Text(now?.prompt ?? "Sign in there, codes and emailed links too, then Save.")
+                } else if now?.state == "code" {
                     Text(now?.prompt ?? "Sign in on the page that opened, then paste the code it shows.")
                 } else if now?.state == "waiting" {
                     Text(now?.prompt ?? "Enter this code on the page that opened. The form finishes by itself once you're signed in there.")
+                } else if (now == nil || now?.state == "failed") && yourself {
+                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(MachineNames.shared.name(form.machine), Ref.machine(form.machine))
+                         + AttributedString(" opens that page in a browser of its own, \(Self.paneSide) this form, with Control. Sign in there, then Save: the signed-in session is kept as this login, and nobody sees it, you included."))
+                        .linksClose(beforeLink)
                 } else if now == nil || now?.state == "failed" {
                     // the extension and its machine open their pages (MB-660)
                     Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(MachineNames.shared.name(form.machine), Ref.machine(form.machine))
@@ -722,20 +984,34 @@ struct SignInSection: View {
         }
         .task(id: now?.id) { await follow() }
         .onChange(of: go) { _, _ in
-            if (now == nil || now?.state == "failed") && !busy && labelOK { Task { await start() } }
+            guard (now == nil || now?.state == "failed") && !busy && labelOK else { return }
+            if yourself && start.isEmpty { startFocused = true } else if startOK { Task { await begin() } }   // Return in the label
         }
         .onChange(of: now?.state) { _, state in
-            if state == "code" { codeFocused = true }    // back from the page: paste, Return
+            if state == "code" && now?.pane == nil { codeFocused = true }    // back from the page: paste, Return
         }
         .onChange(of: code) { _, typed in kept?.code = typed }
+        .onAppear {
+            if yourself && now == nil && labelOK { startFocused = true }      // the label came with the command: on to the page
+        }
     }
 
-    private func start() async {
+    private func begin() async {
         guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         busy = true
         problem = nil
         defer { busy = false }
-        do { show(try await ExtensionSignIn.start(form, label: label, api: api, ws: ws)) } catch { problem = LoadFailure(error).message }
+        let page = yourself ? ExtensionSignIn.start(start) : nil
+        do { show(try await ExtensionSignIn.start(form, label: label, start: page, api: api, ws: ws)) } catch { problem = LoadFailure(error).message }
+    }
+
+    /// Save in Sign in yourself's pane: the code "save" (EXT-156 §3), the existing code path.
+    private func send(_ given: String) async {
+        guard !busy, let id = now?.id, let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do { show(try await ExtensionSignIn.code(given, for: id, api: api, ws: ws)) } catch { problem = LoadFailure(error).message }
     }
 
     private func send() async {
@@ -778,10 +1054,24 @@ struct SignInSection: View {
     private func show(_ s: ExtensionSignIn.State) {
         now = s
         kept?.signIn = s
-        if s.state == "code" || s.state == "waiting", let link = s.url, opened != link, let url = URL(string: link) {
+        if s.inPane, let request = ExtensionSignIn.paneRequest(s, form: form), opened != "pane:" + s.id {
+            opened = "pane:" + s.id                      // Sign in yourself: its pane, once (EXT-156)
+            kept?.opened = opened
+            onPane(request)
+        } else if s.state == "code" || s.state == "waiting", let link = s.url, opened != link, let url = URL(string: link) {
             opened = link
             kept?.opened = link
             openPage(url)
+        }
+        if s.state == "failed", opened?.hasPrefix("pane:") == true {   // its pane goes with it; Start again opens another
+            opened = nil
+            kept?.opened = nil
+            onPane(nil)
+        }
+        if s.state == "done", opened?.hasPrefix("pane:") == true {
+            opened = nil
+            kept?.opened = nil
+            onPane(nil)
         }
         if s.state == "done" {
             if let link = opened {
@@ -865,7 +1155,60 @@ extension Notification.Name {
     /// A sign-in's value is stored: the page its link opened (a panel, a tile, Safari over the app) closes.
     /// The object is the link, as the page was opened with it.
     static let signInDone = Notification.Name("mb.signInDone")
+    /// Sign in yourself's pane (EXT-156), on the Mac: opens beside the thread (object: SignInPanes.Open), and closes once
+    /// it's saved or cancelled (object: its PaneRequest), which ends its session on the machine.
+    static let signInPane = Notification.Name("mb.signInPane")
+    static let signInPaneDone = Notification.Name("mb.signInPaneDone")
 }
+
+/// Sign in yourself's pane on the Mac (EXT-156): the form asks, the panels open it as they open any extension's pane
+/// beside a thread (Panels.openPane), on the form's machine.
+enum SignInPanes {
+    struct Open {
+        let request: PaneRequest
+        /// the thread whose form it's for; nil: where there's room
+        let thread: Int?
+    }
+
+    static func open(_ request: PaneRequest, beside thread: Int?) {
+        NotificationCenter.default.post(name: .signInPane, object: Open(request: request, thread: thread))
+    }
+
+    static func close(_ request: PaneRequest) {
+        NotificationCenter.default.post(name: .signInPaneDone, object: request)
+    }
+}
+
+#if os(iOS)
+/// Sign in yourself's pane on the phone and iPad (EXT-156): over the form, which stays under it for Save, opened through the
+/// hub as a link's pane is (LinkPaneSheet), and closed with the form, which ends its session on the machine.
+struct SignInPaneView: View {
+    @Environment(AppModel.self) private var model
+    let request: PaneRequest
+    @State private var slot = UUID()
+    @State private var trouble: String?
+
+    var body: some View {
+        Group {
+            if let pane = model.paneHub?.session(slot) {
+                PaneView(pane: pane, connected: model.paneHub?.connected ?? false)
+            } else if let trouble {
+                Label(trouble, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou).padding()
+            } else {
+                MarkLoader()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 340)
+        .task(id: request) {
+            guard let hub = model.paneHub else { trouble = "Sign in to your board in this app first."; return }
+            do { try await hub.open(request, in: slot) } catch is CancellationError {} catch { trouble = LoadFailure(error).message }
+        }
+        .onDisappear { model.paneHub?.close(slot) }
+        .accessibilityIdentifier("sign-in-pane")
+    }
+}
+#endif
 
 /// An agent asking for a secret (ask_secret, MB-67/68): the name and why, and "Add it", which
 /// opens the sheet with the name filled in and stores it as the answer to this request. Core then
@@ -933,10 +1276,12 @@ struct SecretRequestCard: View {
         return by
     }
 
+    /// Add it: the name asked for, and an ask with `fields` opens the open form with those rows first (MB-926).
     static func draft(for request: SecretRequest, post: Int, thread: Int) -> SecretDraft {
         var d = SecretDraft(name: request.name, request: post)
         d.asker = request.by
         d.thread = thread
+        if let fields = request.fields, !fields.isEmpty { d.rows = OpenRows(starting: fields) }
         return d
     }
 }

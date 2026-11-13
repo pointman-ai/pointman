@@ -401,11 +401,16 @@ enum V1Models {
                           device: r.device, result: r.result)
     }
 
-    /// An agent's request for a secret (an Ask with a secret): open until someone stores it.
+    /// An agent's request for a secret (an Ask with a secret): open until someone stores it. Its `fields` (MB-926), a false
+    /// bool left out by core: no `plain` is hidden, no `optional` is required; one with no name is skipped.
     static func secretRequest(_ r: Components.Schemas.AskSecret, _ ask: Components.Schemas.Ask, linked: Linked) -> SecretRequest {
         let open = ask.state == nil || ask.state == "STATE_OPEN"
+        let fields = r.fields?.compactMap { f in
+            f.name.map { CredentialField(name: $0, title: f.title ?? $0, plain: f.plain ?? false, optional: f.optional ?? false) }
+        }
         return SecretRequest(name: r.name ?? "", why: r.why ?? "", by: linked.member(ask.asker)?.handle ?? "",
-                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle)
+                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle,
+                             fields: fields?.isEmpty == false ? fields : nil)
     }
 
     /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's

@@ -72,13 +72,17 @@ struct CredentialForm: Codable, Hashable {
     var signIn: Bool? = nil
     /// a form that asks for several values (MB-912), each in its own row, in place of the one `value`
     var fields: [CredentialField]? = nil
+    /// an open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with
+    var open: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in", fields
+        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in", fields, open
     }
 
-    /// The rows to draw, when it has any.
-    var rows: [CredentialField]? { fields.flatMap { $0.isEmpty ? nil : $0 } }
+    var isOpen: Bool { open == true }
+
+    /// The fixed rows to draw, when it has any: an open form's are only where its rows start (OpenRows).
+    var rows: [CredentialField]? { isOpen ? nil : fields.flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Whether every required field fits, and every optional one that isn't empty (`entries` by field name).
     func fieldsReady(_ entries: [String: String]) -> Bool {
@@ -120,6 +124,128 @@ struct CredentialForm: Codable, Hashable {
     /// A fixed item's label, after its "." (grok.key.work): the one a session hook names a client's key by
     /// (SessionPrepareResponse.key_label), so no _ or ".".
     static func validKeyLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9\-]{0,31}/) != nil }
+}
+
+/// One value of an open form (MB-926): the name it's kept as, the value, and whether it's shown as it's typed (and kept
+/// `plain`, so agents may see it) or hidden. A required row the form started with keeps its name and can't be removed.
+struct OpenRow: Identifiable, Hashable {
+    let id: UUID
+    var name: String
+    var value = ""
+    var plain = false
+    /// a required row it started with: its name stays, and it stays
+    var fixed = false
+    /// one it started with that may be left empty, and then isn't stored
+    var optional = false
+    /// what the form calls it, for a row it started with ("Sign-in page"), when that isn't its name
+    var title: String? = nil
+
+    init(id: UUID = UUID(), name: String, value: String = "", plain: Bool = false, fixed: Bool = false, optional: Bool = false,
+         title: String? = nil) {
+        self.id = id; self.name = name; self.value = value; self.plain = plain
+        self.fixed = fixed; self.optional = optional; self.title = title
+    }
+
+    /// The entry as it's kept: a shown one without the whitespace around it (a pasted URL's newline); a hidden one exactly
+    /// as typed, since a password may hold spaces.
+    var kept: String { plain ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value }
+    /// neither named nor filled in: left out
+    var blank: Bool { name.isEmpty && kept.isEmpty }
+}
+
+/// An open form's rows (MB-926; James, thread 40337 [56910]: "the form fields for every task can be completely different"):
+/// the ones it starts with (an extension's `fields`, or those an agent's ask_secret names) and the ones the person adds,
+/// each named as they like. 1–24 values in all, each name once, sealed as one record with the shown ones' names in
+/// `plain` (VaultSeal.payload).
+struct OpenRows: Hashable {
+    static let most = 24
+    private(set) var rows: [OpenRow]
+
+    /// Its starting rows, in their order; none: one empty row to name.
+    init(starting fields: [CredentialField] = []) {
+        var seen = Set<String>()
+        rows = fields.compactMap { f in
+            let name = Self.normalised(f.name)
+            guard !name.isEmpty, seen.insert(name).inserted else { return nil }
+            return OpenRow(name: name, plain: f.plain, fixed: !f.optional, optional: f.optional, title: f.title == f.name ? nil : f.title)
+        }
+        if rows.count > Self.most { rows = Array(rows.prefix(Self.most)) }
+        if rows.isEmpty { rows = [OpenRow(name: "")] }
+    }
+
+    /// A name as it's typed (MB-926): upper-cased, spaces and `-` made `_`, at most 64 characters.
+    static func normalised(_ typed: String) -> String {
+        String(typed.uppercased().map { $0 == " " || $0 == "-" ? "_" : $0 }.prefix(64))
+    }
+
+    /// What the vault's record takes as a name: `^[A-Z][A-Z0-9_]{0,63}$`.
+    static func validName(_ name: String) -> Bool { name.wholeMatch(of: /[A-Z][A-Z0-9_]{0,63}/) != nil }
+
+    var canAdd: Bool { rows.count < Self.most }
+
+    /// + Add a value: a new row, hidden, at the end; its id, or nil when there are 24.
+    @discardableResult mutating func add() -> UUID? {
+        guard canAdd else { return nil }
+        let row = OpenRow(name: "")
+        rows.append(row)
+        return row.id
+    }
+
+    /// Takes a row away, unless it's a required one it started with.
+    @discardableResult mutating func remove(_ id: UUID) -> Bool {
+        guard let i = rows.firstIndex(where: { $0.id == id }), !rows[i].fixed else { return false }
+        rows.remove(at: i)
+        return true
+    }
+
+    /// Names a row as typed, normalised; a required row's name stays.
+    mutating func rename(_ id: UUID, _ typed: String) {
+        guard let i = rows.firstIndex(where: { $0.id == id }), !rows[i].fixed else { return }
+        let name = Self.normalised(typed)
+        if rows[i].name != name { rows[i].name = name }
+    }
+
+    mutating func set(_ id: UUID, value: String) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[i].value = value
+    }
+
+    /// Shown or hidden, as it's typed and as it's kept.
+    mutating func toggle(_ id: UUID) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[i].plain.toggle()
+    }
+
+    func row(_ id: UUID) -> OpenRow? { rows.first { $0.id == id } }
+
+    /// What's wrong with a row, in its own words; nil while it's fine or still empty. A named row without a value isn't
+    /// said (it's being typed), only kept from being stored.
+    func problem(_ row: OpenRow) -> String? {
+        if row.blank { return nil }
+        if row.name.isEmpty { return "Name this value: it's kept by its name." }
+        if !Self.validName(row.name) { return "A name starts with a letter, then letters, digits and _." }
+        if rows.lazy.filter({ $0.name == row.name }).count > 1 { return "\(row.name) is here twice: each name once." }
+        return nil
+    }
+
+    /// Whether it can be stored: no row with a problem, every named one filled in (an optional one it started with may
+    /// be empty), and 1–24 values in all.
+    var ready: Bool {
+        guard rows.allSatisfy({ problem($0) == nil }) else { return false }
+        guard rows.allSatisfy({ $0.blank || $0.optional || !$0.kept.isEmpty }) else { return false }
+        return (1...Self.most).contains(vars.count)
+    }
+
+    /// The record's values by name: a blank row, and an empty one, left out.
+    var vars: [String: String] {
+        rows.reduce(into: [:]) { out, r in if !r.name.isEmpty && !r.kept.isEmpty { out[r.name] = r.kept } }
+    }
+
+    /// The shown values' names, sorted (the record's `plain`).
+    var plain: [String] {
+        let kept = vars
+        return Set(rows.filter { $0.plain && kept[$0.name] != nil }.map(\.name)).sorted()
+    }
 }
 
 /// An extension a node runs, as `NodeOut.extensions` has it.
@@ -243,16 +369,45 @@ enum ExtensionSignIn {
         /// what to enter on the page, and that nothing comes back from you (`waiting`)
         var code: String? = nil
         var waits: Bool? = nil
+        /// Sign in yourself (EXT-156): the extension's pane to sign in in, on the form's machine, in place of `url`
+        var pane: Pane? = nil
+        /// the extension's words on a done sign-in (EXT-156: only the site's cookies were kept, say)
+        var note: String? = nil
+
+        /// Which of the extension's panes, and on what: {"session": "<id>"}.
+        struct Pane: Codable, Hashable {
+            let open: String
+            var target: JSONValue = .object([:])
+        }
 
         var finished: Bool { state == "done" || state == "failed" }
+        /// waiting for Save in the pane: the code "save" finishes it
+        var inPane: Bool { pane != nil && state == "code" }
+    }
+
+    /// The pane a sign-in answered with, as the panes open it: the form's extension, on the form's machine.
+    static func paneRequest(_ s: State, form: ExtensionForm) -> PaneRequest? {
+        guard let pane = s.pane else { return nil }
+        return PaneRequest(ext: form.ext, open: pane.open, target: pane.target, machine: form.machine)
+    }
+
+    /// What Save sends as the sign-in's code (EXT-156 §3): the extension saves its session as the value.
+    static let save = "save"
+
+    /// The Sign-in page row's entry, as `start` takes it: an https link, without the whitespace around it; nil otherwise.
+    static func start(_ typed: String) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count <= 2048, let url = URL(string: t), url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
+        return t
     }
 
     private static let missing = "This board can't sign extensions in yet."
 
     /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (thread 10562 [10822]).
-    static func start(_ f: ExtensionForm, label: String, api: API, ws: String) async throws -> State {
+    /// `start`: the https page Sign in yourself opens at (EXT-156).
+    static func start(_ f: ExtensionForm, label: String, start: String? = nil, api: API, ws: String) async throws -> State {
         try await VaultWrite.said(missing: missing) {
-            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, in: ws)
+            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, start: start, in: ws)
         }
     }
 
@@ -368,6 +523,8 @@ extension ExtensionSignIn.State {
     init?(_ s: Components.Schemas.SignIn?) {
         guard let s else { return nil }
         self.init(id: s.id ?? "", state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret.flatMap { $0.name ?? $0.id },
-                  version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits)
+                  version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits,
+                  pane: s.pane.flatMap { p in p.open.map { Pane(open: $0, target: p.target.flatMap(V1Models.json) ?? .object([:])) } },
+                  note: s.note)
     }
 }

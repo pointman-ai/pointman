@@ -595,6 +595,53 @@ final class MacAppTests: XCTestCase {
         XCTAssertNil(ExtensionForms.form(part: "extension/rota", machine: "M4 Max", in: forms))
     }
 
+    /// An open form (MB-926) and Sign in yourself (EXT-156) on the Mac: `/browser add` opens rows the person names, shown or
+    /// hidden, sealed as one record with `plain`; an ask's fields start the rows; a sign-in's pane opens on the form's machine.
+    func testOpenExtensionForms() throws {
+        let json = #"""
+        {"nodes": [{"id": "node_2", "name": "mac", "machine": {"id": "machine_1", "name": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": "browser", "version": "0.2.0", "state": "running", "credentials": [{"id": "login", "title": "Test login", "secret": {"name": "browser.{label}"}, "signIn": true, "open": true}]}]}]}
+        """#
+        let nodes = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
+        let f = try XCTUnwrap(ExtensionForms.all(nodes).first)
+        XCTAssertTrue(f.form.isOpen)
+        XCTAssertNil(f.form.rows)
+        XCTAssertEqual(ExtensionForms.parse("/browser add", forms: [f])?.id, "browser/login")
+        var draft = SecretDraft(form: f)
+        draft.label = "spark"
+        var rows = try XCTUnwrap(draft.rows)
+        let first = try XCTUnwrap(rows.rows.first).id
+        rows.rename(first, "sign-in url")
+        XCTAssertEqual(rows.row(first)?.name, "SIGN_IN_URL")
+        rows.toggle(first)
+        rows.set(first, value: "https://a.b/ ")
+        let pw = try XCTUnwrap(rows.add())
+        rows.rename(pw, "Password")
+        rows.set(pw, value: "pw")
+        XCTAssertTrue(rows.ready)
+        XCTAssertEqual(String(decoding: try VaultSeal.payload(vars: rows.vars, plain: Set(rows.plain)), as: UTF8.self),
+                       #"{"kind":"env","plain":["SIGN_IN_URL"],"vars":{"PASSWORD":"pw","SIGN_IN_URL":"https:\/\/a.b\/"}}"#)
+        XCTAssertEqual(f.form.name(label: draft.label), "browser.spark")
+
+        // an ask's fields: the rows it starts with
+        let ask = SecretRequest(name: "browser.spark-prod-demo", why: "w", by: "scene", status: "open",
+                                fields: [CredentialField(name: "EMAIL", title: "Email", plain: true), CredentialField(name: "PASSWORD", title: "PASSWORD")])
+        XCTAssertEqual(SecretRequestCard.draft(for: ask, post: 1, thread: 2).rows?.rows.map(\.name), ["EMAIL", "PASSWORD"])
+
+        // Sign in yourself: the pane answer, on the form's machine
+        let got = try BoardV1.decode(Components.Schemas.GetSignInResponse.self,
+                                     from: Data(#"{"signIn":{"id":"sgn_9","state":"STATE_CODE","pane":{"open":"signin","target":{"session":"s1"}}}}"#.utf8))
+        let s = try XCTUnwrap(ExtensionSignIn.State(got.signIn))
+        let request = try XCTUnwrap(ExtensionSignIn.paneRequest(s, form: f))
+        XCTAssertEqual(request, PaneRequest(ext: "browser", open: "signin", target: .object(["session": .string("s1")]), machine: "machine_1"))
+        let panels = Panels()
+        panels.adopt(.leaf(Panel(content: .thread(40337))))          // whatever an earlier test left
+        panels.openPane(request, from: 40337)
+        let shown = try XCTUnwrap(panels.tree.leaves.first { $0.content?.kind == .pane })
+        XCTAssertEqual(shown.content?.pane?.request()?.machine, "machine_1", "the pane opens on the sign-in's machine")
+        panels.closePanes(showing: request)
+        XCTAssertNil(panels.tree.leaves.first { $0.content?.kind == .pane }, "Save or Cancel closes it")
+    }
+
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
     func testKeychainRoundTrip() {
         let key = "test-\(UUID().uuidString)"
