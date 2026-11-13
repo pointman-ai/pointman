@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, Bounds, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Task, Window, canvas, deferred, div, prelude::*};
+use gpui::{AnyView, App, Bounds, Context, Corner, Edges, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Task, Window, anchored, canvas, deferred, div, point, prelude::*, px};
 use next_ui::a11y::{Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, track};
@@ -34,6 +34,9 @@ pub const A_PAGE_END: u64 = 146_010;
 pub const BACK: &str = "Back";
 pub const RELOAD: &str = "Reload";
 pub const BROWSER: &str = "Open in Browser";
+/// Back's and Reload's names on hover, with their keys (Open in Browser's is its name: it has no key)
+pub const BACK_TIP: &str = "The page before this one (⌘[)";
+pub const RELOAD_TIP: &str = "Reload (⌘R)";
 /// A held page's button, and why it waits (Swift's HeldPage).
 pub const LOAD: &str = "Load Page";
 pub const HELD_WHY: &str = "Not loaded yet: last time the app stopped responding while pages loaded.";
@@ -301,7 +304,8 @@ impl PagePanel {
         self.page.open_in_browser();
     }
 
-    fn button(&self, id: &'static str, node: u64, symbol: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
+    /// One of the bar's icon buttons, with its name on hover (Swift's `.help`), and its key when it has one.
+    fn button(&self, id: &'static str, node: u64, symbol: &'static str, tip: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
         let p = palette(cx).clone();
         div()
             .id(id)
@@ -317,7 +321,26 @@ impl PagePanel {
             .cursor_pointer()
             .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .child(icon(symbol).color(p.dim))
+            .tooltip(tip_above(tip))
             .on_click(cx.listener(move |v, _, _, cx| f(v, cx)))
+    }
+}
+
+/// A bar button's help tag (the app's one look, next_ui's), above the pointer: below it is the page, a web view GPUI
+/// can't draw over, which would hide most of a tag in GPUI's place under the pointer. Kept in the window by its edges.
+struct TipAbove(AnyView);
+
+impl Render for TipAbove {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        anchored().anchor(Corner::BottomLeft).offset(point(px(0.), px(-4.))).snap_to_window_with_margin(Edges::all(px(4.))).child(self.0.clone())
+    }
+}
+
+fn tip_above(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let tip = next_ui::tip(text);
+    move |window, cx| {
+        let words = tip(window, cx);
+        cx.new(|_| TipAbove(words)).into()
     }
 }
 
@@ -347,9 +370,9 @@ impl Render for PagePanel {
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(title))
             .children(self.shown.loading.then(|| div().flex_none().text_color(p.dim).child("Loading…")))
             .child(div().flex_1().min_w(pt(Space::S)))
-            .children(self.shown.back.then(|| self.button("page-back", A_PAGE_BACK, "chevron.backward", cx, |v, _| v.back())))
-            .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", cx, |v, _| v.reload()))
-            .child(self.button("page-browser", A_PAGE_BROWSER, "safari", cx, |v, _| v.open_in_browser()));
+            .children(self.shown.back.then(|| self.button("page-back", A_PAGE_BACK, "chevron.backward", BACK_TIP, cx, |v, _| v.back())))
+            .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", if self.page.is_held() { "Load" } else { RELOAD_TIP }, cx, |v, _| v.reload()))
+            .child(self.button("page-browser", A_PAGE_BROWSER, "safari", BROWSER, cx, |v, _| v.open_in_browser()));
         let focused = self.focus.is_focused(window);
         let (page, had, visible) = (self.page.clone(), self.had_focus.clone(), self.visible.clone());
         let (page2, visible2) = (self.page.clone(), self.visible.clone());
@@ -484,7 +507,7 @@ impl Screen for PagePanel {
         let mut kids = vec![];
         let held = self.page.is_held();
         let buttons: [(u64, &str, &str, bool); 4] = [
-            (A_PAGE_BACK, BACK, "The page before this one (⌘[)", self.shown.back),
+            (A_PAGE_BACK, BACK, BACK_TIP, self.shown.back),
             (A_PAGE_RELOAD, if held { "Load" } else { RELOAD }, if held { "Load this page" } else { "Load this page again (⌘R)" }, true),
             (A_PAGE_BROWSER, BROWSER, "Open this page in your browser", true),
             (A_PAGE_LOAD, LOAD, HELD_WHY, held),
@@ -538,6 +561,18 @@ mod tests {
         for no in ["file:///etc/passwd", "javascript:alert(1)", "pointman://asset/2610", "https://", "https:///x", "ftp://a.test", "https://a b.test", ""] {
             assert_eq!(web_link(no), None, "{no:?}");
         }
+    }
+
+    /// The bar's help tags sit above the pointer, where GPUI draws: below it the page would hide them.
+    #[gpui::test]
+    fn the_bars_help_tags_sit_above_the_pointer(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            for words in [BACK_TIP, RELOAD_TIP, BROWSER] {
+                let view = tip_above(words)(window, cx);
+                assert!(view.downcast::<TipAbove>().is_ok(), "{words}: above the pointer");
+            }
+        });
     }
 
     /// The bar in the window's tree: the panel named for its page, Reload and Open in Browser as labelled buttons (Back
