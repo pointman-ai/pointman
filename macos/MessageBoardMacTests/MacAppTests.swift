@@ -621,6 +621,8 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(String(decoding: try VaultSeal.payload(vars: rows.vars, plain: Set(rows.plain)), as: UTF8.self),
                        #"{"kind":"env","plain":["SIGN_IN_URL"],"vars":{"PASSWORD":"pw","SIGN_IN_URL":"https:\/\/a.b\/"}}"#)
         XCTAssertEqual(f.form.name(label: draft.label), "browser.spark")
+        // the values' keys are keys.toml's form.*, as they're bound now
+        XCTAssertEqual(SecretSheet.rowKeys, "⌥⌘A adds a value · ⇧⌘. shows or hides one · ⇧⌘⌫ removes it")
 
         // an ask's fields: the rows it starts with
         let ask = SecretRequest(name: "browser.spark-prod-demo", why: "w", by: "scene", status: "open",

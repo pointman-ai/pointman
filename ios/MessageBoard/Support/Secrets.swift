@@ -314,6 +314,13 @@ struct SecretSheet: View {
     @State private var signInGo = 0
     /// Sign in yourself's pane (EXT-156): beside the form on the Mac, over it on the phone, until it's saved or cancelled
     @State private var pane: PaneRequest?
+    /// Save the Sign-in's key (form.save_sign_in): Save, as its button would
+    @State private var signInSave = 0
+    #if os(macOS)
+    /// the form's keys (keys.toml's form.*) while it's up (formKey), for events in its own window only (`home`)
+    @State private var monitor: Any?
+    @State private var home = WorkflowWindow()
+    #endif
 
     private var canStore: Bool {
         if let form = draft.form?.form {
@@ -364,7 +371,6 @@ struct SecretSheet: View {
         .onChange(of: [draft.name, draft.label, draft.value]) { _, _ in kept?.typed = draft }
         .onChange(of: draft.vars) { _, _ in kept?.typed = draft }
         .onChange(of: draft.rows) { _, _ in kept?.typed = draft }
-        .background(rowKeys)
         .onAppear {
             others = draft.access.map { "@" + $0 + " " }.joined()
             if problem == nil { problem = draft.problem }     // storing it at once didn't work
@@ -416,9 +422,48 @@ struct SecretSheet: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Tone.warm.opacity(0.5)))
         .onExitCommand { cancel() }
+        .background(WorkflowWindowReader(into: home))
+        .onAppear { monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [home] e in
+            // only its own window's: a monitor a closed form left behind takes nothing
+            guard let w = home.window, w.isVisible, e.window === w else { return e }
+            return formKey(e) ? nil : e
+        } }
+        .onDisappear(perform: stopKeys)
         .accessibilityIdentifier("secret-form")
     }
+
+    /// The form's keys (keys.toml's form.*) that take ⌘ or ⌃, typing in a field too: a local monitor, as the workflow
+    /// editor's are. A value's keys act on this form's rows while its cursor is in it; Save while Sign in yourself's page
+    /// is open beside it, where the cursor is. True when it took the key.
+    private func formKey(_ e: NSEvent) -> Bool {
+        guard !e.modifierFlags.intersection([.command, .control]).isEmpty,
+              case .act(let id) = Keys.shared.pressed(in: "form", e) else { return false }
+        switch id {
+        case "form.add_value":
+            guard hasCursor, draft.rows?.canAdd == true else { return false }
+            addRow()
+        case "form.show_value":
+            guard let id = openFocus?.row else { return false }
+            toggleRow(id)
+        case "form.remove_value":
+            guard let id = openFocus?.row, draft.rows?.row(id)?.fixed == false else { return false }
+            removeRow(id)
+        case "form.save_sign_in":
+            guard pane != nil else { return false }
+            signInSave += 1
+        default: return false
+        }
+        return true
+    }
+
+    private func stopKeys() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
     #endif
+
+    /// whether one of this form's own fields has the cursor (not another panel's form)
+    private var hasCursor: Bool { openFocus != nil || fieldFocused != nil || labelFocused || valueFocused }
 
     private func cancel() {
         draft.value = ""
@@ -473,7 +518,7 @@ struct SecretSheet: View {
             if f.form.asksLabel {
                 Section { labelField } footer: { labelProblem(f) }
             }
-            SignInSection(form: f, label: draft.label, go: signInGo, kept: kept, beforeLink: beforeLink,
+            SignInSection(form: f, label: draft.label, go: signInGo, save: signInSave, kept: kept, beforeLink: beforeLink,
                           onPane: { showPane($0) }) { signedIn($0, f) }
         }
         if f.form.isOpen {
@@ -556,8 +601,8 @@ struct SecretSheet: View {
 
     /// An open form's rows (MB-926): each its name, its value (shown as it's typed, or hidden), Shown/Hidden and Remove;
     /// a required one it started with keeps its name. Then + Add a value. All from the keys: Tab goes name, value, next row;
-    /// Return the same, and in the last value adds the form; ⌥⌘A adds a value, ⇧⌘. shows or hides the one with the cursor,
-    /// ⇧⌘⌫ removes it.
+    /// Return the same, and in the last value adds the form; on the Mac keys.toml's form.* (⌥⌘A adds a value, ⇧⌘. shows or
+    /// hides the one with the cursor, ⇧⌘⌫ removes it: formKey).
     @ViewBuilder private func openRows(header: String) -> some View {
         let rows = draft.rows ?? OpenRows()
         ForEach(Array(rows.rows.enumerated()), id: \.element.id) { i, row in
@@ -567,14 +612,13 @@ struct SecretSheet: View {
             Button(action: addRow) { Label("Add a value", systemImage: "plus") }
                 .buttonStyle(.borderless)
                 .disabled(!rows.canAdd)
-                .keyboardShortcut("a", modifiers: [.command, .option])
-                .help(rows.canAdd ? "Add a value (⌥⌘A)" : "\(OpenRows.most) values at most")
+                .help(rows.canAdd ? formHint("Add a value", "form.add_value") : "\(OpenRows.most) values at most")
                 .accessibilityIdentifier("secret-add-value")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Agents use each value by its name. A hidden one is never shown to them or in their answers.")
                 #if os(macOS)
-                Text("⌥⌘A adds a value · ⇧⌘. shows or hides one · ⇧⌘⌫ removes it").foregroundStyle(.tertiary)
+                if let keys = Self.rowKeys { Text(keys).foregroundStyle(.tertiary) }
                 #endif
             }
         }
@@ -608,14 +652,14 @@ struct SecretSheet: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(row.plain ? Tone.warm : .secondary)
-                .help(row.plain ? "Shown as it's typed, and agents may see it (⇧⌘. hides it)"
-                                : "Hidden: agents use it but never see it (⇧⌘. shows it)")
+                .help(formHint(row.plain ? "Shown as it's typed, and agents may see it" : "Hidden: agents use it but never see it",
+                                       "form.show_value"))
                 .accessibilityIdentifier("secret-row-shown-\(i)")
                 if !row.fixed {
                     Button { removeRow(row.id) } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
-                        .help("Remove it (⇧⌘⌫)")
+                        .help(formHint("Remove it", "form.remove_value"))
                         .accessibilityLabel(row.name.isEmpty ? "Remove this value" : "Remove \(row.name)")
                         .accessibilityIdentifier("secret-row-remove-\(i)")
                 }
@@ -643,19 +687,12 @@ struct SecretSheet: View {
         }
     }
 
-    /// The keys for the row with the cursor, wherever it is in the form: ⇧⌘. shows or hides it, ⇧⌘⌫ removes it.
-    @ViewBuilder private var rowKeys: some View {
-        if draft.rows != nil {
-            ZStack {
-                Button("Show or hide") { if let id = openFocus?.row { toggleRow(id) } }
-                    .keyboardShortcut(".", modifiers: [.command, .shift])
-                Button("Remove") { if let id = openFocus?.row { removeRow(id) } }
-                    .keyboardShortcut(.delete, modifiers: [.command, .shift])
-            }
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-        }
+    /// The values' keys as they're bound now (keys.toml's form.*, yours over them), each left out with none:
+    /// "⌥⌘A adds a value · ⇧⌘. shows or hides one · ⇧⌘⌫ removes it"; nil with none at all.
+    static var rowKeys: String? {
+        let parts = [("form.add_value", "adds a value"), ("form.show_value", "shows or hides one"), ("form.remove_value", "removes it")]
+            .compactMap { id, what in Keys.shared.label(id).isEmpty ? nil : "\(Keys.shared.label(id)) \(what)" }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// + Add a value: a new hidden row at the end, its name with the cursor.
@@ -826,6 +863,15 @@ struct SecretSheet: View {
 /// Sign in, on the sheet of an extension's form that signs the person in itself (MB-216): the
 /// machine's node starts it, the link it gives opens here (or copy it to any device), the code that
 /// page shows goes back, and the node stores the value. Core is asked each second until it's done.
+/// A button's help with its key (keys.toml's form.*) on the Mac, which takes them; the iPad's keyboard doesn't.
+private func formHint(_ what: String, _ id: String) -> String {
+    #if os(macOS)
+    return Keys.shared.hint(what, id)
+    #else
+    return what
+    #endif
+}
+
 struct SignInSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
@@ -833,6 +879,8 @@ struct SignInSection: View {
     let label: String
     /// bumped by Return in the form's label: starts the sign-in as the button would
     var go = 0
+    /// bumped by Save the Sign-in's key (form.save_sign_in, the Mac): Save, as its button would
+    var save = 0
     /// the reply box's form it's in, kept outside it (the Mac): made again, it carries on with the same sign-in from there
     let kept: KeptSecretForm?
     /// what a link in it does first (its form's: the iPhone's sheet goes)
@@ -853,12 +901,13 @@ struct SignInSection: View {
     @Environment(\.webAuthenticationSession) private var webSession
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
-    init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
+    init(form: ExtensionForm, label: String, go: Int = 0, save: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
          beforeLink: @escaping () -> Void = {}, onPane: @escaping (PaneRequest?) -> Void = { _ in },
          onDone: @escaping (ExtensionSignIn.State) -> Void) {
         self.form = form
         self.label = label
         self.go = go
+        self.save = save
         self.kept = kept
         self.beforeLink = beforeLink
         self.onPane = onPane
@@ -900,8 +949,7 @@ struct SignInSection: View {
                 }
                 .inkButton()
                 .disabled(busy)
-                .keyboardShortcut("s", modifiers: .command)
-                .help("Save the signed-in session as this login (⌘S)")
+                .help(formHint("Save the signed-in session as this login", "form.save_sign_in"))
                 .accessibilityIdentifier("sign-in-save")
             case "code":
                 if let url = now?.url.flatMap(URL.init(string:)) {
@@ -986,6 +1034,10 @@ struct SignInSection: View {
         .onChange(of: go) { _, _ in
             guard (now == nil || now?.state == "failed") && !busy && labelOK else { return }
             if yourself && start.isEmpty { startFocused = true } else if startOK { Task { await begin() } }   // Return in the label
+        }
+        .onChange(of: save) { _, _ in
+            guard now?.inPane == true, !busy else { return }
+            Task { await send(ExtensionSignIn.save) }
         }
         .onChange(of: now?.state) { _, state in
             if state == "code" && now?.pane == nil { codeFocused = true }    // back from the page: paste, Return
