@@ -491,6 +491,8 @@ pub struct CallView {
     pub staged: Option<String>,
     /// the status line drew as one row last frame (status_one_row), not with the Sharing pill under it
     status_one_row: bool,
+    /// the faces to a row beside the share last frame (stage_across), kept while a tile isn't measured yet
+    stage_across: usize,
     /// each share's newest picture as drawn, by its `no`: the picture's seq and its image
     pictures: RefCell<HashMap<u16, (u64, Arc<RenderImage>)>>,
     /// the time the clock counts to (unix seconds); None: the clock's
@@ -542,6 +544,7 @@ impl CallView {
             explaining: None,
             staged: None,
             status_one_row: true,
+            stage_across: 1,
             pictures: RefCell::default(),
             now: None,
             seen: (0, 0, 0),
@@ -922,15 +925,50 @@ pub fn stage_fit(w: f32, h: f32, aspect: Option<f32>) -> StageFit {
     StageFit { beside: false, height, captions_beside: false }
 }
 
-/// a small share's height (share_el's 112 by 63), its caption line and their gaps: what the large share keeps at least
-/// when the faces under it need the room (VEL-119)
-const SHARE_LEAST: f32 = 63. + 16. + Space::XXS + Space::S;
+/// a small share (share_el's 112 by 63) with its caption line under it
+const SMALL_SHARE: f32 = 63. + 16. + Space::XXS;
+/// a small share's height and its gap: what the large share keeps at least when the faces under it need the room
+/// (VEL-119)
+const SHARE_LEAST: f32 = SMALL_SHARE + Space::S;
+/// the large share's least width beside the faces: what it keeps before they take a second column (loupe, VEL-127)
+const SHARE_NARROWEST: f32 = 160.;
 
 /// How tall the faces under the share may be, in a stage `height` tall (with the other shares' row or not): half the
 /// stage, or more while the large share keeps a small one's height.
 fn faces_most(height: f32, others: bool) -> f32 {
     let others = if others { 63. + Space::S } else { 0. };
     (height - SHARE_LEAST - others).max(height * 0.5)
+}
+
+/// The column beside the share with the faces `across` to a row: Swift's 132 for one, else the tiles and their gaps.
+fn column_w(across: usize) -> f32 {
+    match across {
+        0 | 1 => BESIDE_COLUMN,
+        n => n as f32 * STAGE_TILE + (n - 1) as f32 * Space::M,
+    }
+}
+
+/// How many faces to a row in the column beside the share (loupe, VEL-127), in a stage `w` by `h`, with `others` small
+/// shares above the faces and each face's tile `tiles` tall, in order: one while they all fit the height, as Swift's
+/// column; else more, two across and up, until they fit, while the share keeps `SHARE_NARROWEST`. Past that the faces
+/// give way, never the share: the most it leaves room for, and the column scrolls. No tile measured yet: one.
+fn stage_across(w: f32, h: f32, tiles: &[f32], others: usize) -> usize {
+    let above = others as f32 * (SMALL_SHARE + Space::M);
+    let tall = |n: usize| above + tiles.chunks(n).map(|row| row.iter().copied().fold(0., f32::max) + Space::M).sum::<f32>() - Space::M;
+    let mut n = 1;
+    while n < tiles.len() && tall(n) > h + 0.5 && w - Space::M - column_w(n + 1) >= SHARE_NARROWEST {
+        n += 1;
+    }
+    n
+}
+
+/// Each face's tile height on the stage as drawn last frame, in order, for `stage_across`: none until every one of the
+/// `count` was drawn on the stage (a tile drawn before the share, wider, would say the wrong height).
+fn stage_tiles(rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>, count: usize) -> Vec<f32> {
+    let tiles: Option<Vec<f32>> = (0..count.min(FACES))
+        .map(|i| rects.get(&(A_FACE0 + i as u64)).filter(|b| (f32::from(b.size.width) - STAGE_TILE).abs() < 0.5).map(|b| f32::from(b.size.height)))
+        .collect();
+    tiles.unwrap_or_default()
 }
 
 /// Whether the status line draws as one row (CallStatus.swift's ViewThatFits), from where it went last frame: drawn as
@@ -1408,9 +1446,10 @@ impl CallView {
     }
 
     /// The stage (PaneCallStage.swift), `fit.height` tall: the share picked by ] (else the newest) large, and the other
-    /// shares and the faces small, in a column beside it or in rows under it. It takes `faces` only when it's drawn.
+    /// shares and the faces small, in a column beside it (the faces `across` to a row) or in rows under it. It takes
+    /// `faces` only when it's drawn.
     #[allow(clippy::too_many_arguments)]
-    fn stage_el(&self, look: &Look, feed: Option<&Arc<dyn CallFeed>>, fit: StageFit, faces: &mut Vec<AnyElement>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn stage_el(&self, look: &Look, feed: Option<&Arc<dyn CallFeed>>, fit: StageFit, across: usize, faces: &mut Vec<AnyElement>, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shares = look.feed.as_ref().map(|f| f.room.shares().to_vec()).unwrap_or_default();
         if shares.is_empty() || look.phase() == Phase::Ended {
             return None;
@@ -1434,12 +1473,13 @@ impl CallView {
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .w(pt(BESIDE_COLUMN))
+                        .w(pt(column_w(across)))
                         .h_full()
                         .gap(pt(Space::M))
                         .overflow_y_scroll()
                         .children(others)
-                        .child(faces.flex_col().items_center()),
+                        // one across, as Swift's column; more, rows of `across` tiles, the last one centred (VEL-127)
+                        .child(if across > 1 { faces.flex_wrap().justify_center() } else { faces.flex_col().items_center() }),
                 )
                 .into_any_element()
         } else {
@@ -1601,6 +1641,8 @@ impl Render for CallView {
         let one_row = status_one_row(&self.rects.borrow(), self.status_one_row);
         self.status_one_row = one_row;
         let pill_line = pill_line(&self.rects.borrow(), one_row);
+        // the faces' tiles as drawn, for how many go to a row beside the share (stage_across)
+        let drawn: HashMap<u64, gpui::Bounds<gpui::Pixels>> = self.rects.borrow().iter().filter(|(id, _)| (A_FACE0..A_FACE0 + FACES as u64).contains(id)).map(|(id, b)| (*id, *b)).collect();
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -1617,8 +1659,25 @@ impl Render for CallView {
         let face = if staged { STAGE_FACE } else { face_size(faces.len()) };
         let mut face_els: Vec<AnyElement> = faces.iter().enumerate().map(|(i, f)| self.face_el(i, f, face, staged, &p, cx)).collect();
         let note = self.said.clone().or_else(|| look.note());
+        // beside the share, the faces two across or more when one column won't hold them (VEL-127): by the stage's width
+        // (the captions' column beside it, or the view's) and the tiles as last drawn there; a tile not drawn there yet
+        // keeps last frame's, and the next frame measures it
+        let across = if !staged || !fit.beside {
+            1
+        } else {
+            let tiles = stage_tiles(&drawn, faces.len());
+            if tiles.is_empty() && !faces.is_empty() {
+                window.request_animation_frame();
+                self.stage_across
+            } else {
+                let w = if fit.captions_beside { size.0 - 4. * Space::M - 1. - CAPTIONS_WIDTH } else { size.0 - 2. * Space::M };
+                let others = look.feed.as_ref().map_or(0, |f| f.room.shares().len().saturating_sub(1));
+                stage_across(w, fit.height, &tiles, others)
+            }
+        };
+        self.stage_across = across;
         // something's shared: the stage, with the faces small in it, and the captions get the rest (CallStageFit)
-        let stage = if staged { self.stage_el(&look, feed.as_ref(), fit, &mut face_els, window, &p, cx) } else { None };
+        let stage = if staged { self.stage_el(&look, feed.as_ref(), fit, across, &mut face_els, window, &p, cx) } else { None };
         let root = root.child(self.status_el(&look, one_row, &p, cx));
         let root = match stage {
             Some(stage) if fit.captions_beside => root.child(
@@ -2007,6 +2066,32 @@ mod tests {
         assert!(near(stage_fit(300., 300., None).height, 220.));
     }
 
+    /// How many faces to a row beside the share (loupe, VEL-127): one while the column holds them all, as Swift's; more
+    /// when it doesn't, while the share keeps its least width; past that the faces scroll, never the share.
+    #[test]
+    fn the_faces_beside_the_share_go_two_across_only_while_the_share_keeps_its_width() {
+        // three faces and the busy agent's (its words and Force Invite under it), as the stills measure them
+        let four = [58., 58., 58., 107.];
+        // the 1280 by 800 stills' stage (the call under its thread): one column needs 317, it has 182; two across, 177
+        assert_eq!(stage_across(389., 182., &four, 0), 2);
+        // tall enough for one column: Swift's
+        assert_eq!(stage_across(389., 320., &four, 0), 1);
+        // two across only while the share keeps its least width; a point less, one, and the column scrolls
+        let two = SHARE_NARROWEST + Space::M + column_w(2);
+        assert_eq!((column_w(1), column_w(2)), (BESIDE_COLUMN, 2. * STAGE_TILE + Space::M));
+        assert_eq!(stage_across(two, 182., &four, 0), 2);
+        assert_eq!(stage_across(two - 1., 182., &four, 0), 1);
+        // five at 800: three across would take the share's room, so two, and the third row scrolls; wider, three fit
+        let five = [58., 58., 58., 58., 107.];
+        assert_eq!(stage_across(389., 182., &five, 0), 2);
+        assert_eq!(stage_across(SHARE_NARROWEST + Space::M + column_w(3), 182., &five, 0), 3);
+        // another share above the faces takes its height from the column
+        assert_eq!(stage_across(600., 320., &four, 1), 2);
+        // nothing measured yet, or all in one row already: no more
+        assert_eq!(stage_across(389., 182., &[], 0), 1);
+        assert_eq!(stage_across(2000., 40., &four, 0), 4);
+    }
+
     /// dd-calls' stills (VEL-109): while you share, the stage, its faces, the captions and what's shown all sit
     /// between the status line and the controls, and what's shown stays inside the panel.
     #[gpui::test]
@@ -2039,8 +2124,16 @@ mod tests {
     /// The call view `w` by `h` while this device shares its screen, drawn twice (the second frame lays out by the
     /// first one's size): where everything went, and the faces.
     fn sharing_at(cx: &mut gpui::TestAppContext, w: f32, h: f32) -> (HashMap<u64, gpui::Bounds<gpui::Pixels>>, Vec<Face>) {
+        sharing_with(cx, w, h, &[])
+    }
+
+    /// As `sharing_at`, with these agents (members' ids) asked in first: one that isn't finishing a run joins at once.
+    fn sharing_with(cx: &mut gpui::TestAppContext, w: f32, h: f32, invite: &[&str]) -> (HashMap<u64, gpui::Bounds<gpui::Pixels>>, Vec<Face>) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let b = joined();
+        if !invite.is_empty() {
+            b.borrow_mut().invite_to_call(&invite.iter().map(|a| a.to_string()).collect::<Vec<_>>(), false).unwrap();
+        }
         b.borrow_mut().share_screen().unwrap();
         let (view, cx) = cx.add_window_view(|_, cx| CallView::new(b.clone(), LIVE_CALL.into(), cx));
         cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
@@ -2096,6 +2189,54 @@ mod tests {
             let tile = at(A_FACE0 + j);
             assert!(tile.bottom() <= faces.bottom() + gpui::px(0.5), "face {j} whole in the faces' box: {tile:?} in {faces:?}");
         }
+    }
+
+    /// The call under its thread in a 1280 by 800 window (loupe, VEL-127): a view 717 by 333, the captions beside the
+    /// stage. One column held two faces; now they go two across, all four whole in the stage (names, the busy agent's
+    /// words and Force Invite too) and the share keeps its least width. In the view of the 1280 by 740 stills (the call
+    /// beside its thread) nothing changes: the faces under the share, three to a row and the fourth under them.
+    #[gpui::test]
+    fn the_wide_short_stage_puts_the_faces_two_across_and_the_narrow_one_is_as_it_was(cx: &mut gpui::TestAppContext) {
+        let (r, faces) = sharing_at(cx, 717., 333.);
+        let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn: {:?}", r.keys().collect::<Vec<_>>()));
+        assert_eq!(faces.len(), 4, "the fixture's three in the call and its busy agent");
+        let (stage, share, captions) = (at(A_STAGE), at(A_SHARE0), at(A_CAPTIONS));
+        assert!(captions.left() >= stage.right(), "the captions beside the stage: {captions:?} {stage:?}");
+        let tiles: Vec<_> = (0..4).map(|j| at(A_FACE0 + j)).collect();
+        let row = |a: usize, b: usize| (tiles[a].top() - tiles[b].top()).abs() < gpui::px(0.5);
+        assert!(row(0, 1) && row(2, 3) && tiles[2].top() > tiles[0].bottom(), "two across, two rows: {tiles:?}");
+        for (j, f) in faces.iter().enumerate() {
+            let (tile, name) = (tiles[j], at(A_NAME0 + j as u64));
+            assert!(tile.top() >= stage.top() && tile.bottom() <= stage.bottom() + gpui::px(0.5), "{} whole in the stage: {tile:?} in {stage:?}", f.name);
+            assert!(tile.left() >= share.right() && tile.right() <= captions.left(), "{} beside the share: {tile:?}", f.name);
+            assert!(name.size.width + gpui::px(0.5) < tile.size.width, "{}'s name whole: {name:?} in {tile:?}", f.name);
+        }
+        let i = faces.iter().position(|f| f.busy.is_some()).expect("the busy agent");
+        let words = at(A_BUSY0 + i as u64);
+        assert!(words.left() >= tiles[i].left() - gpui::px(0.5) && words.right() <= tiles[i].right() + gpui::px(0.5), "the busy words under its own tile: {words:?}");
+        assert!(f32::from(share.size.width) >= SHARE_NARROWEST - 0.5, "the share keeps its least width: {share:?}");
+
+        // the 740 stills' view: the faces under the share, as they were (VEL-119)
+        let (r, _) = sharing_at(cx, 352., 620.);
+        let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn at 352: {:?}", r.keys().collect::<Vec<_>>()));
+        let (share, tiles) = (at(A_SHARE0), (0..4).map(|j| at(A_FACE0 + j)).collect::<Vec<_>>());
+        assert!(tiles.iter().all(|t| t.top() >= share.bottom()), "the faces under the share: {tiles:?} {share:?}");
+        assert!(tiles[..3].iter().all(|t| (t.top() - tiles[0].top()).abs() < gpui::px(0.5)) && tiles[3].top() > tiles[0].bottom(), "three to a row, the fourth under: {tiles:?}");
+    }
+
+    /// Five faces in the same wide, short view (loupe, VEL-127): three across would leave the share under its least
+    /// width, so two across, the busy agent's tile in a third row, and the column scrolls to it; the share keeps its width.
+    #[gpui::test]
+    fn five_faces_in_the_wide_short_stage_scroll_rather_than_take_the_shares_width(cx: &mut gpui::TestAppContext) {
+        let (r, faces) = sharing_with(cx, 717., 333., &["mem_21"]);
+        let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn: {:?}", r.keys().collect::<Vec<_>>()));
+        assert_eq!(faces.len(), 5, "@vel23 asked in and joined: {faces:?}");
+        let (stage, share) = (at(A_STAGE), at(A_SHARE0));
+        let tiles: Vec<_> = (0..5).map(|j| at(A_FACE0 + j)).collect();
+        let row = |a: usize, b: usize| (tiles[a].top() - tiles[b].top()).abs() < gpui::px(0.5);
+        assert!(row(0, 1) && row(2, 3) && tiles[2].top() > tiles[0].bottom() && tiles[4].top() > tiles[2].bottom(), "two across: {tiles:?}");
+        assert!(tiles[..4].iter().all(|t| t.bottom() <= stage.bottom() + gpui::px(0.5)), "the first two rows whole: {tiles:?} in {stage:?}");
+        assert!(f32::from(share.size.width) >= SHARE_NARROWEST - 0.5, "the share keeps its least width: {share:?}");
     }
 
     /// The header while sharing (loupe, VEL-119): nothing reaches past the panel's padding. In a panel as narrow as the
