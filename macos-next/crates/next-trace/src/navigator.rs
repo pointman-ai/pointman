@@ -6,6 +6,13 @@
 //!
 //! Keys: keys.toml's `trace.*`. j/k and gg/G move, ↩ opens on the right and gives it the keys, ⌥↩ pops it out, /
 //! searches, and Esc gives the keys back from the trace, then closes it, then clears the search.
+//!
+//! In an extension's pane (a `traces` block, VEL-103) its holder gives the list (`given`), with the running traces'
+//! compact waterfalls for their bars, and nothing is asked of the board: a picked trace is the extension's `trace` pane
+//! for its thread (`NavigatorEvent::Open`), which the holder opens and gives to the trace on the right
+//! (`trace().given`), and its span cards' asks go to that pane (`NavigatorEvent::OpenSpan`). At the list's end, while
+//! the extension says there are more, "Older traces" asks for those that ended before the oldest listed
+//! (`NavigatorEvent::More`), once for each (TraceNavigator.swift's older()).
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -35,15 +42,18 @@ const A_CHIP_MACHINE: u64 = 160_003;
 const A_CLOSE: u64 = 160_004;
 const A_LIST: u64 = 160_005;
 const A_POP_OUT: u64 = 160_006;
+/// a pane's "Older traces", at the list's end
+const A_OLDER: u64 = 160_007;
 const A_OPTION0: u64 = 160_010;
 const A_ITEM0: u64 = 160_100;
 const A_END: u64 = 161_000;
 
-/// which line of the list a list position is: a day's heading or a trace
+/// which line of the list a list position is: a day's heading or a trace, or (in a pane) "Older traces" at its end
 #[derive(Clone, Debug, PartialEq)]
 enum Line {
     Heading(String),
     Trace(usize),
+    Older,
 }
 
 /// What the navigator tells whoever holds it.
@@ -51,6 +61,17 @@ enum Line {
 pub enum NavigatorEvent {
     /// this thread's trace, into a panel of its own (TraceNavigator.swift's popOut): it's gone from the right
     PopOut(String),
+    /// VEL-103, a pane's navigator (`given`): this thread was picked; its holder opens the extension's `trace` pane for
+    /// it and gives its trace to `trace()` (until then the right says "Loading…")
+    Open(String),
+    /// a pane's navigator: the trace on the right was closed (Esc, its ×, a pop-out)
+    Close,
+    /// a pane's navigator: the trace on the right opened this span's card; its pane is asked for the span's input and
+    /// output (`open {block, span}`, with the block `trace().block()` says)
+    OpenSpan(String),
+    /// a pane's navigator, at the list's end: the traces that ended before then (unix ms), from every machine
+    /// (`more {block, before}`)
+    More(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +108,10 @@ pub struct NavigatorView {
     /// `want_focus` is the list's after a pop-out: only while the keys are still in the navigator (or nowhere), as
     /// whoever opened the panel may have given them to it
     focus_if_kept: bool,
+    /// VEL-103: a pane's navigator: its list is given (`given`), not the board's
+    pane: bool,
+    /// the time the last "Older traces" asked for those before (unix ms): it's asked once for each
+    asked_before: Option<i64>,
 }
 
 impl EventEmitter<NavigatorEvent> for NavigatorView {}
@@ -128,6 +153,8 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
                 v.want_focus = Some(v.focus.clone());
                 cx.notify();
             }
+            // a pane's trace on the right: its holder asks that pane
+            TraceEvent::OpenSpan(span) => cx.emit(NavigatorEvent::OpenSpan(span.clone())),
         })
         .detach();
         let keys = crate::keys(&board);
@@ -151,6 +178,8 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             keys,
             want_focus: None,
             focus_if_kept: false,
+            pane: false,
+            asked_before: None,
         };
         v.reload(cx);
         v
@@ -158,9 +187,12 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
 }
 
 impl NavigatorView {
-    /// Asks the board for the list again, and your keys.
+    /// Asks the board for the list again, and your keys (a pane's navigator: only your keys; its list is given).
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.keys.adopt(&self.board.borrow().your_keys());
+        if self.pane {
+            return;
+        }
         self.summaries = Summaries::from_pb(&self.board.borrow().traces(7));
         self.live = self
             .summaries
@@ -176,6 +208,53 @@ impl NavigatorView {
         self.relist(cx);
     }
 
+    /// VEL-103: the list an extension's pane has (its `traces` block), and the compact waterfalls beside it whose
+    /// threads' running lines draw their agents' bars; nothing more is asked of the board for the list. Given again (the
+    /// pane's content changed, more came), it's listed again, keeping what's picked, searched and open.
+    pub fn given(&mut self, list: &next_board::pb::TracesView, live: &[&next_board::pb::WaterfallView], cx: &mut Context<Self>) {
+        self.pane = true;
+        let summaries = Summaries::from_pb(list);
+        let live: Vec<(String, std::rc::Rc<Tree>)> = live
+            .iter()
+            .filter_map(|v| {
+                let t = Trace::from_pb(v);
+                Some((t.thread.clone()?, std::rc::Rc::new(Tree::new(t))))
+            })
+            .collect();
+        let same_live = live.len() == self.live.len() && live.iter().zip(&self.live).all(|(a, b)| a.0 == b.0 && a.1.trace == b.1.trace);
+        if summaries == self.summaries && same_live {
+            return;
+        }
+        self.summaries = summaries;
+        self.live = live;
+        self.relist(cx);
+    }
+
+    /// whether its list is a pane's (`given`)
+    pub fn is_pane(&self) -> bool {
+        self.pane
+    }
+
+    /// The oldest end of the traces listed that ended (unix ms): "Older traces" asks for those before it.
+    pub fn oldest_end(&self) -> Option<i64> {
+        self.summaries.items.iter().filter(|i| !i.live).filter_map(|i| i.end).reduce(f64::min).map(|e| (e * 1000.) as i64)
+    }
+
+    /// A pane's navigator at its list's end: asks for the traces that ended before the oldest listed, once for each
+    /// (TraceNavigator.swift's older()). False: nothing to ask, or asked already.
+    pub fn older(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.pane || !self.summaries.more {
+            return false;
+        }
+        let Some(before) = self.oldest_end() else { return false };
+        if self.asked_before == Some(before) {
+            return false;
+        }
+        self.asked_before = Some(before);
+        cx.emit(NavigatorEvent::More(before));
+        true
+    }
+
     fn relist(&mut self, cx: &mut Context<Self>) {
         self.shown = self.summaries.filtered(&self.query, self.agent.as_deref(), self.machine.as_deref());
         let now = crate::unix_ms() / 1000.;
@@ -184,6 +263,9 @@ impl NavigatorView {
             .into_iter()
             .flat_map(|s| std::iter::once(Line::Heading(s.title)).chain(s.items.into_iter().map(Line::Trace)))
             .collect();
+        if self.pane && self.summaries.more {
+            self.lines.push(Line::Older);
+        }
         let old = self.list.item_count();
         self.list.splice(0..old, self.lines.len());
         cx.notify();
@@ -199,7 +281,7 @@ impl NavigatorView {
             .iter()
             .filter_map(|l| match l {
                 Line::Trace(i) => Some(self.summaries.items[*i].id.as_str()),
-                Line::Heading(_) => None,
+                Line::Heading(_) | Line::Older => None,
             })
             .collect()
     }
@@ -210,7 +292,7 @@ impl NavigatorView {
             .iter()
             .filter_map(|l| match l {
                 Line::Heading(h) => Some(h.as_str()),
-                Line::Trace(_) => None,
+                Line::Trace(_) | Line::Older => None,
             })
             .collect()
     }
@@ -270,7 +352,13 @@ impl NavigatorView {
 
     pub fn open(&mut self, thread: &str, keys: bool, cx: &mut Context<Self>) {
         if self.opened.as_deref() != Some(thread) {
-            self.trace.update(cx, |t, cx| t.show(thread, cx));
+            if self.pane {
+                // a pane's: the extension's `trace` pane for it, which its holder opens and gives the trace
+                self.trace.update(cx, |t, cx| t.opening(cx));
+                cx.emit(NavigatorEvent::Open(thread.to_string()));
+            } else {
+                self.trace.update(cx, |t, cx| t.show(thread, cx));
+            }
             self.opened = Some(thread.to_string());
         }
         if keys {
@@ -280,6 +368,9 @@ impl NavigatorView {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.pane && self.opened.is_some() {
+            cx.emit(NavigatorEvent::Close);
+        }
         self.opened = None;
         self.want_focus = Some(self.focus.clone());
         cx.notify();
@@ -500,6 +591,38 @@ impl NavigatorView {
                 .child(label(&h))
                 .into_any_element(),
             Some(Line::Trace(i)) => self.item(&p, ix, i, cx),
+            // drawn: the list reached its end, so the next page is asked for (Swift's onAppear), after this frame
+            Some(Line::Older) => {
+                let me = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |v, cx| v.older(cx));
+                });
+                div()
+                    .id("trace-older")
+                    .relative()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .p(pt(Space::M))
+                    .child(
+                        div()
+                            .relative()
+                            .px(pt(Space::S))
+                            .py(pt(2.))
+                            .rounded(pt(Radius::CHIP))
+                            .border_1()
+                            .border_color(p.edge)
+                            .typed(TypeStyle::Caption, &p)
+                            .cursor_pointer()
+                            .child(track(&self.rects, A_OLDER))
+                            .child("Older traces"),
+                    )
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.asked_before = None;
+                        v.older(cx);
+                    }))
+                    .into_any_element()
+            }
             None => div().into_any_element(),
         }
     }
@@ -781,6 +904,14 @@ impl Screen for NavigatorView {
             n.add_action(A11yAction::Click);
             items.extend(node(A_ITEM0 + pos as u64, n, &mut nodes));
         }
+        // a pane's "Older traces", at the list's end (drawn: it asked already)
+        if self.lines.last() == Some(&Line::Older) {
+            let mut o = Node::new(Role::Button);
+            o.set_label("Older traces");
+            o.set_author_id("trace-older");
+            o.add_action(A11yAction::Click);
+            items.extend(node(A_OLDER, o, &mut nodes));
+        }
         let mut l = Node::new(Role::List);
         l.set_label(format!("Traces: {} listed", self.shown.len()));
         l.set_children(items);
@@ -832,6 +963,10 @@ impl Screen for NavigatorView {
                 cx.notify();
             }
             (A_CLOSE, A11yAction::Click) => self.close(cx),
+            (A_OLDER, A11yAction::Click) => {
+                self.asked_before = None;
+                return self.older(cx);
+            }
             (A_POP_OUT, A11yAction::Click) => {
                 self.pop_out(self.opened.clone(), cx);
             }
@@ -905,6 +1040,48 @@ mod tests {
         v.read_with(cx, |v, _| assert!(v.opened().is_none()));
     }
 
+    /// VEL-103: a pane's navigator lists what its pane gives (the board's list doesn't replace it), asks its holder to
+    /// open a picked trace's pane (the right says Loading… until it's given), says when that's closed, and at its end asks
+    /// for older traces once for each oldest end.
+    #[gpui::test]
+    fn a_panes_navigator_lists_its_block_and_asks_its_holder(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let mut list = board.borrow().traces(7);
+        list.items.truncate(5);
+        list.more = true;
+        let mut compact = board.borrow().trace("thr_28818").expect("the running trace");
+        compact.compact = true;
+        let v = cx.update(|cx| new(board, cx));
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::<NavigatorEvent>::new()));
+        let h = heard.clone();
+        cx.update(|cx| cx.subscribe(&v, move |_, e: &NavigatorEvent, _| h.borrow_mut().push(e.clone())).detach());
+        v.update(cx, |v, cx| v.given(&list, &[&compact], cx));
+        v.update(cx, |v, cx| v.reload(cx));
+        v.read_with(cx, |v, _| {
+            assert!(v.is_pane());
+            assert_eq!(v.listed().len(), 5, "the pane's list, not the board's 14");
+            assert_eq!(v.live.len(), 1, "the running line's bars, from its compact waterfall");
+            assert_eq!(v.lines.last(), Some(&Line::Older), "Older traces at its end");
+        });
+        v.update(cx, |v, cx| v.open_selected(false, cx));
+        v.read_with(cx, |v, cx| {
+            assert_eq!(v.opened(), Some("thr_28818"));
+            let t = v.trace().read(cx);
+            assert!(t.thread().is_none() && t.tree().is_none(), "nothing asked of the board: Loading… until it's given");
+        });
+        assert_eq!(heard.borrow().last(), Some(&NavigatorEvent::Open("thr_28818".into())));
+        let oldest = v.read_with(cx, |v, _| v.oldest_end()).expect("an ended trace listed");
+        v.update(cx, |v, cx| {
+            assert!(v.older(cx), "older traces asked for");
+            assert!(!v.older(cx), "once for each oldest end");
+        });
+        assert_eq!(heard.borrow().last(), Some(&NavigatorEvent::More(oldest)));
+        v.update(cx, |v, cx| v.close(cx));
+        assert_eq!(heard.borrow().last(), Some(&NavigatorEvent::Close));
+        assert_eq!(heard.borrow().len(), 3, "Open, More, Close");
+    }
+
     struct Host(Entity<NavigatorView>);
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -924,7 +1101,7 @@ mod tests {
         cx.update(|_, cx| {
             let popped = popped.clone();
             cx.subscribe(&v, move |_, e: &NavigatorEvent, _| {
-                let NavigatorEvent::PopOut(t) = e;
+                let NavigatorEvent::PopOut(t) = e else { return };
                 popped.borrow_mut().push(t.clone());
             })
             .detach();

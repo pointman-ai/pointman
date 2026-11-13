@@ -4,9 +4,10 @@
 //! PaneBlocksView does. The inputs are inputs.rs's, and so are what a table's and a list's rows, a list's end and a
 //! tab take (VEL-103): each made a control there, its look here.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, Bounds, FontWeight, HighlightStyle, IntoElement, Pixels, Rgba, SharedString, StyledText, canvas, div, point, prelude::*, px, rems};
+use gpui::{AnyElement, AnyView, Bounds, FontWeight, HighlightStyle, IntoElement, Pixels, Rgba, SharedString, StyledText, canvas, div, point, prelude::*, px, rems};
 use next_board::pb;
 use next_posts::blocks::{self as post_blocks, Bx};
 use next_posts::text::with_alpha;
@@ -34,6 +35,9 @@ pub struct Draw<'a> {
     pub node: u64,
     /// what the pane's inputs need: their state, the control the keys are on, where a click goes
     pub inputs: &'a InputDraw<'a>,
+    /// VEL-103: the views of the pane's own blocks (a trace, the navigator's list), by their blocks' names: made and
+    /// given their blocks by whoever holds them (PanesView); a block with none here is drawn as a summary
+    pub views: &'a HashMap<String, AnyView>,
 }
 
 impl Draw<'_> {
@@ -106,6 +110,16 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
             .when(!title.is_empty(), |e| e.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.clone())))
             .children(note.clone().map(|n| div().text_xs().text_color(p.dim).text_center().child(n)))
             .into_any_element(),
+        // VEL-103: a pane's trace, or the navigator's list, among other blocks: its view at Swift's height for one (the
+        // navigator's minHeight 420), else (where none is held, as in Today) a compact trace's line and bars
+        Line::Waterfall(w, name) => match d.views.get(name) {
+            Some(v) if !w.compact => div().h(pt(420.)).w_full().child(v.clone()).into_any_element(),
+            _ => crate::traces::compact(p, w),
+        },
+        Line::Traces(t, name) => match d.views.get(name) {
+            Some(v) => div().h(pt(420.)).w_full().child(v.clone()).into_any_element(),
+            None => div().text_xs().text_color(p.dim).child(format!("Traces: {} listed", t.items.len())).into_any_element(),
+        },
         Line::Other(kind) => div().text_xs().text_color(p.dim).child(format!("({kind} block: not drawn here yet)")).into_any_element(),
     }
 }

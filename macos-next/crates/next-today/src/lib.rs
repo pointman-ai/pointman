@@ -1193,7 +1193,9 @@ impl Render for TodayView {
             } else {
                 let lines = content::blocks_view(&s.blocks);
                 let key = format!("today-{}", s.id);
-                let d = Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + 30 * si as u64, inputs: &inputs };
+                // VEL-103: Today holds no trace views: a pane's trace in it is drawn as its summary
+                let views = std::collections::HashMap::new();
+                let d = Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + 30 * si as u64, inputs: &inputs, views: &views };
                 sec = sec.child(pane_blocks::lines(&lines, &d));
             }
             if let Some(r) = self.refusal.as_ref().filter(|r| r.section == s.id) {

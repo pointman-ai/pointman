@@ -11,6 +11,12 @@
 //! again and puts what's new in among the rows, keeping those on screen where they were too.
 //!
 //! Keys are keys.toml's `trace.*` (j/k, h/l, ↩, Esc, z, /, ⇧H, gg/G) once it has the focus.
+//!
+//! An extension's pane can hold a trace too (a `waterfall` block, VEL-103): `given` shows it as the pane has it, not a
+//! thread's from the board, with no older pages to ask for. Given again, what changed goes in among the rows, as a
+//! newer page does. A span's card opened there asks the extension for its input and output, once (`TraceEvent::OpenSpan`,
+//! which the pane sends as `open {block, span}`); it says "Loading…" for 5 s while none has come (PaneTraceView.swift's
+//! showCard).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -59,6 +65,8 @@ pub const PREFETCH: usize = 8;
 /// narrower than this (points), a row's bar goes under its name, in one column (PaneTraceView.narrowBelow: a phone, a
 /// narrow panel)
 pub const NARROW_BELOW: f32 = 560.;
+/// a pane's span card says "Loading…" this long after its input and output were asked for (PaneTraceView.asking)
+pub const ASKING: Duration = Duration::from_secs(5);
 
 /// Whether there's older work to ask the board for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,9 +80,19 @@ pub enum Older {
 }
 
 /// What the trace tells whoever holds it.
+#[derive(Clone, Debug, PartialEq)]
 pub enum TraceEvent {
     /// Esc with nothing left to close: the keys go back to whoever gave them
     Leave,
+    /// a pane's trace (`given`): this span's card opened, for the first time; its pane's extension is asked for the
+    /// span's input and output (`PaneInput::OpenSpan` with the block `block()` says)
+    OpenSpan(String),
+}
+
+/// A trace a pane gives (`given`): its block's id, and when each span's input and output were asked for.
+struct Given {
+    block: String,
+    asked: HashMap<String, Instant>,
 }
 
 pub struct TraceView {
@@ -116,6 +134,10 @@ pub struct TraceView {
     /// the board's version when the newest page was last read, and that page
     seen: u64,
     newest: Option<next_board::pb::WaterfallView>,
+    /// VEL-103: a pane's trace, not a thread's: none of it is asked of the board
+    given: Option<Given>,
+    /// a navigator in a pane picked a trace, and its pane is on its way (`opening`): "Loading…" until it's given
+    opening: bool,
     _ticker: gpui::Task<()>,
 }
 
@@ -217,6 +239,8 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             last_top: (0, 0.),
             seen: 0,
             newest: None,
+            given: None,
+            opening: false,
         };
         if let Some(t) = thread {
             v.show(&t, cx);
@@ -232,7 +256,76 @@ impl TraceView {
         self.newest = self.board.borrow().trace(thread);
         let trace = self.newest.as_ref().map(Trace::from_pb);
         self.thread = Some(thread.to_string());
+        self.given = None;
+        self.opening = false;
         self.tree = trace.map(|t| Rc::new(Tree::new(t)));
+        self.start_over(cx);
+    }
+
+    /// VEL-103: shows the trace a pane's `waterfall` block has (`block`, its id), not a thread's from the board: nothing
+    /// is asked of the board for it, and there are no older pages. The first one (or another block's) is laid out folded
+    /// to agents, as `show` does; given again with what changed (an edit put spans in, a running one ended), the rows go
+    /// in among those there, keeping what's open and what's on screen (`land`). The same again changes nothing.
+    pub fn given(&mut self, block: &str, view: &next_board::pb::WaterfallView, cx: &mut Context<Self>) {
+        let same = self.tree.is_some() && self.given.as_ref().is_some_and(|g| g.block == block);
+        if same && self.newest.as_ref() == Some(view) {
+            return;
+        }
+        self.newest = Some(view.clone());
+        self.tree = Some(Rc::new(Tree::new(Trace::from_pb(view))));
+        self.older = Older::None;
+        if same {
+            self.land(cx);
+            return;
+        }
+        self.thread = None;
+        self.opening = false;
+        self.given = Some(Given { block: block.to_string(), asked: HashMap::new() });
+        self.start_over(cx);
+        self.older = Older::None;
+    }
+
+    /// VEL-103: a navigator in a pane picked a trace whose pane is on its way: nothing shows but "Loading…" until it's
+    /// `given`.
+    pub fn opening(&mut self, cx: &mut Context<Self>) {
+        self.thread = None;
+        self.given = None;
+        self.newest = None;
+        self.tree = None;
+        self.opening = true;
+        self.start_over(cx);
+    }
+
+    /// the block a pane's trace is (`given`'s): what its span cards' asks say they're from
+    pub fn block(&self) -> Option<&str> {
+        self.given.as_ref().map(|g| g.block.as_str())
+    }
+
+    /// A pane's trace: the span whose card just opened has its input and output asked for, once (TraceEvent::OpenSpan),
+    /// and the card is drawn again once the ask has waited long enough to say there's none.
+    fn ask_card(&mut self, cx: &mut Context<Self>) {
+        let (Some(g), Some(card)) = (self.given.as_mut(), self.card.clone()) else { return };
+        if g.asked.contains_key(&card) {
+            return;
+        }
+        g.asked.insert(card.clone(), Instant::now());
+        cx.emit(TraceEvent::OpenSpan(card));
+        cx.spawn(async move |this: gpui::WeakEntity<TraceView>, cx: &mut gpui::AsyncApp| {
+            cx.background_executor().timer(ASKING).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Whether a pane's span card is still waiting for the input and output it asked for.
+    fn asking(&self, span: &model::Span) -> bool {
+        span.input.is_none()
+            && span.output.is_none()
+            && self.given.as_ref().and_then(|g| g.asked.get(&span.id)).is_some_and(|at| at.elapsed() < ASKING)
+    }
+
+    /// Back to the top, folded to agents, nothing picked or filtered: a trace shown anew.
+    fn start_over(&mut self, cx: &mut Context<Self>) {
         self.open.clear();
         self.selected = None;
         self.card = None;
@@ -479,6 +572,7 @@ impl TraceView {
         if self.card.is_some() {
             // the card follows the selection
             self.card = matches!(row.item, Item::Span(_)).then(|| row.id.clone());
+            self.ask_card(cx);
             self.list.splice(0..self.rows.len(), self.rows.len());
         }
         self.reveal(ix);
@@ -550,6 +644,7 @@ impl TraceView {
             Item::Group(_) => self.flip(&row.id, cx),
             Item::Span(_) => {
                 self.card = if self.card.as_ref() == Some(&row.id) { None } else { Some(row.id.clone()) };
+                self.ask_card(cx);
                 self.list.splice(0..self.rows.len(), self.rows.len());
                 self.reveal(ix);
                 cx.notify();
@@ -958,6 +1053,7 @@ impl TraceView {
             Kind::Agent => vec![],
         };
         let withheld = s.withheld;
+        let asking = self.asking(s);
         div()
             .relative()
             .flex()
@@ -1041,6 +1137,7 @@ impl TraceView {
                     Some(t) if !t.is_empty() => None,
                     _ if withheld => Some("Kept from you: the run's words are its person's"),
                     _ if running => Some("Still running"),
+                    _ if asking => Some("Loading…"),
                     _ => Some("None recorded"),
                 };
                 div()
@@ -1525,6 +1622,7 @@ impl Render for TraceView {
         let Some(tree) = self.tree.clone() else {
             let words = match &self.thread {
                 Some(t) => format!("No agent work in thread {} yet.", t.trim_start_matches("thr_")),
+                None if self.opening => "Loading…".into(),
                 None => "Pick a trace.".into(),
             };
             return root.child(div().flex_1().flex().items_center().justify_center().text_color(p.dim).child(words));
@@ -1786,6 +1884,58 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
         cx.update(|cx| new(board, Some("thr_28818".into()), cx))
+    }
+
+    /// VEL-103: a pane's trace is its block's, not the board's, with no older pages; a span's card asks the pane's
+    /// extension for its input and output once; given again with what changed, what's open and the card stay.
+    #[gpui::test]
+    fn a_panes_trace_is_its_blocks_and_a_card_asks_for_its_words_once(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let view = board.borrow().trace("thr_28818").expect("the fixture's trace");
+        let v = cx.update(|cx| new(board, None, cx));
+        let heard = Rc::new(RefCell::new(vec![]));
+        let h = heard.clone();
+        cx.update(|cx| cx.subscribe(&v, move |_, e: &TraceEvent, _| h.borrow_mut().push(e.clone())).detach());
+        v.update(cx, |v, cx| v.given("fall", &view, cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.block(), Some("fall"));
+            assert!(v.thread().is_none(), "nothing is asked of the board");
+            assert_eq!(v.older(), Older::None, "a pane's trace has no older pages");
+            assert!(!v.rows().is_empty() && v.rows().iter().all(|r| r.depth == 0), "folded to agents");
+        });
+        v.update(cx, |v, cx| {
+            v.right(cx); // the first agent open
+            v.right(cx); // on its first row
+            v.enter(cx); // its card
+        });
+        let card = v.read_with(cx, |v, _| v.card().map(str::to_string)).expect("a span's card");
+        v.update(cx, |v, cx| {
+            v.enter(cx); // closed
+            v.enter(cx); // and open again
+        });
+        assert_eq!(*heard.borrow(), vec![TraceEvent::OpenSpan(card.clone())], "its words are asked for once");
+        v.read_with(cx, |v, _| {
+            let s = &v.tree().unwrap().spans()[v.tree().unwrap().index[&card]];
+            assert_eq!(v.asking(s), s.input.is_none() && s.output.is_none(), "Loading… while none has come");
+        });
+        let mut more = view.clone();
+        let mut extra = more.spans[0].clone();
+        extra.id = "sp_new".into();
+        extra.parent = None;
+        more.spans.push(extra);
+        v.update(cx, |v, cx| v.given("fall", &more, cx));
+        v.read_with(cx, |v, _| {
+            assert!(v.tree().unwrap().index.contains_key("sp_new"), "what the pane has now shows");
+            assert_eq!(v.card(), Some(card.as_str()), "the card stays open");
+            assert!(v.rows().iter().any(|r| r.id == card), "and its row, under the agent still open");
+        });
+        // another pane's trace starts over
+        v.update(cx, |v, cx| v.given("other", &view, cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.block(), Some("other"));
+            assert!(v.card().is_none() && v.rows().iter().all(|r| r.depth == 0));
+        });
     }
 
     #[gpui::test]
