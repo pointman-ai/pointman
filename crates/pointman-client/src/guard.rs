@@ -92,6 +92,9 @@ pub const READS: &[&str] = &[
     // minutes to done): what its time already says, as GetTrace keeps its cache. No one's choice is made by reading.
     "ListApprovals",
     "GetApproval",
+    // Settings › Account's apps signed in as you (VEL-105): typed/you.py `ListApps` calls server/v1/people.py
+    // `list_apps`, which only SELECTs the person's own app tokens
+    "ListApps",
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault

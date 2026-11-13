@@ -35,6 +35,8 @@ pub(crate) struct Approvals {
     pub devices: Option<Vec<pb::Device>>,
     /// a device changed since they were read (`device.updated`): read again when next asked
     pub devices_stale: bool,
+    /// they've been asked for once already (the first `devices()` reads them, with your apps and you)
+    pub devices_asked: bool,
     /// the owner's check: None asks the system's; a test's own otherwise (`LiveBoard::with_owner_check`)
     pub check: Option<next_device::owner::Check>,
     /// step 2: Pair a Device's code once core has answered

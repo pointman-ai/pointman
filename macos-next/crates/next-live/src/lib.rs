@@ -2966,7 +2966,9 @@ impl Board for LiveBoard {
     fn devices(&self) -> Vec<next_board::Device> {
         let (list, stale) = {
             let mut st = self.shared.state.lock().unwrap();
-            let stale = std::mem::take(&mut st.approvals.devices_stale);
+            // the first ask reads them (Needs you's waiting devices and Account's list want them from the start)
+            let first = !std::mem::replace(&mut st.approvals.devices_asked, true);
+            let stale = std::mem::take(&mut st.approvals.devices_stale) || first;
             (st.approvals.devices.clone().unwrap_or_default(), stale)
         };
         if stale {
