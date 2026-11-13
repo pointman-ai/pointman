@@ -1308,15 +1308,15 @@ impl Root {
 
     /// Scrolls a picker so the row the keys are on is in sight, as KeyPicker's list does (VEL-89: James moves by keys
     /// alone, and a row per pane makes the picker longer than a split panel). It reads where that row was drawn last
-    /// (its own rect, for the first P_ROWS - 1 rows; past them, the last of those and the spacing before it), so call it
-    /// as the keys move, before the next frame.
+    /// (its own rect, for the first P_ROWS rows; past them, the last of those and the spacing before it), so call it as
+    /// the keys move, before the next frame.
     fn reveal_picker_row(&self, tile: TileId) {
         let at = self.panels.pickers.get(&tile).map_or(0, |p| p.at);
         let Some(scroll) = self.panels.picker_scrolls.borrow().get(&tile).cloned() else { return };
         let rects = self.rects.borrow();
         let row = |i: usize| rects.get(&panel_node(tile, P_ROW0 + i as u64)).copied();
-        // rows from P_ROWS - 1 on share one tracked id: only the ones before it are each where they were drawn
-        let known = at.min(P_ROWS as usize - 2);
+        // only the first P_ROWS rows are tracked, each by its own id: past them, a row is put by the spacing before
+        let known = at.min(P_ROWS as usize - 1);
         let Some(base) = row(known) else { return };
         let (top, height) = if known == at {
             (base.top(), base.size.height)
@@ -2544,7 +2544,9 @@ impl Root {
                     .bg(if on { alpha(p.accent, PickFill::PICKED) } else { alpha(p.text, PickFill::FIELD) })
                     .cursor_pointer()
                     .when(why.is_some(), |d| d.opacity(0.5))
-                    .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
+                    // its own id for each of the first P_ROWS (the ids after them are the strip's): a row past them shared
+                    // the last one's, so that row's rect (and its node's bounds) was the picker's last row's
+                    .when(pos < P_ROWS as usize, |d| d.child(track(&self.rects, panel_node(tile, P_ROW0 + pos as u64))))
                     // rows 1 to 9 show their number while nothing's typed, as KeyPicker's (`numbered && query.isEmpty`)
                     .children((n <= 9 && picker.query.is_empty()).then_some(badge))
                     .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(row_symbol(kind)).color(p.text)))
