@@ -126,6 +126,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Terminal(..)) => "apple.terminal",
         Some(Panel::Pinned(_)) => "pin",
         Some(Panel::Machines(_)) => "desktopcomputer",
+        Some(Panel::Telemetry(_)) => "chart.bar.xaxis",
         Some(Panel::Inbox) => "tray",
         Some(Panel::NeedsYou) => "hand.point.up.left",
         Some(Panel::Page(_)) => "globe",
@@ -532,7 +533,7 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Inbox, "Inbox", None),
     (Kind::NeedsYou, "Needs you", None),
     (Kind::Machines, "Machines", None),
-    (Kind::Usage, "Telemetry", Some("not in Next yet")),
+    (Kind::Usage, "Telemetry", None),
     (Kind::Pinned, "Pinned", None),
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
@@ -569,6 +570,9 @@ pub enum Panel {
     Pinned(Entity<next_pinned::PinnedView>),
     /// your machines: what's wrong first, each with its nodes (ThreadListView.swift's MachinesListView), read-only
     Machines(Entity<next_machines::MachinesView>),
+    /// VEL-103: the telemetry board (next-trace's TelemetryView, Swift's TelemetryView in a panel: an Inbox panel on its
+    /// Telemetry list)
+    Telemetry(Entity<next_trace::TelemetryView>),
     /// the Inbox (an Inbox panel on its own list): list.rs draws it and keeps its state under the panel's key
     Inbox,
     /// Needs you (an Inbox panel on its Needs you list), as the Inbox
@@ -731,6 +735,7 @@ impl Panels {
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
+            Panel::Telemetry(v) => Some(v.focus_handle(cx)),
             Panel::Page(v) => Some(v.focus_handle(cx)),
             Panel::Card(c) => Some(c.focus_handle(cx)),
             // a side thread's keys are its own (sides::side_key), the window's go on; the Inbox's and Needs you's
@@ -1130,6 +1135,12 @@ impl Root {
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 Root::watch_machines(&v, window, cx);
                 Panel::Machines(v)
+            }
+            // VEL-103: the telemetry board, as the sidebar's Telemetry draws it
+            Kind::Usage => {
+                let v = next_trace::telemetry_view(board, cx);
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Panel::Telemetry(v)
             }
             Kind::Inbox => Panel::Inbox,
             Kind::NeedsYou => Panel::NeedsYou,
@@ -1864,6 +1875,7 @@ impl Root {
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
+            Some(Panel::Telemetry(v)) => ("Telemetry".into(), v.clone().into_any_element()),
             Some(Panel::Page(v)) => (v.read(cx).title(), v.clone().into_any_element()),
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
@@ -2632,6 +2644,7 @@ impl Root {
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
+                Panel::Telemetry(v) => (8, v.entity_id()),
                 // a page panel's bar (the page itself is WebKit's, outside this tree), in its panel's scope
                 Panel::Page(v) => {
                     out.push(v.entity_id());
@@ -2734,6 +2747,7 @@ impl Root {
                 Some(Panel::Pane(v, _)) => v.read(cx).title(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
+                Some(Panel::Telemetry(_)) => "Telemetry".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
                 Some(Panel::Side(_)) => "Side thread".into(),
@@ -3746,6 +3760,7 @@ impl Root {
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
+            Panel::Telemetry(_) => What::Telemetry,
             // dd-files: an artifact's page is kept as Swift's artifact (artifact.rs)
             Panel::Page(v) => What::Page(self.artifact_content(v).unwrap_or_else(|| v.read(cx).content())),
             Panel::Inbox => What::Inbox,
@@ -4028,6 +4043,7 @@ impl Root {
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
                     What::Machines => self.make_panel(Kind::Machines, window, cx),
+                    What::Telemetry => self.make_panel(Kind::Usage, window, cx),
                     What::Inbox => self.make_panel(Kind::Inbox, window, cx),
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
@@ -4811,6 +4827,29 @@ mod tests {
         cx.simulate_keystrokes("escape");
         draw(cx);
         cx.update(|window, cx| assert!(root.read(cx).focus.is_focused(window), "the window has the keys"));
+    }
+
+    /// VEL-103: Telemetry in What goes here? is the telemetry board in a panel, kept as the Mac app keeps its Telemetry
+    /// panel (an Inbox panel on its `usage` list), and a kept one comes back as it.
+    #[gpui::test]
+    fn telemetry_opens_in_a_panel_and_is_kept_as_swifts(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.split_panel(Axis::H);
+                assert!(r.pick(Kind::Usage, window, cx), "not \"not in Next yet\" any more");
+            })
+        });
+        draw(cx);
+        let kept = root.read_with(cx, |r, cx| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Telemetry(_))), "a Telemetry panel, focused");
+            assert_eq!(r.status, "");
+            let leaves = r.panels.tiles.leaves();
+            let t = leaves.into_iter().find(|t| t.id == r.panels.tiles.focused).expect("its tile");
+            r.panel_content(t, cx)
+        });
+        assert_eq!(kept, serde_json::json!({"kind": "inbox", "list": "usage"}).as_object().cloned());
+        assert_eq!(kept::what(kept.as_ref()), What::Telemetry);
     }
 
     #[gpui::test]
