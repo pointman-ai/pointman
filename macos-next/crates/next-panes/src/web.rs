@@ -178,7 +178,8 @@ mod mac {
 
     /// One page's web view: made the first time it's placed, loading `url`; gone with the last handle.
     pub struct Page {
-        url: String,
+        /// where it opened, or the page a link sent it to since (`navigate`)
+        url: RefCell<String>,
         views: RefCell<Option<Views>>,
         drawn: Cell<u64>,
         /// where this frame put it
@@ -197,7 +198,7 @@ mod mac {
     impl Page {
         pub fn new(url: &str) -> Rc<Page> {
             let p = Rc::new(Page {
-                url: url.to_string(),
+                url: RefCell::new(url.to_string()),
                 views: RefCell::new(None),
                 drawn: Cell::new(u64::MAX),
                 placed: Cell::new(None),
@@ -225,7 +226,7 @@ mod mac {
                 config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
                 let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect((0., 0., 100., 100.)), &config);
                 web.setAllowsBackForwardNavigationGestures(true);
-                if let Some(url) = NSURL::URLWithString(&NSString::from_str(&self.url)) {
+                if let Some(url) = NSURL::URLWithString(&NSString::from_str(&self.url.borrow())) {
                     web.loadRequest(&NSURLRequest::requestWithURL(&url));
                 }
                 let clip = NSView::initWithFrame(NSView::alloc(mtm), rect((0., 0., 1., 1.)));
@@ -317,10 +318,28 @@ mod mac {
             }
         }
 
+        /// Another page in the same view (Swift's OpenPage.show): a link clicked while it's open. A load still going
+        /// stops, as WKWebView's own loadRequest does; not made yet, it loads this page when it is.
+        pub fn navigate(&self, url: &str) {
+            *self.url.borrow_mut() = url.to_string();
+            let Some(w) = self.web() else { return };
+            if let Some(u) = NSURL::URLWithString(&NSString::from_str(url)) {
+                unsafe {
+                    w.stopLoading();
+                    w.loadRequest(&NSURLRequest::requestWithURL(&u));
+                }
+            }
+        }
+
+        /// Where it opened, or where `navigate` last sent it.
+        pub fn asked(&self) -> String {
+            self.url.borrow().clone()
+        }
+
         /// The page in the browser: where it is now, else where it started.
         pub fn open_in_browser(&self) {
             let now = self.shown().url;
-            let url = if now.is_empty() { self.url.clone() } else { now };
+            let url = if now.is_empty() { self.url.borrow().clone() } else { now };
             if let Some(u) = NSURL::URLWithString(&NSString::from_str(&url)) {
                 NSWorkspace::sharedWorkspace().openURL(&u);
             }
@@ -724,11 +743,17 @@ mod other {
 
     use super::Shown;
 
-    pub struct Page;
+    pub struct Page(std::cell::RefCell<String>);
 
     impl Page {
-        pub fn new(_: &str) -> Rc<Page> {
-            Rc::new(Page)
+        pub fn new(url: &str) -> Rc<Page> {
+            Rc::new(Page(std::cell::RefCell::new(url.to_string())))
+        }
+        pub fn navigate(&self, url: &str) {
+            *self.0.borrow_mut() = url.to_string();
+        }
+        pub fn asked(&self) -> String {
+            self.0.borrow().clone()
         }
         pub fn set_covered(&self, _: bool) {}
         pub fn hide(&self) {}

@@ -181,7 +181,7 @@ impl Root {
     }
 
     /// A panel showing thread `thread`: the window's own thread panel while it's on it, or one of its own.
-    fn thread_tile(&self, thread: &str) -> Option<TileId> {
+    pub(super) fn thread_tile(&self, thread: &str) -> Option<TileId> {
         let window_on = self.current_thread().as_deref() == Some(thread);
         self.panels.tiles.leaves().iter().find_map(|t| {
             let on = match t.content.key().and_then(|k| self.panels.held.get(&k)) {
@@ -194,7 +194,7 @@ impl Root {
     }
 
     /// `panel` in a new tile beside the focused one, on its roomier side: its tile and key.
-    fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
+    pub(super) fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
         let axis = self.room_for_new();
         let tile = self.panels.tiles.split(axis);
         let key = self.panels.fresh_key();

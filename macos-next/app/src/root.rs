@@ -307,6 +307,8 @@ pub struct Root {
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
     refs_deferred: Option<refs::Ref>,
+    /// VEL-103: a web link clicked, and the thread it was clicked in: its page panel opens as the frame draws
+    page_deferred: Option<(String, Option<String>)>,
     /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
     pub side_wanted: Option<(String, String, Option<String>)>,
     /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
@@ -470,6 +472,7 @@ impl Root {
             settings_asked: None,
             refs: None,
             refs_deferred: None,
+            page_deferred: None,
             side_wanted: None,
             bar_in_list: false,
             bar_folded: false,
@@ -906,10 +909,16 @@ impl Root {
         self.status.clear();
         match links::parse(link) {
             Link::Web(url) => {
-                cx.open_url(&url);
-                if self.board.borrow().links_open() == next_board::LinksOpen::Pane {
-                    // the Mac app's page beside the thread: Pointman Next has none yet, so the browser it is
-                    self.status = "Opened in your browser: pages beside the thread aren't in Pointman Next yet".into();
+                let pane = self.board.borrow().links_open() == next_board::LinksOpen::Pane;
+                match crate::page::panel_link(&url) {
+                    // the Mac app's page beside the thread (page_links.rs), as the frame draws (it needs the window)
+                    Some(page) if pane && crate::page::panes_on() => self.page_deferred = Some((page, self.link_thread())),
+                    _ => {
+                        cx.open_url(&url);
+                        if pane && !crate::page::panes_on() {
+                            self.status = "Opened in your browser: page panels are switched off".into();
+                        }
+                    }
                 }
             }
             Link::Thread { thread, post } => {
@@ -2619,6 +2628,10 @@ impl Render for Root {
         self.sheet_deferred(window, cx);
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
+        }
+        // VEL-103: a web link clicked, in a page panel beside its thread (page_links.rs)
+        if let Some((url, thread)) = self.page_deferred.take() {
+            self.open_page_beside(&url, thread, window, cx);
         }
         // dd-files: a file link's panel
         self.open_asset_waiting(window, cx);
@@ -5511,13 +5524,35 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_web_link_with_open_in_a_pane_opens_in_the_browser_and_says_why(cx: &mut TestAppContext) {
-        // app.toml's default, "A pane beside the thread": Next has no page pane, so the browser, and the status says so
+    fn a_web_link_with_open_in_a_pane_and_page_panels_off_opens_in_the_browser_and_says_why(cx: &mut TestAppContext) {
+        // app.toml's default, "A pane beside the thread", with page panels switched off (page.rs's PAGE_PANES): the
+        // browser, and the status says so
+        crate::page::force_panes(Some(false));
         let url = "https://spacesheep.dev/s/abc";
         let (root, vcx) = planning(next_board::fixture(), cx);
         tap(&root, vcx, url);
         assert_eq!(vcx.opened_url().as_deref(), Some(url));
-        assert!(status(&root, vcx).contains("aren't in Pointman Next yet"), "{}", status(&root, vcx));
+        assert_eq!(status(&root, vcx), "Opened in your browser: page panels are switched off");
+    }
+
+    /// VEL-103: with page panels on, a web link tapped in a post opens in a page panel beside its thread, which takes
+    /// the focus (page_links.rs has the rest)
+    #[gpui::test]
+    fn a_web_link_tapped_in_a_post_opens_a_page_panel_beside_its_thread(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let url = "https://spacesheep.dev/s/abc";
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, url);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(vcx.opened_url(), None, "not the browser");
+        let page = root.read_with(vcx, |r, cx| match r.panels.focused_panel() {
+            Some(panels::Panel::Page(v)) => Some((v.read(cx).url().to_string(), v.read(cx).thread().map(str::to_string))),
+            _ => None,
+        });
+        assert_eq!(page, Some((url.to_string(), Some("thr_28818".to_string()))), "the focused panel is the page, from the open thread");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays open");
+        assert_eq!(status(&root, vcx), "");
     }
 
     #[gpui::test]

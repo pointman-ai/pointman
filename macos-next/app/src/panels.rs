@@ -41,6 +41,9 @@ pub mod task_panels;
 /// dd-files: a page that's a file, live in a panel and following its newest version (a child of this module)
 #[path = "artifact.rs"]
 pub mod artifact;
+/// VEL-103: a web link clicked in a post, in a page panel beside its thread (a child of this module)
+#[path = "page_links.rs"]
+pub mod page_links;
 pub use sides::{Side, SidePlace};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these

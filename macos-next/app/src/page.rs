@@ -109,6 +109,18 @@ pub fn web_link(url: &str) -> Option<String> {
     (!rest.is_empty() && !rest.starts_with('/') && !u.chars().any(char::is_whitespace)).then(|| u.to_string())
 }
 
+/// the console's host: its links open in the browser, where its sign-in is (Swift's `AccountsConfig.browserOnly`)
+const BROWSER_ONLY: &str = "console.pointman.ai";
+
+/// A link clicked in a post that may open in a page panel (VEL-103), as the Mac app's `Navigator.handle` lets one:
+/// https only (an http page goes to the browser) and never the console's.
+pub fn panel_link(url: &str) -> Option<String> {
+    let u = web_link(url)?;
+    let https = u.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    let console = host(&u).is_some_and(|h| h.eq_ignore_ascii_case(BROWSER_ONLY));
+    (https && !console).then_some(u)
+}
+
 /// A link's host, for a bar before its page has a title: `github.com` of `https://github.com/pointman-ai/…`.
 pub fn host(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
@@ -221,6 +233,21 @@ impl PagePanel {
     pub fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         cx.notify();
+    }
+
+    /// Another page in this panel (Swift's OpenPage.show): a link clicked in its thread while it's open. What it was
+    /// named goes with the page it was on, and the bar shows the new one's host until it has a title.
+    pub fn show(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.url = url.to_string();
+        self.named = None;
+        self.shown = Shown::default();
+        self.page.navigate(url);
+        cx.notify();
+    }
+
+    /// The page its view was last asked for: where it opened, or the link `show` sent it to.
+    pub fn asked(&self) -> String {
+        self.page.asked()
     }
 
     pub fn reload(&mut self) {
@@ -457,6 +484,16 @@ mod tests {
         assert!(!panes_on_from(Some("0")) && !panes_on_from(Some(" Off ")) && !panes_on_from(Some("false")));
         assert!(panes_on_from(Some("1")) && panes_on_from(Some("on")));
         assert_eq!(panes_on_from(Some("maybe")), PAGE_PANES, "not a word it knows: the default");
+    }
+
+    #[test]
+    fn a_clicked_link_opens_in_a_panel_when_swifts_would() {
+        assert_eq!(panel_link("https://github.com/pointman-ai/pointman/pull/42").as_deref(), Some("https://github.com/pointman-ai/pointman/pull/42"));
+        assert_eq!(panel_link("HTTPS://Example.com/a").as_deref(), Some("HTTPS://Example.com/a"));
+        assert_eq!(panel_link("http://example.com/"), None, "http: the browser");
+        assert_eq!(panel_link("https://console.pointman.ai/keys"), None, "the console: the browser, where its sign-in is");
+        assert_eq!(panel_link("https://Console.Pointman.ai"), None);
+        assert_eq!(panel_link("pointman://thread/1"), None);
     }
 
     #[test]
