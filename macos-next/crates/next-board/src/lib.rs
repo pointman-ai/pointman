@@ -2561,7 +2561,7 @@ impl Board for FixtureBoard {
                     {"id": "t1", "title": "Tagged v18", "at": "2026-11-07T09:00:00Z"},
                     {"id": "t2", "title": "Notarised", "at": "2026-11-07T09:20:00Z", "tone": "TONE_GOOD"}]}})),
                 b("todo", json!({"input": {"checklist": {"items": [{"id": "n", "text": "Release notes", "done": true},
-                    {"id": "s", "text": "Screenshots"}], "add": true, "placeholder": "Add a step"}}})),
+                    {"id": "s", "text": "Screenshots"}], "add": true, "reorder": true, "placeholder": "Add a step"}}})),
                 b("code", json!({"code": {"source": {"text": "fn main() {\n    ship();\n}", "language": "rust", "path": "src/main.rs", "firstLine": 1}}})),
                 b("diff", json!({"code": {"diff": {"files": [{"path": "Cargo.toml", "status": "modified", "additions": 1, "deletions": 1,
                     "patch": "@@ -1 +1 @@\n-version = \"17.0.0\"\n+version = \"18.0.0\""}]}}})),
@@ -2577,7 +2577,18 @@ impl Board for FixtureBoard {
                     {"id": "note", "kind": "KIND_TEXT", "label": "Note"}]}}})),
                 b("token", json!({"input": {"credential": {"form": "github", "title": "Add a GitHub token", "label": "work"}}})),
                 b("crashes", json!({"empty": {"title": "No crashes", "note": "Nothing in the last 24 hours."}}))]}});
-        let mut panes = vec![linear, github, page, video, away, release];
+        // what a pane's rows, tabs and lists take besides buttons, ticks and forms (VEL-103): a table whose rows tap, a list
+        // whose rows tap and offer swipe actions (one opening its link instead), and one with more to load at its end
+        let triage = json!({"id": "pane_7", "extension": {"id": "triage"}, "open": "triage", "title": "Triage", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": "Triage", "blocks": [
+                b("queue", json!({"chart": {"type": "TYPE_TABLE", "title": "Queue", "tap": true, "data": {"columns": ["Issue", "Owner"],
+                    "rows": [["MB-40 Crash on launch", "airlane"], ["MB-41 Slow sync", "vel23"]], "rowIds": ["mb40", "mb41"]}}})),
+                b("inbox", json!({"list": {"style": "STYLE_ROWS", "tap": true, "items": [
+                    {"id": "m1", "title": "Review the release notes", "subtitle": "from velocity",
+                     "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}, {"id": "archive", "title": "Archive"}]},
+                    {"id": "m2", "title": "Read the plan", "link": "https://example.com/plan"}]}})),
+                b("older", json!({"list": {"style": "STYLE_ROWS", "more": true, "items": [{"id": "o1", "title": "Last week's notes"}]}}))]}});
+        let mut panes = vec![linear, github, page, video, away, triage, release];
         self.apply_taken(&mut panes);
         // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on
         for (i, a) in self.panes_asked.iter().enumerate() {
@@ -3826,17 +3837,18 @@ mod tests {
     #[test]
     fn the_panes_carry_what_they_last_showed() {
         let panes = FixtureBoard::new().panes();
-        assert_eq!(panes.len(), 6);
+        assert_eq!(panes.len(), 7);
         let board = serde_json::to_value(panes[0].snapshot.as_option().unwrap().board.as_option().unwrap()).unwrap();
         assert_eq!(board["items"].as_array().unwrap().len(), 6);
         assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
         assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY);
-        assert_eq!(panes[5].snapshot.as_option().unwrap().blocks.len(), 16, "every kind of block, at the end");
+        assert_eq!(panes[5].snapshot.as_option().unwrap().blocks.len(), 3, "a table and lists that take taps, swipes and more");
+        assert_eq!(panes[6].snapshot.as_option().unwrap().blocks.len(), 16, "every kind of block, at the end");
     }
 
     /// the Release 18 pane's block named `name`, as JSON
     fn release_block(b: &FixtureBoard, name: &str) -> Value {
-        let blocks = serde_json::to_value(&b.panes()[5].snapshot.as_option().unwrap().blocks).unwrap();
+        let blocks = serde_json::to_value(&b.panes()[6].snapshot.as_option().unwrap().blocks).unwrap();
         blocks.as_array().unwrap().iter().find(|x| x["name"] == json!(name)).cloned().unwrap()
     }
 

@@ -707,7 +707,7 @@ pub fn summary_charts(s: &pb::TodaySection) -> Vec<pb::Chart> {
     fn walk(lines: &[Line], out: &mut Vec<pb::Chart>) {
         for l in lines {
             match l {
-                Line::Chart(_, c) => out.push(c.clone()),
+                Line::Chart(_, c, _) => out.push(c.clone()),
                 Line::Stack { children, .. } => walk(children, out),
                 _ => {}
             }
@@ -1168,6 +1168,8 @@ impl Render for TodayView {
             act,
             live: true,
             vault: &[],
+            // a pane's row menus, drags and links aren't Today's: its own todos and cards have theirs
+            gesture: Rc::new(|_, _, _| {}),
         };
         let _ = &empty_state;
         for (si, s) in page.sections.iter().enumerate().take(20) {
