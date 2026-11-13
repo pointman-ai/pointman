@@ -152,7 +152,8 @@ impl FixtureBoard {
 }
 
 /// The vault, as ListSecrets has it: every field core sends filled (who may use each, its machines, versions and
-/// uses), so Settings is seen to show only names, kinds and expiry. Never a value: core has none.
+/// uses), so Settings is seen to show only names, kinds, who may use each, its last use and expiry. Never a value: core
+/// has none.
 pub fn secrets() -> Vec<pb::Secret> {
     let by = |name: &str| json!({"id": format!("mem_{}", name.len()), "name": name});
     let on = |name: &str| json!({"id": format!("machine_{}", name.len()), "name": name});

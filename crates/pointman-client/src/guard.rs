@@ -95,6 +95,11 @@ pub const READS: &[&str] = &[
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // a vault item's page (VEL-105 step 3): core's typed/secrets.py `GetSecret` and server/v1/secrets.py `get_secret`
+    // only SELECT (`item_row`, then vault.py's `items_out`, through the same `secrets_pb` as ListSecrets): names, who
+    // can use it, machines and its log, never a value. Security's machine keys are ListMachines above (typed/nodes.py
+    // `ListMachines`, server/v1/people.py `list_machines`: SELECTs of the keys and the devices nodes pinned)
+    "GetSecret",
     // ---- end of step 3
 ];
 

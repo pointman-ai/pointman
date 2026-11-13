@@ -70,6 +70,7 @@ pub mod approvals;
 // ---- end of step 1
 //
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+pub mod security;
 // ---- end of step 3
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
@@ -1754,6 +1755,43 @@ pub trait Board {
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    /// Approves a machine's key by the fingerprint the person compared with what the machine shows (`ApproveMachine
+    /// {machine, fingerprint}`, Swift's MachinesSection.approve), `machine` its id or name. Once core says yes, this Mac
+    /// trusts the key to seal terminals to only if the key core answers with has that fingerprint; what it came to waits
+    /// in `take_security_said`. An Err: not known here, nothing sent.
+    fn approve_machine_key(&mut self, _machine: &str, _fingerprint: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Turns a machine's key down (`RejectMachine {machine}`): nothing is sealed to it.
+    fn turn_down_machine_key(&mut self, _machine: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The machines' keys read again (Swift reads them each time the page shows)
+    fn reload_machine_keys(&mut self) {}
+    /// A vault item's own page (`GetSecret`, its log 200 long): who can use it, the machines that can open it, its
+    /// versions and log, never a value. None until it's read (the first ask reads it); Err: core's words.
+    fn vault_item(&self, _name: &str) -> Option<Result<pb::Secret, String>> {
+        None
+    }
+    /// An item's page read again
+    fn reload_vault_item(&mut self, _name: &str) {}
+    /// Takes one member's access to an item away (`UpdateSecret {secret, accessRemove: [handle]}`); the page is read
+    /// again once core says yes.
+    fn remove_vault_access(&mut self, _name: &str, _handle: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Revokes an item for everyone (`RevokeSecret {secret}`): its answer says which files it's still in.
+    fn revoke_secret(&mut self, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// What the page's last write came to, once each (security.rs `Said`)
+    fn take_security_said(&mut self) -> Option<security::Said> {
+        None
+    }
+    /// one of the page's writes is on its way
+    fn security_busy(&self) -> bool {
+        false
+    }
     // ---- end of step 3
 }
 
@@ -1894,6 +1932,8 @@ pub struct FixtureBoard {
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    /// the Security page's machine keys and writes (security.rs)
+    pub security: security::FixtureSecurity,
     // ---- end of step 3
 }
 
@@ -2110,6 +2150,7 @@ impl FixtureBoard {
             // ---- end of step 1
             //
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+            security: Default::default(),
             // ---- end of step 3
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
@@ -2928,7 +2969,8 @@ impl Board for FixtureBoard {
     }
 
     fn machine_keys(&self) -> Vec<Machine> {
-        settings_fixture::machine_keys()
+        // dd-security (VEL-105 step 3): as the Security page's writes left them (security.rs)
+        self.fixture_machine_keys()
     }
 
     fn workspace_status(&self) -> Option<pb::WorkspaceStatus> {
@@ -3698,6 +3740,24 @@ impl Board for FixtureBoard {
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    fn approve_machine_key(&mut self, machine: &str, fingerprint: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::Approve { machine: machine.into(), fingerprint: fingerprint.into() })
+    }
+    fn turn_down_machine_key(&mut self, machine: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::TurnDown { machine: machine.into() })
+    }
+    fn vault_item(&self, name: &str) -> Option<Result<pb::Secret, String>> {
+        self.fixture_vault_item(name)
+    }
+    fn remove_vault_access(&mut self, name: &str, handle: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::RemoveAccess { name: name.into(), handle: handle.into() })
+    }
+    fn revoke_secret(&mut self, name: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::Revoke { name: name.into() })
+    }
+    fn take_security_said(&mut self) -> Option<security::Said> {
+        self.fixture_take_security_said()
+    }
     // ---- end of step 3
 }
 
