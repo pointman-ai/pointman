@@ -645,7 +645,7 @@ mod tests {
     use crate::ThreadView;
     use gpui::TestAppContext;
     use next_board::calls_fixture::{ENDED_CALL, ENDED_CARD, ENDED_THREAD, LIVE_CALL, LIVE_CARD, LIVE_THREAD};
-    use next_board::{Board as _, FixtureBoard, SharedBoard};
+    use next_board::{FixtureBoard, SharedBoard};
     use next_ui::a11y::Screen as _;
     use std::cell::RefCell;
 

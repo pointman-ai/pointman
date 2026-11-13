@@ -79,6 +79,9 @@ pub enum BarAct {
     Leave,
 }
 
+/// Where the bar's clicks go, with the window: the app's `call_bar_act`.
+pub type OnBar = Rc<dyn Fn(BarAct, &mut Window, &mut App)>;
+
 /// The bar's call, read once a draw: this device's call, the pane's look of it, and its place's words.
 pub struct Bar {
     pub call: Call,
@@ -224,7 +227,7 @@ pub fn faces(list: &[Face], size: f32, most: usize, p: &Palette) -> gpui::Div {
     face_row(&dots, size, most, p)
 }
 
-fn click(on: &Rc<dyn Fn(BarAct, &mut Window, &mut App)>, a: BarAct) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+fn click(on: &OnBar, a: BarAct) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     let on = on.clone();
     move |_, window, cx| {
         cx.stop_propagation();
@@ -281,7 +284,7 @@ fn leave_look(p: &Palette) -> gpui::Div {
 }
 
 /// The bar at the sidebar's foot.
-pub fn sidebar(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(BarAct, &mut Window, &mut App)>) -> AnyElement {
+pub fn sidebar(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: OnBar) -> AnyElement {
     let live = calls::phase(&bar.call) == Phase::Live;
     let muted = bar.muted();
     let up = bar.hand_up();
@@ -352,7 +355,7 @@ pub fn sidebar(bar: &Bar, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(Ba
 
 /// The toolbar's pill, while the sidebar is hidden: the faces and the clock (a click opens the call), then Leave, as
 /// much of it as `look` says (PillLook: the toolbar picks it, so it gives way a part at a time, never half of one).
-pub fn pill(bar: &Bar, look: PillLook, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(BarAct, &mut Window, &mut App)>) -> AnyElement {
+pub fn pill(bar: &Bar, look: PillLook, p: &Palette, rects: &Rects, now: i64, on: OnBar) -> AnyElement {
     let open = div()
         .id("call-bar-open")
         .relative()
@@ -502,7 +505,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
             let p = next_theme::palette(cx).clone();
             let bar = Bar::of(&self.board).expect("in the call");
-            let on: Rc<dyn Fn(BarAct, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
+            let on: OnBar = Rc::new(|_, _, _| {});
             let now = next_board::unix_now();
             div()
                 .relative()

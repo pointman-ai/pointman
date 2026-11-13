@@ -740,11 +740,7 @@ pub(crate) mod mac {
         let mut engine = start(&ctx, mic, false, &*said);
         // a build after a device change that didn't start: tried again every 2 s
         let mut retry_at: Option<Instant> = None;
-        loop {
-            match stop.recv_timeout(Duration::from_millis(250)) {
-                Err(RecvTimeoutError::Timeout) => {}
-                _ => break,
-            }
+        while let Err(RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_millis(250)) {
             let stopped_itself = engine.as_ref().is_some_and(|e| !e.running());
             if stopped_itself || retry_at.is_some_and(|t| Instant::now() >= t) {
                 if let Some(e) = engine.take() {

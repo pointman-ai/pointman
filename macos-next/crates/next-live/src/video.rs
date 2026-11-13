@@ -224,6 +224,9 @@ pub(crate) struct Direct {
     pub addrs: Vec<String>,
 }
 
+/// One way to try: what the view calls it ("this Mac", "home"), and its `ws://` URL.
+pub(crate) type Try = (String, String);
+
 impl Direct {
     /// From `opened`'s or `direct`'s `direct`; None when it says no port (iroh only, or nothing).
     pub(crate) fn of(v: &Value) -> Option<Direct> {
@@ -244,7 +247,7 @@ impl Direct {
 
     /// What to try, in order: this Mac's listener when the pane is on this Mac, then the machine's addresses
     /// (together). Each with what the view calls it.
-    pub(crate) fn tries(&self, this_mac: bool, kind: &Kind) -> (Option<(String, String)>, Vec<(String, String)>) {
+    pub(crate) fn tries(&self, this_mac: bool, kind: &Kind) -> (Option<Try>, Vec<Try>) {
         let first = (this_mac || self.addrs.is_empty()).then(|| self.url("127.0.0.1", kind)).flatten().map(|u| ("this Mac".to_string(), u));
         let lan = self.addrs.iter().filter_map(|a| self.url(a, kind)).map(|u| ("home".to_string(), u)).collect();
         (first, lan)

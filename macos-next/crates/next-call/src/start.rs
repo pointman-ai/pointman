@@ -181,6 +181,9 @@ pub enum Click {
     Start { alone: bool },
 }
 
+/// Where the picker's clicks go, with the window: the app's `call_start_click`.
+pub type OnClick = Rc<dyn Fn(Click, &mut Window, &mut App)>;
+
 impl Picker {
     pub fn new(thread: &str, thread_title: Option<&str>, rows: Vec<Row>, at: Option<Point<Pixels>>) -> Picker {
         Picker { thread: thread.to_string(), title: title(thread_title), rows, picks: None, cursor: 0, starting: false, note: None, at }
@@ -249,7 +252,7 @@ impl Picker {
 
 /// The picker's card (the app puts it under the Call button, or over the window): its rows, buttons and words. A click
 /// goes to `on` with the window.
-pub fn element(k: &Picker, p: &Palette, rects: &Rects, now: i64, on: Rc<dyn Fn(Click, &mut Window, &mut App)>) -> AnyElement {
+pub fn element(k: &Picker, p: &Palette, rects: &Rects, now: i64, on: OnClick) -> AnyElement {
     let picked = k.picked();
     let rows = k.rows.iter().enumerate().map(|(i, r)| {
         let (on, ticked, here) = (on.clone(), picked.contains(&r.member), i == k.cursor);

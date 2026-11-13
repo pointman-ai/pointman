@@ -13,9 +13,12 @@ pub struct Run {
 
 gpui::actions!(pointman, [Quit, About]);
 
+/// A menu's item, its name and its command id; `None` is a divider.
+pub type Item = Option<(String, String)>;
+
 /// the menus' items by title: `None` is a divider. The View menu's parts as the Swift app has them. `call`: the Thread
 /// menu's call item, as ⇧⌘H would do now (CallToggle.title: Start a Call…, Join the Call, Leave the Call).
-pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Option<(String, String)>>)> {
+pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)> {
     let it = |name: &str, id: &str| Some((name.to_string(), id.to_string()));
     let file = vec![
         it("New Thread", "new.thread"),

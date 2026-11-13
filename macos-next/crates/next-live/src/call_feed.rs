@@ -915,10 +915,6 @@ mod tests {
     const CAPTURED: u64 = 1_760_576_400_123;
     const PACKET: [u8; 3] = [0xfc, 0xff, 0xfe];
 
-    fn unhex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-    }
-
     /// docs/dev/call.md, "Known answers": key bytes 0…31, the packet fc ff fe, captured_ms 1760576400123
     #[test]
     fn frames_on_the_wire_are_call_mds_known_answers() {
@@ -1079,12 +1075,15 @@ mod tests {
         Drop,
     }
 
+    /// What came up, each with its path's number (from 1).
+    type Ups = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
+
     /// A node on 127.0.0.1: each path that attaches gets what's `send`ed, and what comes up is kept with the path's
     /// number (from 1). Silent, it stops reading, so no ping is answered.
     struct Node {
         port: u16,
         down: Arc<Mutex<VecDeque<Down>>>,
-        up: Arc<Mutex<Vec<(usize, Vec<u8>)>>>,
+        up: Ups,
         texts: Arc<AtomicUsize>,
         attached: Arc<AtomicUsize>,
         silent: Arc<AtomicBool>,
@@ -1092,7 +1091,7 @@ mod tests {
 
     impl Node {
         fn new() -> Node {
-            let (down, up, texts, attached, silent) = (Arc::<Mutex<VecDeque<Down>>>::default(), Arc::<Mutex<Vec<(usize, Vec<u8>)>>>::default(), Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default(), Arc::<AtomicBool>::default());
+            let (down, up, texts, attached, silent) = (Arc::<Mutex<VecDeque<Down>>>::default(), Ups::default(), Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default(), Arc::<AtomicBool>::default());
             let (d, u, t, a, q) = (down.clone(), up.clone(), texts.clone(), attached.clone(), silent.clone());
             let port = listener(KEY, "pane_40", move |mut ws| {
                 use tungstenite::{Error, Message};

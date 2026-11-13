@@ -185,7 +185,7 @@ impl Root {
         let look = if pill { Some(self.pill_fit.look?) } else { None };
         let p = palette(cx).clone();
         let me = cx.entity().downgrade();
-        let on: Rc<dyn Fn(BarAct, &mut Window, &mut App)> = Rc::new(move |a, window, cx| {
+        let on: bar::OnBar = Rc::new(move |a, window, cx| {
             let _ = me.update(cx, |r, cx| r.call_bar_act(a, window, cx));
         });
         let now = next_board::unix_now();
@@ -428,7 +428,7 @@ impl Root {
         let k = self.call_start.as_ref()?;
         let p = palette(cx).clone();
         let me = cx.entity().downgrade();
-        let on: Rc<dyn Fn(Click, &mut Window, &mut App)> = Rc::new(move |c, _, cx| {
+        let on: start::OnClick = Rc::new(move |c, _, cx| {
             let _ = me.update(cx, |r, cx| r.call_start_click(c, cx));
         });
         let card = start::element(k, &p, &self.rects, next_board::unix_now(), on);
