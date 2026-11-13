@@ -26,12 +26,17 @@ pub const A_PAGE: u64 = 146_000;
 pub const A_PAGE_BACK: u64 = 146_001;
 pub const A_PAGE_RELOAD: u64 = 146_002;
 pub const A_PAGE_BROWSER: u64 = 146_003;
+/// a held page's Load Page (`web::loads`)
+pub const A_PAGE_LOAD: u64 = 146_004;
 pub const A_PAGE_END: u64 = 146_010;
 
 /// The bar's buttons, their names in the tree and their help: Back (⌘[), Reload (⌘R), Open in Browser.
 pub const BACK: &str = "Back";
 pub const RELOAD: &str = "Reload";
 pub const BROWSER: &str = "Open in Browser";
+/// A held page's button, and why it waits (Swift's HeldPage).
+pub const LOAD: &str = "Load Page";
+pub const HELD_WHY: &str = "Not loaded yet: last time the app stopped responding while pages loaded.";
 
 /// What a page panel tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +81,22 @@ pub const PAGE_PANES: bool = false;
 thread_local! {
     /// a test's own choice, whatever the launch's (`force_panes`)
     static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// a test's own choice of whether pages wait for Load (`force_held`)
+    static HELD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Pages opened on this thread wait for Load, or don't, whatever the last launch left (tests of the held page).
+pub fn force_held(on: Option<bool>) {
+    HELD.with(|h| h.set(on));
+}
+
+/// Whether a page opened now waits for Load: after a launch that stopped responding while its pages loaded
+/// (`web::loads`, Swift's PageLoads). Never in a test, unless it says (`force_held`): the Mac's own mark isn't a test's.
+fn held_now() -> bool {
+    if let Some(on) = HELD.with(|h| h.get()) {
+        return on;
+    }
+    !cfg!(test) && !web::loads::automatic()
 }
 
 /// Page panels on or off on this thread, whatever the switch says (tests of the panel, and of the fallback).
@@ -169,7 +190,7 @@ impl PagePanel {
             }
         });
         PagePanel {
-            page: Page::new(&url),
+            page: Page::new(&url, held_now()),
             url,
             thread,
             named,
@@ -250,8 +271,20 @@ impl PagePanel {
         self.page.asked()
     }
 
+    /// The page again; a held one, loaded (Swift's bar: Reload is Load while the page waits).
     pub fn reload(&mut self) {
         self.page.reload();
+    }
+
+    /// waiting for Load (`web::loads`)
+    pub fn is_held(&self) -> bool {
+        self.page.is_held()
+    }
+
+    /// A held page, asked for (Load Page, Return, the bar's Reload): it loads as it's next drawn.
+    pub fn load_now(&mut self, cx: &mut Context<Self>) {
+        self.page.load_now();
+        cx.notify();
     }
 
     pub fn back(&mut self) {
@@ -317,7 +350,42 @@ impl Render for PagePanel {
         // what the page says before it's drawn (a test window has no page at all): over the slot, not in its flow, and the
         // page's canvas with explicit insets, as next-terminal's: after a full-height line in the flow, an absolute child
         // with none starts where that line ends, a slot's height down, and none of the page shows (VEL-92)
-        let under = div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())));
+        let under = if self.page.is_held() {
+            // Swift's HeldPage: where it is, why it waits, and Load Page (Return, while the panel has the keys)
+            let name = self.named.clone().unwrap_or_else(|| host(&self.url).unwrap_or_else(|| self.url.clone()));
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(pt(Space::S))
+                .px(pt(Space::L))
+                .child(icon("pause.circle").size(TypeStyle::Title2.size()).color(p.dim))
+                .child(div().typed(TypeStyle::Headline, &p).child(name))
+                .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).text_center().child(HELD_WHY))
+                .child(
+                    div()
+                        .id("page-load")
+                        .relative()
+                        .child(track(&self.rects, A_PAGE_LOAD))
+                        .px(pt(Space::M))
+                        .py(pt(Space::XS))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(p.top)
+                        .border_1()
+                        .border_color(p.edge)
+                        .typed(TypeStyle::Callout, &p)
+                        .text_color(p.text)
+                        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+                        .cursor_pointer()
+                        .child(LOAD)
+                        .on_click(cx.listener(|v, _, _, cx| v.load_now(cx))),
+                )
+        } else {
+            div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())))
+        };
         let slot = div()
             .id("page-slot")
             .relative()
@@ -376,6 +444,12 @@ impl Render for PagePanel {
             .id("page-panel")
             .track_focus(&self.focus)
             .key_context("Page")
+            .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
+                if v.page.is_held() && e.keystroke.key == "enter" && e.keystroke.modifiers.number_of_modifiers() == 0 {
+                    v.load_now(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -402,10 +476,12 @@ impl Screen for PagePanel {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
         let mut kids = vec![];
-        let buttons: [(u64, &str, &str, bool); 3] = [
+        let held = self.page.is_held();
+        let buttons: [(u64, &str, &str, bool); 4] = [
             (A_PAGE_BACK, BACK, "The page before this one (⌘[)", self.shown.back),
-            (A_PAGE_RELOAD, RELOAD, "Load this page again (⌘R)", true),
+            (A_PAGE_RELOAD, if held { "Load" } else { RELOAD }, if held { "Load this page" } else { "Load this page again (⌘R)" }, true),
             (A_PAGE_BROWSER, BROWSER, "Open this page in your browser", true),
+            (A_PAGE_LOAD, LOAD, HELD_WHY, held),
         ];
         for (id, name, help, shown) in buttons {
             let Some(b) = rects.get(&id).filter(|_| shown) else { continue };
@@ -436,6 +512,7 @@ impl Screen for PagePanel {
             A_PAGE_BACK => self.back(),
             A_PAGE_RELOAD => self.reload(),
             A_PAGE_BROWSER => self.open_in_browser(),
+            A_PAGE_LOAD if self.page.is_held() => self.load_now(cx),
             _ => return false,
         }
         cx.notify();
@@ -476,6 +553,41 @@ mod tests {
         let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
         assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_RELOAD), cx)));
         assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_END + 1), cx)), "not its node");
+    }
+
+    /// After a launch that froze loading pages, a page waits: why, and Load Page in the window's tree; pressing it (or the
+    /// bar's Reload, or Return) loads it, and the button goes.
+    #[gpui::test]
+    fn a_held_page_waits_for_load_page(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        force_held(Some(true));
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/"}).as_object().unwrap()).unwrap();
+        let (v, cx) = cx.add_window_view(|_, cx| PagePanel::new(s, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(v.read_with(cx, |v, _| v.is_held()));
+        let labels = |v: &gpui::Entity<PagePanel>, cx: &mut gpui::VisualTestContext| {
+            let f = v.read_with(cx, |v, cx| v.fragment(cx));
+            let root = f.nodes.iter().find(|(n, _)| n.0 == A_PAGE).map(|(_, n)| n.clone()).expect("the panel");
+            root.children().iter().filter_map(|c| f.nodes.iter().find(|(n, _)| n == c)).filter_map(|(_, n)| n.label().map(str::to_string)).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&v, cx), ["Load", BROWSER, LOAD], "Reload is Load while it waits, and Load Page is there");
+        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_LOAD), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(!v.read_with(cx, |v, _| v.is_held()), "asked for: it loads");
+        assert_eq!(labels(&v, cx), [RELOAD, BROWSER]);
+        assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_LOAD), cx)), "no Load Page once it's loading");
+        // the bar's Reload loads a held page too
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/b"}).as_object().unwrap()).unwrap();
+        let w = cx.new(|cx| PagePanel::new(s, cx));
+        assert!(w.read_with(cx, |w, _| w.is_held()));
+        w.update(cx, |w, _| w.reload());
+        assert!(!w.read_with(cx, |w, _| w.is_held()));
+        force_held(None);
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/c"}).as_object().unwrap()).unwrap();
+        let n = cx.new(|cx| PagePanel::new(s, cx));
+        assert!(!n.read_with(cx, |n, _| n.is_held()), "a test's pages never wait on the Mac's own mark");
     }
 
     #[test]

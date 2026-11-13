@@ -107,6 +107,127 @@ pub fn covered(visible: Bounds<Pixels>, covers: &[Bounds<Pixels>]) -> bool {
     })
 }
 
+/// Where a link in a page goes, decided before WebKit's own new-window path (Swift's PageLinks): that path runs the
+/// single sign-on check the page's view turns off, and stopped the Mac app when it found it off (a `target=_blank`
+/// link in a page panel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkGoes {
+    /// a link for an app (pointman://, mailto:), tapped: to that app
+    App,
+    /// one for an app the page asked for by itself: nowhere
+    Nowhere,
+    /// one meant for a new tab or window: this view loads it
+    Here,
+    /// the rest: as WebKit goes
+    Page,
+}
+
+/// `app_scheme`: WebKit doesn't load the link's scheme; `new_window`: it names no frame; `tapped`: a click on a link.
+pub fn link_goes(app_scheme: bool, new_window: bool, tapped: bool) -> LinkGoes {
+    match (app_scheme, new_window) {
+        (true, _) if tapped => LinkGoes::App,
+        (true, _) => LinkGoes::Nowhere,
+        (false, true) => LinkGoes::Here,
+        (false, false) => LinkGoes::Page,
+    }
+}
+
+/// Pages wait to be asked for after a launch that stopped responding while its pages loaded (Swift's PageLoads: on
+/// 9 Oct the Mac app froze at launch, launch after launch, inside macOS's own code as its page panels loaded). A file
+/// marks pages loading; it goes once a page has loaded, or once the app has gone on answering for 15 s. A launch that
+/// finds it there didn't get that far: its pages wait for Load, and one that loads clears it. On AppKit's main thread
+/// only, as the pages are.
+pub mod loads {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    /// how long the app goes on answering before the mark goes
+    pub const ANSWERING: Duration = Duration::from_secs(15);
+
+    #[derive(Default)]
+    struct State {
+        /// where the mark is, once read (`use_path`)
+        path: Option<Option<PathBuf>>,
+        /// whether pages load by themselves, once read
+        automatic: Option<bool>,
+        /// this launch has marked pages loading (once a launch, as Swift's)
+        marked: bool,
+        /// when the mark was made, while it's there
+        since: Option<Instant>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<State> = RefCell::new(State::default());
+    }
+
+    /// `~/Library/Caches/Pointman Next/pages-loading`, beside the app's other caches (next-live's copies.rs)
+    fn default_path() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches/Pointman Next/pages-loading"))
+    }
+
+    fn path(s: &mut State) -> Option<PathBuf> {
+        s.path.get_or_insert_with(default_path).clone()
+    }
+
+    /// Where the mark is kept (None: nowhere), and the launch's reading of it afresh: a test's own folder.
+    pub fn use_path(p: Option<PathBuf>) {
+        STATE.with(|s| *s.borrow_mut() = State { path: Some(p), ..State::default() });
+    }
+
+    /// Pages load by themselves: the last launch left no mark, or this one has since got through a page.
+    pub fn automatic() -> bool {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(a) = s.automatic {
+                return a;
+            }
+            let a = path(&mut s).is_none_or(|p| !p.exists());
+            s.automatic = Some(a);
+            a
+        })
+    }
+
+    /// A page is about to load: marked until the app shows it got through.
+    pub fn starting(now: Instant) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.marked {
+                return;
+            }
+            s.marked = true;
+            s.since = Some(now);
+            if let Some(p) = path(&mut s) {
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(&p, b"");
+            }
+        });
+    }
+
+    /// The app got through its pages: from now on, and next launch, they load by themselves (pages already held wait
+    /// for their Load).
+    pub fn clear() {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.automatic = Some(true);
+            s.since = None;
+            if let Some(p) = path(&mut s) {
+                let _ = std::fs::remove_file(p);
+            }
+        });
+    }
+
+    /// The app is answering (a page panel's poll): once it has for 15 s since the mark, the mark goes.
+    pub fn tick(now: Instant) {
+        let due = STATE.with(|s| s.borrow().since.is_some_and(|t| now.duration_since(t) >= ANSWERING));
+        if due {
+            clear();
+        }
+    }
+}
+
 /// What the page says of itself now: the bar shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -126,17 +247,20 @@ mod mac {
 
     use gpui::{Bounds, IntoElement, Pixels, Window, canvas, deferred, prelude::*};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Method, Sel};
-    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Method, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{
         NSAccessibilityUnignoredChildren, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow,
         NSWorkspace,
     };
-    use objc2_foundation::{NSArray, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
-    use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+    use objc2_foundation::{NSArray, NSError, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+    use objc2_web_kit::{
+        WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKUIDelegate, WKWebView,
+        WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    use super::{KeyGoes, Placed, Shown, key_goes};
+    use super::{KeyGoes, LinkGoes, Placed, Shown, key_goes, link_goes, loads};
 
     thread_local! {
         /// every page made, for the frame's sweep and the key monitor
@@ -174,6 +298,108 @@ mod mac {
         clip: Retained<NSView>,
         web: Retained<WKWebView>,
         gpui: Retained<NSView>,
+        /// where its links go and when a page has loaded (the web view keeps it weakly)
+        _delegate: Retained<PageDelegate>,
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPageDelegate"]
+        struct PageDelegate;
+
+        unsafe impl NSObjectProtocol for PageDelegate {}
+
+        unsafe impl WKNavigationDelegate for PageDelegate {
+            /// Swift's PageLinks: a link for an app goes to it, one for a new tab or window loads here.
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide(&self, web: &WKWebView, action: &WKNavigationAction, handler: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+                let request = unsafe { action.request() };
+                let url = request.URL();
+                let scheme = url.as_ref().and_then(|u| u.scheme());
+                let app_scheme = scheme.as_ref().is_some_and(|s| !unsafe { WKWebView::handlesURLScheme(s, self.mtm()) });
+                let new_window = unsafe { action.targetFrame() }.is_none();
+                let tapped = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
+                match link_goes(app_scheme, new_window, tapped) {
+                    LinkGoes::App => {
+                        handler.call((WKNavigationActionPolicy::Cancel,));
+                        if let Some(u) = url {
+                            NSWorkspace::sharedWorkspace().openURL(&u);
+                        }
+                    }
+                    LinkGoes::Nowhere => handler.call((WKNavigationActionPolicy::Cancel,)),
+                    LinkGoes::Here => {
+                        handler.call((WKNavigationActionPolicy::Cancel,));
+                        unsafe { web.loadRequest(&request) };
+                    }
+                    LinkGoes::Page => handler.call((WKNavigationActionPolicy::Allow,)),
+                }
+            }
+
+            #[unsafe(method(webView:didFinishNavigation:))]
+            fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                loaded(web, true);
+            }
+
+            #[unsafe(method(webView:didFailNavigation:withError:))]
+            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
+                loaded(web, false);
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
+                loaded(web, false);
+            }
+        }
+
+        unsafe impl WKUIDelegate for PageDelegate {
+            /// window.open, or a new window WebKit still asks for: this view loads it, and no window is made
+            #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+            fn new_window(
+                &self,
+                web: &WKWebView,
+                _configuration: &WKWebViewConfiguration,
+                action: &WKNavigationAction,
+                _features: &WKWindowFeatures,
+            ) -> Option<Retained<WKWebView>> {
+                if unsafe { action.targetFrame() }.is_none() {
+                    unsafe { web.loadRequest(&action.request()) };
+                }
+                None
+            }
+        }
+    );
+
+    impl PageDelegate {
+        fn new(mtm: MainThreadMarker) -> Retained<PageDelegate> {
+            let this = PageDelegate::alloc(mtm).set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// A page's load ended (loaded or not): one that loaded clears the pages-loading mark.
+    fn loaded(web: &WKWebView, ok: bool) {
+        if ok && live().iter().any(|p| p.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.web, web))) {
+            loads::clear();
+        }
+    }
+
+    /// The web view's settings with WebKit's single sign-on check off, as Swift's `WKWebViewConfiguration.board()`:
+    /// WebKit asks the system's SSO about each page, on the main thread, and on 9 Oct that ask never came back and the
+    /// Mac app froze at launch as its page panels loaded. A private setting, skipped where it isn't there.
+    fn sso_off(config: &WKWebViewConfiguration) {
+        let prefs = unsafe { config.preferences() };
+        if prefs.respondsToSelector(sel!(_setExtensibleSSOEnabled:)) {
+            let _: () = unsafe { msg_send![&*prefs, _setExtensibleSSOEnabled: false] };
+        }
+    }
+
+    /// `url` in `web`: marked as loading first (`loads`).
+    fn load(web: &WKWebView, url: &str) {
+        let Some(u) = NSURL::URLWithString(&NSString::from_str(url)) else { return };
+        loads::starting(std::time::Instant::now());
+        unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&u)) };
     }
 
     /// One page's web view: made the first time it's placed, loading `url`; gone with the last handle.
@@ -189,6 +415,8 @@ mod mac {
         hidden: Cell<bool>,
         covered: Cell<bool>,
         clicked: Cell<bool>,
+        /// waiting for Load (`loads`): its view isn't made until it's asked for
+        held: Cell<bool>,
         /// for POINTMAN_NEXT_AX_TRACE: what hid it last, and how often it's been set showing and been hidden
         hid_by: Cell<&'static str>,
         shown_n: Cell<u32>,
@@ -196,7 +424,8 @@ mod mac {
     }
 
     impl Page {
-        pub fn new(url: &str) -> Rc<Page> {
+        /// `held`: it waits for Load (`load_now`), after a launch that stopped responding while pages loaded.
+        pub fn new(url: &str, held: bool) -> Rc<Page> {
             let p = Rc::new(Page {
                 url: RefCell::new(url.to_string()),
                 views: RefCell::new(None),
@@ -206,6 +435,7 @@ mod mac {
                 hidden: Cell::new(true),
                 covered: Cell::new(false),
                 clicked: Cell::new(false),
+                held: Cell::new(held),
                 hid_by: Cell::new("never shown"),
                 shown_n: Cell::new(0),
                 hidden_n: Cell::new(0),
@@ -224,10 +454,15 @@ mod mac {
             unsafe {
                 let config = WKWebViewConfiguration::new(mtm);
                 config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
+                sso_off(&config);
                 let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect((0., 0., 100., 100.)), &config);
                 web.setAllowsBackForwardNavigationGestures(true);
-                if let Some(url) = NSURL::URLWithString(&NSString::from_str(&self.url.borrow())) {
-                    web.loadRequest(&NSURLRequest::requestWithURL(&url));
+                let delegate = PageDelegate::new(mtm);
+                web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                if !self.held.get() {
+                    let url = self.url.borrow().clone();
+                    load(&web, &url);
                 }
                 let clip = NSView::initWithFrame(NSView::alloc(mtm), rect((0., 0., 1., 1.)));
                 clip.setClipsToBounds(true);
@@ -235,12 +470,15 @@ mod mac {
                 clip.addSubview(&web);
                 gpui.addSubview(&clip);
                 ax_install(gpui);
-                Some(Views { clip, web, gpui: Retained::retain(gpui as *const NSView as *mut NSView)? })
+                Some(Views { clip, web, gpui: Retained::retain(gpui as *const NSView as *mut NSView)?, _delegate: delegate })
             }
         }
 
         /// At `bounds` (window points, top-left), clipped to `clip`, over `gpui`: the panel's paint, each frame.
         pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+            if self.held.get() {
+                return;
+            }
             if self.views.borrow().is_none() {
                 let made = self.make(gpui);
                 *self.views.borrow_mut() = made;
@@ -300,7 +538,12 @@ mod mac {
             self.views.borrow().as_ref().map(|v| v.web.clone())
         }
 
+        /// The page again; a held one, loaded (Swift's bar: Reload is Load while it's held).
         pub fn reload(&self) {
+            if self.held.get() {
+                self.load_now();
+                return;
+            }
             if let Some(w) = self.web() {
                 unsafe { w.reload() };
             }
@@ -322,13 +565,22 @@ mod mac {
         /// stops, as WKWebView's own loadRequest does; not made yet, it loads this page when it is.
         pub fn navigate(&self, url: &str) {
             *self.url.borrow_mut() = url.to_string();
-            let Some(w) = self.web() else { return };
-            if let Some(u) = NSURL::URLWithString(&NSString::from_str(url)) {
-                unsafe {
-                    w.stopLoading();
-                    w.loadRequest(&NSURLRequest::requestWithURL(&u));
-                }
+            if self.held.get() {
+                return; // the page Load loads
             }
+            let Some(w) = self.web() else { return };
+            unsafe { w.stopLoading() };
+            load(&w, url);
+        }
+
+        /// A held page, asked for: its view is made, loading it, when it's next placed.
+        pub fn load_now(&self) {
+            self.held.set(false);
+        }
+
+        /// waiting for Load
+        pub fn is_held(&self) -> bool {
+            self.held.get()
         }
 
         /// Where it opened, or where `navigate` last sent it.
@@ -346,6 +598,7 @@ mod mac {
         }
 
         pub fn shown(&self) -> Shown {
+            loads::tick(std::time::Instant::now());
             let Some(w) = self.web() else { return Shown::default() };
             unsafe {
                 Shown {
@@ -743,11 +996,17 @@ mod other {
 
     use super::Shown;
 
-    pub struct Page(std::cell::RefCell<String>);
+    pub struct Page(std::cell::RefCell<String>, std::cell::Cell<bool>);
 
     impl Page {
-        pub fn new(url: &str) -> Rc<Page> {
-            Rc::new(Page(std::cell::RefCell::new(url.to_string())))
+        pub fn new(url: &str, held: bool) -> Rc<Page> {
+            Rc::new(Page(std::cell::RefCell::new(url.to_string()), std::cell::Cell::new(held)))
+        }
+        pub fn load_now(&self) {
+            self.1.set(false);
+        }
+        pub fn is_held(&self) -> bool {
+            self.1.get()
         }
         pub fn navigate(&self, url: &str) {
             *self.0.borrow_mut() = url.to_string();
@@ -757,7 +1016,9 @@ mod other {
         }
         pub fn set_covered(&self, _: bool) {}
         pub fn hide(&self) {}
-        pub fn reload(&self) {}
+        pub fn reload(&self) {
+            self.1.set(false);
+        }
         pub fn back(&self) {}
         pub fn forward(&self) {}
         pub fn open_in_browser(&self) {}
@@ -827,6 +1088,43 @@ mod tests {
         assert_eq!(p.page_frame(true), (0., -20., 400., 300.));
         let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800. };
         assert!(!gone.shows(), "scrolled out of its clip");
+    }
+
+    #[test]
+    fn a_pages_links_go_as_swifts_page_links_send_them() {
+        assert_eq!(link_goes(true, false, true), LinkGoes::App, "pointman:// or mailto:, clicked: to its app");
+        assert_eq!(link_goes(true, true, true), LinkGoes::App, "even one for a new window");
+        assert_eq!(link_goes(true, false, false), LinkGoes::Nowhere, "one the page asked for by itself: nowhere");
+        assert_eq!(link_goes(false, true, true), LinkGoes::Here, "target=_blank: here, not WebKit's new window");
+        assert_eq!(link_goes(false, true, false), LinkGoes::Here);
+        assert_eq!(link_goes(false, false, true), LinkGoes::Page);
+    }
+
+    #[test]
+    fn pages_wait_after_a_launch_that_froze_loading_them() {
+        let dir = std::env::temp_dir().join(format!("next-page-loads-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mark = dir.join("Pointman Next/pages-loading");
+        loads::use_path(Some(mark.clone()));
+        assert!(loads::automatic(), "no mark: pages load by themselves");
+        let t = std::time::Instant::now();
+        loads::starting(t);
+        assert!(mark.exists(), "marked while pages load");
+        loads::tick(t + loads::ANSWERING / 2);
+        assert!(mark.exists(), "not yet");
+        // the app froze here: the next launch finds the mark
+        loads::use_path(Some(mark.clone()));
+        assert!(!loads::automatic(), "a launch after a freeze: pages wait for Load");
+        loads::clear();
+        assert!(loads::automatic() && !mark.exists(), "a page loaded: they load by themselves again");
+        // a launch that goes on answering for 15 s clears its own mark
+        loads::use_path(Some(mark.clone()));
+        loads::starting(t);
+        loads::tick(t + loads::ANSWERING);
+        assert!(!mark.exists());
+        loads::starting(t + loads::ANSWERING * 2);
+        assert!(!mark.exists(), "once a launch, as Swift's");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
