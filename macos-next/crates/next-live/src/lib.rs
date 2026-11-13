@@ -71,6 +71,7 @@ mod call_sound;
 // ---- end of step 1
 //
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+mod security;
 // ---- end of step 3
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
@@ -289,6 +290,8 @@ struct State {
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    /// the Security page's machine keys, items' pages and writes (security.rs)
+    security: security::Security,
     // ---- end of step 3
 }
 
@@ -2846,6 +2849,49 @@ impl Board for LiveBoard {
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // the machines' keys: LiveBoard read none before (Security said "None yet" on every board)
+    fn machine_keys(&self) -> Vec<next_board::Machine> {
+        security::machine_keys(&self.shared, &self.client)
+    }
+    fn reload_machine_keys(&mut self) {
+        security::read_keys(&self.shared, &self.client)
+    }
+    fn approve_machine_key(&mut self, machine: &str, fingerprint: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("a machine's key", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::Approve { machine: machine.into(), fingerprint: fingerprint.into() })
+    }
+    fn turn_down_machine_key(&mut self, machine: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("a machine's key", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::TurnDown { machine: machine.into() })
+    }
+    fn vault_item(&self, name: &str) -> Option<Result<pb::Secret, String>> {
+        security::vault_item(&self.shared, &self.client, name)
+    }
+    fn reload_vault_item(&mut self, name: &str) {
+        security::read_item(&self.shared, &self.client, name)
+    }
+    fn remove_vault_access(&mut self, name: &str, handle: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("who can use a secret", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::RemoveAccess { name: name.into(), handle: handle.into() })
+    }
+    fn revoke_secret(&mut self, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("revoking a secret", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::Revoke { name: name.into() })
+    }
+    fn take_security_said(&mut self) -> Option<next_board::security::Said> {
+        security::take_said(&self.shared)
+    }
+    fn security_busy(&self) -> bool {
+        security::busy(&self.shared)
+    }
     // ---- end of step 3
 }
 
