@@ -295,7 +295,8 @@ pub fn form_rows(form: &McpForm, data: &Data) -> Vec<Row> {
                 id: Some("mcp.edit.sign-in".into()),
                 kind: Kind::Info {
                     title: words,
-                    lines: vec!["Signing in: not in Pointman Next yet".into()],
+                    // VEL-105 step 4: Return signs in (agents.rs); a sign-in that's waiting or failed says so
+                    lines: vec![data.agents.line.clone().unwrap_or_else(|| crate::agents::MCP_SIGN_IN_LINE.into())],
                     badge: Some(if needs { ("Sign In".into(), Tone::Alert) } else { ("Signed in".into(), Tone::Good) }),
                     mono: false,
                 },

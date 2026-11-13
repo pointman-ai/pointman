@@ -37,6 +37,10 @@ pub const FIRST_EXTENSION: &str = "agents.extensions";
 pub const EXTENSION: &str = "agents.extension.";
 pub const BLOCKED: &str = "agents.blocked.";
 pub const BLOCK: &str = "agents.block";
+/// the MCP server form's sign-in row (mcp_form.rs)
+pub const MCP_SIGN_IN: &str = "mcp.edit.sign-in";
+/// what that row says until a sign-in has words of its own
+pub const MCP_SIGN_IN_LINE: &str = "Return signs in: its page opens in your browser";
 
 /// What the page has up, kept while the board is read again (Data's `agents`).
 #[derive(Clone, Debug, Default)]
@@ -179,6 +183,15 @@ impl SettingsView {
         }
         if let Some(h) = id.strip_prefix(BLOCKED) {
             self.allow_agent(h, cx);
+            return true;
+        }
+        // an MCP server's form: Sign In, its page in the browser once core has it (McpServerForm's signIn)
+        if id == MCP_SIGN_IN {
+            if let Some(name) = self.mcp.form.as_ref().map(|f| f.draft.name.clone()).filter(|n| !n.is_empty()) {
+                self.data.agents.opened = None;
+                let r = self.board.borrow_mut().start_sign_in(&name);
+                self.agents_done(r, cx);
+            }
             return true;
         }
         if id == BLOCK {
