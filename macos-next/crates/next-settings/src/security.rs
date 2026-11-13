@@ -224,7 +224,7 @@ pub fn rows(data: &Data, out: &mut Vec<Row>) -> bool {
         out.push(Row::info(Some(REVOKED.into()), title, words.lines().map(str::to_string).collect(), None));
     }
     for (i, s) in data.secrets.iter().enumerate() {
-        out.push(crate::rows::secret_row(s, vault_row_id(i, s))); // (Vault.swift's stops)
+        out.push(crate::rows::secret_row(s, vault_row_id(i, s), data.awake.offset)); // (Vault.swift's stops)
     }
     if data.secrets.is_empty() {
         out.push(Row::info(Some("security.vault".into()), "Nothing stored yet", vec![], None));

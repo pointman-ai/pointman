@@ -40,7 +40,8 @@ pub struct Data {
     pub mac_updates: bool,
     /// whether agents may arrange your panes (`app.panes.agents`; dd-panes)
     pub panes_agents: bool,
-    /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
+    /// the vault's items: their names, kinds, who can use them, last use and expiry are shown (a note is the item's
+    /// page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
     pub terminals: Vec<Terminal>,
@@ -597,13 +598,15 @@ fn secret_kind(s: &pb::Secret) -> &'static str {
     }
 }
 
-/// A vault item's row: its name, kind and expiry, and nothing else of it. Its note is on the item's own page, as the
-/// Mac's row (Vault.swift) doesn't show it either; who may use it, its machines, versions and log stay out, and a value
-/// is never there to show.
-pub(crate) fn secret_row(s: &pb::Secret, id: String) -> Row {
+/// A vault item's row: its name and kind, who can use it and its last use (Vault.swift's summary line), and its expiry,
+/// times in this Mac's time zone (`offset` seconds east of UTC). Its note is on the item's own page, as the Mac's row
+/// doesn't show it either; its machines, versions and the rest of its log stay out, and a value is never there to show.
+pub(crate) fn secret_row(s: &pb::Secret, id: String, offset: i64) -> Row {
+    let local = |t: i64| next_board::when(t + offset);
     let mut lines = vec![secret_kind(s).to_string()];
-    if let Some(t) = at(s.expires_at.as_option().map(|t| t.seconds)) {
-        lines.push(format!("{} {t}", if s.expired { "Expired" } else { "Expires" }));
+    lines.extend(Some(next_board::security::summary(s, local)).filter(|l| !l.is_empty()));
+    if let Some(t) = s.expires_at.as_option() {
+        lines.push(format!("{} {}", if s.expired { "Expired" } else { "Expires" }, local(t.seconds)));
     }
     let badge = s.expired.then(|| ("Expired".to_string(), Tone::Warm));
     Row::info(Some(id), &s.name, lines, badge)
@@ -1133,13 +1136,13 @@ mod tests {
     }
 
     #[test]
-    fn vault_rows_carry_only_names_kinds_and_expiry() {
+    fn vault_rows_carry_names_kinds_who_last_use_and_expiry_in_this_macs_time() {
         // an item with every field core can send set, each to words of its own
         let full: pb::Secret = serde_json::from_value(serde_json::json!({
             "name": "NAME_ONE", "id": "secret_7", "note": "the note", "kind": "KIND_ENV", "keys": ["KEY_WORD"],
             "createdBy": {"id": "mem_7", "name": "creator-word"}, "createdAt": "2026-10-01T00:00:00Z", "version": 9,
             "expiresAt": "2026-12-01T10:00:00Z", "expired": false,
-            "access": [{"id": "mem_8", "name": "access-word"}], "machines": [{"id": "machine_8", "name": "machine-word"}],
+            "access": [{"id": "mem_8", "name": "access-word"}], "machines": [{"id": "machine_8", "name": "sealed-word"}],
             "versions": [{"id": "sec_77", "secret": {"name": "NAME_ONE"}, "version": 9, "storedBy": {"id": "mem_9", "name": "stored-word"},
                           "machine": {"id": "machine_9", "name": "version-machine-word"}, "at": "2026-10-01T00:00:00Z",
                           "expiresAt": "2026-12-01T10:00:00Z", "status": "STATUS_READY"}],
@@ -1148,7 +1151,9 @@ mod tests {
         }))
         .unwrap();
         let bare: pb::Secret = serde_json::from_value(serde_json::json!({"name": "NAME_TWO", "kind": "KIND_VALUE"})).unwrap();
-        let data = Data { secrets: vec![full, bare], ..Data::default() };
+        // a Mac 8 hours east of UTC: the times are its own (loupe: a time reads as local to whoever sees it)
+        let awake = crate::awake::Here { offset: 8 * 3600, ..Default::default() };
+        let data = Data { secrets: vec![full, bare], awake, ..Data::default() };
         let rows = rows(Page::Security, &data, &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
         let vault: Vec<&Row> = rows.iter().filter(|r| r.id.as_deref().is_some_and(|i| i == "security.vault" || i.starts_with("security.vault."))).collect();
         assert_eq!(vault.len(), 2);
@@ -1164,10 +1169,21 @@ mod tests {
             }
             k => panic!("a vault row is something to read, not {k:?}"),
         };
-        assert_eq!(said(vault[0]), ["NAME_ONE", "An .env", "Expires 2026-12-01 10:00"], "no note: the Mac's row has none");
-        assert_eq!(said(vault[1]), ["NAME_TWO", "A value"]);
+        // Vault.swift's summary under the name: who can use it, then the latest use and when, 00:00 UTC as 08:00 here;
+        // and the expiry, 10:00 UTC as 18:00
+        assert_eq!(
+            said(vault[0]),
+            [
+                "NAME_ONE",
+                "An .env",
+                "@access-word · @user-word ran a command with v9 on use-machine-word · 2026-11-01 08:00",
+                "Expires 2026-12-01 18:00"
+            ],
+            "no note: the Mac's row has none"
+        );
+        assert_eq!(said(vault[1]), ["NAME_TWO", "A value"], "nobody listed and never used: no summary line");
         let words = format!("{:?}", vault);
-        for never in ["the note", "KEY_WORD", "creator", "access-word", "machine-word", "sec_77", "stored-word", "user-word", "detail-word", "secret_7", "9"] {
+        for never in ["the note", "KEY_WORD", "creator", "sealed-word", "version-machine", "sec_77", "stored-word", "detail-word", "secret_7", "10:00"] {
             assert!(!words.contains(never), "{never} in {words}");
         }
         // none stored: says so, and is still the stop a search lands on

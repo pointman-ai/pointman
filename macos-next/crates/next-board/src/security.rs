@@ -230,16 +230,16 @@ pub fn at(u: &pb::secret::Use) -> Option<i64> {
     u.at.as_option().map(|t| t.seconds)
 }
 
-/// A row's line under its name (VaultText.summary): who can use it, then its latest use and when, `ago` saying when.
-pub fn summary(s: &pb::Secret, ago: impl Fn(i64) -> String) -> String {
+/// A row's line under its name (VaultText.summary): who can use it, then its latest use and when it was, `when`
+/// writing the time ("@velocity, @loupe · @velocity ran a command with v3 on mac-m4 · 2026-11-07 15:55"). Core lists
+/// the latest use first. Empty for nobody and no use.
+pub fn summary(s: &pb::Secret, when: impl Fn(i64) -> String) -> String {
     let who = access(s).iter().map(|h| format!("@{h}")).collect::<Vec<_>>().join(", ");
-    match s.log.first() {
-        Some(last) => {
-            let when = at(last).map(|t| format!(" {}", ago(t))).unwrap_or_default();
-            if who.is_empty() { format!("{}{when}", action(last)) } else { format!("{who} · {}{when}", action(last)) }
-        }
-        None => who,
-    }
+    let last = s.log.first().map(|u| match at(u) {
+        Some(t) => format!("{} · {}", action(u), when(t)),
+        None => action(u),
+    });
+    [Some(who).filter(|w| !w.is_empty()), last].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 // ---- the fixture board's
@@ -449,7 +449,13 @@ mod tests {
         assert_eq!(stored_by(&s).as_deref(), Some("james"));
         assert_eq!(sealed_for(&s), ["mac-m4", "nixos"]);
         assert_eq!(action(&s.log[0]), "@velocity ran a command with v3 on mac-m4");
-        assert_eq!(summary(&s, |_| "4 days ago".into()), "@velocity, @vel29-trace · @velocity ran a command with v3 on mac-m4 4 days ago");
+        assert_eq!(summary(&s, |t| format!("<{t}>")), "@velocity, @vel29-trace · @velocity ran a command with v3 on mac-m4 · <1794038100>");
+        assert_eq!(summary(&b.vault_item("NEW_TOKEN").unwrap().unwrap(), |_| unreachable!("no use")), "@james", "never used: who, alone");
+        let mut nobody = s.clone();
+        nobody.access.clear();
+        assert_eq!(summary(&nobody, |_| "then".into()), "@velocity ran a command with v3 on mac-m4 · then");
+        nobody.log.clear();
+        assert_eq!(summary(&nobody, |_| "then".into()), "");
         let rota = b.vault_item("rota.work").unwrap().unwrap();
         assert_eq!(what(&rota), "ROTA_USER, ROTA_PASSWORD");
         assert_eq!(what(&b.vault_item("YOUTUBE_OAUTH").unwrap().unwrap()), "A file");
