@@ -180,8 +180,8 @@ mod tests {
     fn a_table_at_the_fold_keeps_its_header_and_a_row() {
         let table = "| Check | Result |\n|---|---|\n| one | 1 |\n| two | 2 |\n| three | 3 |";
         let text = format!("a\nb\nc\nd\ne\nf\n{table}\nafter");
-        assert_eq!(cut(&text, 8), (format!("a\nb\nc\nd\ne\nf\n| Check | Result |\n|---|---|\n| one | 1 |"), 8), "two lines left: a row, no less");
-        assert_eq!(cut(&text, 10).0, format!("a\nb\nc\nd\ne\nf\n| Check | Result |\n|---|---|\n| one | 1 |\n| two | 2 |"), "whole rows to the fold");
+        assert_eq!(cut(&text, 8), ("a\nb\nc\nd\ne\nf\n| Check | Result |\n|---|---|\n| one | 1 |".to_string(), 8), "two lines left: a row, no less");
+        assert_eq!(cut(&text, 10).0, "a\nb\nc\nd\ne\nf\n| Check | Result |\n|---|---|\n| one | 1 |\n| two | 2 |", "whole rows to the fold");
         assert_eq!(cut(&format!("{table}\nafter"), 20).0, format!("{table}\nafter"), "it fits: as it is");
         assert_eq!(cut(&format!("1\n2\n3\n4\n5\n6\n7\n8\n{table}"), 8).0, "1\n2\n3\n4\n5\n6\n7\n8", "below the fold: not shown");
     }

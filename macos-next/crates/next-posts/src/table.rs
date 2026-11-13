@@ -307,7 +307,7 @@ impl Element for Table {
         let cells = if l.stacked { places.iter().map(|r| vec![r[0]]).collect() } else { places.clone() };
         ctx.tables.borrow_mut().insert(self.key.clone(), crate::select::TableMap { cells: cells.clone(), words: l.words.clone(), labels: l.labels.clone() });
         // a press on a link opens it; anywhere else in a grid, it starts a pick
-        let links: Vec<(Point<Pixels>, WrappedLine, Vec<(Range<usize>, String)>)> =
+        let links: Vec<_> =
             l.pieces.iter().flatten().filter(|pc| !pc.links.is_empty()).map(|pc| (o + pc.at, pc.line.clone(), pc.links.clone())).collect();
         let (c, key, hitbox, lh, picks) = (ctx.clone(), self.key.clone(), hitbox.clone(), l.line_height, !l.stacked);
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
