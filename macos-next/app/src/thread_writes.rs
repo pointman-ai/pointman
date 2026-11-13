@@ -588,7 +588,7 @@ impl Root {
         if matches!(id.as_str(), "list.reply" | "list.deny" | "list.done") {
             let (rows, at) = self.panel_picked(&key, which);
             if let Some(row) = at.and_then(|i| rows.get(i))
-                && let Some(done) = self.card_key(row, &id)
+                && let Some(done) = self.approval_card_key(row, &id)
             {
                 cx.notify();
                 return Some(done);

@@ -552,7 +552,7 @@ impl Root {
 
     /// ↩, ⌫ or E on Needs you's picked approval: Approve, Deny, Dismiss a decided one. None: the picked row isn't one,
     /// so the key is the row's own.
-    pub(super) fn card_key(&mut self, row: &PanelRow, id: &str) -> Option<bool> {
+    pub(super) fn approval_card_key(&mut self, row: &PanelRow, id: &str) -> Option<bool> {
         let a = row.approval_id()?;
         let card = self.board.borrow().approval(a)?;
         let open = card.is_open(now());
