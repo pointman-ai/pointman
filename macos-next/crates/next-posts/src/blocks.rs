@@ -646,6 +646,32 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString, block: &str) -> AnyElement
             .when(opens, |d| d.relative().child(crate::chart_post::open_button(bx, block, key)))
             .into_any_element();
     }
+    if !plot && c.r#type.to_i32() != 4 {
+        // VEL-122: a table block is the posts' one table look (table.rs) with no card round it; its title, words
+        // someone wrote, one line in headline semibold above it (a chart post's open button beside it)
+        let (k, t) = (format!("{key}-block"), format!("{key}-title"));
+        return div()
+            .id(key.clone())
+            .debug_selector(move || k.clone())
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(rems(0.4))
+            .max_w(rems(40.0))
+            .when(!c.title.is_empty() || opens, |d| {
+                d.child(
+                    div()
+                        .debug_selector(move || t.clone())
+                        .typed(TypeStyle::Headline, p)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(opens, |d| d.flex().items_center().min_h(pt(28.)).pr(pt(32.)))
+                        .child(c.title.clone()),
+                )
+            })
+            .child(body)
+            .when(opens, |d| d.child(crate::chart_post::open_button(bx, block, key)))
+            .into_any_element();
+    }
     div()
         .id(key.clone())
         .flex()

@@ -1810,6 +1810,10 @@ mod tests {
         let cell = |cx: &mut gpui::VisualTestContext, r: usize, c: usize| {
             view.read_with(cx, |v, _| v.ctx().tables.borrow().get("post_79301-b0").map(|t| t.cells[r][c].center())).expect("the table painted")
         };
+        // VEL-122: a table block has no card round it: its title one line flush on top, the table under it
+        let (block, title) = (cx.debug_bounds("post_79301-b0-block").expect("the block"), cx.debug_bounds("post_79301-b0-title").expect("its title"));
+        assert_eq!((title.top(), title.left()), (block.top(), block.left()), "no card's padding round the title");
+        assert!(cell(cx, 0, 0).y > title.bottom(), "the table under its title");
         // a press alone: nothing picked
         let at = cell(cx, 1, 0);
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
@@ -2114,9 +2118,10 @@ mod tests {
 
     /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click), or a jump to
     /// its middle or its oldest, builds those on screen and may also build, once, the posts in the list's 600 pt overdraw
-    /// around them, to measure them (opened at the newest: the overdraw above it, as many posts as fill it, VEL-122: one
-    /// that once took 1,260 pt filled it alone); drawn again, exactly those on screen. A view that built every post, a
-    /// list told to measure all, or a much bigger overdraw fails.
+    /// around them, to measure them. Opened at the newest, that is the overdraw above it: VEL-122 drew the bench thread's
+    /// 20-row table block as PostTable, 755 pt where the old grid took 1,260, so that post no longer fills the 600 pt
+    /// alone and the list builds the posts above it too (measured: 4, allowed: 8, as for a jump). Drawn again, exactly
+    /// those on screen. A view that built every post, a list told to measure all, or a much bigger overdraw fails.
     #[gpui::test]
     fn a_1000_post_thread_builds_only_the_posts_in_view(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
