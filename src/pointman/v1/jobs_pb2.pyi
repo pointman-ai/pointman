@@ -14,6 +14,7 @@ from pointman.v1 import node_settings_pb2 as _node_settings_pb2
 from pointman.v1 import nodes_pb2 as _nodes_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
+from pointman.v1 import secrets_pb2 as _secrets_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from pointman.v1 import terminals_pb2 as _terminals_pb2
 from google.protobuf.internal import containers as _containers
@@ -1111,21 +1112,23 @@ class OauthCodeResult(_message.Message):
     def __init__(self, person: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., tools: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class CredentialSignInParams(_message.Message):
-    __slots__ = ("extension", "form", "label", "person", "sign_in")
+    __slots__ = ("extension", "form", "label", "person", "sign_in", "start")
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     extension: _refs_pb2.ExtensionRef
     form: str
     label: str
     person: _refs_pb2.MemberRef
     sign_in: _refs_pb2.SignInRef
-    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
+    start: str
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CredentialSignInResult(_message.Message):
-    __slots__ = ("url", "prompt", "secret", "code", "waits", "redirects", "state", "provider_url")
+    __slots__ = ("url", "prompt", "secret", "code", "waits", "redirects", "state", "provider_url", "pane")
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
@@ -1134,6 +1137,7 @@ class CredentialSignInResult(_message.Message):
     REDIRECTS_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_URL_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     secret: _refs_pb2.SecretRef
@@ -1142,7 +1146,8 @@ class CredentialSignInResult(_message.Message):
     redirects: bool
     state: str
     provider_url: str
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., redirects: _Optional[bool] = ..., state: _Optional[str] = ..., provider_url: _Optional[str] = ...) -> None: ...
+    pane: _secrets_pb2.SignIn.Pane
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., redirects: _Optional[bool] = ..., state: _Optional[str] = ..., provider_url: _Optional[str] = ..., pane: _Optional[_Union[_secrets_pb2.SignIn.Pane, _Mapping]] = ...) -> None: ...
 
 class CredentialCodeParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")

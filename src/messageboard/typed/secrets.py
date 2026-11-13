@@ -83,6 +83,13 @@ def handle(c, ref) -> str:
     return h
 
 
+def pane_into(out: secrets_pb2.SignIn, pane: dict | None) -> None:
+    """A sign-in's pane to sign in in (EXT-156), {open, target}, onto its SignIn."""
+    if pane:
+        out.pane.open = pane["open"]
+        out.pane.target.update(pane.get("target") or {})
+
+
 def sign_in_pb(q) -> secrets_pb2.SignIn:
     out = SignIn(state=value(SignIn.State, q.state, "STATE_"), waits=q.waits)
     if q.id:
@@ -96,6 +103,7 @@ def sign_in_pb(q) -> secrets_pb2.SignIn:
                 out.secret.name = q.item
             else:
                 setattr(out, field, getattr(q, name))
+    pane_into(out, q.pane)
     return out
 
 
@@ -170,7 +178,10 @@ def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
     the vault already, a decision for whoever stored it)."""
     try:
         with db.transaction(x.c):
-            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id))
+            fields = [{"name": f.name, "plain": f.plain, "optional": f.optional,
+                       **({"title": f.title} if f.HasField("title") else {})} for f in req.fields]
+            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id),
+                                          fields)
             board.in_thread(x.c, x.p.member_id, mid, "posting")
             stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
     except board.BoardError as e:

@@ -294,6 +294,9 @@ message CreateSignInRequest {
   optional string form = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   // For a form whose item has {label}: which account.
   optional string label = 5 [(buf.validate.field).string.max_len = 64];
+  // Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the
+  // extension opens.
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 message CreateSignInResponse {
   SignIn sign_in = 1;

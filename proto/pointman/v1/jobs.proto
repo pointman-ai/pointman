@@ -18,6 +18,7 @@ import "pointman/v1/node_settings.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
+import "pointman/v1/secrets.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -807,6 +808,8 @@ message CredentialSignInParams {
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
   MemberRef person = 4;
   SignInRef sign_in = 5 [(buf.validate.field).required = true];
+  // The https page it starts at, as the person typed it (EXT-156).
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 message CredentialSignInResult {
   string url = 1;
@@ -822,6 +825,8 @@ message CredentialSignInResult {
   optional string state = 7;
   // The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
   optional string provider_url = 8;
+  // Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
+  optional SignIn.Pane pane = 9;
 }
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.

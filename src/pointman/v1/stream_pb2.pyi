@@ -466,7 +466,7 @@ class PaneFrame(_message.Message):
 class PaneCtlFrame(_message.Message):
     __slots__ = ("pane", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")
     class Opened(_message.Message):
-        __slots__ = ("format", "title", "path", "video", "call", "direct")
+        __slots__ = ("format", "title", "path", "video", "call", "direct", "control")
         class Video(_message.Message):
             __slots__ = ("codec", "width", "height", "fps", "audio")
             CODEC_FIELD_NUMBER: _ClassVar[int]
@@ -502,13 +502,15 @@ class PaneCtlFrame(_message.Message):
         VIDEO_FIELD_NUMBER: _ClassVar[int]
         CALL_FIELD_NUMBER: _ClassVar[int]
         DIRECT_FIELD_NUMBER: _ClassVar[int]
+        CONTROL_FIELD_NUMBER: _ClassVar[int]
         format: _panes_pb2.PaneFormat
         title: str
         path: str
         video: PaneCtlFrame.Opened.Video
         call: PaneCtlFrame.Opened.Call
         direct: DirectPath
-        def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., path: _Optional[str] = ..., video: _Optional[_Union[PaneCtlFrame.Opened.Video, _Mapping]] = ..., call: _Optional[_Union[PaneCtlFrame.Opened.Call, _Mapping]] = ..., direct: _Optional[_Union[DirectPath, _Mapping]] = ...) -> None: ...
+        control: bool
+        def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., path: _Optional[str] = ..., video: _Optional[_Union[PaneCtlFrame.Opened.Video, _Mapping]] = ..., call: _Optional[_Union[PaneCtlFrame.Opened.Call, _Mapping]] = ..., direct: _Optional[_Union[DirectPath, _Mapping]] = ..., control: _Optional[bool] = ...) -> None: ...
     class Title(_message.Message):
         __slots__ = ("title",)
         TITLE_FIELD_NUMBER: _ClassVar[int]

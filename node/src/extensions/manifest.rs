@@ -219,6 +219,10 @@ pub struct Credential {
     /// record, `{"kind":"env","vars":{name: value}}`.
     #[serde(default)]
     pub fields: Vec<CredentialField>,
+    /// An open form (MB-926): the person names each value, shown or hidden; `fields` are only the rows it starts with.
+    /// The apps seal `{"kind":"env","vars":{name: value},"plain":[shown names]}`.
+    #[serde(default)]
+    pub open: bool,
 }
 
 /// One value of a form that asks for several (MB-912), as manifest.py's CredentialField.
@@ -478,7 +482,7 @@ impl Manifest {
             .map(|c| {
                 serde_json::json!({"id": c.id, "title": c.title, "help": c.help, "item": c.item, "value": c.value,
                                    "placeholder": c.placeholder, "needed": c.needed, "sign_in": c.sign_in,
-                                   "fields": c.fields})
+                                   "fields": c.fields, "open": c.open})
             })
             .collect()
     }
@@ -545,6 +549,29 @@ mod tests {
         let plain = manifest("[[credentials]]\nid = \"account\"\ntitle = \"x\"\nitem = \"rota.{label}\"\n");
         assert_eq!(plain.credential_forms()[0]["fields"], serde_json::json!([]));
         assert_eq!(plain.credential_forms()[0]["value"], ".+");
+        // MB-926: the heartbeat always says whether a form is open, false unless the manifest says so
+        assert_eq!(plain.credential_forms()[0]["open"], false);
+        assert_eq!(forms[0]["open"], false);
+    }
+
+    #[test]
+    fn an_open_form_says_so_in_the_heartbeat_with_its_first_rows() {
+        let m = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Test login\"\nitem = \"browser.{label}\"\nneeded = 0\n\
+             open = true\nsign_in = true\n",
+        );
+        let form = &m.credential_forms()[0];
+        assert_eq!(
+            (&form["open"], &form["sign_in"], &form["fields"]),
+            (&serde_json::json!(true), &serde_json::json!(true), &serde_json::json!([]))
+        );
+        let rows = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Login\"\nitem = \"browser.{label}\"\nopen = true\n\
+             [[credentials.fields]]\nname = \"URL\"\ntitle = \"Sign-in page\"\nplain = true\n",
+        );
+        let form = &rows.credential_forms()[0];
+        assert_eq!(form["open"], true);
+        assert_eq!(form["fields"][0]["name"], "URL");
     }
 
     #[test]
@@ -560,6 +587,7 @@ mod tests {
             sign_in: false,
             shared_client: None,
             fields: vec![],
+            open: false,
         };
         let (grok, rota) = (form("grok.key"), form("rota.{label}"));
         assert_eq!(grok.name(""), Ok("grok.key".into()));

@@ -333,6 +333,25 @@ class CommandRef(Message):
     id: str = ""
 
 
+# ---------------------------------------------------------------- pointman/v1/secrets.proto
+
+
+@dataclass(kw_only=True)
+class SecretField(Message):
+    """One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a
+    row, and the item is sealed as one record, {"kind":"env","vars":{name: value},"plain":[shown names]}.
+    """
+
+    # The variable it's kept as in the record: URL, EMAIL, PASSWORD.
+    name: str = ""
+    # What the form calls it: Sign-in page; unset: its name.
+    title: str | None = None
+    # Shown as it's typed (a URL, an email); hidden otherwise.
+    plain: bool = False
+    # May be left empty, and an empty one isn't stored.
+    optional: bool = False
+
+
 # ---------------------------------------------------------------- pointman/v1/waterfall.proto
 
 
@@ -831,6 +850,8 @@ class Ask(Message):
 
         name: str = ""
         why: str = ""
+        # The values it asked for by name (MB-926): the form's first rows.
+        fields: list[SecretField] = _field(default_factory=list)
 
     @dataclass(kw_only=True)
     class Question(Message):
@@ -1440,6 +1461,8 @@ class PaneOpenResponse(Message):
     page: PaneOpenResponse.Page | None = None
     video: PaneOpenResponse.Video | None = None
     call: PaneOpenResponse.Call | None = None
+    # A video pane people may control (EXT-156): the apps offer Control, and its inputs come as PaneInput.
+    control: bool | None = None
 
 
 @dataclass(kw_only=True)
@@ -1678,11 +1701,22 @@ class CredentialsSignInRequest(Message):
     session: SignInRef | None = None
     # Core's /oauth/callback, always sent: a link that comes back by redirect sends the browser there (MB-816).
     redirect_uri: str = ""
+    # The https page the person typed in the form's Sign-in page row, to start at (EXT-156); unset: none typed.
+    start: str | None = None
 
 
 @dataclass(kw_only=True)
 class CredentialsSignInResponse(Message):
 
+    @dataclass(kw_only=True)
+    class Pane(Message):
+
+        # Which of its [[panes]].
+        open: str = ""
+        # What it opens on: {"session": "<id>"}.
+        target: dict[str, Any] | None = None
+
+    # The page to sign in on; unset with `pane`.
     url: str = ""
     # What to tell the person; unset: "Sign in, then paste the code the page shows."
     prompt: str | None = None
@@ -1692,6 +1726,10 @@ class CredentialsSignInResponse(Message):
     # The link comes back by redirect, to `redirect_uri` with this state and a code (MB-816): nothing to paste, and the
     # code goes to CredentialsCode. Opaque and URL-safe; core keeps it in memory only, until the sign-in ends.
     state: str | None = None
+    # Sign in in one of its own panes, in place of `url` (EXT-156): the apps open it on this machine beside the form,
+    # with Control on, and show `prompt` and Save. Save sends CredentialsCode with the code "save", and its value is
+    # what's sealed.
+    pane: CredentialsSignInResponse.Pane | None = None
 
 
 @dataclass(kw_only=True)
@@ -2238,6 +2276,7 @@ SignInRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 PaneRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 ExtensionRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 CommandRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+SecretField._SPEC = (('name', 'name', 'string', None, 'one', None), ('title', 'title', 'string', None, 'opt', None), ('plain', 'plain', 'bool', None, 'one', None), ('optional', 'optional', 'bool', None, 'one', None))
 WaterfallView.Totals._SPEC = (('ms', 'ms', 'int64', None, 'one', None), ('cost_usd', 'costUsd', 'double', None, 'one', None), ('tokens', 'tokens', 'int64', None, 'one', None), ('tokens_cached', 'tokensCached', 'int64', None, 'one', None), ('llm_calls', 'llmCalls', 'int64', None, 'one', None), ('tool_calls', 'toolCalls', 'int64', None, 'one', None), ('errors', 'errors', 'int64', None, 'one', None))
 WaterfallView.Span._SPEC = (('id', 'id', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('kind', 'kind', 'enum', WaterfallView.Span.Kind, 'one', None), ('name', 'name', 'string', None, 'one', None), ('detail', 'detail', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('model', 'model', 'string', None, 'opt', None), ('service', 'service', 'string', None, 'opt', None), ('start_ms', 'startMs', 'int64', None, 'one', None), ('end_ms', 'endMs', 'int64', None, 'opt', None), ('cost_usd', 'costUsd', 'double', None, 'opt', None), ('tokens_in', 'tokensIn', 'int64', None, 'opt', None), ('tokens_out', 'tokensOut', 'int64', None, 'opt', None), ('tokens_cached', 'tokensCached', 'int64', None, 'opt', None), ('state', 'state', 'enum', WaterfallView.Span.State, 'one', None), ('input', 'input', 'string', None, 'opt', None), ('output', 'output', 'string', None, 'opt', None), ('withheld', 'withheld', 'bool', None, 'one', None))
 WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
@@ -2273,7 +2312,7 @@ Layout._ONEOFS = {'kind': ('stack', 'tabs')}
 Ask.Answer._SPEC = (('by', 'by', 'message', MemberRef, 'opt', None), ('choice', 'choice', 'int32', None, 'opt', None), ('text', 'text', 'string', None, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('how', 'how', 'enum', Ask.Answer.How, 'one', None))
 Ask.Choice._SPEC = (('options', 'options', 'string', None, 'rep', None), ('pick', 'pick', 'int32', None, 'opt', None))
 Ask.Permission._SPEC = (('rule', 'rule', 'string', None, 'one', None), ('list', 'list', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('why', 'why', 'string', None, 'one', None), ('result', 'result', 'string', None, 'opt', None), ('id', 'id', 'string', None, 'one', None), ('file', 'file', 'string', None, 'one', None), ('device', 'device', 'string', None, 'opt', None))
-Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None))
+Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None), ('fields', 'fields', 'message', SecretField, 'rep', None))
 Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None))
 Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
 Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberRef, 'opt', None), ('decides', 'decides', 'message', MemberRef, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))
@@ -2329,7 +2368,7 @@ PaneOpenResponse.Video.Audio._SPEC = (('codec', 'codec', 'enum', PaneOpenRespons
 PaneOpenResponse.Video._SPEC = (('codec', 'codec', 'enum', PaneOpenResponse.Video.Codec, 'one', None), ('width', 'width', 'int32', None, 'one', None), ('height', 'height', 'int32', None, 'one', None), ('fps', 'fps', 'double', None, 'one', None), ('audio', 'audio', 'message', PaneOpenResponse.Video.Audio, 'opt', None))
 PaneOpenResponse.Call.Sound._SPEC = (('codec', 'codec', 'enum', PaneOpenResponse.Call.Sound.Codec, 'one', None), ('rate', 'rate', 'int32', None, 'one', None), ('channels', 'channels', 'int32', None, 'one', None))
 PaneOpenResponse.Call._SPEC = (('down', 'down', 'message', PaneOpenResponse.Call.Sound, 'opt', None), ('up', 'up', 'message', PaneOpenResponse.Call.Sound, 'opt', None))
-PaneOpenResponse._SPEC = (('format', 'format', 'enum', PaneFormat, 'one', None), ('title', 'title', 'string', None, 'opt', None), ('content', 'content', 'message', PaneContent, 'opt', 'first'), ('page', 'page', 'message', PaneOpenResponse.Page, 'opt', 'first'), ('video', 'video', 'message', PaneOpenResponse.Video, 'opt', 'first'), ('call', 'call', 'message', PaneOpenResponse.Call, 'opt', 'first'))
+PaneOpenResponse._SPEC = (('format', 'format', 'enum', PaneFormat, 'one', None), ('title', 'title', 'string', None, 'opt', None), ('content', 'content', 'message', PaneContent, 'opt', 'first'), ('page', 'page', 'message', PaneOpenResponse.Page, 'opt', 'first'), ('video', 'video', 'message', PaneOpenResponse.Video, 'opt', 'first'), ('call', 'call', 'message', PaneOpenResponse.Call, 'opt', 'first'), ('control', 'control', 'bool', None, 'opt', None))
 PaneOpenResponse._ONEOFS = {'first': ('content', 'page', 'video', 'call')}
 PaneInputRequest._SPEC = (('pane', 'pane', 'message', PaneRef, 'opt', None), ('seq', 'seq', 'int64', None, 'one', None), ('event', 'event', 'message', PaneInput, 'opt', None))
 PaneInputResponse._SPEC = ()
@@ -2356,8 +2395,9 @@ HealthCheckRequest._SPEC = (('people', 'people', 'message', MemberRef, 'rep', No
 HealthCheckResponse._SPEC = (('parts', 'parts', 'message', Health.Part, 'rep', None),)
 HealthFixRequest._SPEC = (('part', 'part', 'string', None, 'one', None), ('action', 'action', 'enum', Health.Action, 'one', None), ('force', 'force', 'bool', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None))
 HealthFixResponse._SPEC = (('message', 'message', 'string', None, 'one', None), ('url', 'url', 'string', None, 'opt', None))
-CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('redirect_uri', 'redirectUri', 'string', None, 'one', None))
-CredentialsSignInResponse._SPEC = (('url', 'url', 'string', None, 'one', None), ('prompt', 'prompt', 'string', None, 'opt', None), ('waits', 'waits', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None), ('state', 'state', 'string', None, 'opt', None))
+CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('redirect_uri', 'redirectUri', 'string', None, 'one', None), ('start', 'start', 'string', None, 'opt', None))
+CredentialsSignInResponse.Pane._SPEC = (('open', 'open', 'string', None, 'one', None), ('target', 'target', 'struct', None, 'opt', None))
+CredentialsSignInResponse._SPEC = (('url', 'url', 'string', None, 'one', None), ('prompt', 'prompt', 'string', None, 'opt', None), ('waits', 'waits', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None), ('state', 'state', 'string', None, 'opt', None), ('pane', 'pane', 'message', CredentialsSignInResponse.Pane, 'opt', None))
 CredentialsCodeRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('code', 'code', 'string', None, 'one', None))
 CredentialsCodeResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 CredentialsWaitRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None))

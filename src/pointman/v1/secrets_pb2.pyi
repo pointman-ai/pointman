@@ -3,6 +3,7 @@ import datetime
 from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
+from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
@@ -135,6 +136,18 @@ class SecretSummary(_message.Message):
     expired: bool
     def __init__(self, name: _Optional[str] = ..., id: _Optional[str] = ..., version: _Optional[int] = ..., status: _Optional[_Union[SecretVersion.Status, str]] = ..., shared: _Optional[bool] = ..., expired: _Optional[bool] = ...) -> None: ...
 
+class SecretField(_message.Message):
+    __slots__ = ("name", "title", "plain", "optional")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    PLAIN_FIELD_NUMBER: _ClassVar[int]
+    OPTIONAL_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    title: str
+    plain: bool
+    optional: bool
+    def __init__(self, name: _Optional[str] = ..., title: _Optional[str] = ..., plain: _Optional[bool] = ..., optional: _Optional[bool] = ...) -> None: ...
+
 class SealTarget(_message.Message):
     __slots__ = ("machine", "key")
     MACHINE_FIELD_NUMBER: _ClassVar[int]
@@ -152,7 +165,7 @@ class Seal(_message.Message):
     def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., sealed: _Optional[str] = ...) -> None: ...
 
 class SignIn(_message.Message):
-    __slots__ = ("id", "state", "job", "url", "prompt", "code", "waits", "secret", "version", "error")
+    __slots__ = ("id", "state", "job", "url", "prompt", "code", "waits", "secret", "version", "error", "pane")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[SignIn.State]
@@ -171,6 +184,13 @@ class SignIn(_message.Message):
     STATE_STORING: SignIn.State
     STATE_DONE: SignIn.State
     STATE_FAILED: SignIn.State
+    class Pane(_message.Message):
+        __slots__ = ("open", "target")
+        OPEN_FIELD_NUMBER: _ClassVar[int]
+        TARGET_FIELD_NUMBER: _ClassVar[int]
+        open: str
+        target: _struct_pb2.Struct
+        def __init__(self, open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     JOB_FIELD_NUMBER: _ClassVar[int]
@@ -181,6 +201,7 @@ class SignIn(_message.Message):
     SECRET_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     id: str
     state: SignIn.State
     job: _refs_pb2.JobRef
@@ -191,4 +212,5 @@ class SignIn(_message.Message):
     secret: _refs_pb2.SecretRef
     version: int
     error: str
-    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[SignIn.State, str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., url: _Optional[str] = ..., prompt: _Optional[str] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., error: _Optional[str] = ...) -> None: ...
+    pane: SignIn.Pane
+    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[SignIn.State, str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., url: _Optional[str] = ..., prompt: _Optional[str] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., error: _Optional[str] = ..., pane: _Optional[_Union[SignIn.Pane, _Mapping]] = ...) -> None: ...

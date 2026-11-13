@@ -116,6 +116,11 @@ for line in sys.stdin:
         # one that comes back by redirect (MB-816): its link goes back to the redirect_uri it's given, with a state
         state = "St-8_x.y~" * 4 if p["label"] == "redirect" else "short"
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://accounts.example/auth?redirect_uri=" + p["redirectUri"], "state": state}})
+    elif meth == "credentials.sign_in" and p["label"] in ("pane", "elsewhere"):
+        # one that signs in in a pane of its own (EXT-156), at the page the person typed, if they typed one
+        pane = {"open": "signin" if p["label"] == "pane" else "nope", "target": {"session": p["session"]["id"]}}
+        said = "Sign in at " + p.get("start", "no start") + ", then tap Save"
+        send({"jsonrpc": "2.0", "id": i, "result": {"pane": pane, "prompt": said}})
     elif meth == "credentials.sign_in":
         send({"jsonrpc": "2.0", "id": i, "result": {"url": "https://sign.in/x?l=" + p["label"], "prompt": "Paste it"}})
     elif meth in ("notes.changed", "syncs.changed"):
@@ -370,11 +375,63 @@ async fn sign_in_job(
     rid: i64,
     label: &str,
 ) -> Value {
-    let params = json!({"ext": "demo", "form": "account", "label": label, "sign_in": format!("si_{rid}")});
+    sign_in_job_at(core, ctl, node, rid, label, None).await
+}
+
+/// The same, starting at the page the person typed (`start`, EXT-156).
+async fn sign_in_job_at(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    label: &str,
+    start: Option<&str>,
+) -> Value {
+    let mut params = json!({"ext": "demo", "form": "account", "label": label, "sign_in": format!("si_{rid}")});
+    if let Some(start) = start {
+        params["start"] = json!(start);
+    }
     ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": "credential.sign_in", "params": params}))).unwrap();
     let path = format!("/v1/node/requests/{rid}");
     let done = core.call(20.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string()).await;
     done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()))["body"].clone()
+}
+
+/// EXT-156: a sign-in starts at the page the person typed (`start`, https only), and the extension may answer with one
+/// of its own panes to sign in in, in place of a link: the result has the pane and the prompt, and no url. A pane that
+/// isn't one of its own, or a start that isn't https, is refused.
+#[tokio::test]
+async fn a_sign_in_starts_where_the_person_said_and_may_answer_with_a_pane() {
+    let dir = Scratch::new("signpane");
+    setup(&dir);
+    let with = format!("{MANIFEST}\n[[panes]]\nid = \"signin\"\ntitle = \"Sign in\"\nformat = \"video\"\n");
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), with).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+
+    let done = sign_in_job_at(&mut core, &ctl, &node, 701, "pane", Some("https://app.example/login?next=/")).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(
+        done["result"],
+        json!({"pane": {"open": "signin", "target": {"session": "si_701"}}, "item": "demo.pane",
+               "prompt": "Sign in at https://app.example/login?next=/, then tap Save"}),
+        "the extension heard the page, and its pane comes back in place of a link"
+    );
+    let done = sign_in_job_at(&mut core, &ctl, &node, 702, "pane", None).await;
+    assert_eq!(done["result"]["prompt"], "Sign in at no start, then tap Save", "no start: none sent");
+    // a pane that isn't one of its own
+    let done = sign_in_job_at(&mut core, &ctl, &node, 703, "elsewhere", Some("https://app.example/")).await;
+    assert_eq!(done["status"], "failed", "{done}");
+    assert!(done["message"].as_str().unwrap().contains("isn't one of its panes"), "{done}");
+    // only an https page, never sent on
+    for (rid, bad) in [(704, "http://app.example/login"), (705, "https:///login"), (706, "https://app.example/a b")] {
+        let done = sign_in_job_at(&mut core, &ctl, &node, rid, "pane", Some(bad)).await;
+        assert_eq!(done["status"], "failed", "{bad}: {done}");
+        assert!(done["message"].as_str().unwrap().starts_with("start:"), "{bad}: {done}");
+    }
 }
 
 /// MB-841: a sign-in form with `shared_client = "google"` uses core's shared client. Its sign-in comes back to the

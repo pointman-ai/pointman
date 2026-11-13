@@ -13,6 +13,7 @@ from ..server.v1 import extensions as v1_ext
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.extensions import ReleaseIn
 from ..server.v1.models import ExtensionInstallIn, ExtensionNodesIn, ExtensionSignInStart, McpExtensionIn
+from . import secrets as sec
 from .agents import body, enum, handle_of, member_ids, page, paged, put, struct
 from .convert import linked, stamp
 from .routes import Call
@@ -363,12 +364,14 @@ def sign_in_pb(s) -> secrets_pb2.SignIn:
     for f in ("url", "prompt", "code", "version", "error"):
         put(out, f, getattr(s, f))
     put(out, "secret", s.item)
+    sec.pane_into(out, s.pane)
     return out
 
 
 async def CreateSignIn(req: svc.CreateSignInRequest, x: Call) -> svc.CreateSignInResponse:
     given = {"form": req.form if req.HasField("form") else None, "label": req.label if req.HasField("label") else "",
-             **({"nodes": nodes_of(req)} if req.nodes else {})}
+             **({"nodes": nodes_of(req)} if req.nodes else {}),
+             **({"start": req.start} if req.HasField("start") else {})}
     s = await v1_ext.start_sign_in(req.extension.id, body(ExtensionSignInStart, **given), x.request, w=x.w, p=x.p)
     return svc.CreateSignInResponse(sign_in=sign_in_pb(s))
 

@@ -782,6 +782,10 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
             if let Some(v) = given(d, "direct") {
                 o.direct = direct(v)?.into();
             }
+            // a video pane people may control (EXT-156)
+            if let Some(v) = given(d, "control") {
+                o.control = Some(boolean(v)?);
+            }
             o.into()
         }
         "title" => pc::Title { title: text_or(d, "title", "")?, ..Default::default() }.into(),
@@ -1369,6 +1373,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
                 o.insert("call".into(), json!({"down": audio_out(&c.down), "up": audio_out(&c.up)}));
             }
             insert_some(&mut o, "direct", x.direct.as_option().map(direct_out));
+            insert_some(&mut o, "control", x.control);
             o.insert("title".into(), x.title.as_str().into());
             "opened"
         }

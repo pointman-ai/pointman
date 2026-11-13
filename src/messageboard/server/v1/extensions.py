@@ -666,7 +666,8 @@ def _account_sign_in(c, w: Workspace, p, ext: str, body: ExtensionSignInStart) -
                                         "has somewhere to be sealed")
     try:
         with core_db.transaction(c):
-            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]))
+            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]),
+                                 body.start)
     except sign_ins.SignInError as e:
         raise sign_in_error(e) from None
     return sign_in_out(c, sign_ins.row(c, sid))

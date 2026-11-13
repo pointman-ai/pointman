@@ -139,6 +139,13 @@ fn redirect_state(s: &str) -> bool {
     (16..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
 }
 
+/// The page a sign-in starts at (EXT-156), as core's sign_ins.start_page: an https link with a host, at most 2,048
+/// characters, no spaces or control characters.
+fn start_page(s: &str) -> bool {
+    let host = s.strip_prefix("https://").map(|rest| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    s.len() <= 2048 && host.is_some_and(|h| !h.is_empty()) && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
 const BARE_KINDS: &[&str] = &["publish", "rescan"];
@@ -2679,10 +2686,18 @@ impl Extensions {
         }))
     }
 
-    /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
+    /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py), or one of its
+    /// panes to sign in in (EXT-156).
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
         let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        // the page the person typed in the form's Sign-in page row (EXT-156): https only, as core checked it
+        let start = p.start.clone().filter(|s| !s.is_empty());
+        if let Some(s) = start.as_deref() {
+            if !start_page(s) {
+                return Err("start: the sign-in page's https link".into());
+            }
+        }
         let mut redirect_uri = self.redirect_or_refuse()?;
         // a form with a shared client comes back to the shared client's redirect_uri (the cloud's callback, which
         // routes it to this core) when core has one; core's own on a 404 (a self-hosted core); refused on anything else
@@ -2702,10 +2717,39 @@ impl Extensions {
             // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816), or the
             // shared client's (MB-841)
             redirect_uri,
+            start,
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
         let name = &host.manifest.extension.name;
+        // one that signs in in a pane of its own (EXT-156): the apps open it beside the form, and Save sends the code
+        // "save". Only one of its own panes, and nothing to open or paste besides.
+        if let Some(pane) = got.pane.as_option() {
+            if got.waits || got.state.as_deref().is_some_and(|s| !s.is_empty()) {
+                return Err(format!("{name} said its sign-in is in a pane and also waits or comes back by redirect"));
+            }
+            if host.manifest.pane(&pane.open).is_none() {
+                return Err(format!(
+                    "{name} gave the pane {:?} to sign in in, which isn't one of its panes",
+                    pane.open
+                ));
+            }
+            let said = "Sign in in the pane, then tap Save.";
+            let prompt: String =
+                got.prompt.as_deref().filter(|p| !p.is_empty()).unwrap_or(said).chars().take(200).collect();
+            let out = CredentialSignInResult {
+                prompt,
+                secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(),
+                pane: crate::types::pointman::v1::sign_in::Pane {
+                    open: pane.open.clone(),
+                    target: pane.target.clone(),
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            };
+            return Ok((format!("Sign in in {name}'s pane for {item}"), jobparams::value(&out)));
+        }
         let url = Some(got.url.as_str()).filter(|u| u.starts_with("https://"));
         let url = url.ok_or_else(|| format!("{name} didn't give a sign-in link"))?;
         // one that comes back by redirect (MB-816): its state goes up in the result, which core takes out and keeps

@@ -1627,6 +1627,13 @@
    "AskSecret": {
     "description": "A secret an agent needs; it never passes through the post.",
     "properties": {
+     "fields": {
+      "description": "The values it asked for by name (MB-926): the form's first rows.",
+      "items": {
+       "$ref": "#/components/schemas/SecretField"
+      },
+      "type": "array"
+     },
      "name": {
       "type": "string"
      },
@@ -1638,6 +1645,13 @@
    },
    "AskSecretRequest": {
     "properties": {
+     "fields": {
+      "description": "The values you need by name, for a login with several (MB-926): the card's form starts with these rows (the person may add more), and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{NAME: value},\"plain\":[…]}. Names are unique, like URL, EMAIL, PASSWORD; at most 12.",
+      "items": {
+       "$ref": "#/components/schemas/SecretField"
+      },
+      "type": "array"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "What the vault calls it, like GRAFANA_API_KEY."
@@ -4954,6 +4968,10 @@
       },
       "type": "array"
      },
+     "start": {
+      "description": "Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.",
+      "type": "string"
+     },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
      }
@@ -5324,6 +5342,10 @@
      },
      "signIn": {
       "$ref": "#/components/schemas/SignInRef"
+     },
+     "start": {
+      "description": "The https page it starts at, as the person typed it (EXT-156).",
+      "type": "string"
      }
     },
     "required": [
@@ -5337,6 +5359,10 @@
      "code": {
       "description": "A code to show while it waits.",
       "type": "string"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/SignInPane",
+      "description": "Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form."
      },
      "prompt": {
       "type": "string"
@@ -13383,6 +13409,10 @@
       "format": "int32",
       "type": "integer"
      },
+     "open": {
+      "description": "An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {\"kind\":\"env\",\"vars\":{name: value},\"plain\":[shown names]}.",
+      "type": "boolean"
+     },
      "placeholder": {
       "type": "string"
      },
@@ -14879,6 +14909,10 @@
      "call": {
       "$ref": "#/components/schemas/PaneCtlFrameOpenedCall",
       "description": "A call pane's sound, each way (docs/dev/call.md)."
+     },
+     "control": {
+      "description": "A video pane its extension lets people control (EXT-156): the apps offer Control from this.",
+      "type": "boolean"
      },
      "direct": {
       "$ref": "#/components/schemas/DirectPath",
@@ -18440,6 +18474,28 @@
     },
     "type": "object"
    },
+   "SecretField": {
+    "description": "One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a row, and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{name: value},\"plain\":[shown names]}.",
+    "properties": {
+     "name": {
+      "description": "The variable it's kept as in the record: URL, EMAIL, PASSWORD.",
+      "type": "string"
+     },
+     "optional": {
+      "description": "May be left empty, and an empty one isn't stored.",
+      "type": "boolean"
+     },
+     "plain": {
+      "description": "Shown as it's typed (a URL, an email); hidden otherwise.",
+      "type": "boolean"
+     },
+     "title": {
+      "description": "What the form calls it: Sign-in page; unset: its name.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "SecretKind": {
     "description": "Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE",
     "type": "string"
@@ -19127,6 +19183,10 @@
       "$ref": "#/components/schemas/JobRef",
       "description": "The node's job that starts it."
      },
+     "pane": {
+      "$ref": "#/components/schemas/SignInPane",
+      "description": "Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code \"save\"."
+     },
      "prompt": {
       "description": "What to tell the person about the code.",
       "type": "string"
@@ -19150,6 +19210,18 @@
      "waits": {
       "description": "Nothing is sent back: it finishes once the page says yes (EXT-69).",
       "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "SignInPane": {
+    "description": "Which of the extension's [[panes]] to open, and on what.",
+    "properties": {
+     "open": {
+      "type": "string"
+     },
+     "target": {
+      "type": "object"
      }
     },
     "type": "object"
@@ -37504,7 +37576,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them, for an extension's form such as browser.<label>. Agents only.",
     "tags": [
      "SecretService"
     ]
@@ -37692,7 +37764,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them, for an extension's form such as browser.<label>. Agents only.",
     "tags": [
      "SecretService"
     ]

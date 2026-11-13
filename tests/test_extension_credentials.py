@@ -127,3 +127,60 @@ def test_a_forms_fields_reach_the_typed_node_hidden_unless_said():
                                                                          False)
     assert (password.name, password.plain) == ("PASSWORD", False)
     assert not typed_account.fields
+
+
+OPEN = '''
+[permissions]
+secrets = ["accounts.*"]
+
+[[credentials]]
+id = "login"
+title = "Test login"
+help = "Add the values its sign-in needs, each by name."
+item = "accounts.{label}"
+needed = 0
+open = true
+sign_in = true
+'''
+
+
+def test_an_open_form_lets_the_person_name_the_values():
+    """MB-926 (James, thread 40337 [56910]: "the form fields for every task can be completely different"): an open
+    form has no value of its own, may sign in itself (EXT-156), and its fields are only the rows it starts with."""
+    login = manifest(OPEN).credentials[0]
+    assert (login.open, login.sign_in, login.fields) == (True, True, [])
+    assert manifest().credentials[0].open is False                                         # closed unless said
+    rows = manifest(OPEN + '\n[[credentials.fields]]\nname = "URL"\ntitle = "Sign-in page"\nplain = true\n')
+    assert [(f.name, f.plain) for f in rows.credentials[0].fields] == [("URL", True)]     # its first rows, with sign_in
+    for old, new, why in (("open = true", 'open = true\nvalue = ".+"', "an open form has no value of its own"),
+                          ("open = true", 'open = true\nplaceholder = "x"', "an open form has no placeholder")):
+        with pytest.raises(ManifestError, match=re.escape(why)):
+            manifest(OPEN.replace(old, new, 1))
+    twice = OPEN + "".join('\n[[credentials.fields]]\nname = "URL"\ntitle = "x"\n' for _ in range(2))
+    with pytest.raises(ManifestError, match="fields name 'URL' appears twice"):
+        manifest(twice)
+    many = OPEN + "".join(f'\n[[credentials.fields]]\nname = "F{i}"\ntitle = "x"\n' for i in range(13))
+    with pytest.raises(ManifestError, match="fields"):
+        manifest(many)                                                                      # 13 first rows: at most 12
+    # a form with set fields still has no sign_in of its own (MB-912): only an open one signs in beside them
+    with pytest.raises(ManifestError, match="has no sign_in of its own"):
+        manifest(FIELDS.replace("needed = 0", "needed = 0\nsign_in = true", 1))
+
+
+def test_an_open_form_reaches_the_typed_node_open_only_when_said():
+    """The heartbeat always says `open`; core keeps it only as a real true, and the typed node carries it
+    (nodes.proto Credential.open), beside its first rows."""
+    from messageboard.server.v1 import people
+    from messageboard.server.v1.models import NodeOut
+    from messageboard.typed.nodes import node_pb
+    sent = [{"id": "login", "title": "Test login", "item": "browser.{label}", "needed": 0, "sign_in": True,
+             "open": True, "fields": [{"name": "URL", "title": "Sign-in page", "plain": True}]},
+            {"id": "account", "title": "Claude account", "item": "rota.{label}", "open": "yes"},
+            {"id": "old", "title": "From an older node", "item": "x.{label}"}]
+    login, account, old = people._credentials(sent)
+    assert (login["open"], login["sign_in"], login["fields"][0]["name"]) == (True, True, "URL")
+    assert (account["open"], old["open"]) == (False, False)              # only a real true; an older node's: closed
+    n = NodeOut(id="node_1", name="air", online=True, extensions=[{"id": "browser", "credentials": [login, account]}])
+    typed_login, typed_account = node_pb(None, n, agents={}).extensions[0].credentials
+    assert (typed_login.open, typed_login.sign_in, [f.name for f in typed_login.fields]) == (True, True, ["URL"])
+    assert typed_account.open is False

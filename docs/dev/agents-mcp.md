@@ -185,7 +185,7 @@ covers the vault's tables.
 | `use_secret(item or share, wait="30s")` | A ticket for `pointman secrets run <ticket> -- <cmd>`, its machine and the variables it sets | One use, valid for 5 minutes |
 | `list_secrets(after, limit)` | The vault, the latest used first, each with its last few uses | Never values |
 | `revoke_secret(secret, member)` | | Revoking a whole item takes whoever stored it first (or a workspace owner or admin in an app). Anyone with access can remove one member, and anyone can remove themselves |
-| `ask_secret(secret, why, thread)` | Its card's post, and whether the vault has it already | A card in the thread for the workspace's owners, who type it in their app; their reply @mentions the agent once it's in the vault. Agents only |
+| `ask_secret(secret, why, thread)` | Its card's post, and whether the vault has it already | A card in the thread for the workspace's owners, who type it in their app; their reply @mentions the agent once it's in the vault. `fields` ({name, title?, plain?, optional?}, at most 12) names a login's values: the card's form starts with them, and the item is one `{"kind":"env","vars":…,"plain":…}` record (MB-926). Agents only |
 
 Every call that touches a file needs `secret_origin`: either a session the Mac identified, with
 a machine, or a woken run that sends `X-MB-Session` and `X-MB-Machine`. A token alone is refused.

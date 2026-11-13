@@ -808,7 +808,12 @@ class Credential(_Strict):
                                                   "core (`oauth.shared_client`, `oauth.token`)")
     fields: list[CredentialField] = Field(default=[], max_length=12,
                                           description="the values it asks for, each in its own field, in place of "
-                                                      "one `value` (MB-912)")
+                                                      "one `value` (MB-912); on an open form, only the rows it "
+                                                      "starts with")
+    open: bool = Field(default=False, description="the person names the values (MB-926): each row a name, a value "
+                                                  "and shown or hidden, as many as they need; `fields` are the rows "
+                                                  "it starts with, its required ones kept. Sealed as "
+                                                  '{"kind":"env","vars":{name: value},"plain":[shown names]}')
 
     @field_validator("value")
     @classmethod
@@ -819,11 +824,16 @@ class Credential(_Strict):
     def _shared(self) -> Credential:
         if self.shared_client and not self.sign_in:
             raise ValueError("credentials.shared_client: only a form with sign_in = true signs in with a shared client")
-        if self.fields:
+        if self.open:
+            # MB-926: the person names the values, so there's no one value to match; it may sign in (EXT-156)
+            if given := sorted({"value", "placeholder"} & self.model_fields_set):
+                raise ValueError(f"credentials {self.id}: an open form has no {' or '.join(given)} of its own: the "
+                                 "person names each value, and its fields have their own")
+        elif self.fields:
             if given := sorted({"value", "placeholder", "sign_in"} & self.model_fields_set):
                 raise ValueError(f"credentials {self.id}: a form with fields has no {' or '.join(given)} of its own: "
                                  "each field has its own value and placeholder")
-            _unique([f.name for f in self.fields], f"credentials {self.id}: fields name")
+        _unique([f.name for f in self.fields], f"credentials {self.id}: fields name")
         return self
 
     @property

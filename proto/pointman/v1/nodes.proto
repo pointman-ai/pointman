@@ -97,6 +97,9 @@ message Node {
       // May be left empty, and an empty one isn't stored.
       bool optional = 6;
     }
+    // An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it
+    // starts with (the required ones stay). Sealed as {"kind":"env","vars":{name: value},"plain":[shown names]}.
+    bool open = 11;
   }
   message Publishing {
     // The folder it watches.

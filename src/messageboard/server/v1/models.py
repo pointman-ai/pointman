@@ -91,8 +91,9 @@ class NodeOut(BaseModel):
     extensions: list[dict] = Field([], description="the integrations it runs, as it last reported them (on the "
                                                   "stream, or the Python node's heartbeat): id, version, state, and "
                                                   "`credentials` (forms a person fills in: id, title, help, item, "
-                                                  "value, placeholder, needed, have, sign_in, and `fields` for a "
-                                                  "form that asks for several values) when it has any")
+                                                  "value, placeholder, needed, have, sign_in, open (the person "
+                                                  "names the values), and `fields` for a form that asks for several "
+                                                  "values) when it has any")
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
     sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions")
@@ -309,8 +310,10 @@ class PostOut(BaseModel):
                                                    "empty for an older post until the backfill reaches it")
     decision: DecisionOut | None = None
     secret_request: dict | None = Field(None, description="an agent asking for a secret (ask_secret): {name, "
-                                                          "why, by, status: open | stored, stored_by}; the apps "
-                                                          "draw it as a card with Add it")
+                                                          "why, by, status: open | stored, stored_by, fields: the "
+                                                          "values it named, [{name, title?, plain, optional}], "
+                                                          "the form's first rows (MB-926)}; the apps draw it as a "
+                                                          "card with Add it")
     machine: str | None = Field(None, description="the computer an agent posted from")
     links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
                                                                  "links, drawn as chips under it")
@@ -1514,6 +1517,9 @@ class ExtensionSignInStart(BaseModel):
     form: str | None = Field(None, min_length=1, max_length=64,
                              description="the credential form's id (the node's `credentials`)")
     label: str = Field("", max_length=32, description="for a form whose item has {label}: which account")
+    start: str | None = Field(None, max_length=2048, pattern=r"^https://",
+                              description="where its sign-in starts (EXT-156): the https page the person typed in "
+                                          "the form's Sign-in page row, which the extension opens")
 
 
 class ExtensionSignInOut(BaseModel):
@@ -1532,6 +1538,9 @@ class ExtensionSignInOut(BaseModel):
     item: str | None = Field(None, description="the vault item it stores, like rota.work")
     version: int | None = Field(None, description="the version stored, once done")
     error: str | None = None
+    pane: dict | None = Field(None, description="sign in in this pane of the extension, in place of `url` (EXT-156): "
+                                                "{open, target}, opened on the sign-in's machine beside the form "
+                                                "with Control on; Save sends the code \"save\"")
 
 
 class ExtensionSignInCode(BaseModel):

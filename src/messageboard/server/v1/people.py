@@ -595,10 +595,11 @@ def _fields(raw) -> list[dict]:
 
 def _credentials(raw) -> list[dict]:
     """An extension's credential forms as its node reported them (MB-154; patchbay, thread 2255 [2807]):
-    {id, title, help, item, value, placeholder, needed, have, sign_in, fields}, only those keys, sizes capped. The
-    apps draw the sheet from them; `have` counts the items this machine holds a seal of, `sign_in` says the
-    extension signs the person in itself, so the sheet offers Sign in (MB-216), and `fields` are the values a form
-    asks for one by one (MB-912), each with its own pattern."""
+    {id, title, help, item, value, placeholder, needed, have, sign_in, open, fields}, only those keys, sizes capped.
+    The apps draw the sheet from them; `have` counts the items this machine holds a seal of, `sign_in` says the
+    extension signs the person in itself, so the sheet offers Sign in (MB-216), `fields` are the values a form
+    asks for one by one (MB-912), each with its own pattern, and `open` says the person names the values, `fields`
+    being only the rows it starts with (MB-926): true only when the node said so."""
     out = []
     for c in raw[:10] if isinstance(raw, list) else []:
         if not isinstance(c, dict) or not isinstance(c.get("id"), str):
@@ -607,6 +608,7 @@ def _credentials(raw) -> list[dict]:
         for k in ("needed", "have"):
             form[k] = c[k] if isinstance(c.get(k), int) and 0 <= c[k] <= 1000 else 0
         form["sign_in"] = c.get("sign_in") is True
+        form["open"] = c.get("open") is True
         if fields := _fields(c.get("fields")):
             form["fields"] = fields
         out.append(form)

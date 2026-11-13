@@ -334,6 +334,8 @@ message PaneOpenResponse {
     Video video = 5;
     Call call = 6;
   }
+  // A video pane people may control (EXT-156): the apps offer Control, and its inputs come as PaneInput.
+  optional bool control = 7;
 
   // A page pane: its files, served to the app's web view by the node.
   message Page {
@@ -578,10 +580,13 @@ message CredentialsSignInRequest {
   pointman.v1.SignInRef session = 4;
   // Core's /oauth/callback, always sent: a link that comes back by redirect sends the browser there (MB-816).
   string redirect_uri = 5;
+  // The https page the person typed in the form's Sign-in page row, to start at (EXT-156); unset: none typed.
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 
 message CredentialsSignInResponse {
-  string url = 1 [(buf.validate.field).string.prefix = "https://"];
+  // The page to sign in on; unset with `pane`.
+  string url = 1 [(buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE, (buf.validate.field).string.prefix = "https://"];
   // What to tell the person; unset: "Sign in, then paste the code the page shows."
   optional string prompt = 2 [(buf.validate.field).string.max_len = 200];
   // It finishes by itself (CredentialsWait), and `code` is what the person enters on the page.
@@ -590,6 +595,17 @@ message CredentialsSignInResponse {
   // The link comes back by redirect, to `redirect_uri` with this state and a code (MB-816): nothing to paste, and the
   // code goes to CredentialsCode. Opaque and URL-safe; core keeps it in memory only, until the sign-in ends.
   optional string state = 5 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._~-]{16,128}$"];
+  // Sign in in one of its own panes, in place of `url` (EXT-156): the apps open it on this machine beside the form,
+  // with Control on, and show `prompt` and Save. Save sends CredentialsCode with the code "save", and its value is
+  // what's sealed.
+  optional Pane pane = 6;
+
+  message Pane {
+    // Which of its [[panes]].
+    string open = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,63}$"];
+    // What it opens on: {"session": "<id>"}.
+    google.protobuf.Struct target = 2;
+  }
 }
 
 message CredentialsCodeRequest {

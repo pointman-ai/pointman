@@ -1608,6 +1608,10 @@ impl Panes {
             let shape = video_shape(first).map_err(|why| format!("{} sent {why}", live.ext))?;
             video.set_sound(shape.get("audio").is_some());
             let mut opened = json!({"format": format, "title": title, "video": shape});
+            // a pane its extension lets people control (EXT-156): the apps offer Control from this, not its id
+            if answer.control == Some(true) {
+                opened["control"] = json!(true);
+            }
             let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
             if let Some(d) = terminals.pane_opened(video.clone()).await {
                 opened["direct"] = d;

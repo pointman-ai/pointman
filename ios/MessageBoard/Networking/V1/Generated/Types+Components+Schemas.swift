@@ -2593,6 +2593,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskSecret`.
         internal struct AskSecret: Codable, Hashable, Sendable {
+            /// The values it asked for by name (MB-926): the form's first rows.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecret/fields`.
+            internal var fields: [Components.Schemas.SecretField]?
             /// - Remark: Generated from `#/components/schemas/AskSecret/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskSecret/why`.
@@ -2600,16 +2604,20 @@ extension Components {
             /// Creates a new `AskSecret`.
             ///
             /// - Parameters:
+            ///   - fields: The values it asked for by name (MB-926): the form's first rows.
             ///   - name:
             ///   - why:
             internal init(
+                fields: [Components.Schemas.SecretField]? = nil,
                 name: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
+                self.fields = fields
                 self.name = name
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
+                case fields
                 case name
                 case why
             }
@@ -7522,6 +7530,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/nodes`.
             internal var nodes: [Components.Schemas.MachineRef]?
+            /// Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/start`.
+            internal var start: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSignInRequest`.
@@ -7531,18 +7543,21 @@ extension Components {
             ///   - form: One of its accounts: the credential form's id.
             ///   - label: For a form whose item has {label}: which account.
             ///   - nodes: The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
+            ///   - start: Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
             ///   - workspace:
             internal init(
                 _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
                 nodes: [Components.Schemas.MachineRef]? = nil,
+                start: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self._extension = _extension
                 self.form = form
                 self.label = label
                 self.nodes = nodes
+                self.start = start
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -7550,6 +7565,7 @@ extension Components {
                 case form
                 case label
                 case nodes
+                case start
                 case workspace
             }
         }
@@ -8046,6 +8062,10 @@ extension Components {
             internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/signIn`.
             internal var signIn: Components.Schemas.SignInRef
+            /// The https page it starts at, as the person typed it (EXT-156).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/start`.
+            internal var start: Swift.String?
             /// Creates a new `CredentialSignInParams`.
             ///
             /// - Parameters:
@@ -8054,18 +8074,21 @@ extension Components {
             ///   - label:
             ///   - person:
             ///   - signIn:
+            ///   - start: The https page it starts at, as the person typed it (EXT-156).
             internal init(
                 _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
                 person: Components.Schemas.MemberRef? = nil,
-                signIn: Components.Schemas.SignInRef
+                signIn: Components.Schemas.SignInRef,
+                start: Swift.String? = nil
             ) {
                 self._extension = _extension
                 self.form = form
                 self.label = label
                 self.person = person
                 self.signIn = signIn
+                self.start = start
             }
             internal enum CodingKeys: String, CodingKey {
                 case _extension = "extension"
@@ -8073,6 +8096,7 @@ extension Components {
                 case label
                 case person
                 case signIn
+                case start
             }
         }
         /// - Remark: Generated from `#/components/schemas/CredentialSignInResult`.
@@ -8081,6 +8105,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/code`.
             internal var code: Swift.String?
+            /// Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/pane`.
+            internal var pane: Components.Schemas.SignInPane?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
             internal var prompt: Swift.String?
             /// The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
@@ -8107,6 +8135,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - code: A code to show while it waits.
+            ///   - pane: Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
             ///   - prompt:
             ///   - providerUrl: The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
             ///   - redirects: It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
@@ -8116,6 +8145,7 @@ extension Components {
             ///   - waits:
             internal init(
                 code: Swift.String? = nil,
+                pane: Components.Schemas.SignInPane? = nil,
                 prompt: Swift.String? = nil,
                 providerUrl: Swift.String? = nil,
                 redirects: Swift.Bool? = nil,
@@ -8125,6 +8155,7 @@ extension Components {
                 waits: Swift.Bool? = nil
             ) {
                 self.code = code
+                self.pane = pane
                 self.prompt = prompt
                 self.providerUrl = providerUrl
                 self.redirects = redirects
@@ -8135,6 +8166,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case code
+                case pane
                 case prompt
                 case providerUrl
                 case redirects
@@ -21075,6 +21107,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeCredential/needed`.
             internal var needed: Swift.Int32?
+            /// An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {"kind":"env","vars":{name: value},"plain":[shown names]}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredential/open`.
+            internal var open: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/placeholder`.
             internal var placeholder: Swift.String?
             /// The vault item it stores, like rota.work.
@@ -21097,6 +21133,7 @@ extension Components {
             ///   - help:
             ///   - id:
             ///   - needed: How many machines need it, and how many have a seal of it.
+            ///   - open: An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {"kind":"env","vars":{name: value},"plain":[shown names]}.
             ///   - placeholder:
             ///   - secret: The vault item it stores, like rota.work.
             ///   - signIn: The extension signs the person in itself: the sheet offers Sign in.
@@ -21108,6 +21145,7 @@ extension Components {
                 help: Swift.String? = nil,
                 id: Swift.String? = nil,
                 needed: Swift.Int32? = nil,
+                open: Swift.Bool? = nil,
                 placeholder: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 signIn: Swift.Bool? = nil,
@@ -21119,6 +21157,7 @@ extension Components {
                 self.help = help
                 self.id = id
                 self.needed = needed
+                self.open = open
                 self.placeholder = placeholder
                 self.secret = secret
                 self.signIn = signIn
@@ -21131,6 +21170,7 @@ extension Components {
                 case help
                 case id
                 case needed
+                case open
                 case placeholder
                 case secret
                 case signIn
@@ -23623,6 +23663,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/call`.
             internal var call: Components.Schemas.PaneCtlFrameOpenedCall?
+            /// A video pane its extension lets people control (EXT-156): the apps offer Control from this.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/control`.
+            internal var control: Swift.Bool?
             /// A video or call pane's: where the app reaches the node for them.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/direct`.
@@ -23643,6 +23687,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - call: A call pane's sound, each way (docs/dev/call.md).
+            ///   - control: A video pane its extension lets people control (EXT-156): the apps offer Control from this.
             ///   - direct: A video or call pane's: where the app reaches the node for them.
             ///   - format:
             ///   - path: A page's: which of its files the app loads.
@@ -23650,6 +23695,7 @@ extension Components {
             ///   - video: A video pane's frames (docs/dev/video.md).
             internal init(
                 call: Components.Schemas.PaneCtlFrameOpenedCall? = nil,
+                control: Swift.Bool? = nil,
                 direct: Components.Schemas.DirectPath? = nil,
                 format: Components.Schemas.PaneFormat? = nil,
                 path: Swift.String? = nil,
@@ -23657,6 +23703,7 @@ extension Components {
                 video: Components.Schemas.PaneCtlFrameOpenedVideo? = nil
             ) {
                 self.call = call
+                self.control = control
                 self.direct = direct
                 self.format = format
                 self.path = path
@@ -23665,6 +23712,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case call
+                case control
                 case direct
                 case format
                 case path
@@ -28517,6 +28565,51 @@ extension Components {
                 case versions
             }
         }
+        /// One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a row, and the item is sealed as one record, {"kind":"env","vars":{name: value},"plain":[shown names]}.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretField`.
+        internal struct SecretField: Codable, Hashable, Sendable {
+            /// The variable it's kept as in the record: URL, EMAIL, PASSWORD.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/name`.
+            internal var name: Swift.String?
+            /// May be left empty, and an empty one isn't stored.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/optional`.
+            internal var optional: Swift.Bool?
+            /// Shown as it's typed (a URL, an email); hidden otherwise.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/plain`.
+            internal var plain: Swift.Bool?
+            /// What the form calls it: Sign-in page; unset: its name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/title`.
+            internal var title: Swift.String?
+            /// Creates a new `SecretField`.
+            ///
+            /// - Parameters:
+            ///   - name: The variable it's kept as in the record: URL, EMAIL, PASSWORD.
+            ///   - optional: May be left empty, and an empty one isn't stored.
+            ///   - plain: Shown as it's typed (a URL, an email); hidden otherwise.
+            ///   - title: What the form calls it: Sign-in page; unset: its name.
+            internal init(
+                name: Swift.String? = nil,
+                optional: Swift.Bool? = nil,
+                plain: Swift.Bool? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.name = name
+                self.optional = optional
+                self.plain = plain
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case optional
+                case plain
+                case title
+            }
+        }
         /// Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE
         ///
         /// - Remark: Generated from `#/components/schemas/SecretKind`.
@@ -29361,6 +29454,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/job`.
             internal var job: Components.Schemas.JobRef?
+            /// Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code "save".
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignIn/pane`.
+            internal var pane: Components.Schemas.SignInPane?
             /// What to tell the person about the code.
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/prompt`.
@@ -29390,6 +29487,7 @@ extension Components {
             ///   - error:
             ///   - id:
             ///   - job: The node's job that starts it.
+            ///   - pane: Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code "save".
             ///   - prompt: What to tell the person about the code.
             ///   - secret: The vault item it stores, like rota.work.
             ///   - state:
@@ -29401,6 +29499,7 @@ extension Components {
                 error: Swift.String? = nil,
                 id: Swift.String? = nil,
                 job: Components.Schemas.JobRef? = nil,
+                pane: Components.Schemas.SignInPane? = nil,
                 prompt: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 state: Components.Schemas.SignInState? = nil,
@@ -29412,6 +29511,7 @@ extension Components {
                 self.error = error
                 self.id = id
                 self.job = job
+                self.pane = pane
                 self.prompt = prompt
                 self.secret = secret
                 self.state = state
@@ -29424,12 +29524,38 @@ extension Components {
                 case error
                 case id
                 case job
+                case pane
                 case prompt
                 case secret
                 case state
                 case url
                 case version
                 case waits
+            }
+        }
+        /// Which of the extension's [[panes]] to open, and on what.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SignInPane`.
+        internal struct SignInPane: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SignInPane/open`.
+            internal var open: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SignInPane/target`.
+            internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `SignInPane`.
+            ///
+            /// - Parameters:
+            ///   - open:
+            ///   - target:
+            internal init(
+                open: Swift.String? = nil,
+                target: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.open = open
+                self.target = target
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case open
+                case target
             }
         }
         /// A sign-in waiting for its account.

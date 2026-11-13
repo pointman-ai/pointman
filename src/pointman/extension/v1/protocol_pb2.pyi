@@ -193,7 +193,7 @@ class PaneViewer(_message.Message):
     def __init__(self, person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class PaneOpenResponse(_message.Message):
-    __slots__ = ("format", "title", "content", "page", "video", "call")
+    __slots__ = ("format", "title", "content", "page", "video", "call", "control")
     class Page(_message.Message):
         __slots__ = ("path", "folder")
         PATH_FIELD_NUMBER: _ClassVar[int]
@@ -263,13 +263,15 @@ class PaneOpenResponse(_message.Message):
     PAGE_FIELD_NUMBER: _ClassVar[int]
     VIDEO_FIELD_NUMBER: _ClassVar[int]
     CALL_FIELD_NUMBER: _ClassVar[int]
+    CONTROL_FIELD_NUMBER: _ClassVar[int]
     format: _panes_pb2.PaneFormat
     title: str
     content: _panes_pb2.PaneContent
     page: PaneOpenResponse.Page
     video: PaneOpenResponse.Video
     call: PaneOpenResponse.Call
-    def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., content: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., page: _Optional[_Union[PaneOpenResponse.Page, _Mapping]] = ..., video: _Optional[_Union[PaneOpenResponse.Video, _Mapping]] = ..., call: _Optional[_Union[PaneOpenResponse.Call, _Mapping]] = ...) -> None: ...
+    control: bool
+    def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., content: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., page: _Optional[_Union[PaneOpenResponse.Page, _Mapping]] = ..., video: _Optional[_Union[PaneOpenResponse.Video, _Mapping]] = ..., call: _Optional[_Union[PaneOpenResponse.Call, _Mapping]] = ..., control: _Optional[bool] = ...) -> None: ...
 
 class PaneInputRequest(_message.Message):
     __slots__ = ("pane", "seq", "event")
@@ -511,32 +513,43 @@ class HealthFixResponse(_message.Message):
     def __init__(self, message: _Optional[str] = ..., url: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInRequest(_message.Message):
-    __slots__ = ("form", "label", "person", "session", "redirect_uri")
+    __slots__ = ("form", "label", "person", "session", "redirect_uri", "start")
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
     REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     form: str
     label: str
     person: _refs_pb2.MemberRef
     session: _refs_pb2.SignInRef
     redirect_uri: str
-    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+    start: str
+    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInResponse(_message.Message):
-    __slots__ = ("url", "prompt", "waits", "code", "state")
+    __slots__ = ("url", "prompt", "waits", "code", "state", "pane")
+    class Pane(_message.Message):
+        __slots__ = ("open", "target")
+        OPEN_FIELD_NUMBER: _ClassVar[int]
+        TARGET_FIELD_NUMBER: _ClassVar[int]
+        open: str
+        target: _struct_pb2.Struct
+        def __init__(self, open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     WAITS_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     waits: bool
     code: str
     state: str
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
+    pane: CredentialsSignInResponse.Pane
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ..., pane: _Optional[_Union[CredentialsSignInResponse.Pane, _Mapping]] = ...) -> None: ...
 
 class CredentialsCodeRequest(_message.Message):
     __slots__ = ("form", "session", "code")
