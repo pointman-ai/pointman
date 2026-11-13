@@ -97,6 +97,7 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
         for block in md::blocks(&src) {
             let inl = match block {
                 md::Block::Heading(_, i) | md::Block::Para(i) | md::Block::Quote(i) | md::Block::Item { text: i, .. } => i,
+                t @ md::Block::Table { .. } => t.joined(),
                 md::Block::Code { .. } | md::Block::Rule => continue,
             };
             for s in &inl.spans {

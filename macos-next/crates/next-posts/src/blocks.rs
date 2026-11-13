@@ -725,13 +725,11 @@ fn table_body(c: &Chart, t: &Table, bx: &Bx, key: &SharedString) -> AnyElement {
     let id = format!("{key}-rows");
     let all = bx.ctx.state.borrow().expanded.contains(&id);
     let shown = if all { t.rows.len() } else { t.rows.len().min(SHOWN) };
-    let numeric: Vec<bool> = (0..t.columns.len())
-        .map(|i| t.rows.iter().all(|r| matches!(r.get(i), Some(Cell::Num(_)) | Some(Cell::Empty) | None)) && !t.rows.is_empty())
-        .collect();
-    // one element for the header and the rows shown (grid.rs): laid out as a whole, not a measured div per cell (VEL-61)
-    let header: Vec<SharedString> =
-        t.columns.iter().map(|name| channel_of(c, name).and_then(|ch| ch.label.clone()).unwrap_or_else(|| name.clone()).into()).collect();
-    let rows: Vec<Vec<SharedString>> = t
+    // the header and the rows shown, as a post's own tables (table.rs: the Mac's one PostTable for both), its cells'
+    // words as markdown; too wide, it scrolls sideways
+    let header: Vec<md::Inline> =
+        t.columns.iter().map(|name| md::inline(&channel_of(c, name).and_then(|ch| ch.label.clone()).unwrap_or_else(|| name.clone()))).collect();
+    let rows: Vec<Vec<md::Inline>> = t
         .rows
         .iter()
         .take(shown)
@@ -739,15 +737,17 @@ fn table_body(c: &Chart, t: &Table, bx: &Bx, key: &SharedString) -> AnyElement {
             (0..t.columns.len())
                 .map(|i| {
                     let f = channel_of(c, &t.columns[i]).and_then(|ch| ch.format.as_option());
-                    r.get(i).map(|v| cell_text(v, f)).unwrap_or_default().into()
+                    md::inline(&r.get(i).map(|v| cell_text(v, f)).unwrap_or_default())
                 })
                 .collect()
         })
         .collect();
-    let mut col = div().flex().flex_col().text_size(rems(0.8125));
-    // its cells pick by drag, ⌘C copying them (select.rs)
-    let tint: gpui::Hsla = with_alpha(p.accent, 0.25).into();
-    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()).picks(bx.ctx.clone(), key.to_string(), tint));
+    let align = vec![md::Align::Leading; header.len()];
+    let table = crate::table::table(header, rows, align, p, bx.ctx, key.to_string(), true);
+    let mut sideways = div().id(SharedString::from(format!("{key}-scroll"))).flex().flex_col().items_start().overflow_x_scroll();
+    // only a sideways swipe scrolls it: the wheel's up and down go on to the thread
+    sideways.style().restrict_scroll_to_axis = Some(true);
+    let mut col = div().flex().flex_col().typed(TypeStyle::Body, p).child(sideways.child(table));
     if t.rows.len() > SHOWN {
         let (ctx, index) = (bx.ctx.clone(), bx.index);
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", t.rows.len()) };

@@ -35,6 +35,7 @@ pub mod secret;
 pub mod secret_ask;
 pub mod select;
 pub mod status;
+pub mod table;
 pub mod text;
 pub mod tiles;
 
@@ -1406,7 +1407,8 @@ impl Screen for ThreadView {
             tables.sort_by(|a, b| a.0.cmp(&b.0));
             for (t, (_, map)) in tables.iter().enumerate().take(10) {
                 let mut rows = vec![];
-                for (r, (cells, words)) in map.cells.iter().zip(&map.words).enumerate().take(49) {
+                let labels = if map.labels.is_empty() { &map.words } else { &map.labels };
+                for (r, (cells, words)) in map.cells.iter().zip(labels).enumerate().take(49) {
                     let mut kids_r = vec![];
                     for (c, (b, w)) in cells.iter().zip(words).enumerate().take(39) {
                         let id = select::table_node(ix, t, Some((r, Some(c))));
@@ -1834,7 +1836,7 @@ mod tests {
         let row = id(ix, Some((1, None))).expect("its first row");
         assert_eq!(row.role(), Role::Row);
         let cells: Vec<String> = row.children().iter().filter_map(|c| tree.nodes.iter().find(|(n, _)| n == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
-        assert_eq!(cells, ["iOS", "pass", "ok"]);
+        assert_eq!(cells, ["Check: iOS", "Result: pass", "Note: ok"], "each cell with its column, as Swift's TableCell says it");
     }
 
     /// VEL-101: a reaction says who put it there (its help tag, and its right-click: Reactors with their handles, not
@@ -2110,9 +2112,10 @@ mod tests {
         }
     }
 
-    /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click) builds those on
-    /// screen and at most 2 more; a jump to its middle or its oldest may also build, once, the posts in the list's 600 pt
-    /// overdraw above and below, to measure them; drawn again, exactly those on screen. A view that built every post, a
+    /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click), or a jump to
+    /// its middle or its oldest, builds those on screen and may also build, once, the posts in the list's 600 pt overdraw
+    /// around them, to measure them (opened at the newest: the overdraw above it, as many posts as fill it, VEL-122: one
+    /// that once took 1,260 pt filled it alone); drawn again, exactly those on screen. A view that built every post, a
     /// list told to measure all, or a much bigger overdraw fails.
     #[gpui::test]
     fn a_1000_post_thread_builds_only_the_posts_in_view(cx: &mut TestAppContext) {
@@ -2138,7 +2141,7 @@ mod tests {
                 assert!(far.is_empty(), "{at}: posts built far from the ones shown: {far:?}");
             });
         };
-        frame(cx, 999, 2, "opened at the newest", &|cx| view.update(cx, |v, cx| v.open("thr_28818", cx)));
+        frame(cx, 999, 8, "opened at the newest", &|cx| view.update(cx, |v, cx| v.open("thr_28818", cx)));
         frame(cx, 999, 0, "the newest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
         frame(cx, 500, 8, "a jump to the middle", &|cx| view.update(cx, |v, cx| v.land(500, cx)));
         frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));

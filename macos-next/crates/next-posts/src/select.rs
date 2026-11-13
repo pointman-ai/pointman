@@ -143,11 +143,13 @@ pub fn clear(ctx: &Rc<PostCtx>, cx: &mut App) {
     }
 }
 
-/// A table's cells as last painted (grid.rs): each row's cells' bounds, the header's first, and their words.
+/// A table's cells as last painted (grid.rs, table.rs): each row's cells' bounds, the header's first, and their words.
 #[derive(Clone, Debug, Default)]
 pub struct TableMap {
     pub cells: Vec<Vec<Bounds<Pixels>>>,
     pub words: Vec<Vec<String>>,
+    /// what VoiceOver reads for each, if not its words ("Column: value", table.rs)
+    pub labels: Vec<Vec<String>>,
 }
 
 /// The cells a drag across a table picked: its key (`{post}-b{block}`), from the cell it started on to the one it's
