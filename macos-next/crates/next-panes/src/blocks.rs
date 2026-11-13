@@ -1,7 +1,8 @@
 //! A blocks pane's lines as elements (content.rs says what each is). Tables and charts are next-trace's, as the
 //! telemetry board draws them; a stat and a meter next-posts' (a post's look); lists, timelines, images, code and
 //! diffs next-posts' drawers. A ring, a stack, tabs, an empty block and the inputs are drawn here, as the Swift app's
-//! PaneBlocksView does. The inputs are inputs.rs's.
+//! PaneBlocksView does. The inputs are inputs.rs's, and so are what a table's and a list's rows, a list's end and a
+//! tab take (VEL-103): each made a control there, its look here.
 
 use std::rc::Rc;
 
@@ -15,7 +16,7 @@ use next_theme::{Palette, icon};
 use next_ui::{Rects, track};
 
 use crate::content::{Kind, Line, Tab};
-use crate::inputs::{self, InputDraw};
+use crate::inputs::{self, InputDraw, RowOf};
 
 /// next-posts' drawers track a file tile at this + 15..19 in the pane's own `PostCtx` rects (not this view's
 /// accessibility tree); inside next-panes' node range all the same.
@@ -71,12 +72,18 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
             .children(sub.clone().map(|s| div().text_xs().text_color(p.dim).child(s)))
             .into_any_element(),
         Line::Text(t) => div().text_sm().child(t.clone()).into_any_element(),
-        Line::Chart(kind, c) => chart(*kind, c, p, key),
-        Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES) => done_lines(l, d, &key),
+        Line::Chart(kind, c, name) => chart(*kind, c, name, d, key),
+        Line::List(_, l, name) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES) => {
+            inputs::with_answer(done_lines(l, name, d, &key), Kind::List, name, p, &key, d.inputs)
+        }
         // Today's own Waiting on you (its section `needs_you`, drawn under the key "today-needs_you") is lit, as Swift's
         // PaneCardList lights its `needs_you` block's cards
-        Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_CARDS) => cards(l, d, &key, d.key.rsplit('-').next() == Some("needs_you")),
-        Line::List(_, l) => post_blocks::list_view(l, &d.bx(), &key),
+        Line::List(_, l, name) if l.style.as_known() == Some(pb::list::Style::STYLE_CARDS) => {
+            let lit = d.key.rsplit('-').next() == Some("needs_you");
+            inputs::with_answer(cards(l, name, d, &key, lit), Kind::List, name, p, &key, d.inputs)
+        }
+        Line::List(Kind::Timeline, l, _) => post_blocks::list_view(l, &d.bx(), &key),
+        Line::List(_, l, name) => rows(l, name, d, &key),
         Line::Code(_, c) => post_blocks::code_view(c, p, &key),
         Line::Files(f) => post_blocks::files_view(f, &d.bx(), ix),
         Line::Stack { horizontal, gap, children } => {
@@ -87,7 +94,7 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
             }
             el.into_any_element()
         }
-        Line::Tabs { tabs, selected } => tabs_view(tabs, selected.as_deref(), d, &key, ix),
+        Line::Tabs { tabs, selected, name } => inputs::with_answer(tabs_view(tabs, selected.as_deref(), name, d, &key, ix), Kind::Tabs, name, p, &key, d.inputs),
         Line::Input(kind, i, name) => inputs::draw(*kind, i, name, p, &key, d.inputs),
         Line::Empty { title, note } => div()
             .flex()
@@ -103,14 +110,51 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
     }
 }
 
+// ---- rows
+
+/// A row's words for a screen reader: its title, then its subtitle.
+fn row_words(title: &str, subtitle: Option<&str>) -> String {
+    match subtitle.filter(|s| !s.is_empty()) {
+        Some(s) => format!("{title}. {s}"),
+        None => title.to_string(),
+    }
+}
+
+/// A `rows` list, as Swift's PaneList: next-posts' rows, each a control where it opens something or offers `swipe`
+/// actions (inputs::row); with `more`, every item (no "Show all") and the loader at its end, which asks for more once
+/// it's seen; what came of its last input under it.
+fn rows(l: &pb::List, name: &str, d: &Draw, key: &SharedString) -> AnyElement {
+    let (p, inp) = (d.p, d.inputs);
+    let every;
+    let l = if l.more && l.limit.is_some() {
+        let mut all = l.clone();
+        all.limit = None;
+        every = all;
+        &every
+    } else {
+        l
+    };
+    let tap = l.tap;
+    let row = |_: usize, it: &pb::list::Item, el: gpui::Stateful<gpui::Div>| {
+        let r = RowOf { id: &it.id, label: row_words(&it.title, it.subtitle.as_deref()), link: it.link.is_some(), swipe: it.swipe.len() };
+        inputs::row(el, name, r, tap, format!("pane-row-{name}-{}", it.id), p, inp)
+    };
+    let mut body = post_blocks::list_rows(l, &d.bx(), key, &row);
+    if l.more {
+        body = div().flex().flex_col().child(body).child(inputs::more(name, p, key, inp)).into_any_element();
+    }
+    inputs::with_answer(body, Kind::List, name, p, key, inp)
+}
+
 // ---- lines
 
 /// A `lines` list (Today's Done today) as the Swift app's PaneLines draws one outside a post: a line each, no box,
 /// Space.s apart, the first `limit` then "Show all N". An item with an icon is a task closed (TodayClosedRow): the
 /// icon, the title as it is, its owner's face, the time. Else a result (TodayDoneRow): the face, the title as a
 /// headline, the time. The title keeps to one line, cut short, so the face and the time never squeeze it into a
-/// column of words. A line with a link opens it through `PostEvent::Open`.
-fn done_lines(l: &pb::List, d: &Draw, key: &SharedString) -> AnyElement {
+/// column of words. A line with a link opens it through `PostEvent::Open`; one without, in a block that takes taps,
+/// sends `tap`; one that offers `swipe` actions has them in its menu (inputs::row, `pane-line-`).
+fn done_lines(l: &pb::List, name: &str, d: &Draw, key: &SharedString) -> AnyElement {
     let (p, ctx) = (d.p, d.ctx);
     let id = format!("{key}-all");
     let all = ctx.state.borrow().expanded.contains(&id);
@@ -135,26 +179,26 @@ fn done_lines(l: &pb::List, d: &Draw, key: &SharedString) -> AnyElement {
         // the clock only, as Swift's `formatted(date: .omitted, time: .shortened)`: a time on its own day says no date
         let at = it.at.as_option().map(|t| fmt::time(t.seconds, t.seconds));
         let (link, c2) = (it.link.clone(), ctx.clone());
-        col = col.child(
-            div()
-                .id(SharedString::from(format!("{key}-{i}")))
-                .flex()
-                .items_center()
-                .gap(pt(Space::M))
-                .py(pt(Space::XS))
-                .when(link.is_some(), |e| e.cursor_pointer())
-                .child(lead)
-                // Swift's Spacer(minLength: Space.s) between it and what's after, with the row's Space.m each side; one
-                // line (lineLimit(1))
-                .child(div().flex_1().min_w_0().mr(pt(Space::S + Space::M)).typed(TypeStyle::Subheadline, p).text_color(p.text).truncate().child(title))
-                .children(owner)
-                .children(at.map(|t| div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(t)))
-                .on_click(move |_, _, cx| {
-                    if let Some(l) = &link {
-                        c2.emit(PostEvent::Open(l.clone()), cx);
-                    }
-                }),
-        );
+        let words = RowOf { id: &it.id, label: title.clone(), link: link.is_some(), swipe: it.swipe.len() };
+        let el = div()
+            .id(SharedString::from(format!("{key}-{i}")))
+            .flex()
+            .items_center()
+            .gap(pt(Space::M))
+            .py(pt(Space::XS))
+            .when(link.is_some(), |e| e.cursor_pointer())
+            .child(lead)
+            // Swift's Spacer(minLength: Space.s) between it and what's after, with the row's Space.m each side; one
+            // line (lineLimit(1))
+            .child(div().flex_1().min_w_0().mr(pt(Space::S + Space::M)).typed(TypeStyle::Subheadline, p).text_color(p.text).truncate().child(title))
+            .children(owner)
+            .children(at.map(|t| div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(t)))
+            .on_click(move |_, _, cx| {
+                if let Some(l) = &link {
+                    c2.emit(PostEvent::Open(l.clone()), cx);
+                }
+            });
+        col = col.child(inputs::row(el, name, words, l.tap, format!("pane-line-{name}-{}", it.id), p, d.inputs));
     }
     if limit.is_some_and(|n| l.items.len() > n) {
         col = col.child(show_all(l.items.len(), all, id, d));
@@ -196,8 +240,10 @@ const CARD_FACE: f32 = 28.;
 /// NeedsYouRow (NeedsYou.swift:76) Space.m in from its card's edge: who asked's face; the kind's symbol in its tone, the
 /// kind (semibold), "· where", then how long ago in mono; the title, semibold, on one line; who asked (medium, in the
 /// text's colour) and what they said, secondary, two lines at most, a mention of you in red; the options on a line.
-/// Today's own (`needs_you`, waiting on you) on Needs you's lit card, NeedsYouLit; any other list's on the surface.
-fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
+/// Today's own (`needs_you`, waiting on you) on Needs you's lit card, NeedsYouLit; any other list's on the surface. A
+/// card opens its link, else sends `tap` in a block that takes taps; what it offers (`swipe`) is in its menu
+/// (inputs::row, `pane-card-`).
+fn cards(l: &pb::List, name: &str, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
     let (p, ctx) = (d.p, d.ctx);
     let id = format!("{key}-all");
     let all = ctx.state.borrow().expanded.contains(&id);
@@ -246,25 +292,25 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
         let (fill, edge) = if lit { status_card(p.alert, false, true, p) } else { (p.surface, p.surface) };
         let link = it.link.clone();
         let c2 = ctx.clone();
-        col = col.child(
-            div()
-                .id(SharedString::from(format!("{key}-{i}")))
-                .flex()
-                .items_start()
-                .gap(pt(10.))
-                .p(pt(Space::M))
-                .rounded(pt(Radius::CARD))
-                .bg(fill)
-                .when(lit, |d| d.border_1().border_color(edge))
-                .when(link.is_some(), |d| d.cursor_pointer())
-                .child(div().pt(px(4.)).child(next_posts::post::face(&handle, &who, agent, CARD_FACE, p)))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(Space::XS)).py(px(4.)).child(what).child(title).child(said).children(note))
-                .on_click(move |_, _, cx| {
-                    if let Some(l) = &link {
-                        c2.emit(PostEvent::Open(l.clone()), cx);
-                    }
-                }),
-        );
+        let words = RowOf { id: &it.id, label: row_words(&it.title, Some(&format!("{who}: {}", inl.text.replace('\n', " ")))), link: link.is_some(), swipe: it.swipe.len() };
+        let el = div()
+            .id(SharedString::from(format!("{key}-{i}")))
+            .flex()
+            .items_start()
+            .gap(pt(10.))
+            .p(pt(Space::M))
+            .rounded(pt(Radius::CARD))
+            .bg(fill)
+            .when(lit, |d| d.border_1().border_color(edge))
+            .when(link.is_some(), |d| d.cursor_pointer())
+            .child(div().pt(px(4.)).child(next_posts::post::face(&handle, &who, agent, CARD_FACE, p)))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(Space::XS)).py(px(4.)).child(what).child(title).child(said).children(note))
+            .on_click(move |_, _, cx| {
+                if let Some(l) = &link {
+                    c2.emit(PostEvent::Open(l.clone()), cx);
+                }
+            });
+        col = col.child(inputs::row(el, name, words, l.tap, format!("pane-card-{name}-{}", it.id), p, d.inputs));
     }
     if limit.is_some_and(|n| l.items.len() > n) {
         col = col.child(show_all(l.items.len(), all, id, d));
@@ -324,15 +370,54 @@ fn tone(p: &Palette, t: i32) -> Rgba {
 
 // ---- charts
 
-fn chart(kind: Kind, c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
+fn chart(kind: Kind, c: &pb::Chart, name: &str, d: &Draw, key: SharedString) -> AnyElement {
+    let p = d.p;
     match kind {
         Kind::Stat | Kind::Meter => card(p).id(key).max_w(rems(16.0)).child(post_blocks::stat_view(c, p)).into_any_element(),
         Kind::Ring => ring(c, p, key),
-        _ => card(p)
-            .id(key)
-            .when(!c.title.is_empty(), |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
-            .child(div().w_full().h(rems(next_trace::chart::height(c))).child(next_trace::chart::draw(p, c)))
-            .into_any_element(),
+        _ => {
+            let taps = kind == Kind::Table && c.tap;
+            let el = card(p)
+                .id(key.clone())
+                .when(!c.title.is_empty(), |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(rems(next_trace::chart::height(c)))
+                        .child(next_trace::chart::draw(p, c))
+                        .when(taps, |e| e.child(table_rows(c, name, d, &key))),
+                )
+                .into_any_element();
+            if taps { inputs::with_answer(el, Kind::Table, name, p, &key, d.inputs) } else { el }
+        }
+    }
+}
+
+/// next-trace's table rows: its header, then each row, 1.6 rem tall
+const TABLE_ROW: f32 = 1.6;
+
+/// A table whose rows tap (`tap`), as Swift's PostTable given a tap: over next-trace's table, each row a button sending
+/// `tap` with its id (`data.row_ids`, else its place), its cells its words (inputs::row, `pane-row-`).
+fn table_rows(c: &pb::Chart, name: &str, d: &Draw, key: &SharedString) -> AnyElement {
+    let t = post_blocks::table(c);
+    let ids = c.data.as_option().map(|x| x.row_ids.clone()).unwrap_or_default();
+    let mut col = div().absolute().top_0().left_0().size_full().flex().flex_col().child(div().flex_none().h(rems(TABLE_ROW)));
+    for (i, r) in t.rows.iter().enumerate() {
+        let id = ids.get(i).cloned().unwrap_or_else(|| i.to_string());
+        let label = r.iter().map(cell_words).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
+        let el = div().id(SharedString::from(format!("{key}-row-{i}"))).flex_none().w_full().h(rems(TABLE_ROW));
+        col = col.child(inputs::row(el, name, RowOf { id: &id, label, link: false, swipe: 0 }, true, format!("pane-row-{name}-{id}"), d.p, d.inputs));
+    }
+    col.into_any_element()
+}
+
+/// a table cell's words
+fn cell_words(c: &post_blocks::Cell) -> String {
+    match c {
+        post_blocks::Cell::Text(s) => s.clone(),
+        post_blocks::Cell::Num(n) => next_posts::fmt::number(*n, None),
+        post_blocks::Cell::Empty => String::new(),
     }
 }
 
@@ -467,40 +552,26 @@ pub fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
 
 // ---- layout
 
-/// Tabs: the one in front is the last tapped (kept in the pane's `PostCtx`), else `selected`, else the first.
-fn tabs_view(tabs: &[Tab], selected: Option<&str>, d: &Draw, key: &SharedString, ix: usize) -> AnyElement {
+/// Tabs, as Swift's PaneTabs: the one in front is the one picked here while the block is as it was picked on (the
+/// pane's inputs, `PaneState::tab`), else `selected`, else the first. Picking one (a click, Space or ↩ on its head:
+/// inputs::tab) shows it at once and sends `select`; a refusal puts the one before back.
+fn tabs_view(tabs: &[Tab], selected: Option<&str>, name: &str, d: &Draw, key: &SharedString, ix: usize) -> AnyElement {
     let p = d.p;
-    let id = format!("{key}-tab");
-    let shown = d
-        .ctx
-        .state
-        .borrow()
-        .tabs
-        .get(&id)
-        .cloned()
-        .or_else(|| selected.map(str::to_string))
-        .or_else(|| tabs.first().map(|t| t.id.clone()))
-        .unwrap_or_default();
+    let ids: Vec<String> = tabs.iter().map(|t| t.id.clone()).collect();
+    let shown = d.inputs.state.tab(name, selected, &ids).unwrap_or_default();
     let mut head = div().flex().gap(rems(0.3));
     for tab in tabs {
         let on = tab.id == shown;
-        let (ctx, id, tid) = (d.ctx.clone(), id.clone(), tab.id.clone());
-        head = head.child(
-            div()
-                .id(SharedString::from(format!("{key}-t-{}", tab.id)))
-                .px(rems(0.7))
-                .py(rems(0.25))
-                .rounded_full()
-                .text_size(rems(0.8125))
-                .cursor_pointer()
-                .when(on, |e| e.bg(with_alpha(p.accent, 0.16)).text_color(p.accent).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |e| e.text_color(p.dim))
-                .child(tab.title.clone())
-                .on_click(move |_, _, cx| {
-                    ctx.state.borrow_mut().tabs.insert(id.clone(), tid.clone());
-                    (ctx.refresh)(0, cx);
-                }),
-        );
+        let el = div()
+            .id(SharedString::from(format!("{key}-t-{}", tab.id)))
+            .px(rems(0.7))
+            .py(rems(0.25))
+            .rounded_full()
+            .text_size(rems(0.8125))
+            .when(on, |e| e.bg(with_alpha(p.accent, 0.16)).text_color(p.accent).font_weight(FontWeight::SEMIBOLD))
+            .when(!on, |e| e.text_color(p.dim))
+            .child(tab.title.clone());
+        head = head.child(inputs::tab(el, name, &tab.id, &tab.title, on, p, d.inputs));
     }
     let mut body = div().flex().flex_col().gap(rems(0.5));
     if let Some(tab) = tabs.iter().find(|t| t.id == shown) {

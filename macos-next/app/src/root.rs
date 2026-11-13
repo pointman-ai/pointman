@@ -1313,6 +1313,14 @@ impl Root {
         if self.today_shown() && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
         }
+        // VEL-103: an extension's pane has the keys on a checklist's row: ⌘⌫ and ⌥⌘↑↓ are its own (Swift's PaneChecklist),
+        // not the window's (⌥⌘↑ selects a post)
+        if let Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) = self.panels.focused_panel()
+            && v.focus_handle(cx).contains_focused(window, cx)
+            && v.read(cx).takes_key(ks)
+        {
+            return false;
+        }
         // the search field, or its results in the middle column, have the keys (search.rs)
         if let Some(done) = self.search_key(ks, window, cx) {
             return done;

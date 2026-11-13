@@ -156,18 +156,19 @@ pub enum Line {
     /// a title: level 1 to 3, and the quieter line under it
     Heading(u8, String, Option<String>),
     Text(String),
-    /// a stat, meter, ring, table or chart
-    Chart(Kind, pb::Chart),
-    /// a list's rows, cards or lines, or a timeline
-    List(Kind, pb::List),
+    /// a stat, meter, ring, table or chart, and its block's name (a table's tapped row says it's from it)
+    Chart(Kind, pb::Chart, String),
+    /// a list's rows, cards or lines, or a timeline, and its block's name (what's done to its rows says it's from it)
+    List(Kind, pb::List, String),
     /// a file's lines, or a diff
     Code(Kind, pb::Code),
     /// an image, or a strip of files
     Files(pb::Files),
     /// blocks one under another, or side by side
     Stack { horizontal: bool, gap: Option<f64>, children: Vec<Line> },
-    /// one tab's blocks at a time: `selected`'s, else the first's
-    Tabs { tabs: Vec<Tab>, selected: Option<String> },
+    /// one tab's blocks at a time: the one picked here, else `selected`'s, else the first's; `name` is its block's, which
+    /// a pick (`select`) says it's from
+    Tabs { tabs: Vec<Tab>, selected: Option<String>, name: String },
     /// a checklist, buttons, a form or a credential, and its block's name (`name`, the id its inputs say they're
     /// from): what a person does here goes back to the extension (inputs.rs)
     Input(Kind, pb::Input, String),
@@ -183,7 +184,7 @@ impl Line {
         Some(match self {
             Line::Heading(..) => Kind::Heading,
             Line::Text(_) => Kind::Text,
-            Line::Chart(k, _) | Line::List(k, _) | Line::Code(k, _) | Line::Input(k, ..) => *k,
+            Line::Chart(k, ..) | Line::List(k, ..) | Line::Code(k, _) | Line::Input(k, ..) => *k,
             Line::Files(_) => Kind::Image,
             Line::Stack { .. } => Kind::Stack,
             Line::Tabs { .. } => Kind::Tabs,
@@ -201,7 +202,7 @@ pub fn words(l: &Line) -> (&'static str, String) {
     match l {
         Line::Heading(_, t, sub) => ("heading", join(vec![t.clone(), sub.clone().unwrap_or_default()])),
         Line::Text(t) => ("text", t.clone()),
-        Line::Chart(k, c) => {
+        Line::Chart(k, c, _) => {
             let points = c.description.clone().unwrap_or_else(|| match k {
                 Kind::Stat | Kind::Meter | Kind::Ring => {
                     let (v, max) = crate::blocks::stat_value(c);
@@ -216,7 +217,7 @@ pub fn words(l: &Line) -> (&'static str, String) {
             });
             (k.name(), join(vec![c.title.clone(), points]))
         }
-        Line::List(k, l) => (k.name(), join(l.items.iter().map(|i| i.title.clone()).collect())),
+        Line::List(k, l, _) => (k.name(), join(l.items.iter().map(|i| i.title.clone()).collect())),
         Line::Code(_, c) => match &c.kind {
             Some(code::Kind::Source(s)) => {
                 let n = s.text.lines().count();
@@ -269,10 +270,10 @@ pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Lin
                 Some(h) => Line::Heading(h.level.clamp(1, 3) as u8, t.markdown.clone(), h.subtitle.clone().filter(|s| !s.is_empty())),
                 None => Line::Text(t.markdown.clone()),
             },
-            Some(Family::Chart(c)) => Line::Chart(chart_kind(c), (**c).clone()),
+            Some(Family::Chart(c)) => Line::Chart(chart_kind(c), (**c).clone(), b.name.clone().unwrap_or_default()),
             Some(Family::List(l)) => {
                 let timeline = l.style.as_known() == Some(pb::list::Style::STYLE_TIMELINE);
-                Line::List(if timeline { Kind::Timeline } else { Kind::List }, (**l).clone())
+                Line::List(if timeline { Kind::Timeline } else { Kind::List }, (**l).clone(), b.name.clone().unwrap_or_default())
             }
             Some(Family::Files(f)) => Line::Files((**f).clone()),
             Some(Family::Code(c)) => Line::Code(if matches!(c.kind, Some(code::Kind::Diff(_))) { Kind::Diff } else { Kind::Code }, (**c).clone()),
@@ -281,6 +282,7 @@ pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Lin
                 Some(layout::Kind::Tabs(t)) => Line::Tabs {
                     tabs: t.tabs.iter().map(|x| Tab { id: x.id.clone(), title: x.title.clone(), lines: blocks_view(&x.children) }).collect(),
                     selected: t.selected.clone(),
+                    name: b.name.clone().unwrap_or_default(),
                 },
                 None => Line::Other("layout"),
             },
@@ -464,14 +466,14 @@ mod tests {
         let Line::Stack { children, .. } = &lines[2] else { panic!("the numbers' stack") };
         let ks: Vec<_> = children.iter().filter_map(Line::kind).collect();
         assert_eq!(ks, [Kind::Stat, Kind::Meter, Kind::Ring]);
-        let Line::Chart(_, ring) = &children[2] else { panic!() };
+        let Line::Chart(_, ring, _) = &children[2] else { panic!() };
         assert_eq!(crate::blocks::stat_value(ring), (Some(3.0), 4.0), "3 of 4");
-        assert!(matches!(&lines[3], Line::Chart(Kind::Table, c) if c.title == "Checks"));
-        assert!(matches!(&lines[4], Line::Chart(Kind::Chart, c) if c.title == "Runs"));
+        assert!(matches!(&lines[3], Line::Chart(Kind::Table, c, name) if c.title == "Checks" && name == "table"));
+        assert!(matches!(&lines[4], Line::Chart(Kind::Chart, c, _) if c.title == "Runs"));
         let no_type = block(serde_json::json!({"chart": {"data": {"columns": ["a"], "rows": [["x"]]}}}));
-        assert!(matches!(blocks_view(&[no_type])[0], Line::Chart(Kind::Table, _)), "no type: a table, the fallback");
+        assert!(matches!(blocks_view(&[no_type])[0], Line::Chart(Kind::Table, ..)), "no type: a table, the fallback");
         let max_zero = block(serde_json::json!({"chart": {"type": "TYPE_STAT", "options": {"max": 0.0, "ring": true}}}));
-        assert!(matches!(blocks_view(&[max_zero])[0], Line::Chart(Kind::Stat, _)), "a ring needs a max");
+        assert!(matches!(blocks_view(&[max_zero])[0], Line::Chart(Kind::Stat, ..)), "a ring needs a max");
     }
 
     /// Today's rings as core makes them (tests/test_typed_today.py): Needs you filled by its own `fill` with max left
@@ -485,7 +487,7 @@ mod tests {
         };
         let lines = blocks_view(&[ring(serde_json::json!({"ring": true, "fill": 1.0 / 3.0}), serde_json::json!([1, "1 decision"])),
             ring(serde_json::json!({"ring": true, "max": 3}), serde_json::json!([2, "2 busy"]))]);
-        let (Line::Chart(Kind::Ring, need), Line::Chart(Kind::Ring, agents)) = (&lines[0], &lines[1]) else { panic!("{lines:?}") };
+        let (Line::Chart(Kind::Ring, need, _), Line::Chart(Kind::Ring, agents, _)) = (&lines[0], &lines[1]) else { panic!("{lines:?}") };
         assert!((crate::blocks::ring_fill(need) - 1.0 / 3.0).abs() < 1e-6, "its own fill");
         assert!((crate::blocks::ring_fill(agents) - 2.0 / 3.0).abs() < 1e-6, "2 of 3");
         assert_eq!(crate::blocks::ring_detail(need).as_deref(), Some("1 decision"));
@@ -496,8 +498,8 @@ mod tests {
     #[test]
     fn a_list_is_rows_or_a_timeline() {
         let lines = release();
-        assert!(matches!(&lines[5], Line::List(Kind::List, l) if l.items.len() == 2));
-        assert!(matches!(&lines[6], Line::List(Kind::Timeline, l) if l.items[1].title == "Notarised"));
+        assert!(matches!(&lines[5], Line::List(Kind::List, l, name) if l.items.len() == 2 && name == "prs"));
+        assert!(matches!(&lines[6], Line::List(Kind::Timeline, l, _) if l.items[1].title == "Notarised"));
     }
 
     #[test]
@@ -519,8 +521,9 @@ mod tests {
     fn a_layout_holds_lines_a_stack_and_tabs_and_a_custom_block_its_fallback() {
         let lines = release();
         assert!(matches!(&lines[2], Line::Stack { horizontal: true, children, .. } if children.len() == 3));
-        let Line::Tabs { tabs, selected } = &lines[11] else { panic!("tabs") };
+        let Line::Tabs { tabs, selected, name } = &lines[11] else { panic!("tabs") };
         assert_eq!(selected.as_deref(), Some("notes"));
+        assert_eq!(name, "tabs", "its block's name, which a pick says it's from");
         assert_eq!(tabs[1].lines, [Line::Text("build 1842".into())]);
         let custom = block(serde_json::json!({"custom": {"type": "resolve.timeline", "fallback": [{"text": {"markdown": "3 cuts"}}]}}));
         assert_eq!(blocks_view(&[custom])[0], Line::Stack { horizontal: false, gap: None, children: vec![Line::Text("3 cuts".into())] });

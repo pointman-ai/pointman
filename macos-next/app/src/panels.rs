@@ -4431,7 +4431,7 @@ mod tests {
         act(&root, cx, "panels.split_right");
         root.read_with(cx, |r, _| {
             let rows = r.picker_rows("");
-            assert_eq!(rows.len(), ROWS.len() + 6, "the kinds, then the fixture's six panes");
+            assert_eq!(rows.len(), ROWS.len() + 7, "the kinds, then the fixture's seven panes");
             let panes: Vec<(usize, String, Option<String>)> =
                 rows.iter().filter(|r| matches!(r.kind, Kind::Pane(_))).map(|r| (r.n, r.title.to_string(), r.detail.as_ref().map(|d| d.to_string()))).collect();
             assert_eq!(panes[0], (ROWS.len() + 1, "Linear".into(), None), "numbered on after the kinds; Linear's name says its extension");
@@ -4483,7 +4483,7 @@ mod tests {
         };
         let top = field(&root, cx);
         let rows = root.read_with(cx, |r, _| r.picker_rows("").len());
-        assert_eq!(rows, ROWS.len() + 6);
+        assert_eq!(rows, ROWS.len() + 7);
         for at in 1..rows.min(P_ROWS as usize) {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("down"), window, cx)));
             draw(cx);
@@ -6057,16 +6057,17 @@ mod tests {
         cx.update(|window, cx| next_ui::a11y::perform(cx, window, click(open)));
         draw(cx);
         assert!(by_id(cx, "pane-button-go-ship").is_some(), "Release 18's controls are in the tree");
-        // Tab goes round its 8 controls, never stopping on the credential
+        // Tab goes round its 11 controls (the checklist's add field and the two tabs among them), never stopping on the
+        // credential
         let mut stops = vec![];
-        for _ in 0..9 {
+        for _ in 0..12 {
             cx.simulate_keystrokes("tab");
             draw(cx);
             stops.push(focused_id(cx));
         }
         assert!(stops.iter().all(|s| s.starts_with("pane-") && s != "pane-credential-token"), "{stops:?}");
-        assert_eq!(stops[..8].iter().collect::<std::collections::HashSet<_>>().len(), 8, "{stops:?}");
-        assert_eq!(stops[0], stops[8], "and round again: {stops:?}");
+        assert_eq!(stops[..11].iter().collect::<std::collections::HashSet<_>>().len(), 11, "{stops:?}");
+        assert_eq!(stops[0], stops[11], "and round again: {stops:?}");
         // an action: Tab to Ship, ↩ taps it
         tab_to(cx, "pane-button-go-ship");
         cx.simulate_keystrokes("enter");

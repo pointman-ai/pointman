@@ -935,6 +935,17 @@ fn bar_body(c: &Chart, t: &Table, p: &Palette) -> AnyElement {
 
 /// A list: rows, cards, lines or a timeline; a row's link opens through `PostEvent::Open`.
 pub fn list_view(l: &List, bx: &Bx, key: &SharedString) -> AnyElement {
+    list_rows(l, bx, key, &|_, _, el| el)
+}
+
+/// `list_view`, each row as `row` makes it from the drawer's (its place and its item): a pane's row that taps or has a
+/// menu, as a control (next-panes' inputs.rs).
+pub fn list_rows(
+    l: &List,
+    bx: &Bx,
+    key: &SharedString,
+    row: &dyn Fn(usize, &pb::list::Item, gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+) -> AnyElement {
     let p = bx.p;
     let ctx = bx.ctx;
     let id = format!("{key}-all");
@@ -1003,7 +1014,7 @@ pub fn list_view(l: &List, bx: &Bx, key: &SharedString) -> AnyElement {
                     c2.emit(PostEvent::Open(l.clone()), cx);
                 }
             });
-        col = col.child(el);
+        col = col.child(row(i, it, el));
     }
     if limit.is_some_and(|n| l.items.len() > n) {
         let (c2, index) = (ctx.clone(), bx.index);
