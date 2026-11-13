@@ -174,7 +174,14 @@ pub enum Line {
     Input(Kind, pb::Input, String),
     /// nothing to show, and why
     Empty { title: String, note: Option<String> },
-    /// a block this pane view doesn't draw, by its family (a pane's own view: a waterfall, traces)
+    /// VEL-103: a trace (a `waterfall` view, EXT-54) and its block's name: next-trace's trace view draws it, and a span
+    /// card opened in it asks the extension for the span's input and output (`open {block, span}`). A compact one is
+    /// one line and its agents' bars (the Live pane's, EXT-55)
+    Waterfall(Box<pb::WaterfallView>, String),
+    /// VEL-103: the trace navigator's list (a `traces` view, EXT-70) and its block's name: next-trace's navigator draws
+    /// it, and asks for more at its end (`more {block, before}`)
+    Traces(Box<pb::TracesView>, String),
+    /// a block this pane view doesn't draw, by its family (a pane's own view: a review)
     Other(&'static str),
 }
 
@@ -189,7 +196,8 @@ impl Line {
             Line::Stack { .. } => Kind::Stack,
             Line::Tabs { .. } => Kind::Tabs,
             Line::Empty { .. } => Kind::Empty,
-            Line::Other(_) => return None,
+            // a pane's own views, not one of the 19
+            Line::Waterfall(..) | Line::Traces(..) | Line::Other(_) => return None,
         })
     }
 }
@@ -240,6 +248,15 @@ pub fn words(l: &Line) -> (&'static str, String) {
             (k.name(), what)
         }
         Line::Empty { title, note } => ("empty", join(vec![title.clone(), note.clone().unwrap_or_default()])),
+        Line::Waterfall(w, _) => {
+            let state = if w.state == pb::waterfall_view::State::STATE_LIVE { "live" } else { "done" };
+            let n = w.spans.len();
+            ("trace", join(vec![w.title.clone(), state.into(), format!("{n} span{}", if n == 1 { "" } else { "s" })]))
+        }
+        Line::Traces(t, _) => {
+            let n = t.items.len();
+            ("traces", format!("Traces: {n} listed{}", if t.more { ", more older" } else { "" }))
+        }
         Line::Other(kind) => ("other", format!("{kind} block: not drawn here yet")),
     }
 }
@@ -262,7 +279,7 @@ pub fn chart_kind(c: &pb::Chart) -> Kind {
 
 /// A blocks pane's lines: every family a pane can hold (docs/dev/panes.md), a custom block by its fallback blocks.
 pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Line> {
-    use pb::__buffa::oneof::{code, input, layout};
+    use pb::__buffa::oneof::{code, input, layout, view};
     blocks
         .iter()
         .map(|b| match &b.family {
@@ -296,7 +313,11 @@ pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Lin
             Some(Family::Empty(e)) => Line::Empty { title: e.title.clone(), note: e.note.clone().filter(|n| !n.is_empty()) },
             Some(Family::Custom(c)) if !c.fallback.is_empty() => Line::Stack { horizontal: false, gap: None, children: blocks_view(&c.fallback) },
             Some(Family::Custom(_)) => Line::Other("custom"),
-            Some(Family::View(_)) => Line::Other("view"),
+            Some(Family::View(v)) => match &v.kind {
+                Some(view::Kind::Waterfall(w)) => Line::Waterfall(w.clone(), b.name.clone().unwrap_or_default()),
+                Some(view::Kind::Traces(t)) => Line::Traces(t.clone(), b.name.clone().unwrap_or_default()),
+                _ => Line::Other("view"),
+            },
             _ => Line::Other("block"),
         })
         .collect()
@@ -559,5 +580,25 @@ mod tests {
         assert_eq!(lines[15], Line::Empty { title: "No crashes".into(), note: Some("Nothing in the last 24 hours.".into()) });
         let view = block(serde_json::json!({"view": {"review": {}}}));
         assert_eq!(blocks_view(&[view])[0], Line::Other("view"), "a pane's own view isn't one of the 19");
+    }
+
+    /// VEL-103: a pane's trace and the navigator's list are lines of their own, by their blocks' names (what an
+    /// `open` or a `more` says it's from), and not one of the 19 kinds; each has words for a screen reader.
+    #[test]
+    fn a_waterfall_and_a_traces_list_are_lines_of_their_own() {
+        let fall = block(serde_json::json!({"name": "fall", "view": {"waterfall": {"title": "Planning", "state": "STATE_LIVE", "spans": [
+            {"id": "a1", "kind": "KIND_AGENT", "name": "@dd-panes"}
+        ]}}}));
+        let list = block(serde_json::json!({"name": "traces", "view": {"traces": {"days": 7, "more": true, "items": [
+            {"id": "28818", "title": "Planning", "state": "STATE_LIVE"}
+        ]}}}));
+        let lines = blocks_view(&[fall, list]);
+        let Line::Waterfall(w, name) = &lines[0] else { panic!("a waterfall: {:?}", lines[0]) };
+        assert_eq!((w.title.as_str(), w.spans.len(), name.as_str()), ("Planning", 1, "fall"));
+        let Line::Traces(t, name) = &lines[1] else { panic!("a traces list: {:?}", lines[1]) };
+        assert_eq!((t.items.len(), t.more, name.as_str()), (1, true, "traces"));
+        assert_eq!(lines.iter().map(Line::kind).collect::<Vec<_>>(), [None, None], "a pane's own views, not one of the 19");
+        assert_eq!(words(&lines[0]), ("trace", "Planning. live. 1 span".into()));
+        assert_eq!(words(&lines[1]), ("traces", "Traces: 1 listed, more older".into()));
     }
 }

@@ -2607,12 +2607,30 @@ impl Board for FixtureBoard {
                 b("older", json!({"list": {"style": "STYLE_ROWS", "more": true, "items": [{"id": "o1", "title": "Last week's notes"}]}}))]}});
         let mut panes = vec![linear, github, page, video, away, triage, release];
         self.apply_taken(&mut panes);
-        // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on
+        // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on. Trace's have its blocks
+        // (VEL-103): `traces`, the navigator's list (the fixture's traces, more older) and the running one's compact
+        // trace; `trace`, the planning thread's trace
+        let planning = || -> Value {
+            let mut v: Value = serde_json::from_str(TRACE_PLANNING).expect("the planning trace is JSON");
+            v["thread"] = json!({"id": "thr_28818"});
+            v
+        };
         for (i, a) in self.panes_asked.iter().enumerate() {
             let (ext, open) = (a.get("extension").and_then(Value::as_str).unwrap_or_default(), a.get("open").and_then(Value::as_str).unwrap_or_default());
+            let blocks = match (ext, open) {
+                ("trace", "traces") => {
+                    let mut list: Value = serde_json::from_str(TRACES).expect("the traces fixture is JSON");
+                    list["more"] = json!(true);
+                    let mut live = planning();
+                    live["compact"] = json!(true);
+                    vec![json!({"name": "traces", "view": {"traces": list}}), json!({"name": "live", "view": {"waterfall": live}})]
+                }
+                ("trace", "trace") => vec![json!({"name": "fall", "view": {"waterfall": planning()}})],
+                _ => vec![text(&format!("block_{}", 900 + i), &format!("{ext}'s {open} pane"), None)],
+            };
             panes.push(json!({"id": format!("pane_{}", 101 + i), "extension": {"id": ext}, "open": open, "title": format!("{ext} {open}"),
                 "state": "STATE_OPEN", "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": format!("{ext} {open}"),
-                    "blocks": [text(&format!("block_{}", 900 + i), &format!("{ext}'s {open} pane"), None)]}}));
+                    "blocks": blocks}}));
         }
         panes.into_iter().map(from).collect()
     }
