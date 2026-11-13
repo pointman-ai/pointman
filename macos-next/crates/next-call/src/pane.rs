@@ -57,6 +57,8 @@ const A_STAGE_STOP: u64 = 300_024;
 const A_BADGE: u64 = 300_025;
 /// the room left on Live's line, before Transcribed: where the Sharing pill would go (VEL-119)
 const A_ROOM: u64 = 300_026;
+/// the words on your own share's card on the stage ("Everyone in the call sees …")
+const A_SEES: u64 = 300_027;
 /// a share on the stage: + its place (the large one first)
 const A_SHARE0: u64 = 300_030;
 const SHARES: usize = 16;
@@ -1406,7 +1408,9 @@ impl CallView {
             frame = frame.child(track(&self.rects, A_SHARE0 + i as u64));
         }
         let inner: AnyElement = if s.handle == look.me {
-            let mut card = div().flex().flex_col().items_center().gap(pt(Space::S)).p(pt(Space::S)).child(div().typed(TypeStyle::Callout, p).text_center().child(sees(&s.title)));
+            // as wide as the share, so its words wrap in a narrow one rather than run past its edges (VEL-127)
+            let words = div().relative().w_full().typed(TypeStyle::Callout, p).text_center().when(large, |d| d.child(track(&self.rects, A_SEES))).child(sees(&s.title));
+            let mut card = div().flex().flex_col().items_center().w_full().gap(pt(Space::S)).p(pt(Space::S)).child(words);
             if large {
                 let share = s.id.clone();
                 card = card.child(
@@ -2222,6 +2226,24 @@ mod tests {
         let (share, tiles) = (at(A_SHARE0), (0..4).map(|j| at(A_FACE0 + j)).collect::<Vec<_>>());
         assert!(tiles.iter().all(|t| t.top() >= share.bottom()), "the faces under the share: {tiles:?} {share:?}");
         assert!(tiles[..3].iter().all(|t| (t.top() - tiles[0].top()).abs() < gpui::px(0.5)) && tiles[3].top() > tiles[0].bottom(), "three to a row, the fourth under: {tiles:?}");
+    }
+
+    /// Your share's card keeps its words inside the share (loupe, VEL-127): two across, the share narrows to 180 pt in the
+    /// 800 stills' view and to its 160 pt floor or near it in a slightly narrower one, and "Everyone in the call sees
+    /// Display 1" wraps there rather than run past both its edges. In the 740 stills' view it's one line, as it was.
+    #[gpui::test]
+    fn the_share_cards_words_wrap_inside_a_narrow_share(cx: &mut gpui::TestAppContext) {
+        let line = TypeStyle::Callout.size();
+        for (w, h, wraps) in [(717., 333., true), (699., 333., true), (352., 620., false)] {
+            let (r, _) = sharing_at(cx, w, h);
+            let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn at {w}: {:?}", r.keys().collect::<Vec<_>>()));
+            let (share, words) = (at(A_SHARE0), at(A_SEES));
+            if wraps {
+                assert!(f32::from(share.size.width) >= SHARE_NARROWEST - 0.5 && f32::from(share.size.width) < 200., "at {w}: a narrow share: {share:?}");
+            }
+            assert!(words.left() >= share.left() - gpui::px(0.5) && words.right() <= share.right() + gpui::px(0.5), "at {w}: the words inside the share: {words:?} in {share:?}");
+            assert_eq!(f32::from(words.size.height) > 1.5 * line, wraps, "at {w}: the words on {} line(s): {words:?}", if wraps { "two" } else { "one" });
+        }
     }
 
     /// Five faces in the same wide, short view (loupe, VEL-127): three across would leave the share under its least
