@@ -1157,6 +1157,7 @@ impl Root {
                     next_panes::PanesEvent::Panel(spec) => {
                         r.open_pane_panel(spec, None, window, cx);
                     }
+                    next_panes::PanesEvent::Post(post) => r.pane_post(post, cx),
                     _ => r.pane_credential(v, e, cx),
                 })
                 .detach();
@@ -3098,9 +3099,21 @@ impl Root {
             next_panes::PanesEvent::Panel(spec) => {
                 r.open_pane_panel(spec, None, window, cx);
             }
+            next_panes::PanesEvent::Post(post) => r.pane_post(post, cx),
         })
         .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// VEL-103: a pane's row link or file tile, opened as a post's (a profile's posts do the same: task_panels.rs).
+    pub(super) fn pane_post(&mut self, e: &next_posts::ctx::PostEvent, cx: &mut Context<Self>) {
+        match e {
+            next_posts::ctx::PostEvent::Open(link) => {
+                self.open_link(link, cx);
+            }
+            next_posts::ctx::PostEvent::OpenFile { file, version } => self.open_post_file(file, version.clone(), None, cx),
+            _ => {}
+        }
     }
 
     /// VEL-103: a pane's credential block's Add: the store sheet on its extension's form; once it's in, that pane's view

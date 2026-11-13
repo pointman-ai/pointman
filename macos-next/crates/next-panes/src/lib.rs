@@ -148,6 +148,9 @@ pub enum PanesEvent {
     /// VEL-103: a pane's trace popped out of its navigator (⌥↩, its button): this spec (`{extension, open: "trace",
     /// target: {thread}}`) in a panel of its own, as Swift's TraceNavigator.popOut
     Panel(serde_json::Map<String, serde_json::Value>),
+    /// VEL-103: what a pane's lists and files say, as a post's: a row's link (`Open`), a file tile (`OpenFile`). The
+    /// window opens it as it opens a post's
+    Post(PostEvent),
 }
 
 impl gpui::EventEmitter<PanesEvent> for PanesView {}
@@ -175,6 +178,15 @@ impl PanesView {
         let weak = cx.entity().downgrade();
         posts.refresh = Rc::new(move |_, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
+        });
+        // VEL-103: a row's link, a file tile: up to the window, which opens it as a post's (PanesEvent::Post); after the
+        // update it came in, as a row pressed by keys says it from inside this view's
+        let weak = cx.entity().downgrade();
+        posts.on_event = Rc::new(move |e, cx| {
+            let weak = weak.clone();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |_, cx| cx.emit(PanesEvent::Post(e)));
+            });
         });
         PanesView {
             board,
@@ -2827,9 +2839,15 @@ mod tests {
         cx.simulate_keystrokes("space");
         assert_eq!(sent_but_more(&fx).len(), 1, "not sent again while it's out");
         answer(&fx, cx);
+        let heard = Rc::new(RefCell::new(Vec::<PanesEvent>::new()));
+        let h = heard.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &PanesEvent, _| h.borrow_mut().push(e.clone())).detach());
         tab_to(&v, row("inbox", "m2"), cx);
         cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         assert_eq!(sent_but_more(&fx).len(), 1, "its link opens; nothing goes to the extension");
+        // VEL-103: up to the window, which opens it as a post's link (it went nowhere before)
+        assert_eq!(*heard.borrow(), vec![PanesEvent::Post(PostEvent::Open("https://example.com/plan".into()))]);
     }
 
     #[gpui::test]
