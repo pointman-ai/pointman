@@ -176,6 +176,8 @@ pub struct Root {
     chart_windows: Vec<(String, AnyWindowHandle)>,
     /// dd-files: a secret ask's Add it, its form waiting for the frame (secret_form.rs)
     secret_wanted: Option<secret_form::Asked>,
+    /// VEL-103: the pane a credential sheet is for (its view, the pane's id, the block's): told once it's stored
+    credential_for: Option<(gpui::WeakEntity<next_panes::PanesView>, String, String)>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
@@ -400,6 +402,7 @@ impl Root {
             settings_window: None,
             chart_windows: vec![],
             secret_wanted: None,
+            credential_for: None,
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,

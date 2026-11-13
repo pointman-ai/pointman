@@ -1168,6 +1168,8 @@ impl Render for TodayView {
             act,
             live: true,
             vault: &[],
+            forms: &[],
+            source: None,
         };
         let _ = &empty_state;
         for (si, s) in page.sections.iter().enumerate().take(20) {

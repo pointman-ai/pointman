@@ -12,4 +12,6 @@ serde.workspace = true
 buffa.workspace = true
 buffa-types.workspace = true
 buffa-descriptor.workspace = true
+# VEL-103: a credential form's pattern (ext_forms.rs); already linked into the app through gpui_util
+regex = "1"
 

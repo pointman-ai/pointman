@@ -126,6 +126,9 @@ pub struct PanesView {
 pub enum PanesEvent {
     /// close it (a call's Leave, its Close)
     Close,
+    /// VEL-103: a credential block's Add: the app's store sheet on `form` (`label` filled in if the block gives a good
+    /// one); once it's stored, the app calls `credential_added(pane, block)`
+    Credential { form: next_board::ext_forms::ExtensionForm, label: Option<String>, pane: String, block: String },
 }
 
 impl gpui::EventEmitter<PanesEvent> for PanesView {}
@@ -660,6 +663,8 @@ impl PanesView {
                 let seen = self.seen.get(&id).cloned().unwrap_or_default();
                 let weak = cx.entity().downgrade();
                 let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
+                let forms = self.board.borrow().extension_forms();
+                let (ext, machine) = self.source(id);
                 let inp = inputs::InputDraw {
                     state: self.inputs.get(&key).unwrap_or(&none_state),
                     at: self.at.as_ref().filter(|(t, _)| *t == id).map(|(_, c)| c),
@@ -672,6 +677,8 @@ impl PanesView {
                     }),
                     live: !away,
                     vault: &vault,
+                    forms: &forms,
+                    source: (!ext.is_empty()).then_some((ext.as_str(), machine.as_deref())),
                 };
                 let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
                 let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp };
@@ -965,6 +972,17 @@ impl PanesView {
                 }
             }
             (Control::Submit { block }, Some(K::Form(_))) => self.submit(&key, block, cx),
+            (Control::Credential { block }, Some(K::Credential(c))) => {
+                let forms = self.board.borrow().extension_forms();
+                let (ext, machine) = self.source(tile);
+                let source = (!ext.is_empty()).then_some((ext.as_str(), machine.as_deref()));
+                if let (Some(f), Some(id)) = (inputs::credential_form(c, &forms, source), pane.id.clone())
+                    && !self.inputs.get(&key).is_some_and(|st| st.busy(block))
+                {
+                    let label = Some(c.label.clone()).filter(|l| f.form.label_ok(l) && !l.is_empty());
+                    cx.emit(PanesEvent::Credential { form: f.clone(), label, pane: id, block: block.clone() });
+                }
+            }
             _ => {}
         }
         if let Some(w) = window {
@@ -977,6 +995,31 @@ impl PanesView {
             }
         }
         cx.notify();
+    }
+
+    /// The pane in tile `tile`: its extension's id and its machine's name, as a credential's form is found by.
+    fn source(&self, tile: TileId) -> (String, Option<String>) {
+        match self.tiles.tile(tile).map(|t| &t.content) {
+            Some(Content::Extension(p)) => (
+                p.extension.as_option().map(|e| e.id.clone()).unwrap_or_default(),
+                p.machine.as_option().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).filter(|m| !m.is_empty()),
+            ),
+            _ => (String::new(), None),
+        }
+    }
+
+    /// VEL-103: a credential the app's store sheet stored for pane `pane`'s block `block`: the extension hears
+    /// `tap {block, value: "added"}`, as Swift's `onStored`.
+    pub fn credential_added(&mut self, pane: &str, block: &str, cx: &mut Context<Self>) {
+        let found = self.tiles.leaves().iter().find_map(|t| match &t.content {
+            Content::Extension(p) if p.id.as_deref() == Some(pane) => Some(p.clone()),
+            _ => None,
+        });
+        if let Some(p) = found {
+            let key = tiles::pane_key(&p);
+            self.send(&key, &p, PaneInput::Tap { block: block.to_string(), value: "added".into() }, cx);
+            cx.notify();
+        }
     }
 
     /// A toggle switched, or a choice stepped by `by` (a secret-ref with no choices of its own: the vault's names).
@@ -1927,11 +1970,13 @@ mod tests {
         assert_eq!(values["note"], serde_json::json!("ship it, now"));
     }
 
+    /// A credential whose extension no node has a form for (the fixture's release pane): why it can't be added here, and
+    /// nothing to press (VEL-103's form is below)
     #[gpui::test]
-    fn a_credential_shows_its_name_and_kind_only_and_takes_nothing(cx: &mut TestAppContext) {
+    fn a_credential_with_no_form_here_says_why_and_takes_nothing(cx: &mut TestAppContext) {
         let (v, fx, cx) = release(cx);
         let all = ctls(&v, cx);
-        let cred = ctl(&all, "Add a GitHub token. github credential");
+        let cred = ctl(&all, "Add a GitHub token. Its machine hasn't said what release needs yet.");
         assert_eq!((cred.role, cred.clicks, cred.value.clone()), (Role::Label, false, None), "read-only, no value");
         assert!(!all.iter().any(|c| c.role == Role::TextInput && c.label.to_lowercase().contains("github")), "no box for a value");
         // Tab goes round every control and never stops on it
@@ -1951,6 +1996,41 @@ mod tests {
         assert!(fx.borrow().pane_inputs.is_empty());
     }
 
+    /// VEL-103: with its extension's form known, a credential is Add a GitHub token: a button the keys reach; pressed,
+    /// it asks the app for the form's sheet (the block's label filled in), and only once the app says it's stored does
+    /// the extension hear `tap "added"`.
+    #[gpui::test]
+    fn a_credentials_add_asks_the_app_for_its_form_and_once_stored_says_added(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let form = next_board::ext_forms::ExtensionForm {
+            ext: "release".into(),
+            machine: "mac-m4".into(),
+            form: next_board::ext_forms::CredentialForm {
+                id: "github".into(),
+                title: "GitHub token".into(),
+                item: "github.{label}".into(),
+                value: Some("gh[pousr]_[A-Za-z0-9]+".into()),
+                placeholder: Some("ghp_…".into()),
+                needed: 1,
+                ..Default::default()
+            },
+        };
+        fx.borrow_mut().extension_forms.push(form.clone());
+        let events: Rc<RefCell<Vec<PanesEvent>>> = Rc::new(RefCell::new(vec![]));
+        let got = events.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &PanesEvent, _| got.borrow_mut().push(e.clone())).detach());
+        let all = ctls(&v, cx);
+        let add = ctl(&all, "Add a GitHub token");
+        assert_eq!((add.role, add.clicks, add.ident.as_str()), (Role::Button, true, "pane-credential-token"));
+        tab_to(&v, Control::Credential { block: "token".into() }, cx);
+        cx.simulate_keystrokes("enter");
+        let want = PanesEvent::Credential { form, label: Some("work".into()), pane: "pane_6".into(), block: "token".into() };
+        assert_eq!(events.borrow().as_slice(), [want], "the app's sheet, on its form, with the block's label");
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to the extension before it's stored");
+        v.update(cx, |v, cx| v.credential_added("pane_6", "token", cx));
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Tap { block: "token".into(), value: "added".into() })]);
+    }
+
     #[gpui::test]
     fn every_control_has_swifts_identifier_whatever_its_place(cx: &mut TestAppContext) {
         let (v, _fx, cx) = release(cx);
@@ -1965,7 +2045,7 @@ mod tests {
             ("Tell testers", "pane-field-form-notify"),
             ("Note", "pane-field-form-note"),
             ("Save", "pane-submit-form"),
-            ("Add a GitHub token. github credential", "pane-credential-token"),
+            ("Add a GitHub token. Its machine hasn't said what release needs yet.", "pane-credential-token"),
         ];
         for (label, id) in want {
             assert!(all.contains(&(label.to_string(), id.to_string())), "{label} as {id}: {all:?}");

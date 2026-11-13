@@ -27,6 +27,8 @@ pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
 pub mod controlled;
 pub mod create;
+/// VEL-103: what an extension needs from a person, from each node's report (its credential forms)
+pub mod ext_forms;
 pub mod file_writes;
 pub mod files;
 pub mod machines;
@@ -1145,6 +1147,11 @@ pub trait Board {
     fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
         None
     }
+    /// VEL-103: what extensions need from a person, from each node's report (ext_forms.rs). A pane's credential block,
+    /// and Machines' Fix, open the store sheet on one of these; its draft goes to `store_secret`.
+    fn extension_forms(&self) -> Vec<ext_forms::ExtensionForm> {
+        ext_forms::all(&self.nodes())
+    }
     /// Changes some of your settings (`UpdateConfig {version, values, on}`, as Swift's `setConfig`): `links_open`,
     /// `today_sections`, `terminal_config`, `mac_updates` and `your_keys` read the new values at once, and core is told
     /// after. A value of null takes the key off (back to its default). One core turns down is put back unless it's been
@@ -1761,6 +1768,8 @@ pub struct FixtureBoard {
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
     pub pane_delay: std::time::Duration,
+    /// VEL-103: the forms its extensions ask for besides its nodes' (ext_forms.rs's fixture: rota's and grok's)
+    pub extension_forms: Vec<ext_forms::ExtensionForm>,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
     /// the panes `open_pane` was asked for, in order (VEL-89): each is listed after the fixture's own, open, until
@@ -2037,7 +2046,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
@@ -3044,6 +3053,13 @@ impl Board for FixtureBoard {
 
     fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
         self.fixture_take_secret()
+    }
+
+    /// its nodes' forms, and its own (`extension_forms`: rota's and grok's to start with)
+    fn extension_forms(&self) -> Vec<ext_forms::ExtensionForm> {
+        let mut forms = ext_forms::all(&self.nodes());
+        forms.extend(self.extension_forms.iter().cloned());
+        forms
     }
 
     fn take_refused(&mut self) -> Vec<String> {

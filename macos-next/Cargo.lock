@@ -3686,6 +3686,7 @@ dependencies = [
  "buffa-descriptor",
  "buffa-types",
  "pointman-types",
+ "regex",
  "serde",
  "serde_json",
 ]

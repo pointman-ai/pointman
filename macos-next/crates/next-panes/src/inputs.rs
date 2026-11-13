@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, Entity, FontWeight, IntoElement, Rgba, SharedString, Window, div, prelude::*, rems};
+use next_board::ext_forms::{self, ExtensionForm};
 use next_board::pb;
 use next_board::{PaneAnswer, PaneInput};
 use next_posts::text::with_alpha;
@@ -41,6 +42,8 @@ pub enum Control {
     Field { block: String, field: String },
     /// a form's Submit
     Submit { block: String },
+    /// a credential's Add (VEL-103): its extension's form, in the app's store sheet
+    Credential { block: String },
 }
 
 impl Control {
@@ -54,6 +57,7 @@ impl Control {
             Control::Check { block, item } => format!("pane-check-{block}-{item}"),
             Control::Field { block, field } => format!("pane-field-{block}-{field}"),
             Control::Submit { block } => format!("pane-submit-{block}"),
+            Control::Credential { block } => format!("pane-credential-{block}"),
         }
     }
 
@@ -63,7 +67,8 @@ impl Control {
             | Control::Confirm { block, .. }
             | Control::Check { block, .. }
             | Control::Field { block, .. }
-            | Control::Submit { block } => block,
+            | Control::Submit { block }
+            | Control::Credential { block } => block,
         }
     }
 }
@@ -259,6 +264,10 @@ pub struct InputDraw<'a> {
     pub live: bool,
     /// the vault's item names, for a secret-ref field that names none of its own
     pub vault: &'a [String],
+    /// VEL-103: what extensions need from a person (`Board::extension_forms`), for a credential's Add
+    pub forms: &'a [ExtensionForm],
+    /// the pane's extension and its machine, if it says: whose credential it asks for
+    pub source: Option<(&'a str, Option<&'a str>)>,
 }
 
 impl InputDraw<'_> {
@@ -498,22 +507,64 @@ fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &I
     .into_any_element()
 }
 
-/// A credential: its name and kind only. Its form (a value sealed on the device) isn't Next's, so nothing here takes
-/// one, and no value is ever shown.
+/// The form a credential block asks for: its extension's, on its pane's machine if a node there asks for it.
+pub fn credential_form<'a>(c: &pb::input::Credential, forms: &'a [ExtensionForm], source: Option<(&str, Option<&str>)>) -> Option<&'a ExtensionForm> {
+    let (ext, machine) = source?;
+    ext_forms::find(forms, ext, &c.form, machine)
+}
+
+/// "For linear on mac-m4": whose form it is, and where (Swift's PaneCredentialBlock.whose); no machine, no "on".
+pub fn credential_whose(source: Option<(&str, Option<&str>)>) -> Option<String> {
+    let (ext, machine) = source.filter(|(e, _)| !e.is_empty())?;
+    Some(match machine {
+        Some(m) => format!("For {ext} on {m}"),
+        None => format!("For {ext}"),
+    })
+}
+
+/// A credential, as Swift's PaneCredentialBlock: Add a <form>, which opens the app's store sheet on its extension's
+/// form (a label when its item has one, the value checked against its pattern, sealed on this device), and once it's
+/// stored sends `tap {value: "added"}`. Where no node has said what the extension needs, why not. Then whose it is.
+/// No value is ever shown here.
 fn credential(c: &pb::input::Credential, block: &str, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
-    let name = if c.title.is_empty() { format!("Add a {} credential", c.form) } else { c.title.clone() };
-    let kind = format!("{} credential", c.form);
-    let node = d.put(Seen { control: None, ident: format!("pane-credential-{block}"), role: Role::Label, label: format!("{name}. {kind}"), value: None, toggled: None, disabled: true });
-    div()
-        .id(SharedString::from(format!("{key}-credential")))
-        .relative()
-        .flex()
-        .items_center()
-        .gap(rems(0.5))
-        .children(node)
-        .child(div().flex_none().child("🔑"))
-        .child(div().flex().flex_col().child(div().text_sm().child(name)).child(div().text_xs().text_color(p.dim).child(kind)))
-        .into_any_element()
+    let found = credential_form(c, d.forms, d.source);
+    let mut col = div().flex().flex_col().gap(rems(0.3));
+    match found {
+        Some(f) => {
+            let title = if c.title.is_empty() { format!("Add a {}", f.form.title) } else { c.title.clone() };
+            let ctl = Control::Credential { block: block.into() };
+            let enabled = d.live && !d.state.busy(block);
+            let node = d.put(Seen { control: Some(ctl.clone()), ident: ctl.ident(), role: Role::Button, label: title.clone(), value: None, toggled: None, disabled: !enabled });
+            col = col.child(
+                div().flex().child(
+                    button(p, SharedString::from(format!("{key}-credential")), format!("🔑 {title}"), p.accent, d.on(&ctl), enabled)
+                        .children(node)
+                        .when(enabled, |e| e.on_click(d.click(ctl.clone()))),
+                ),
+            );
+        }
+        None => {
+            let (ext, machine) = d.source.unwrap_or(("", None));
+            let title = if c.title.is_empty() { "Can't add one here yet".to_string() } else { c.title.clone() };
+            let note = format!(
+                "{} hasn't said what {} needs yet.",
+                machine.unwrap_or("Its machine"),
+                if ext.is_empty() { "the extension" } else { ext }
+            );
+            let node = d.put(Seen { control: None, ident: format!("pane-credential-{block}"), role: Role::Label, label: format!("{title}. {note}"), value: None, toggled: None, disabled: true });
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!("{key}-credential")))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .children(node)
+                    .child(div().text_sm().child(title))
+                    .child(div().text_xs().text_color(p.dim).child(note)),
+            );
+        }
+    }
+    col.children(credential_whose(d.source).map(|w| div().text_xs().text_color(p.dim).child(w))).into_any_element()
 }
 
 #[cfg(test)]

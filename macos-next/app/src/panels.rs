@@ -1114,6 +1114,8 @@ impl Root {
             Kind::Extensions => {
                 let v = next_panes::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                // VEL-103: a credential block's Add, from any of its panes
+                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, _, cx| r.pane_credential(v, e, cx)).detach();
                 Panel::Panes(v)
             }
             Kind::Terminal => return self.terminal_panel(None, window, cx),
@@ -3033,9 +3035,18 @@ impl Root {
                 let Some(tile) = r.pane_tile_of(v) else { return };
                 r.close_pane_tile(tile, window, cx);
             }
+            e @ next_panes::PanesEvent::Credential { .. } => r.pane_credential(v, e, cx),
         })
         .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// VEL-103: a pane's credential block's Add: the store sheet on its extension's form; once it's in, that pane's view
+    /// sends `tap "added"` (secret_form.rs).
+    pub(super) fn pane_credential(&mut self, v: &Entity<next_panes::PanesView>, e: &next_panes::PanesEvent, cx: &mut Context<Self>) {
+        if let next_panes::PanesEvent::Credential { form, label, pane, block } = e {
+            self.want_credential_form(form.clone(), label.clone(), (v.downgrade(), pane.clone(), block.clone()), cx);
+        }
     }
 
     /// A pane's panel closes (a call's Leave or Close, a terminal's end): the window's last goes back to What goes here?
