@@ -126,7 +126,10 @@ for line in sys.stdin:
             video = {"codec": "CODEC_MJPEG", "width": 1280, "height": 720, "fps": 15, "extra": "dropped"}
             if targets[pid].get("sound"):
                 video["audio"] = {"codec": "CODEC_AAC", "rate": 48000, "channels": 1, "extra": "dropped"}
-            ok({"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": video})
+            answer = {"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": video}
+            if targets[pid].get("control"):
+                answer["control"] = True
+            ok(answer)
     elif meth == "pane.viewers":
         pid = p["pane"]["id"]
         watched[pid] = p.get("attached", 0)
@@ -599,6 +602,22 @@ async fn a_signed_video_pane_sends_its_frames_direct() {
 /// and within the hour, reaches the extension as `pane.control`, and core hears who controls the pane; control's
 /// input then reaches the extension, though it's a video pane; a stop ends it. A grant that isn't right is refused,
 /// with why, and the extension never hears of it.
+/// EXT-156: a video pane whose extension answers `control: true` says so in `opened`, so the apps offer Control from
+/// it rather than from the extension's id; one whose extension doesn't say it, doesn't.
+#[tokio::test]
+async fn a_video_pane_its_extension_lets_people_control_says_so_in_opened() {
+    let dir = Scratch::new("vidctl");
+    let phone = Phone::new(9);
+    let (mut core, node, ctl) = ready(&dir, &phone, &[]).await;
+    let app = App::new(&dir, 41);
+    let open = app.open(&phone, 921, "pane_51", json!({"mode": "steady", "control": true}), 21, |_| {});
+    let (_, opened) = open_video(&mut core, &node, &ctl, open).await;
+    assert_eq!(opened["control"], true, "{opened}");
+    let open = app.open(&phone, 922, "pane_52", json!({"mode": "steady"}), 22, |_| {});
+    let (_, opened) = open_video(&mut core, &node, &ctl, open).await;
+    assert!(opened.get("control").is_none(), "{opened}");
+}
+
 #[tokio::test]
 async fn a_signed_grant_lets_control_in_until_its_stopped() {
     let dir = Scratch::new("ctl");
