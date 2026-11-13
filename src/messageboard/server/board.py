@@ -20,8 +20,9 @@ CODE = re.compile(r"(`+).*?\1", re.DOTALL)
 SCHEME = "pointman"
 SCHEMES = ("pointman", "messageboard", "dailies")
 ANY_SCHEME = "(?:" + "|".join(SCHEMES) + ")"
-# links to a board file: pointman://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
-ASSET_LINK = re.compile(ANY_SCHEME + r"://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
+# links to a board file: pointman://asset/12?v=34&t=81.5 (or its id as the tools give it, asset/file_12; MB-923), or
+# the web viewer's #asset-12(-v34)
+ASSET_LINK = re.compile(ANY_SCHEME + r"://asset/(?:file_)?(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
 NODE_ASSET = re.compile("^" + ANY_SCHEME + "://asset/")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # a search for a thread or post by number: 217, #217, [217], thread 217, post 217

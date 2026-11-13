@@ -371,6 +371,14 @@ def test_asset_links_attach_the_file(env):
     m = c.post(f"/api/channels/{general}/messages", headers=james,
                json={"body": f"and pointman://asset/{a['asset_id']}?v={a['version_id']}"}).json()
     assert [(x["asset"]["id"], x["version"]["id"]) for x in m["attachments"]] == [(a["asset_id"], a["version_id"])]
+    # the file's id as the tools give it (file_12) is the same file, in what's attached and in the post's refs (MB-923)
+    by_id, by_number = (f"pointman://asset/{i}?v={a['version_id']}&t=12" for i in (f"file_{a['asset_id']}", a["asset_id"]))
+    m = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"see {by_id}"}).json()
+    assert [(x["asset"]["id"], x["version"]["id"]) for x in m["attachments"]] == [(a["asset_id"], a["version_id"])]
+    m = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": f"{by_id} is {by_number}"}).json()
+    refs = c.get(f"/v1/workspaces/ws_1/posts/post_{m['id']}", headers=james).json()["activity"]["refs"]
+    assert [(r["written"], r["object"]) for r in refs] == [(u, {"file": {"id": f"file_{a['asset_id']}"}})
+                                                           for u in (by_id, by_number)], refs
 
 
 def test_notes_with_mentions_go_to_the_board(env):
