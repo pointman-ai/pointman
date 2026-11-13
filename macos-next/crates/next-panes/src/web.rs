@@ -287,6 +287,9 @@ pub struct Shown {
     pub loading: bool,
     pub back: bool,
     pub forward: bool,
+    /// a page of it has come (its first load committed): until then its view stays hidden, so the panel shows its own
+    /// background and what's loading, not WebKit's white before anything paints
+    pub painted: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -385,6 +388,14 @@ mod mac {
                         unsafe { web.loadRequest(&request) };
                     }
                     LinkGoes::Page => handler.call((WKNavigationActionPolicy::Allow,)),
+                }
+            }
+
+            /// The page's content has started to come: from now it draws the page, not a blank white view.
+            #[unsafe(method(webView:didCommitNavigation:))]
+            fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if let Some(p) = page_of(web) {
+                    p.painted.set(true);
                 }
             }
 
@@ -603,6 +614,8 @@ mod mac {
         hid_by: Cell<&'static str>,
         shown_n: Cell<u32>,
         hidden_n: Cell<u32>,
+        /// its first page has committed (`Shown::painted`): it shows only from then
+        painted: Cell<bool>,
     }
 
     impl Page {
@@ -623,6 +636,7 @@ mod mac {
                 hid_by: Cell::new("never shown"),
                 shown_n: Cell::new(0),
                 hidden_n: Cell::new(0),
+                painted: Cell::new(false),
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -686,6 +700,11 @@ mod mac {
             let Some(now) = self.placed.get() else { return };
             if !now.shows() || self.covered.get() {
                 self.hid_by.set(if self.covered.get() { "covered" } else { "none of it shows" });
+                self.hide();
+                return;
+            }
+            if !self.painted.get() {
+                self.hid_by.set("nothing painted yet");
                 self.hide();
                 return;
             }
@@ -843,6 +862,7 @@ mod mac {
                     loading: w.isLoading(),
                     back: w.canGoBack(),
                     forward: w.canGoForward(),
+                    painted: self.painted.get(),
                 }
             }
         }
