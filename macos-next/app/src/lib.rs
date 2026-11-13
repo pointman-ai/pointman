@@ -9,6 +9,8 @@ pub mod columns;
 pub mod crashlog;
 pub mod frame;
 pub mod kept;
+/// VEL-103: the panels as core's layout and back (Swift's PanelLayoutBridge)
+pub mod layout_bridge;
 pub mod layout;
 pub mod links;
 pub mod menus;
