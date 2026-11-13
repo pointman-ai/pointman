@@ -559,6 +559,8 @@ impl FilesView {
         if self.status != self.status_seen.0 {
             self.status_seen = (self.status.clone(), Some(now));
         } else if !self.status.is_empty()
+            // VEL-121: a file asked for that hasn't come stays said, its Retry with it, until it comes or another opens
+            && !self.open_lost()
             && self.status_seen.1.is_some_and(|at| now.duration_since(at).as_secs_f32() > 4.)
         {
             self.status.clear();
@@ -4851,6 +4853,12 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_9002 isn't on the board any more");
+        // it stays said, Retry with it, past the 4 s a toast stands
+        v.update(cx, |v, cx| {
+            v.age_status(Instant::now(), cx);
+            v.age_status(Instant::now() + std::time::Duration::from_secs(10), cx);
+        });
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_9002 isn't on the board any more", "not aged away");
         let retry = node(&v, cx, A_RETRY).and_then(|n| n.label().map(str::to_string));
         assert_eq!(retry.as_deref(), Some("Retry"), "Retry beside the words, a node of its own");
         assert!(press(&v, cx, A_RETRY));
