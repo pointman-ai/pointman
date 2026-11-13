@@ -71,6 +71,8 @@ const A_SRC_THREAD: u64 = 180_001;
 const A_SRC_MAC: u64 = 180_002;
 const A_UP: u64 = 180_003;
 const A_STATUS: u64 = 180_004;
+/// VEL-121: the toast's Retry, while a file asked for (a link's) hasn't come
+const A_RETRY: u64 = 180_005;
 pub const A_LIST: u64 = 180_010;
 /// Every row of the list, drawn or not, at A_ROW + its index: 2_000_000..3_000_000, room for a million rows, past
 /// Posts' posts not drawn (1_000_000 + their index). 180_100..181_000 had room for 900.
@@ -335,6 +337,9 @@ const OPENING: &str = "Opening…";
 
 /// How long a file asked for may take to come before the screen says it isn't on the board.
 const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What the toast says of a file asked for that hasn't come, after its id (with Retry beside it: VEL-121).
+const NOT_COME: &str = " isn't on the board any more";
 
 /// The same row of the list, read again: the same file on the same post, or the same file of the Mac's.
 fn same_row(a: &Item, b: &Item) -> bool {
@@ -1297,9 +1302,28 @@ impl FilesView {
             && since.elapsed() >= OPEN_WAIT
             && self.status == OPENING
         {
-            self.status = format!("{id} isn't on the board any more");
+            self.status = format!("{id}{NOT_COME}");
             cx.notify();
         }
+    }
+
+    /// VEL-121: a file asked for (a link's, a tile's) that hasn't come, its toast saying so with Retry beside it: a link
+    /// to a file that's gone, or one a board that isn't answering hasn't sent yet.
+    pub fn open_lost(&self) -> bool {
+        self.opening.is_some() && self.status.ends_with(NOT_COME)
+    }
+
+    /// The toast's Retry: the board reads the file again, and the screen waits for it again ("Opening…").
+    pub fn retry_open(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.open_lost() {
+            return false;
+        }
+        let Some((id, _, since)) = self.opening.as_mut() else { return false };
+        self.board.borrow().file_again(id);
+        *since = Instant::now();
+        self.status = OPENING.into();
+        cx.notify();
+        true
     }
 
     fn board_moved(&mut self, cx: &mut Context<Self>) {
@@ -3295,7 +3319,23 @@ impl Render for FilesView {
                     .shadow_md()
                     .typed(TypeStyle::Callout, &p)
                     .child(track(&self.rects, A_STATUS))
-                    .child(self.status.clone()),
+                    .child(self.status.clone())
+                    // VEL-121: a file asked for that hasn't come, Retry beside the words (secret chips' Retry)
+                    .when(self.open_lost(), |d| {
+                        d.flex().items_center().gap(pt(10.)).child(
+                            div()
+                                .id("files-retry")
+                                .relative()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.accent)
+                                .cursor_pointer()
+                                .child(track(&self.rects, A_RETRY))
+                                .child("Retry")
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.retry_open(cx);
+                                })),
+                        )
+                    }),
             )
         });
         div()
@@ -3746,6 +3786,9 @@ impl Screen for FilesView {
         if add(A_STATUS, Role::Status, self.status.clone(), false, &mut nodes) {
             kids.push(NodeId(A_STATUS));
         }
+        if self.open_lost() && add(A_RETRY, Role::Button, "Retry".into(), true, &mut nodes) {
+            kids.push(NodeId(A_RETRY));
+        }
         let mut root = Node::new(Role::Group);
         root.set_label("Files");
         root.set_children(kids);
@@ -3765,6 +3808,9 @@ impl Screen for FilesView {
         // dd-tasks: a file panel's zoom and pins buttons (file_only.rs)
         if let Some(done) = self.file_only_act(req, cx) {
             return done;
+        }
+        if (req.action, id) == (A11yAction::Click, A_RETRY) {
+            return self.retry_open(cx);
         }
         // a question or the sheet is up: only theirs, as only their keys work
         if self.asking_delete.is_some() {
@@ -4788,6 +4834,34 @@ mod tests {
         cx.run_until_parked();
         let v = host.read_with(cx, |h, _| h.0.clone());
         (v, later, cx)
+    }
+
+    /// VEL-121: a link's file that hasn't come says so, with Retry beside it; Retry waits again ("Opening…"), and the file
+    /// opens once the board has it. A file that's here has no Retry.
+    #[gpui::test]
+    fn a_file_asked_for_that_hasnt_come_says_so_with_retry_and_opens_once_it_comes(cx: &mut TestAppContext) {
+        let (v, later, cx) = on_later(cx);
+        v.update(cx, |v, cx| v.open_file_at("file_9002", Some("ver_9201".into()), Some(83.4), cx));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), OPENING);
+        assert!(!press(&v, cx, A_RETRY), "no Retry while it's on its way");
+        v.update(cx, |v, cx| {
+            v.opening.as_mut().unwrap().2 -= OPEN_WAIT;
+            v.follow_board(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_9002 isn't on the board any more");
+        let retry = node(&v, cx, A_RETRY).and_then(|n| n.label().map(str::to_string));
+        assert_eq!(retry.as_deref(), Some("Retry"), "Retry beside the words, a node of its own");
+        assert!(press(&v, cx, A_RETRY));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), OPENING, "waiting again");
+        later.borrow_mut().ready = true;
+        later.borrow_mut().version += 1;
+        v.update(cx, |v, cx| v.follow_board(cx));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())), Some("file_9002".into()), "opened once it came");
+        assert_eq!(v.read_with(cx, |v, _| (v.status().to_string(), v.open_lost())), (String::new(), false));
+        assert!(!press(&v, cx, A_RETRY));
     }
 
     #[gpui::test]

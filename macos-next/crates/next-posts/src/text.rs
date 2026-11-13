@@ -83,7 +83,8 @@ pub fn runs(inl: &Inline, base: &Base, p: &Palette, me: &str) -> Vec<TextRun> {
                 SpanKind::Italic => f.italic = true,
                 SpanKind::Strike => f.strike = true,
                 SpanKind::Code => f.code = true,
-                SpanKind::Link(u) if u.starts_with("pm:") => {
+                // core's references, and a board file's link (VEL-121): pills
+                SpanKind::Link(u) if u.starts_with("pm:") || md::is_asset_link(u) => {
                     f.link = true;
                     f.pill = true;
                 }
@@ -261,11 +262,17 @@ pub fn markdown_at(
     heading: Option<u8>,
     node: Option<u64>,
 ) -> AnyElement {
-    let src = md::link_refs(src, refs);
+    let src = words_source(src, refs, ctx);
     if next_board::secrets::has(&src) {
         return crate::secret::words(&src, p, ctx, post, block_ix, heading, node);
     }
     md_blocks(&src, p, ctx, post, block_ix, heading, 0)
+}
+
+/// A text block's markdown with core's references and the board's file links written in as links (`md::link_refs`,
+/// then `md::link_assets` with the files' names, VEL-121), as it's drawn and as h/l ring its links.
+pub(crate) fn words_source(src: &str, refs: &[md::Ref], ctx: &PostCtx) -> String {
+    md::link_assets(&md::link_refs(src, refs), |id| ctx.file_name(id))
 }
 
 /// A text's markdown blocks, one under the other; `first`: the number of its first in the text map's regions (a

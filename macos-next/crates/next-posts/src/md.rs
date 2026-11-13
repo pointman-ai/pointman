@@ -93,6 +93,111 @@ pub fn link_refs(src: &str, refs: &[Ref]) -> String {
     out
 }
 
+/// VEL-121: the boards' file links, as the Mac app's MessageText.linkify writes them (MessageViews.swift:121): a bare
+/// `pointman://asset/5711?v=9199&t=81.5` (or an older post's `messageboard://`) becomes `[↗ name at 1:21](link)`, its
+/// name the file's (`name`, given `file_5711`), else "file 5711", and "at" its moment when it has one. Only the number
+/// form, as Swift's and core's (MB-923 has the `file_` form); not right after `(` or `<` (a link's address already), nor
+/// in code or a link's words. Core's references to files are left to this, as Swift leaves them (PostRefs.ref): the
+/// link keeps its `v` and `t`, which a `pm:file:` reference has no room for.
+pub fn link_assets(src: &str, name: impl Fn(&str) -> Option<String>) -> String {
+    if !src.contains("://asset/") {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len() + 32);
+    let mut fenced = false;
+    for line in src.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            out.push_str(line);
+            continue;
+        }
+        if fenced {
+            out.push_str(line);
+            continue;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            match asset_at(&chars, i).filter(|_| !in_code_or_link(&chars, i)) {
+                Some((end, number)) => {
+                    let link: String = chars[i..end].iter().collect();
+                    let mut words = name(&format!("file_{number}")).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("file {number}"));
+                    if let Some(t) = moment(&link) {
+                        words.push_str(" at ");
+                        words.push_str(&crate::tiles::timecode(t));
+                    }
+                    out.push_str("[↗ ");
+                    for ch in words.chars() {
+                        match ch {
+                            '[' => out.push('('),
+                            ']' => out.push(')'),
+                            '\\' | '`' | '*' | '_' | '~' | '<' | '@' => {
+                                out.push('\\');
+                                out.push(ch);
+                            }
+                            '\n' => out.push(' '),
+                            _ => out.push(ch),
+                        }
+                    }
+                    out.push_str("](");
+                    out.push_str(&link);
+                    out.push(')');
+                    i = end;
+                }
+                None => {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `link` is a board file's link (`pointman://asset/<n>`, `messageboard://asset/<n>`), as `link_assets` writes
+/// them: drawn as a pill, as core's references are.
+pub fn is_asset_link(link: &str) -> bool {
+    let c: Vec<char> = link.chars().collect();
+    asset_at(&c, 0).is_some_and(|(end, _)| end == c.len())
+}
+
+const ASSET_LINKS: [&str; 2] = ["pointman://asset/", "messageboard://asset/"];
+
+/// A file link at `i`: where it ends and the file's number. Its query runs to a space, `)` or `]` (Swift's pattern),
+/// less the full stop or comma that ends a sentence after it.
+fn asset_at(c: &[char], i: usize) -> Option<(usize, String)> {
+    let head = ASSET_LINKS.iter().find(|h| starts(c, i, h))?.chars().count();
+    let digits = c[i + head..].iter().take_while(|x| x.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let number: String = c[i + head..i + head + digits].iter().collect();
+    let mut end = i + head + digits;
+    if c.get(end) == Some(&'?') {
+        let mut j = end;
+        while j < c.len() && !c[j].is_whitespace() && c[j] != ')' && c[j] != ']' {
+            j += 1;
+        }
+        while j > end + 1 && ".,;:!?'\"".contains(c[j - 1]) {
+            j -= 1;
+        }
+        if j > end + 1 {
+            end = j;
+        }
+    } else if c.get(end).is_some_and(|x| x.is_alphanumeric() || *x == '_') {
+        // 5711abc or 5711_x: not a file's number
+        return None;
+    }
+    Some((end, number))
+}
+
+/// A file link's moment (`t`, in seconds), when it has one that's a number at or after 0.
+fn moment(link: &str) -> Option<f64> {
+    let (_, query) = link.split_once('?')?;
+    let t = query.split('&').find_map(|kv| kv.strip_prefix("t="))?;
+    t.parse::<f64>().ok().filter(|t| t.is_finite() && *t >= 0.)
+}
+
 fn in_code_or_link(chars: &[char], at: usize) -> bool {
     let line_start = chars[..at].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
     let before = &chars[line_start..at];
@@ -370,6 +475,36 @@ mod tests {
     fn snake_case_and_stars_are_left_alone() {
         assert_eq!(inline("a snake_case_name and 2 * 3 * 4").spans, vec![]);
         assert_eq!(inline("a snake_case_name").text, "a snake_case_name");
+    }
+
+    /// VEL-121: a bare file link is written as Swift's MessageText.linkify writes it, "↗ name at 1:21", its name's
+    /// brackets as Swift's, its other marks as plain characters; the sentence's full stop stays outside it.
+    #[test]
+    fn file_links_become_their_names_and_moments_as_swift_writes_them() {
+        let name = |id: &str| (id == "file_4582").then(|| "city_[full]_1.png".to_string());
+        assert_eq!(
+            link_assets("see pointman://asset/4582?v=1&t=81.5. and messageboard://asset/77", name),
+            "see [↗ city\\_(full)\\_1.png at 1:21](pointman://asset/4582?v=1&t=81.5). and [↗ file 77](messageboard://asset/77)"
+        );
+        let i = inline(&link_assets("pointman://asset/4582?t=3", name));
+        assert_eq!(kinds(&i), vec![("↗ city_(full)_1.png at 0:03", SpanKind::Link("pointman://asset/4582?t=3".into()))]);
+        let i = inline(&link_assets("the cut, pointman://asset/9002?v=9201&t=nan, again", |_| Some("demo-cut.mp4".into())));
+        assert_eq!(kinds(&i), vec![("↗ demo-cut.mp4", SpanKind::Link("pointman://asset/9002?v=9201&t=nan".into()))], "no moment that isn't one");
+    }
+
+    /// A file link in code, a link's address, the `file_` form (MB-923's) and a number that runs into letters stay as
+    /// written; so does one in a fenced block, but not one after it.
+    #[test]
+    fn file_links_in_code_and_links_are_left_as_written() {
+        let none = |_: &str| None;
+        for s in ["`pointman://asset/1`", "[the cut](pointman://asset/1)", "<pointman://asset/1>", "pointman://asset/file_1", "pointman://asset/12ab", "pointman://asset/"] {
+            assert_eq!(link_assets(s, none), s, "{s}");
+        }
+        assert_eq!(link_assets("```\npointman://asset/1\n```\npointman://asset/2", none), "```\npointman://asset/1\n```\n[↗ file 2](pointman://asset/2)");
+        assert!(is_asset_link("pointman://asset/5711?v=9199"));
+        assert!(is_asset_link("messageboard://asset/12"));
+        assert!(!is_asset_link("pointman://asset/file_5711"));
+        assert!(!is_asset_link("https://x.dev/?u=pointman://asset/1"));
     }
 
     #[test]
