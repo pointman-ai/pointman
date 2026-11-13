@@ -45,6 +45,9 @@ pub const LET_IN: &str = "account.letin.";
 pub const REMOVE: &str = "account.remove.";
 pub const SIGN_OUT_APP: &str = "account.signout.";
 pub const SIGN_OUT: &str = "account.sign-out";
+/// your picture's Choose Photo… (Change Photo…) and Remove
+pub const PHOTO: &str = "account.photo";
+pub const PHOTO_REMOVE: &str = "account.photo.remove";
 
 /// What the page has up, kept while the board is read again (Data's `account`).
 #[derive(Clone, Debug, Default)]
@@ -107,6 +110,17 @@ pub fn devices_footer(devices: &[Device]) -> String {
     format!(
         "None of your devices is in yet. Make this one the first: run `pointman init` at a machine's own terminal and check its fingerprint, {fp}, there. Then let your others in from here."
     )
+}
+
+/// Under your card: Choose Photo… (Change Photo… with one) and Remove with one, then the section's footer
+/// (ProfilePictureSection).
+pub fn photo_buttons(data: &Data, out: &mut Vec<Row>) {
+    let has = data.profile.as_ref().is_some_and(|m| m.avatar_url.as_deref().is_some_and(|u| !u.is_empty()));
+    out.push(Row::stop(PHOTO, Kind::Button { title: acc::photo_button(has).into(), role: ButtonRole::Plain, enabled: true }));
+    if has {
+        out.push(Row::stop(PHOTO_REMOVE, Kind::Button { title: "Remove".into(), role: ButtonRole::Destructive, enabled: true }));
+    }
+    out.push(Row::note(acc::PHOTO_FOOTER));
 }
 
 /// The buttons under a device's row on the Account page: Let in while it waits (and this Mac is in), Remove… for any
@@ -177,6 +191,27 @@ impl SettingsView {
     pub(crate) fn account_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if self.page != Page::Account {
             return false;
+        }
+        if id == PHOTO {
+            // a picture from a file, as the Mac's fileImporter picks one
+            let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+            cx.spawn(async move |this, cx| {
+                if let Ok(Ok(Some(paths))) = picked.await
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    let _ = this.update(cx, |v, cx| {
+                        let r = v.board.borrow_mut().set_avatar(&path);
+                        v.account_done(r, cx);
+                    });
+                }
+            })
+            .detach();
+            return true;
+        }
+        if id == PHOTO_REMOVE {
+            let r = self.board.borrow_mut().remove_avatar();
+            self.account_done(r, cx);
+            return true;
         }
         if id == PAIR {
             let r = self.board.borrow_mut().make_pairing();
@@ -576,6 +611,29 @@ mod tests {
         // a finder pattern's dark ring: the top-left 7×7's edge
         assert!((0..7).all(|i| m[0][i] && m[6][i] && m[i][0] && m[i][6]));
         assert!(!m[1][1] && m[2][2], "its light ring, then its dark centre");
+    }
+
+    /// Your picture's buttons: Choose Photo… with none; Change Photo… and Remove with one, Remove taking it off at once.
+    #[gpui::test]
+    fn your_photos_buttons(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let b = FixtureBoard::new();
+        let none = ids(&page(&Data::of(&b)));
+        assert!(none.contains(&PHOTO.to_string()) && !none.contains(&PHOTO_REMOVE.to_string()));
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+        fixture.borrow_mut().account.avatar = Some(Some("https://pointman.ai/avatars/james.webp".into()));
+        let rows = page(&Data::of(&*fixture.borrow()));
+        assert!(rows.iter().any(|r| r.id.as_deref() == Some(PHOTO) && matches!(&r.kind, Kind::Button { title, .. } if title == "Change Photo…")));
+        let board: next_board::SharedBoard = fixture.clone();
+        let v = cx.update(|cx| crate::view_with(board, std::env::temp_dir().join("next-settings-photo.toml"), cx));
+        v.update(cx, |v, cx| {
+            v.show(Page::Account, cx);
+            assert!(v.account_activate(PHOTO_REMOVE, cx));
+        });
+        assert_eq!(fixture.borrow().account.avatar, Some(None), "taken off");
+        assert_eq!(fixture.borrow_mut().set_avatar(std::path::Path::new("/tmp/notes.txt")), Err(acc::AVATAR_UNREADABLE.into()), "not a picture");
     }
 
     /// Remove… asks in Swift's words and goes once it's said yes; Esc cancels and nothing goes. Sign Out of This Mac

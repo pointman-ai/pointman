@@ -1774,6 +1774,15 @@ pub trait Board {
     fn sign_out_here(&mut self) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// Your profile picture from the image file at `path`, as an upright JPEG no bigger than 1024 px (UpdateAvatar;
+    /// ProfilePicture.jpeg); core keeps it as a 512 px square. A file that isn't a picture says so, at once
+    fn set_avatar(&mut self, _path: &std::path::Path) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your profile picture taken off (DeleteAvatar): your initials again
+    fn remove_avatar(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2974,7 +2983,8 @@ impl Board for FixtureBoard {
     }
 
     fn profile(&self) -> Option<Member> {
-        Some(self.workspace.me(settings_fixture::profile()))
+        // VEL-105: with the picture set or taken off here (account.rs)
+        Some(self.account.profile(self.workspace.me(settings_fixture::profile())))
     }
 
     fn connection(&self) -> Connection {
@@ -3796,6 +3806,18 @@ impl Board for FixtureBoard {
     // signed out of this Mac (Sign Out of This Mac…): the app asks to sign in again, as after core refused the token
     fn signed_out(&self) -> bool {
         self.account.signed_out_here
+    }
+
+    fn set_avatar(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.account.set_avatar(path)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn remove_avatar(&mut self) -> Result<(), String> {
+        self.account.avatar = Some(None);
+        self.changes += 1;
+        Ok(())
     }
     // ---- end of step 1
     //

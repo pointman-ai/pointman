@@ -145,6 +145,19 @@ pub const SIGN_OUT_WORDS: &str =
     "To connect again, pair from another of your devices (Settings › Account & devices › Pair a Device) or with `pointman pair`.";
 pub const SIGN_OUT_YES: &str = "Sign Out";
 
+// ---------------------------------------------------------------- the profile picture
+
+/// Its button: Choose Photo… with none, Change Photo… with one (ProfilePictureSection).
+pub fn photo_button(has: bool) -> &'static str {
+    if has { "Change Photo…" } else { "Choose Photo…" }
+}
+/// What a file that isn't a picture says (ProfilePictureSection.upload).
+pub const AVATAR_UNREADABLE: &str = "Couldn't read that image.";
+/// The section's footer.
+pub const PHOTO_FOOTER: &str = "Your photo shows beside your name everywhere. Agents have theirs drawn by the board.";
+/// The start of the line when core turns the picture down.
+pub const AVATAR_REFUSED: &str = "Couldn't change your photo";
+
 // ---------------------------------------------------------------- the fixture's
 
 /// The fixture board's Account writes, as core's answers would have them, kept for tests: the codes made, the apps
@@ -156,6 +169,8 @@ pub struct FixtureAccount {
     pub apps_out: Vec<String>,
     pub signed_out_here: bool,
     pub refuse: Option<String>,
+    /// your picture as set here: Some(Some(url)) set, Some(None) taken off, None as the fixture has it
+    pub avatar: Option<Option<String>>,
 }
 
 impl FixtureAccount {
@@ -181,6 +196,24 @@ impl FixtureAccount {
         }
         self.apps_out.push(id.to_string());
         Ok(())
+    }
+
+    /// A picture from `path`: one whose name says it's an image (the fixture doesn't decode it), else Swift's words.
+    pub fn set_avatar(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).unwrap_or_default();
+        if !["jpg", "jpeg", "png", "heic", "gif", "webp", "tiff"].contains(&ext.as_str()) {
+            return Err(AVATAR_UNREADABLE.into());
+        }
+        self.avatar = Some(Some("https://pointman.ai/avatars/james.webp".into()));
+        Ok(())
+    }
+
+    /// You, with the picture as set here.
+    pub fn profile(&self, mut me: pb::Member) -> pb::Member {
+        if let Some(a) = &self.avatar {
+            me.avatar_url = a.clone();
+        }
+        me
     }
 
     /// The apps as core lists them now: those signed out here gone.

@@ -2937,6 +2937,26 @@ impl Board for LiveBoard {
         approvals::sign_out_here(&self.shared, &self.client, &self.address)
     }
 
+    fn set_avatar(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(why) = self.withheld("changing your photo", None) {
+            return Err(why);
+        }
+        approvals::set_avatar(&self.shared, &self.client, path)
+    }
+
+    fn remove_avatar(&mut self) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking your photo off", None) {
+            return Err(why);
+        }
+        approvals::remove_avatar(&self.shared, &self.client);
+        Ok(())
+    }
+
+    // you as GetMe last had you (Settings › Account's card), read with your devices
+    fn profile(&self) -> Option<next_board::Member> {
+        self.shared.state.lock().unwrap().approvals.profile.clone()
+    }
+
     // the apps signed in as you, read with your devices (Settings › Account)
     fn apps(&self) -> Vec<next_board::pb::App> {
         self.shared.state.lock().unwrap().approvals.apps.clone().unwrap_or_default()

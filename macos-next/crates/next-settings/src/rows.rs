@@ -662,6 +662,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 None => (data.me.clone(), data.me.clone(), format!("@{}", data.me)),
             };
             out.push(Row::stop("account.profile", Kind::Card { initials: initials(if name.is_empty() { &handle } else { &name }), title: name, sub }));
+            // VEL-105 step 2: Choose Photo… or Change Photo…, and Remove with one (account.rs)
+            crate::account::photo_buttons(data, &mut out);
             let c = &data.connection;
             let board = if c.board.is_empty() { "Not connected".to_string() } else { host(&c.board) };
             out.push(Row::info(

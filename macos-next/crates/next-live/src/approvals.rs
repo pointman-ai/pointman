@@ -44,6 +44,8 @@ pub(crate) struct Approvals {
     /// Sign Out of this Mac: what forgets the kept token (None: the Keychain's item); and that it's been done
     pub forget_token: Option<TokenForget>,
     pub signed_out_here: bool,
+    /// you as GetMe has you, read with your devices and after your picture changes (Settings › Account's card)
+    pub profile: Option<pb::Member>,
 }
 
 /// What forgets Next's kept token for the board (the Keychain item, or a test's stand-in).
@@ -117,6 +119,7 @@ pub(crate) fn devices_changed(shared: &Shared) {
 /// Your devices read again (ListDevices), for the let-in sheet and Settings › Account, and the apps signed in as you
 /// with them (ListApps).
 pub(crate) fn reload_devices(shared: &Arc<Shared>, client: &Client) {
+    reload_profile(shared, client);
     send_work(shared, client, Work::Run {
         run: Box::new(|_, c| call(c, "ListApps", json!({}))),
         back: Box::new(|_, _| None),
@@ -387,6 +390,47 @@ fn remove(shared: &Arc<Shared>, client: &Client, id: &str, refused: &'static str
 }
 
 // ---------------------------------------------------------------- Settings › Account (step 2)
+
+/// You as GetMe has you now (your picture with it).
+fn reload_profile(shared: &Arc<Shared>, client: &Client) {
+    send_work(shared, client, Work::Run {
+        run: Box::new(|_, c| call(c, "GetMe", json!({}))),
+        back: Box::new(|_, _| None),
+        took: Box::new(|st, v| {
+            st.approvals.profile = serde_json::from_value(v["me"].clone()).ok();
+        }),
+    });
+}
+
+/// Your picture from the image file at `path` (UpdateAvatar): an upright JPEG no bigger than 1024 px, as Swift's
+/// ProfilePicture.jpeg; a file ImageIO can't read says so at once. Then you're read again.
+pub(crate) fn set_avatar(shared: &Arc<Shared>, client: &Client, path: &std::path::Path) -> Result<(), String> {
+    use base64::Engine;
+    let bytes = std::fs::read(path).map_err(|_| next_board::account::AVATAR_UNREADABLE.to_string())?;
+    let (jpeg, _) = crate::image_prep::shrink(&bytes, 1024, 0.9).ok_or(next_board::account::AVATAR_UNREADABLE)?;
+    let image = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    let (s2, c2) = (shared.clone(), client.clone());
+    send(shared, client, Job {
+        method: "UpdateAvatar",
+        req: json!({"changes": {"image": image}}),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{}: {}", next_board::account::AVATAR_REFUSED, words(e)))),
+        took: Box::new(move |_, _| reload_profile(&s2, &c2)),
+    });
+    Ok(())
+}
+
+/// Your picture taken off (DeleteAvatar). Then you're read again.
+pub(crate) fn remove_avatar(shared: &Arc<Shared>, client: &Client) {
+    let (s2, c2) = (shared.clone(), client.clone());
+    send(shared, client, Job {
+        method: "DeleteAvatar",
+        req: json!({}),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{}: {}", next_board::account::AVATAR_REFUSED, words(e)))),
+        took: Box::new(move |_, _| reload_profile(&s2, &c2)),
+    });
+}
 
 /// Pair a Device's code (CreatePairing): it comes as `pairing`, a refusal there and as a line.
 pub(crate) fn make_pairing(shared: &Arc<Shared>, client: &Client) {
