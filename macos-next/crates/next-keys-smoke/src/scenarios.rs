@@ -1370,8 +1370,42 @@ needs! {
     s13_needs_you_records_by_keys => "needs Needs you's records (need records, needs.complete, list.done)";
     /// the lead of the last checks (the rest): the sidebar's look in a window behind others
     s13x_sidebar_look_behind_other_windows => "needs a window behind others and its look read from a frame (a test window is always in front): the Air's";
-    /// 14. an approval: j onto its card, ↩ approves after the owner's check, ⌫ denies, e dismisses a decided one
-    s14_approvals_by_keys => "needs approvals in Needs you";
+}
+
+/// Needs you with the fixture's three approvals (a command, a read card, an upgrade card) and the keys (VEL-105).
+fn needs_you_with_approvals(cx: &mut TestAppContext) -> harness::Smoke<'_> {
+    let mut s = harness::open(cx);
+    s.fixture.borrow_mut().approvals = next_board::approvals::FixtureApprovals::new(next_board::unix_now());
+    s.with_window(|r, window, cx| r.open_side_panel(pointman_next::sidebar::SidePanel::NeedsYou, window, cx));
+    s.update(|r, _| r.area = Area::Thread);
+    s.draw();
+    s
+}
+
+/// 14. an approval by keys (main.swift:5556): j onto its card in Needs you, ↩ approves it after the owner's check (the
+/// fixture's stand-in, which keeps what it was asked), ⌫ denies the next with no check, e dismisses a decided one
+#[gpui::test]
+fn s14_approvals_by_keys(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    use next_board::approvals as rules;
+    let mut s = needs_you_with_approvals(cx);
+    s.press("j");
+    s.press("enter");
+    assert_eq!(s.fixture.borrow().approvals.decided, vec![(rules::FIXTURE_COMMAND.to_string(), true)], "↩ approves the newest");
+    assert_eq!(
+        s.fixture.borrow().approvals.checks,
+        vec!["let mac-m4 run pm post thr_28818 \"Release 19 is out\" as you".to_string()],
+        "after the owner's check"
+    );
+    s.press("j");
+    s.press("delete");
+    assert_eq!(s.fixture.borrow().approvals.decided.last(), Some(&(rules::FIXTURE_READ.to_string(), false)), "⌫ denies the next");
+    assert_eq!(s.fixture.borrow().approvals.checks.len(), 1, "with no check");
+    s.press("e");
+    assert!(s.fixture.borrow().approvals.kept.get(rules::FIXTURE_READ).is_none(), "e dismisses the decided one");
+    // (Swift's run ends with none waiting; the fixture's upgrade card still waits, as Next sends those to the Pointman
+    // app for now)
+    assert_eq!(s.fixture.borrow().approvals_waiting(), 1);
 }
 
 // ---- KEYS_SMOKE_ONLY groups
@@ -3444,8 +3478,6 @@ needs! {
     g_pickers_what_goes_here => "needs terminals as panels of their own and the Terminal picker (machines): Next's terminal sits beside the panels, so What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
     g_opens_open_marks => "needs saved layouts (the pane area's: vel29/term2) and the post mark";
-    /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
-    g_read_approval_card => "needs approvals (the read card)";
     /// clicks: Needs you, search results and project cards open on a click on their words
     g_clicks_on_other_cards => "needs Needs you's records, search results and task cards (the inbox's rows: g_clicks_on_inbox_rows; Today's cards: g_clicks_on_todays_cards)";
     /// refposts: @ on a channel row opens its next mention; P the author, U the post answered, T task, W workflow
@@ -5153,4 +5185,32 @@ fn g_calls_show_in_call(cx: &mut TestAppContext) {
     s.press("c");
     assert_eq!(calls_acts(&mut s).last().cloned(), Some(format!("ShowCall {LIVE_CALL} 1 block")));
     assert_eq!(s.read(|r| r.status.clone()), "Shown in the call");
+}
+
+/// read (ReadCards.swift): a read card's banner picks its card in Needs you (Swift opens it in a sheet; Next keeps one
+/// place for approvals, so there's no Esc to close it); ↩ asks the owner's check for its 12 h, then approves, and the card
+/// stays with how long it reads; a kind Next can't sign (an upgrade card) has Approve off, ↩ says why and sends nothing,
+/// and ⌫ denies it with no check
+#[gpui::test]
+fn g_read_approval_card(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    use next_board::approvals as rules;
+    use pointman_next::root::notify::Clicked;
+    let mut s = needs_you_with_approvals(cx);
+    s.with_window(|r, window, cx| r.banner_clicked(Clicked::Pick(rules::FIXTURE_READ.into()), window, cx));
+    s.draw();
+    s.press("enter");
+    assert_eq!(s.fixture.borrow().approvals.checks, vec!["let jamess-macbook-air read as you for 12 h".to_string()]);
+    assert_eq!(s.fixture.borrow().approvals.decided, vec![(rules::FIXTURE_READ.to_string(), true)]);
+    let shown = s.fixture.borrow().approvals().into_iter().find(|a| a.id == rules::FIXTURE_READ).expect("still shown");
+    assert_eq!(shown.state, rules::State::Approved);
+    assert!(shown.outcome(&|_| "20:40".into()).starts_with("Approved: read-only until"), "how long it reads");
+    s.with_window(|r, window, cx| r.banner_clicked(Clicked::Pick(rules::FIXTURE_UPGRADE.into()), window, cx));
+    s.draw();
+    s.press("enter");
+    assert_eq!(s.read(|r| r.status.clone()), rules::IN_THE_APP, "Approve is off: it says why");
+    assert_eq!(s.fixture.borrow().approvals.decided.len(), 1, "and sends nothing");
+    s.press("delete");
+    assert_eq!(s.fixture.borrow().approvals.decided.last(), Some(&(rules::FIXTURE_UPGRADE.to_string(), false)), "⌫ denies it");
+    assert_eq!(s.fixture.borrow().approvals.checks.len(), 1, "with no check");
 }

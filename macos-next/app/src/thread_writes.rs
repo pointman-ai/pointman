@@ -19,7 +19,7 @@
 //!     post's (Mark Complete, Dismiss), a record's (its button, then Mark Complete, Dismiss); and the list's keys while
 //!     the panel has them: J/K move, ↩ opens, E is Done (an Asked of you post, a Needs you one), ⌥E is All Done (Asked
 //!     of you's), ⌘↩ and ⌘⌫ mark the picked one complete or dismiss it, ⇧⌘U marks it read, P switches For you and
-//!     Pinned. ⌫ (Deny) is an approval's, and Not mine… a waiting device's (approval_cards.rs, VEL-105)
+//!     Pinned. ⌫ (Deny) is an approval's (approval_cards.rs, VEL-105)
 //!   - ⇧↩ on a thread list's row with @N (Open the Mention, MB-859): its oldest unread post that names you, else
 //!     "No mentions of you left in this thread"; on a row without one, ⇧↩ is ↩
 //!   - a link to a project or an epic opens its board, to a workflow the Workflows screen on it, to Settings the
@@ -584,11 +584,11 @@ impl Root {
             Outcome::Hold => return Some(true),
             Outcome::Pass => return None,
         };
-        // VEL-105: Needs you's picked card takes ↩ (Approve, Let in), ⌫ (Deny, Not mine…) and E (Dismiss) (approval_cards.rs)
+        // VEL-105: Needs you's picked approval takes ↩ (Approve), ⌫ (Deny) and E (Dismiss) (approval_cards.rs)
         if matches!(id.as_str(), "list.reply" | "list.deny" | "list.done") {
             let (rows, at) = self.panel_picked(&key, which);
             if let Some(row) = at.and_then(|i| rows.get(i))
-                && let Some(done) = self.card_key(row, &id, window, cx)
+                && let Some(done) = self.card_key(row, &id)
             {
                 cx.notify();
                 return Some(done);

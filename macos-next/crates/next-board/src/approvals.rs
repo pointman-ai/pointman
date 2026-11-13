@@ -368,7 +368,7 @@ impl Approval {
             return match self.state {
                 State::Approved => format!("Approved: read-only{}", self.ends.map(|e| format!(" until {}", time(e))).unwrap_or_default()),
                 State::Done => "Done: no longer reading as you".into(),
-                State::Denied => "Denied: nothing read".into(),
+                State::Denied => format!("Denied: nothing read on {}", self.machine),
                 State::Expired | State::Pending => "Expired: nothing read".into(),
                 State::Other => "Decided".into(),
             };
@@ -380,7 +380,8 @@ impl Approval {
                 (None, None) => format!("Approved: running as you{} · {ran}", self.ends.map(|e| format!(" until {}", time(e))).unwrap_or_default()),
             },
             State::Done => format!("Done · {ran}"),
-            State::Denied => "Denied: nothing ran".into(),
+            // what happened and to whom (loupe, thread 28818): Swift's "Denied: nothing ran", with the machine
+            State::Denied => format!("Denied: nothing ran on {}", self.machine),
             // out of time here before core's event
             State::Expired | State::Pending => "Expired: nothing ran".into(),
             State::Other => "Decided".into(),
@@ -1001,7 +1002,7 @@ mod tests {
         a.calls = vec![Call { method: "POST".into(), path: "/x".into(), status: Some(200), at: 0. }, Call { method: "POST".into(), path: "/y".into(), status: None, at: 0. }];
         assert_eq!(a.outcome(&|_| "20:40".into()), "Approved: running as you until 20:40 · 1 call ran, 1 running");
         a.state = State::Denied;
-        assert_eq!(a.outcome(&|_| String::new()), "Denied: nothing ran");
+        assert_eq!(a.outcome(&|_| String::new()), "Denied: nothing ran on mac-m4", "what happened, and to whom");
         assert_eq!(a.routes_line(), "1 route, up to 2 calls");
     }
 

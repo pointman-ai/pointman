@@ -11,8 +11,10 @@
 //! - **A waiting device:** "James's iPad wants in", what letting it in does, Let in and Not mine… (asked first, as Swift's
 //!   confirmation, then the owner's check).
 //!
-//! The rows come before Needs you's own, so J/K, the picked row, ↩ (Approve, Let in), ⌫ (Deny) and E (Dismiss a decided
-//! card) work on them as on any row (thread_writes.rs). The badge counts the open approvals, as Swift's countNeedsYou.
+//! The waiting devices' cards sit at the top of the list, not rows of it (Swift's `selectionDisabled`): their buttons do
+//! it. The Inbox's For you has the approvals' cards at its top the same way (ThreadListView.swift:514). The approvals are rows before Needs you's own, so J/K, the picked row, ↩ (Approve), ⌫ (Deny) and E (Dismiss a
+//! decided card) work on them as on any row (thread_writes.rs). The badge counts the open approvals, as Swift's
+//! countNeedsYou.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -77,14 +79,9 @@ pub fn waiting_for_me(devices: &[pb::Device]) -> Vec<pb::Device> {
     devices.iter().filter(|d| rules::is_waiting(d) && !d.current).cloned().collect()
 }
 
-/// Needs you's rows before its own: each device waiting to be let in, then each approval (shownApprovals).
+/// Needs you's rows before its own: each approval, newest first (shownApprovals).
 pub fn rows(b: &dyn Board) -> Vec<PanelRow> {
-    let mut out: Vec<PanelRow> = waiting_for_me(&b.devices())
-        .iter()
-        .map(|d| row(format!("{DEVICE}{}", d.id), format!("{} wants in", rules::device_name(d)), "lock.shield"))
-        .collect();
-    out.extend(b.approvals().iter().map(|a| row(a.id.clone(), headline(a), symbol(a))));
-    out
+    b.approvals().iter().map(|a| row(a.id.clone(), headline(a), symbol(a))).collect()
 }
 
 /// The banners' words for what waits on you now (Notified::asks): an open approval's headline and what it does; a
@@ -170,16 +167,28 @@ fn button(id: String, words: &'static str, look: Look, p: &Palette, cx: &mut Con
 }
 
 impl Root {
-    /// A card's row in Needs you, if `row` is one (an approval, a waiting device); None: a row of its own kind.
+    /// An approval's card in Needs you, if `row` is one; None: a row of its own kind.
     pub(super) fn needs_card(&mut self, key: &str, row: &PanelRow, on: bool, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(id) = row.approval_id() {
-            let a = self.board.borrow().approval(id)?;
+        let id = row.approval_id()?;
+        let a = self.board.borrow().approval(id)?;
+        self.tick_cards(cx);
+        Some(self.approval_card(key, &a, on, p, cx))
+    }
+
+    /// The approvals' cards at the top of the Inbox's For you (ThreadListView.swift:514): not rows of it, their keys
+    /// Needs you's, so none is picked here.
+    pub(super) fn inbox_cards(&mut self, key: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shown = self.board.borrow().approvals();
+        if !shown.is_empty() {
             self.tick_cards(cx);
-            return Some(self.approval_card(key, &a, on, p, cx));
         }
-        let id = row.device_id()?.to_string();
-        let d = self.board.borrow().devices().into_iter().find(|d| d.id == id)?;
-        Some(self.device_card(key, &d, on, p, cx))
+        shown.iter().map(|a| self.approval_card(key, a, false, p, cx)).collect()
+    }
+
+    /// The cards of the devices waiting to be let in, at the top of Needs you (DeviceWaitingCards): not rows of it.
+    pub(super) fn device_cards(&mut self, key: &str, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let waiting = waiting_for_me(&self.board.borrow().devices());
+        waiting.iter().map(|d| self.device_card(key, d, p, cx)).collect()
     }
 
     /// The cards' clocks once a second while any is shown.
@@ -291,7 +300,8 @@ impl Root {
         } else {
             let working = a.state == State::Approved || a.state == State::Done;
             let i = id.clone();
-            let time = |e: f64| hm(e as i64);
+            let n = t as i64;
+            let time = move |e: f64| until(e as i64, n);
             body = body.child(
                 div()
                     .flex()
@@ -317,7 +327,7 @@ impl Root {
     }
 
     /// A device waiting to be let in (DeviceWaitingCard).
-    fn device_card(&mut self, key: &str, d: &pb::Device, on: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn device_card(&mut self, key: &str, d: &pb::Device, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let name = rules::device_name(d);
         let id = d.id.clone();
         let machine = d.kind == pb::device::Kind::KIND_MACHINE;
@@ -341,11 +351,10 @@ impl Root {
                     .items_center()
                     .gap(pt(Space::S))
                     .child(button(format!("device-card-let-in-{id}"), "Let in", Look::Ink, p, cx, move |r, _, _| r.let_in_card(&i1)))
-                    .child(button(format!("device-card-not-mine-{id}"), "Not mine…", Look::Destructive, p, cx, move |r, window, cx| r.not_mine_card(&i2, window, cx)))
-                    .when(on, |b| b.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).whitespace_nowrap().child("Return lets it in"))),
+                    .child(button(format!("device-card-not-mine-{id}"), "Not mine…", Look::Destructive, p, cx, move |r, window, cx| r.not_mine_card(&i2, window, cx))),
             );
         let key_id = format!("{DEVICE}{id}");
-        self.card_frame(key, &format!("device-waiting-{id}"), &key_id, on, body.into_any_element(), p, cx)
+        self.card_frame(key, &format!("device-waiting-{id}"), &key_id, false, body.into_any_element(), p, cx)
     }
 
     /// A card's frame: the card's surface, the picked one's red edge (where Return and ⌫ go), a click picks it.
@@ -420,24 +429,16 @@ impl Root {
         .detach();
     }
 
-    /// ↩, ⌫ or E on Needs you's picked card: Approve (Let in), Deny, Dismiss a decided one. None: the picked row isn't
-    /// a card, so the key is the row's own.
-    pub(super) fn card_key(&mut self, row: &PanelRow, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
-        if let Some(a) = row.approval_id() {
-            let card = self.board.borrow().approval(a)?;
-            let open = card.is_open(now());
-            match id {
-                "list.reply" if open => self.approve_card(a),
-                "list.deny" if open => self.deny_card(a),
-                "list.done" if !open => self.dismiss_card(a),
-                _ => return Some(false),
-            }
-            return Some(true);
-        }
-        let d = row.device_id()?.to_string();
+    /// ↩, ⌫ or E on Needs you's picked approval: Approve, Deny, Dismiss a decided one. None: the picked row isn't one,
+    /// so the key is the row's own.
+    pub(super) fn card_key(&mut self, row: &PanelRow, id: &str) -> Option<bool> {
+        let a = row.approval_id()?;
+        let card = self.board.borrow().approval(a)?;
+        let open = card.is_open(now());
         match id {
-            "list.reply" => self.let_in_card(&d),
-            "list.deny" => self.not_mine_card(&d, window, cx),
+            "list.reply" if open => self.approve_card(a),
+            "list.deny" if open => self.deny_card(a),
+            "list.done" if !open => self.dismiss_card(a),
             _ => return Some(false),
         }
         Some(true)
@@ -469,29 +470,59 @@ fn removing(d: &pb::Device, devices: &[pb::Device]) -> String {
     format!("{name} comes off your list. If it's yours, it shows again when its app next starts.")
 }
 
-/// "20:40", the window's clock for an approval's end (UTC here: the window has no time zone of its own yet).
-fn hm(t: i64) -> String {
-    let s = t.rem_euclid(86_400);
-    format!("{:02}:{:02}", s / 3600, s % 3600 / 60)
+/// This Mac's offset from UTC at `t`, in seconds east (next-trace's tz_offset).
+fn tz_offset(t: i64) -> i64 {
+    // SAFETY: localtime_r writes only into the `tm` it's given
+    unsafe {
+        let secs = t as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&secs, &mut tm).is_null() {
+            return 0;
+        }
+        tm.tm_gmtoff as i64
+    }
+}
+
+/// When an approval ends, in this Mac's time zone (ApprovalCard.until): "20:40"; on the next day "tomorrow 04:40",
+/// else "14 Nov 20:40".
+pub fn until(t: i64, now: i64) -> String {
+    let (lt, ln) = (t + tz_offset(t), now + tz_offset(now));
+    let s = lt.rem_euclid(86_400);
+    let hm = format!("{:02}:{:02}", s / 3600, s % 3600 / 60);
+    let (day, today) = (lt.div_euclid(86_400), ln.div_euclid(86_400));
+    if day == today {
+        return hm;
+    }
+    if day == today + 1 {
+        return format!("tomorrow {hm}");
+    }
+    // the date as next-board's iso writes it, "2026-11-14T…": its day and month
+    let iso = next_board::iso(lt);
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        .get(iso.get(5..7).and_then(|m| m.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1))
+        .copied()
+        .unwrap_or("");
+    format!("{} {month} {hm}", iso.get(8..10).unwrap_or("").trim_start_matches('0'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Needs you's cards come first: the iPad waiting (this Mac is in), then the approvals newest first; none of the
-    /// devices when this Mac isn't in itself.
+    /// Needs you's approvals come first, newest first; the iPad waiting is a card above them, not a row (this Mac is
+    /// in), and none when this Mac isn't in itself.
     #[test]
-    fn needs_you_lists_the_waiting_device_then_the_approvals() {
+    fn needs_you_lists_the_approvals_and_the_waiting_device_above_them() {
         let board = next_board::FixtureBoard::new().with_approvals();
         let rows = rows(&board);
         let keys: Vec<&str> = rows.iter().map(|r| r.key()).collect();
-        assert_eq!(keys, vec!["device:dev_13", rules::FIXTURE_COMMAND, rules::FIXTURE_READ, rules::FIXTURE_UPGRADE]);
-        assert_eq!(rows[0].device_id(), Some("dev_13"));
-        assert_eq!(rows[1].approval_id(), Some(rules::FIXTURE_COMMAND));
-        assert_eq!(rows[1].title, "mac-m4 asks to act as you");
-        assert_eq!(rows[2].title, "jamess-macbook-air asks to read as you");
-        assert_eq!(rows[3].title, "Upgrade scene 1.2.0 → 1.3.0");
+        assert_eq!(keys, vec![rules::FIXTURE_COMMAND, rules::FIXTURE_READ, rules::FIXTURE_UPGRADE]);
+        assert_eq!(rows[0].approval_id(), Some(rules::FIXTURE_COMMAND));
+        assert_eq!(rows[0].title, "mac-m4 asks to act as you");
+        assert_eq!(rows[1].title, "jamess-macbook-air asks to read as you");
+        assert_eq!(rows[2].title, "Upgrade scene 1.2.0 → 1.3.0");
+        assert!(super::rows(&next_board::FixtureBoard::new()).is_empty(), "no approvals: no rows");
+        assert_eq!(waiting_for_me(&board.devices()).iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), vec!["dev_13"]);
         let mut devices = next_board::FixtureBoard::new().devices();
         for d in devices.iter_mut().filter(|d| d.current) {
             d.state = pb::device::State::STATE_WAITING.into();
@@ -500,8 +531,8 @@ mod tests {
     }
 
     /// In Needs you: a banner's click picks its card; ↩ approves the picked approval (the owner's check asked first),
-    /// E dismisses it once decided, ⌫ denies the read card (nothing asked), ↩ lets the waiting iPad in (asked first);
-    /// the badge counts the open approvals.
+    /// E dismisses it once decided, ⌫ denies the read card (nothing asked); the iPad's Let in asks first; the badge
+    /// counts the open approvals.
     #[gpui::test]
     fn needs_yous_cards_take_return_delete_and_e(cx: &mut gpui::TestAppContext) {
         use super::super::notify::{Clicked, needs_badge};
@@ -530,8 +561,8 @@ mod tests {
         key("backspace", cx);
         assert_eq!(fixture.borrow().approvals.decided.last(), Some(&(rules::FIXTURE_READ.to_string(), false)));
         assert_eq!(fixture.borrow().approvals.checks.len(), 1, "Deny asked nothing");
-        pick("device:dev_13", cx);
-        key("enter", cx);
+        // the waiting iPad's card isn't a row: its Let in button does it
+        root.update(cx, |r, _| r.let_in_card("dev_13"));
         assert_eq!(fixture.borrow().approvals.devices_done, vec![("dev_13".to_string(), true)]);
         assert_eq!(fixture.borrow().approvals.checks.last().map(String::as_str), Some("let James's iPad in"));
         // the upgrade card can't be approved here: ↩ says why on the status line and nothing's decided
@@ -539,6 +570,22 @@ mod tests {
         key("enter", cx);
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), rules::IN_THE_APP);
         assert_eq!(fixture.borrow().approvals.decided.len(), 2);
+    }
+
+    /// An approval's end in this Mac's time zone: its time the same day, "tomorrow" the next, else its day and month.
+    #[test]
+    fn until_is_in_this_macs_time_zone() {
+        let now = 1_763_060_000; // 2025-11-13 18:53:20 UTC
+        let local = |t: i64| t + tz_offset(t);
+        let hm = |t: i64| {
+            let s = local(t).rem_euclid(86_400);
+            format!("{:02}:{:02}", s / 3600, s % 3600 / 60)
+        };
+        let start_of_day = now - local(now).rem_euclid(86_400);
+        assert_eq!(until(start_of_day + 3600, now), hm(start_of_day + 3600), "the same day: its time");
+        assert_eq!(until(start_of_day + 86_400 + 60, now), format!("tomorrow {}", hm(start_of_day + 86_400 + 60)));
+        assert!(until(start_of_day + 3 * 86_400, now).ends_with(&hm(start_of_day + 3 * 86_400)));
+        assert!(until(start_of_day + 3 * 86_400, now).contains(" Nov "), "its day and month");
     }
 
     /// Not mine's words are Swift's: the iPad has its own sign-in, so it's Remove and Sign Out.

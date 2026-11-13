@@ -232,7 +232,12 @@ impl Root {
     fn list_panel_body(&mut self, key: &str, which: Which, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.panel_rows(which);
         let load = self.panel_load(which);
-        if rows.is_empty() {
+        // VEL-105: cards above the rows, not rows of it: Needs you's waiting devices, the Inbox's approvals (approval_cards.rs)
+        let cards = match which {
+            Which::NeedsYou => self.device_cards(key, p, cx),
+            Which::Inbox => self.inbox_cards(key, p, cx),
+        };
+        if rows.is_empty() && cards.is_empty() {
             return match load {
                 ListLoad::Loading => loading(p),
                 ListLoad::Failed { why, offline } => self.load_failed(p, &LoadFailure::of(&why, offline), cx),
@@ -270,7 +275,7 @@ impl Root {
         let picked = self.list_panels.get(key).and_then(|s| s.picked.clone());
         let at = picked.as_deref().and_then(|t| rows.iter().position(|r| r.key() == t));
         let n = rows.len();
-        let mut list = div().id(SharedString::from(format!("{key}-rows"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pt(pt(Space::S));
+        let mut list = div().id(SharedString::from(format!("{key}-rows"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pt(pt(Space::S)).children(cards);
         for (i, row) in rows.into_iter().enumerate() {
             let on = at == Some(i);
             // the Inbox's line between rows: none under the last, none beside the picked one, whose tint stands alone;
