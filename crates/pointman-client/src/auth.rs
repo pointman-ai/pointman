@@ -48,8 +48,21 @@ impl Auth {
         self.state().token.clone()
     }
 
+    /// A refresh set after core refused the token (the client's first calls and its stream start before an app sets
+    /// one) is asked at the next refusal: the refused token is forgotten, and a stream waiting, signed out, tries once
+    /// more. Taken in turn with a refusal being answered, so one answered without it can't sign it out after.
     pub(crate) fn set_refresh(&self, refresh: Refresh) {
+        let _one = self.refreshing.lock().unwrap_or_else(PoisonError::into_inner);
         *self.refresh.lock().unwrap_or_else(PoisonError::into_inner) = Some(refresh);
+        let was_out = {
+            let mut st = self.state();
+            let out = st.refused.as_ref() == Some(&st.token);
+            st.refused = None;
+            out
+        };
+        if was_out {
+            self.changed.send_modify(|n| *n += 1);
+        }
     }
 
     /// Holds `token` from now on, signed in again: what's waiting for one goes on with it.
@@ -174,6 +187,22 @@ mod tests {
         assert_eq!(auth.refused("fresh"), None);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
         assert!(auth.signed_out());
+    }
+
+    #[test]
+    fn a_refresh_set_after_a_refusal_is_asked_at_the_next_one() {
+        // the stream's first try turned away before the app set its refresh
+        let auth = Auth::new("old");
+        assert_eq!(auth.refused("old"), None);
+        assert!(auth.signed_out());
+        let heard = auth.subscribe();
+        let (f, asked) = counting(vec![Some("new")]);
+        auth.set_refresh(f);
+        assert!(heard.has_changed().unwrap(), "a stream waiting, signed out, tries again");
+        assert_eq!(auth.refused("old").as_deref(), Some("new"));
+        assert_eq!(auth.token(), "new");
+        assert!(!auth.signed_out());
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     #[test]
