@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn next_keychain_read(service: *const c_char, account: *const c_char, out: *mut u8, cap: usize, len: *mut isize) -> i32;
     fn next_keychain_write(service: *const c_char, account: *const c_char, data: *const u8, len: usize) -> i32;
     fn next_device_computer_name(out: *mut u8, cap: usize) -> isize;
+    fn next_device_owner_check(reason: *const c_char) -> i32;
 }
 
 /// The shim's codes: 0 done, 1 no enclave, 2 the enclave refused, 3 too small, else the Keychain's OSStatus.
@@ -86,4 +87,11 @@ pub fn computer_name() -> Option<String> {
     }
     buf.truncate(n as usize);
     String::from_utf8(buf).ok()
+}
+
+/// The device owner's check, blocking until it's answered (swift/DeviceKey.swift's codes: 0 it's you, 4 cancelled,
+/// 5 no password set, 6 didn't pass, 7 can't be asked). A reason with a NUL in it can't be shown, so it isn't asked.
+pub fn owner_check(reason: &str) -> i32 {
+    let Ok(r) = CString::new(reason) else { return 7 };
+    unsafe { next_device_owner_check(r.as_ptr()) }
 }

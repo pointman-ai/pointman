@@ -68,6 +68,7 @@ mod call_path;
 mod call_share;
 mod call_sound;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+mod approvals;
 // ---- end of step 1
 //
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -286,6 +287,8 @@ struct State {
     /// dd-tasks (VEL-104): how the last ListPostPins went, for Pinned's stale banner (pins.rs)
     pins_load: Option<ListLoad>,
     // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    /// approvals and the let-in sheet's devices (approvals.rs)
+    approvals: approvals::Approvals,
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -1171,6 +1174,8 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     drop(st);
     // item by item, with Asked of you and the records (notify.rs)
     notify::keep(shared, &inbox, &needs, more);
+    // VEL-105: the cards asking to act as you, Needs you's too (approvals.rs)
+    approvals::load(shared, client);
     Ok(())
 }
 
@@ -1271,7 +1276,13 @@ fn apply(shared: &Shared, event: pb::Event) {
     let channel = event.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
     match event.payload {
         // one of your devices changed: this Mac's may have been let in
-        Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
+        Some(P::DeviceUpdated(_)) => {
+            shared.want(Want::Device);
+            approvals::devices_changed(shared); // VEL-105: the let-in sheet's list again (approvals.rs)
+        }
+        // VEL-105: a card asking to act as you, new or decided (approvals.rs)
+        Some(P::ApprovalCreated(a)) => approvals::heard(shared, a.approval.as_option()),
+        Some(P::ApprovalUpdated(a)) => approvals::heard(shared, a.approval.as_option()),
         // your settings changed elsewhere: where web links open, as this device has it now
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // Today changed (a todo, what's waiting on you, a result): read it again
@@ -2843,6 +2854,67 @@ impl Board for LiveBoard {
         call_share::camera(&self.shared, &self.client)
     }
     // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    fn approvals(&self) -> Vec<next_board::approvals::Approval> {
+        self.shared.state.lock().unwrap().approvals.kept.shown(approvals::now())
+    }
+
+    fn approvals_waiting(&self) -> usize {
+        self.shared.state.lock().unwrap().approvals.kept.waiting(approvals::now())
+    }
+
+    fn approve_approval(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("approving it", None) {
+            return Err(why);
+        }
+        approvals::approve(&self.shared, &self.client, id)
+    }
+
+    fn deny_approval(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("denying it", None) {
+            return Err(why);
+        }
+        approvals::deny(&self.shared, &self.client, id)
+    }
+
+    fn dismiss_approval(&mut self, id: &str) {
+        self.shared.state.lock().unwrap().approvals.kept.dismiss(id);
+        self.shared.changed();
+    }
+
+    fn let_in_device(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("letting a device in", None) {
+            return Err(why);
+        }
+        approvals::let_in(&self.shared, &self.client, id)
+    }
+
+    fn not_my_device(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking a device off your list", None) {
+            return Err(why);
+        }
+        approvals::not_mine(&self.shared, &self.client, id)
+    }
+
+    fn reload_devices(&mut self) {
+        approvals::reload_devices(&self.shared, &self.client)
+    }
+
+    fn devices_loaded(&self) -> bool {
+        self.shared.state.lock().unwrap().approvals.devices.is_some()
+    }
+
+    // your devices as the let-in sheet last read them; read again when one changed since
+    fn devices(&self) -> Vec<next_board::Device> {
+        let (list, stale) = {
+            let mut st = self.shared.state.lock().unwrap();
+            let stale = std::mem::take(&mut st.approvals.devices_stale);
+            (st.approvals.devices.clone().unwrap_or_default(), stale)
+        };
+        if stale {
+            approvals::reload_devices(&self.shared, &self.client);
+        }
+        list
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault

@@ -86,6 +86,12 @@ pub const READS: &[&str] = &[
     // only SELECT (the post, its thread, the tasks near it) and ask the search service for meaning
     "SuggestTasks",
     // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // Needs you's approvals (VEL-105): core's typed/approvals.py `ListApprovals` and `GetApproval` call
+    // server/v1/approvals.py `list_approvals` and `get_approval`, which SELECT the person's own cards. Each card goes
+    // through approvals.current as it's read, which ends one past its time (pending to expired, approved past its two
+    // minutes to done): what its time already says, as GetTrace keeps its cache. No one's choice is made by reading.
+    "ListApprovals",
+    "GetApproval",
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault

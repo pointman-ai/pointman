@@ -38,7 +38,7 @@ fn main() {
     for path in info["paths"]["runtimeLibraryPaths"].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
         println!("cargo:rustc-link-search=native={path}");
     }
-    for fw in ["CryptoKit", "Security", "Foundation", "SystemConfiguration"] {
+    for fw in ["CryptoKit", "Security", "Foundation", "SystemConfiguration", "LocalAuthentication"] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
 }

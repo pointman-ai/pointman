@@ -66,6 +66,7 @@ pub mod call_room;
 pub mod calls;
 pub mod calls_fixture;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+pub mod approvals;
 // ---- end of step 1
 //
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -1709,6 +1710,47 @@ pub trait Board {
     /// Your pins read again (Pinned's Retry)
     fn reload_pins(&mut self) {}
     // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    /// Approvals waiting on you, and those this device decided until they're dismissed, newest first (ListApprovals,
+    /// approval.created and approval.updated; Swift's shownApprovals): Needs you's cards. A member who isn't an owner
+    /// has none
+    fn approvals(&self) -> Vec<approvals::Approval> {
+        vec![]
+    }
+    /// How many of them are open, for the badge (approvalsWaiting)
+    fn approvals_waiting(&self) -> usize {
+        0
+    }
+    /// One card as it is here (a banner's, its sheet's), read again from core when it isn't (GetApproval)
+    fn approval(&self, id: &str) -> Option<approvals::Approval> {
+        self.approvals().into_iter().find(|a| a.id == id)
+    }
+    /// Approve: refused in words when it can't be (`Approval::refusal`), else the owner's check (Touch ID or the
+    /// password), then signed by this Mac's device (ApproveApproval). Shown decided once core says so; a refusal comes
+    /// back as a line (`take_refused`)
+    fn approve_approval(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Deny, unsigned and unasked (DenyApproval)
+    fn deny_approval(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A decided card off the list here, once read
+    fn dismiss_approval(&mut self, _id: &str) {}
+    /// Let a waiting device in: the owner's check, then `device.join` signed by this Mac (JoinDevice)
+    fn let_in_device(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Not mine: the owner's check, then a waiting device off your list, unsigned (DeleteDevice), and its own sign-in
+    /// ended when it has one (DeleteApp), as Swift's remove
+    fn not_my_device(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your devices read again (the let-in sheet asks as it opens)
+    fn reload_devices(&mut self) {}
+    /// Whether your devices have been read since the sheet asked (LetInSheet's `loaded`)
+    fn devices_loaded(&self) -> bool {
+        true
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -1846,6 +1888,9 @@ pub struct FixtureBoard {
     /// VEL-130: the vault `secrets` gives (settings_fixture.rs: its four; `vault(40)` for `/secrets list`'s rows)
     pub vault: Vec<pb::Secret>,
     // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    /// the approvals and what was done to them and to waiting devices (approvals.rs); none unless asked for
+    /// (`with_approvals`, or POINTMAN_NEXT_APPROVALS=1 for stills), so other tests' counts stay as they are
+    pub approvals: approvals::FixtureApprovals,
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2061,6 +2106,7 @@ impl FixtureBoard {
             // dd-chips (VEL-102)'s, on a line of their own
             reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
             // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+            approvals: approvals_from_env(),
             // ---- end of step 1
             //
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2288,6 +2334,23 @@ pub fn iso(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// POINTMAN_NEXT_APPROVALS=1: the fixture has its three approvals waiting (approvals.rs), to see Needs you's cards
+/// without a board; none otherwise.
+fn approvals_from_env() -> approvals::FixtureApprovals {
+    match std::env::var("POINTMAN_NEXT_APPROVALS").as_deref() {
+        Ok("1") => approvals::FixtureApprovals::new(unix_now()),
+        _ => Default::default(),
+    }
+}
+
+impl FixtureBoard {
+    /// VEL-105: the fixture with its three approvals waiting, made now (approvals.rs).
+    pub fn with_approvals(mut self) -> Self {
+        self.approvals = approvals::FixtureApprovals::new(unix_now());
+        self
+    }
 }
 
 /// POINTMAN_NEXT_CONTROLLED=<machine>: the fixture has James controlling that machine's screen pane from his iPad for an
@@ -2853,7 +2916,7 @@ impl Board for FixtureBoard {
     }
 
     fn devices(&self) -> Vec<Device> {
-        settings_fixture::devices()
+        self.approvals.devices(settings_fixture::devices())
     }
 
     fn apps(&self) -> Vec<pb::App> {
@@ -3594,6 +3657,44 @@ impl Board for FixtureBoard {
         self.fixture_link(post, task, false)
     }
     // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    fn approvals(&self) -> Vec<approvals::Approval> {
+        self.approvals.kept.shown(unix_now() as f64)
+    }
+
+    fn approvals_waiting(&self) -> usize {
+        self.approvals.kept.waiting(unix_now() as f64)
+    }
+
+    fn approve_approval(&mut self, id: &str) -> Result<(), String> {
+        self.approvals.approve(id, unix_now() as f64)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn deny_approval(&mut self, id: &str) -> Result<(), String> {
+        self.approvals.deny(id, unix_now() as f64)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn dismiss_approval(&mut self, id: &str) {
+        self.approvals.kept.dismiss(id);
+        self.changes += 1;
+    }
+
+    fn let_in_device(&mut self, id: &str) -> Result<(), String> {
+        let devices = self.devices();
+        self.approvals.let_in(&devices, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn not_my_device(&mut self, id: &str) -> Result<(), String> {
+        let devices = self.devices();
+        self.approvals.not_mine(&devices, id)?;
+        self.changes += 1;
+        Ok(())
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault

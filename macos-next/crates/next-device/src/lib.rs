@@ -10,6 +10,7 @@
 //!   `machine` (by name), `ts` and a random 32-hex `nonce`: ECDSA P-256 over SHA-256, raw r ‖ s, base64.
 //! - **Registration** ([`registration`]): core is told its public half once per key and sign-in.
 //! - **Machine keys** ([`trust`]): the fingerprints the person confirmed, the only keys a terminal's key is sealed to.
+//! - **The owner's check** ([`owner`]): Touch ID or the password before this Mac lets something act as you.
 
 use std::fmt;
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 #[cfg(target_os = "macos")]
 mod enclave;
+pub mod owner;
 pub mod registration;
 #[cfg(any(test, feature = "stand-in"))]
 pub mod stand_in;

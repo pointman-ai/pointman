@@ -12,4 +12,6 @@ serde.workspace = true
 buffa.workspace = true
 buffa-types.workspace = true
 buffa-descriptor.workspace = true
+# VEL-105: an approval card's hash, checked before this Mac signs it (approvals.rs)
+sha2 = "0.10"
 

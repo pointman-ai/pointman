@@ -238,8 +238,11 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
         (was, made, write, perm, machine)
     };
     shared.changed();
+    // VEL-105: Approve asks the owner first (Touch ID or the password), as approvals and Let in do; Not now doesn't
+    let reason = format!("let {} allow {} in {}", if machine.is_empty() { "a machine" } else { machine.as_str() }, perm.rule, perm.file);
+    let (p0, was0, made0) = (post.to_string(), was.clone(), made.clone());
     let (p1, p2) = (post.to_string(), post.to_string());
-    send_work(shared, client, Work::Run {
+    let work = Work::Run {
         run: Box::new(move |_, c| match key.filter(|_| approve) {
             Some(k) => {
                 if machine.is_empty() {
@@ -258,7 +261,30 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
             Some(format!("{}: {}", if approve { posts::APPROVE_REFUSED } else { posts::DECLINE_REFUSED }, words(e)))
         }),
         took: Box::new(move |st, _| st.post_writes.release(&p2, write)),
-    });
+    };
+    if !approve {
+        send_work(shared, client, work);
+        return Ok(());
+    }
+    let check = crate::approvals::check_of(&shared.state.lock().unwrap());
+    let (shared, client) = (shared.clone(), client.clone());
+    std::thread::Builder::new()
+        .name("permission-check".into())
+        .spawn(move || match check(&reason) {
+            Ok(()) => send_work(&shared, &client, work),
+            // cancelled or failed: nothing signed, nothing sent, the card open again
+            Err(why) => {
+                let mut st = shared.state.lock().unwrap();
+                st.post_writes.release(&p0, write);
+                if still(&st, &p0, &made0) {
+                    show(&mut st, &p0, Some(&was0));
+                }
+                st.refused.push(format!("{}: {why}", posts::APPROVE_REFUSED));
+                drop(st);
+                shared.changed();
+            }
+        })
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -744,7 +770,8 @@ mod tests {
     fn signed_board(key: Option<next_device::DeviceKey>, writes: Writes) -> (LiveBoard, next_device::stand_in::Seen, Arc<AtomicBool>) {
         let refuse = Arc::new(AtomicBool::new(false));
         let (url, seen) = signed_core(refuse.clone());
-        let b = LiveBoard::open(&url, "tok").with_writes(writes);
+        // VEL-105: the owner's check passes at once here (a test of its own cancels it)
+        let b = LiveBoard::open(&url, "tok").with_writes(writes).with_owner_check(Arc::new(|_: &str| Ok(())));
         until("the first load", || b.loaded());
         b.threads("ch_2");
         until("the channel's threads", || b.threads("ch_2").len() == 1);
@@ -851,6 +878,29 @@ mod tests {
         assert!(lines.len() == 1 && lines[0].starts_with("Couldn't decline it: ") && lines[0].contains("decided already"), "{lines:?}");
         assert_eq!(writes(&seen).len(), 1, "the Approve with no key sent nothing");
         let _ = refuse;
+    }
+
+    /// VEL-105: a permission's Approve asks the owner first; cancelled, nothing is signed or sent, the card is open
+    /// again and the line says so. Not now asks nothing.
+    #[test]
+    fn a_permissions_approve_asks_the_owner_and_a_cancel_sends_nothing() {
+        let (key, _) = device();
+        let (b, seen, _) = signed_board(Some(key), Writes::All);
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a2 = asked.clone();
+        let mut b = b.with_owner_check(Arc::new(move |why: &str| {
+            a2.lock().unwrap().push(why.to_string());
+            Err(next_device::owner::CANCELLED.to_string())
+        }));
+        b.decide_permission("post_6", true).unwrap();
+        until("put back", || state(&b, "post_6") == Some(OPEN));
+        assert_eq!(asked.lock().unwrap().clone(), vec!["let mac-m4 allow Bash(cargo build:*) in ~/.claude/settings.json".to_string()]);
+        assert_eq!(b.take_refused(), vec![format!("{}: Cancelled.", rules::APPROVE_REFUSED)]);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(writes(&seen).is_empty(), "nothing sent");
+        b.decide_permission("post_6", false).unwrap();
+        until("DeclinePermission", || !writes(&seen).is_empty());
+        assert_eq!(asked.lock().unwrap().len(), 1, "Not now asked nothing");
     }
 
     /// Held to the scratch thread, a question's answer and a permission's Approve or Not now are refused before
