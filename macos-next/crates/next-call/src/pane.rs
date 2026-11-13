@@ -917,6 +917,15 @@ pub fn stage_fit(w: f32, h: f32, aspect: Option<f32>) -> StageFit {
     StageFit { beside: false, height, captions_beside: false }
 }
 
+/// The Sharing pill's own line under the status line, where it went last frame (VEL-119): the stage gives it up, so the
+/// captions keep their room (CallStageFit's `around` counts the status line as one). 0 while the pill is on Live's line.
+fn pill_line(rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>) -> f32 {
+    match (rects.get(&A_DOT), rects.get(&A_PILL)) {
+        (Some(dot), Some(pill)) if pill.top() > dot.bottom() => f32::from(pill.size.height) + Space::XS,
+        _ => 0.,
+    }
+}
+
 /// the first letters of a name, for a face with no picture
 fn initials(name: &str) -> String {
     name.trim_start_matches('@').split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase()
@@ -1549,6 +1558,7 @@ impl Render for CallView {
         // the view's size as it was last drawn, read before its rects go (before its first frame: a Mac panel's
         // usual), for where the stage goes
         let size = self.rects.borrow().get(&A_ROOT).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((360., 720.));
+        let pill_line = pill_line(&self.rects.borrow());
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -1559,7 +1569,7 @@ impl Render for CallView {
         if !look.joined_here() && look.phase() != Phase::Ended {
             return root.child(self.not_joined_el(&p, cx));
         }
-        let fit = stage_fit(size.0, size.1, None);
+        let fit = stage_fit(size.0, size.1 - pill_line, None);
         let staged = look.feed.as_ref().is_some_and(|f| !f.room.shares().is_empty()) && look.phase() != Phase::Ended;
         let faces = look.faces();
         let face = if staged { STAGE_FACE } else { face_size(faces.len()) };
@@ -1971,7 +1981,8 @@ mod tests {
         let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn: {:?}", r.keys().collect::<Vec<_>>()));
         let (root, stage, faces, captions, shown) = (at(A_ROOT), at(A_STAGE), at(A_FACES), at(A_CAPTIONS), at(A_SHOWN));
         let controls = r.iter().filter(|(id, _)| (A_CONTROL0..A_CONTROL0 + CONTROLS.len() as u64).contains(id)).map(|(_, b)| b.top()).min_by(|a, b| a.partial_cmp(b).unwrap()).expect("the controls");
-        let fit = stage_fit(f32::from(root.size.width), f32::from(root.size.height), None);
+        // as tall as it fits in the view, less the Sharing pill's own line when the pill went under (VEL-119)
+        let fit = stage_fit(f32::from(root.size.width), f32::from(root.size.height) - pill_line(&r), None);
         assert!((f32::from(stage.size.height) - fit.height).abs() < 1., "the stage as tall as it fits: {stage:?} {fit:?}");
         assert!(faces.top() >= stage.top() && faces.bottom() <= stage.bottom() + gpui::px(0.5), "the faces in the stage: {faces:?} in {stage:?}");
         assert!(captions.top() >= stage.bottom(), "the captions under the stage: {captions:?}");
@@ -2022,6 +2033,20 @@ mod tests {
         assert!(line > 0. && line < 3. * TypeStyle::Caption2.size(), "the busy words two lines at most: {words:?}");
         assert!(words.left() >= tile.left() - gpui::px(0.5) && words.right() <= tile.right() + gpui::px(0.5), "under its own tile: {words:?} in {tile:?}");
         assert!(words.top() >= at(A_NAME0 + i).bottom(), "under its name: {words:?}");
+    }
+
+    /// The Sharing pill's own line comes off the stage, not the captions (VEL-119): in a call view the size of the
+    /// stills' (a panel beside its thread in a 1280 by 740 window), the first caption stays whole under the stage, as it
+    /// was before the pill went under.
+    #[gpui::test]
+    fn the_pill_under_takes_its_line_from_the_stage_not_the_captions(cx: &mut gpui::TestAppContext) {
+        let (r, _) = sharing_at(cx, 352., 620.);
+        let at = |id: u64| *r.get(&id).unwrap_or_else(|| panic!("{id} drawn: {:?}", r.keys().collect::<Vec<_>>()));
+        let (dot, pill, stage, captions) = (at(A_DOT), at(A_PILL), at(A_STAGE), at(A_CAPTIONS));
+        assert!(pill.top() > dot.bottom(), "the pill under, on its own line: {pill:?} {dot:?}");
+        let first = at(A_CAPTION0);
+        assert!(first.size.height > gpui::px(0.), "a caption drawn: {first:?}");
+        assert!(first.top() >= stage.bottom() && first.bottom() <= captions.bottom() + gpui::px(0.5), "the first caption whole, under the stage: {first:?} in {captions:?}, stage {stage:?}");
     }
 
     /// The header while sharing (loupe, VEL-119): nothing reaches past the panel's padding. In a panel as narrow as the
