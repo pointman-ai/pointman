@@ -1705,6 +1705,14 @@ impl PanesView {
         div().relative().typed(style, p).text_color(color).children(node).child(words).into_any_element()
     }
 
+    /// A card's description as a post's words (Swift's RefText.attributed, MB-660): its markdown, its links and @names
+    /// each opening as a post's would (they go up as PanesEvent::Post), with a node of its own saying its words.
+    fn board_rich(&self, tile: TileId, ident: &str, words: String, p: &Palette) -> AnyElement {
+        let node = self.board_put(tile, Seen::read(ident, Role::Paragraph, words.clone()));
+        let shown = next_posts::text::markdown(&words, &[], p, &self.posts, &format!("card-{tile}-{ident}"), 0, None);
+        div().relative().children(node).child(shown).into_any_element()
+    }
+
     /// A field's row (Swift's PaneCardView `row`): its name, its value (dimmed when it's none), its key; a click opens
     /// its picker.
     #[allow(clippy::too_many_arguments)]
@@ -1972,7 +1980,7 @@ impl PanesView {
             desc.child(self.board_box_el(tile, Spot::Body, "Description", &o.body, at, TypeStyle::Body, p, cx))
                 .child(div().typed(TypeStyle::Caption, p).text_color(p.faint).child(format!("⌘Return saves it to {tool}, Esc puts it back.")))
         } else if let Some(t) = text("body") {
-            desc.child(self.board_words(tile, "card-description", Role::Paragraph, t, TypeStyle::Body, p.text, p))
+            desc.child(self.board_rich(tile, "card-description", t, p))
         } else if !has_body && !has_comments && !o.answered {
             desc.child(self.board_words(tile, "card-asking", Role::Status, format!("Asking {tool}…"), TypeStyle::Callout, p.dim, p))
         } else if !has_body && !has_comments {
@@ -2422,15 +2430,17 @@ mod tests {
         let before = text(&v, cx);
         typed(&v, "One", cx);
         keys(&v, "enter", cx);
-        typed(&v, "Two", cx);
+        typed(&v, "Two, see https://example.com/plan", cx);
         assert_eq!(sent(&fx).len(), 1, "Return is a new line: nothing sent");
         assert!(cx.update(|window, cx| v.read(cx).board_typing(window, cx)), "the box keeps the keys");
         let now = text(&v, cx);
-        assert_eq!(now, format!("{before}One\nTwo"));
+        assert_eq!(now, format!("{before}One\nTwo, see https://example.com/plan"));
         keys(&v, "cmd-enter", cx);
         assert_eq!(sent(&fx)[1], edit("lin_0", "body", json!(now)), "⌘Return saves it, as Swift's edit");
         assert_eq!(at(&v, cx), Some(Spot::EditBody), "the keys back on its Edit");
         assert!(!cx.update(|window, cx| v.read(cx).board_typing(window, cx)));
+        // shown at once, as a post's words (its link drawn as one): its node says them
+        assert_eq!(by_ident(&ctls(&v, cx), "card-description").label, now);
     }
 
     #[gpui::test]
