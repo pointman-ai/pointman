@@ -1359,6 +1359,12 @@ pub trait Board {
     /// A panel an agent opened (`spec`, as `take_arranged` gave it) was closed here: it goes from this device's layout
     /// in core too (UpdatePaneLayout), so the agent's read_pane_layout doesn't list it.
     fn arranged_closed(&mut self, _spec: &serde_json::Map<String, Value>) {}
+    /// VEL-103: this device's own panels as core's layout (`root`, the front tab's tree: the app's layout_bridge), saved
+    /// to core as Swift's LayoutSync saves, at the version read. False: not taken (core's layout not read yet, writes
+    /// held, or a board with no layouts), so the app tries again.
+    fn save_layout(&mut self, _root: Value) -> bool {
+        false
+    }
     // dd-panes implements (the live board's CreatePane, under the client's write guard)
     /// Asks core to open an extension's pane as a layout says it (Swift's PaneLayout.Spec: `{extension, open, target}`),
     /// for a panel that shows one no pane the board lists matches yet, as Swift's pane panel asks once it's shown. The
@@ -1770,6 +1776,8 @@ pub struct FixtureBoard {
     pub pane_delay: std::time::Duration,
     /// VEL-103: the forms its extensions ask for besides its nodes' (ext_forms.rs's fixture: rota's and grok's)
     pub extension_forms: Vec<ext_forms::ExtensionForm>,
+    /// VEL-103: each layout the app saved to core (`save_layout`), in order
+    pub layout_saves: Vec<Value>,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
     /// the panes `open_pane` was asked for, in order (VEL-89): each is listed after the fixture's own, open, until
@@ -2046,7 +2054,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
@@ -3428,6 +3436,12 @@ impl Board for FixtureBoard {
 
     fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
         arranged::fixture_closed_now(spec);
+    }
+
+    /// kept as sent (`layout_saves`), each taken
+    fn save_layout(&mut self, root: Value) -> bool {
+        self.layout_saves.push(root);
+        true
     }
 
     fn panes_agents(&self) -> bool {

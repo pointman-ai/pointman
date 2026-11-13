@@ -33,6 +33,9 @@ pub(crate) struct Layout {
     pub(crate) asking: std::collections::HashSet<String>,
     /// the shells opened for agents' panes, and the terminals they opened as (agent_shell.rs)
     pub(crate) shells: crate::agent_shell::Shells,
+    /// VEL-103: the windows this device last saved (`save`), until core's answer: its own `layout.updated` for them
+    /// changes nothing here
+    sent: Option<Value>,
 }
 
 /// GetPaneLayout, with everything: the layout to follow from (and, read again after a break, what agents changed
@@ -65,6 +68,11 @@ fn heard(shared: &Shared, layout: Value) {
         st.layout.now = before;
         return;
     }
+    // VEL-103: this device's own save coming back: what's on the screen already, nothing to open or close
+    if st.layout.sent.as_ref().is_some_and(|w| Some(w) == layout.get("windows")) {
+        st.layout.now = Some(layout);
+        return;
+    }
     let mine = !st.me_id.is_empty() && arranged::updated_by(&layout) == Some(st.me_id.as_str());
     let values = st.config.as_ref().map(|c| c.values.clone()).unwrap_or_default();
     let changes = arranged::changes(before.as_ref(), &layout);
@@ -80,6 +88,65 @@ fn heard(shared: &Shared, layout: Value) {
     if some {
         shared.changed();
     }
+}
+
+/// VEL-103: this device's own panels (`root`, the front tab's tree) saved to core, as Swift's LayoutSync saves: on the
+/// writer in its turn, at the version read; nothing when core has the same already. Saved first by another of your
+/// devices, or with no layout of its own yet: this goes on top. By an agent (an open_pane just before): theirs stays,
+/// and the panel it opens here (VEL-85) is in the next save. False: core's layout isn't read yet (writes held, or not
+/// loaded), so the app tries again.
+pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
+    {
+        let st = shared.state.lock().unwrap();
+        let Some(now) = st.layout.now.as_ref() else { return false };
+        if arranged::front_root(now) == Some(&root) {
+            return true;
+        }
+    }
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |shared, client| {
+            for _ in 0..TRIES {
+                let (now, me) = {
+                    let st = shared.state.lock().unwrap();
+                    (st.layout.now.clone(), st.me_id.clone())
+                };
+                let Some(now) = now else { return Ok(Value::Null) };
+                if arranged::front_root(&now) == Some(&root) {
+                    return Ok(Value::Null);
+                }
+                let windows = arranged::with_front_root(&now, &root);
+                shared.state.lock().unwrap().layout.sent = Some(windows.clone());
+                let req = json!({"version": arranged::version(&now), "windows": windows});
+                match call::<Value>(client, "UpdatePaneLayout", req) {
+                    Ok(v) => return Ok(v),
+                    Err(e) if e.contains("409") || e.contains("conflict") => {
+                        read(shared, client)?;
+                        let st = shared.state.lock().unwrap();
+                        let by = st.layout.now.as_ref().and_then(|l| arranged::updated_by(l).map(str::to_string));
+                        let version = st.layout.now.as_ref().map(arranged::version).unwrap_or(0);
+                        // an agent's change: theirs stays (the app opens its panel, then saves again)
+                        if version != 0 && by.is_some_and(|b| b != me) {
+                            return Ok(Value::Null);
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Err("another device kept saving first".into())
+        }),
+        back: Box::new(|st: &mut State, e: &str| {
+            st.layout.sent = None;
+            Some(format!("Couldn't save your panels to core: {}", words(e)))
+        }),
+        took: Box::new(|st: &mut State, v: Value| {
+            st.layout.sent = None;
+            let Some(l) = v.get("layout").filter(|l| l.is_object()) else { return };
+            if st.layout.now.as_ref().is_none_or(|now| arranged::version(l) >= arranged::version(now)) {
+                st.layout.now = Some(l.clone());
+            }
+        }),
+    });
+    true
 }
 
 pub(crate) fn take(shared: &Shared) -> Vec<Arranged> {

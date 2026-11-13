@@ -2309,6 +2309,11 @@ impl Board for LiveBoard {
         }
     }
 
+    /// VEL-103: only with every write allowed, as `arranged_closed` (the layout is no thread's)
+    fn save_layout(&mut self, root: Value) -> bool {
+        self.writes == Writes::All && layout::save(&self.shared, &self.client, root)
+    }
+
     /// As `open_terminal` opens one, with the agent let type for an hour (agent_shell.rs): once per pane.
     fn open_agent_shell(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         let (target, key) = agent_shell::target(spec, next_board::unix_now())?;

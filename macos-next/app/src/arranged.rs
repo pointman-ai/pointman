@@ -125,6 +125,12 @@ impl Root {
         cx.default_global::<Opened>().0.entry(self.window_id).or_default()
     }
 
+    /// VEL-103: the agent's pane panel `panel` was opened for, as the layout had it (who opened it with it), so this
+    /// device's saves keep it and core doesn't read the agent's pane as gone.
+    pub(super) fn arranged_spec(&self, panel: &str, cx: &gpui::App) -> Option<Map<String, Value>> {
+        cx.try_global::<Opened>()?.0.get(&self.window_id)?.iter().find(|e| e.panel == panel).map(|e| e.spec.clone())
+    }
+
     /// Every poll, with the window (main.rs): a panel an agent opened that you closed since goes from core's layout;
     /// what agents changed on this Mac's screen, followed.
     pub fn sync_arranged(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -542,6 +542,10 @@ fn rota_source(spec: &Map<String, Value>) -> Option<String> {
     spec.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty()).map(|m| format!("rota/accounts@{m}"))
 }
 
+/// VEL-103: how long the panels stay as they are before they're saved to core (Swift's LayoutSync: 0.7 s, so a divider
+/// dragged is one save, not fifty)
+pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(700);
+
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
 /// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
@@ -656,6 +660,9 @@ pub struct Panels {
     /// where the panels are kept, and what was written there last
     pub store: Store,
     pub kept: Vec<u8>,
+    /// VEL-103: the layout last saved to core (`keep_panels`), and one waiting to settle with when it was first seen
+    pub core_sent: Option<Value>,
+    pub core_due: Option<(Value, std::time::Instant)>,
     /// Save Layout's name field, while it's open (⇧⌘S)
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
     /// the layout whose menu is open (a right-click on its button)
@@ -706,6 +713,8 @@ impl Panels {
             wants: HashMap::new(),
             store: Store::None,
             kept: vec![],
+            core_sent: None,
+            core_due: None,
             naming: None,
             layout_menu: None,
             panel_menu: None,
@@ -3809,6 +3818,14 @@ impl Root {
         if let Some(spec) = self.panel_spec(&key, &what) {
             c.insert("pane".into(), Value::Object(spec.clone()));
         }
+        // VEL-103: a panel opened for an agent's pane keeps its spec, so saving the layout to core keeps the agent's pane
+        // (layout_bridge's spec says it again while the panel still shows the same)
+        if !c.contains_key("pane")
+            && c.get("kind").and_then(Value::as_str) != Some("pane")
+            && let Some(spec) = self.arranged_spec(&key, cx)
+        {
+            c.insert("pane".into(), Value::Object(spec));
+        }
         Some(c)
     }
 
@@ -3838,14 +3855,34 @@ impl Root {
 
     /// Writes the panels where they're kept if they've changed since they were last (each change, as Swift's persist(),
     /// on the window's 500 ms tick; not while something's dragged, so a divider is written once, where it's let go).
+    /// VEL-103: and saves them to core as this device's layout once they've settled (`CORE_SETTLE`, Swift's LayoutSync),
+    /// trying again while the board doesn't take it yet. What an agent opens still opens beside (VEL-85): core's
+    /// layout isn't followed here.
     pub fn keep_panels(&mut self, cx: &gpui::App) {
         if self.panels.store == Store::None || cx.has_active_drag() {
             return;
         }
-        let bytes = self.saved_panels(cx).bytes();
+        let saved = self.saved_panels(cx);
+        let bytes = saved.bytes();
         if bytes != self.panels.kept {
             self.panels.store.write(&bytes);
             self.panels.kept = bytes;
+        }
+        let node = crate::layout_bridge::node(&saved.tree);
+        if self.panels.core_sent.as_ref() == Some(&node) {
+            self.panels.core_due = None;
+            return;
+        }
+        match self.panels.core_due.take() {
+            Some((due, at)) if due == node && at.elapsed() >= CORE_SETTLE => {
+                if self.board.borrow_mut().save_layout(node.clone()) {
+                    self.panels.core_sent = Some(node);
+                } else {
+                    self.panels.core_due = Some((due, at));
+                }
+            }
+            Some((due, at)) if due == node => self.panels.core_due = Some((due, at)),
+            _ => self.panels.core_due = Some((node, std::time::Instant::now())),
         }
     }
 
@@ -4907,6 +4944,43 @@ mod tests {
         let on_m4 = rota_spec(Some("rota/accounts@mac-m4"));
         assert_eq!(on_m4.get("machine"), Some(&Value::from("mac-m4")));
         assert_eq!(rota_source(&on_m4).as_deref(), Some("rota/accounts@mac-m4"), "kept with its machine");
+    }
+
+    /// VEL-103: the panels go to core as this device's layout once they've settled (0.7 s), once per change; a page
+    /// panel an agent opened keeps the agent's spec there (who opened it), so core doesn't read its pane as gone.
+    #[gpui::test]
+    fn the_panels_go_to_core_once_settled_keeping_an_agents_spec(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let f = temp("core-layout");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        draw(cx);
+        let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
+        keep(&root, cx);
+        assert!(fx.borrow().layout_saves.is_empty(), "not before it's settled");
+        settle();
+        keep(&root, cx);
+        let saves = fx.borrow().layout_saves.clone();
+        assert_eq!(saves.len(), 1, "{saves:?}");
+        assert_eq!(saves[0].pointer("/pane/kind"), Some(&serde_json::json!("thread")), "the window's thread panel, as core's tree");
+        settle();
+        keep(&root, cx);
+        assert_eq!(fx.borrow().layout_saves.len(), 1, "nothing changed: not saved again");
+        // an agent's page, opened beside (VEL-85): the next save says it as the agent's layout had it
+        crate::page::force_panes(Some(true));
+        let page = serde_json::json!({"kind": "page", "url": "https://a.test/", "opened_by": "velocity"}).as_object().cloned().unwrap();
+        next_board::arranged::fixture_arrange(next_board::arranged::Arranged::Open { spec: page.clone(), by: "velocity".into() });
+        cx.update(|window, cx| root.update(cx, |r, cx| r.sync_arranged(window, cx)));
+        draw(cx);
+        keep(&root, cx);
+        settle();
+        keep(&root, cx);
+        let last = fx.borrow().layout_saves.last().cloned().expect("saved again");
+        assert_eq!(fx.borrow().layout_saves.len(), 2);
+        let panes = next_board::arranged::panes(&serde_json::json!({"windows": [{"tab": 0, "tabs": [{"root": last}]}]}));
+        assert!(panes.contains(&page), "the agent's pane as its layout had it: {panes:?}");
+        let _ = std::fs::remove_file(&f);
     }
 
     #[gpui::test]
