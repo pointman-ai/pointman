@@ -99,6 +99,11 @@ pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
     {
         let st = shared.state.lock().unwrap();
         let Some(now) = st.layout.now.as_ref() else { return false };
+        // never over the shared layout the CLI and nodes use, read by a token with no device (Next's first launch,
+        // before core has its key, or a key core refused): not taken, so the app asks again once core says a device
+        if !a_devices(now) {
+            return false;
+        }
         if arranged::front_root(now) == Some(&root) {
             return true;
         }
@@ -110,7 +115,7 @@ pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
                     let st = shared.state.lock().unwrap();
                     (st.layout.now.clone(), st.me_id.clone())
                 };
-                let Some(now) = now else { return Ok(Value::Null) };
+                let Some(now) = now.filter(a_devices) else { return Ok(Value::Null) };
                 if arranged::front_root(&now) == Some(&root) {
                     return Ok(Value::Null);
                 }
@@ -147,6 +152,12 @@ pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
         }),
     });
     true
+}
+
+/// VEL-103: whether core read this layout as a device's (its `device`: this Mac's own, or the one your devices that share
+/// use), not the shared one a token with no device reads (panes.py's `device_of`, unset `device`).
+fn a_devices(layout: &Value) -> bool {
+    layout.get("device").is_some_and(Value::is_object)
 }
 
 pub(crate) fn take(shared: &Shared) -> Vec<Arranged> {
@@ -261,7 +272,11 @@ mod tests {
                     }
                     let mut l = k.layout.lock().unwrap();
                     let v = l["version"].as_i64().unwrap_or(0) + 1;
+                    let device = l.get("device").cloned();
                     *l = json!({"version": v, "updatedBy": {"id": "mem_2"}, "windows": body["windows"].clone()});
+                    if let Some(d) = device {
+                        l["device"] = d;
+                    }
                     (200, json!({"layout": l.clone()}))
                 }
                 ("GET", "/v1/me/config") => (200, json!({"config": {"version": 1, "values": k.values.lock().unwrap().clone()}})),
@@ -371,5 +386,40 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(core.saves.lock().unwrap().is_empty(), "UpdatePaneLayout never left the Mac");
         assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "PATCH" && p.contains("/layout")));
+    }
+
+    /// VEL-103: your panels go to core only over a layout core read as this device's; read as no device's (the shared
+    /// one the CLI and nodes use), nothing is sent and the app is told it wasn't taken, so it asks again later.
+    #[test]
+    fn your_panels_are_saved_only_over_a_layout_core_read_as_this_devices() {
+        let thread = json!({"kind": "thread", "thread": "thr_28818"});
+        let root = json!({"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [{"pane": thread.clone()}, {"pane": {"kind": "inbox"}}]}});
+        let (core, url, _) = core(layout(3, "mem_2", &[thread.clone()]));
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(3));
+        assert!(!b.save_layout(root.clone()), "read with no device: the shared layout, not taken");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(core.saves.lock().unwrap().is_empty(), "nothing sent over the shared layout");
+        // core now reads it as this Mac's own device
+        let mut own = layout(4, "mem_2", &[thread.clone()]);
+        own["device"] = json!({"id": "dev_7", "name": "James's Mac mini"});
+        *core.layout.lock().unwrap() = own.clone();
+        hear(&b, event(&own));
+        until("this device's layout held", || held(&b) == Some(4));
+        assert_eq!(b.take_arranged(), vec![], "your own layout: nothing to open");
+        assert!(b.save_layout(root.clone()));
+        until("the save", || core.saves.lock().unwrap().len() == 1);
+        let saves = core.saves.lock().unwrap().clone();
+        assert_eq!(saves[0]["version"], json!(4), "at the version read");
+        assert_eq!(saves[0]["windows"][0]["tabs"][0]["root"], root, "your panels as the front tab");
+        until("the answer kept", || held(&b) == Some(5));
+        // its own save coming back as layout.updated: nothing opens or closes
+        let back = core.layout.lock().unwrap().clone();
+        hear(&b, event(&back));
+        assert_eq!(b.take_arranged(), vec![]);
+        assert!(b.save_layout(root.clone()), "core has the same already: taken, nothing sent");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(core.saves.lock().unwrap().len(), 1);
+        assert_eq!(b.take_refused(), Vec::<String>::new());
     }
 }
