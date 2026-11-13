@@ -417,12 +417,13 @@ impl ReplyBox {
     }
 
     /// the keys, in the panel's header
-    pub(crate) fn vault_hint(&self) -> &'static str {
-        if self.vault_keys() {
+    pub(crate) fn vault_hint(&self, long: bool) -> String {
+        let keys = if self.vault_keys() {
             "\u{2191}\u{2193} choose \u{00B7} V reveal \u{00B7} C copy \u{00B7} esc"
         } else {
             "\u{21E5} choose \u{00B7} V reveal \u{00B7} C copy"
-        }
+        };
+        if long { format!("{keys} \u{00B7} \u{21DE}\u{21DF} scroll") } else { keys.into() }
     }
 
     /// the keys as VoiceOver says them
@@ -556,9 +557,10 @@ impl ReplyBox {
                     .child(
                         div()
                             .flex()
-                            .flex_none()
+                            .flex_wrap()
                             .items_center()
-                            .gap(pt(Space::M))
+                            .gap_x(pt(Space::M))
+                            .gap_y(pt(2.))
                             .typed(TypeStyle::Caption, p)
                             .text_color(p.dim)
                             .child(div().id(("reply-vault-who", ix)).w(pt(WHO_W)).truncate().child(r.who.clone()).tooltip(next_ui::tip(r.everyone.clone())))
@@ -574,6 +576,8 @@ impl ReplyBox {
                     .relative()
                     .flex()
                     .flex_col()
+                    // as tall as it is (a revealed one, two lines), never squeezed to fit the panel's height
+                    .flex_shrink_0()
                     .justify_center()
                     .gap(pt(Space::XS))
                     .min_h(pt(ROW))

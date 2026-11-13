@@ -1018,8 +1018,8 @@ impl ReplyBox {
                         .text_xs()
                         .text_color(p.dim)
                         .child(div().flex_1().child(if vault { self.vault_title() } else { format!("/{}: only you see this", a.command) }))
-                        .when(vault, |d| d.child(self.vault_hint()))
-                        .when(long, |d| d.child("\u{21DE} \u{21DF} scroll"))
+                        .when(vault, |d| d.child(self.vault_hint(long)))
+                        .when(long && !vault, |d| d.child("\u{21DE} \u{21DF} scroll"))
                         .when(!vault, |d| d.child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy \u{2325}\u{2318}C").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx)))))
                         .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
                 )
@@ -1807,6 +1807,9 @@ mod tests {
         assert!(matches!(chip("rota.work"), Phase::Shown { .. }), "V reveals it, as a chip's press");
         assert!(row_label(&view, cx, 1).ends_with(", shown, hides in 30 seconds") || row_label(&view, cx, 1).ends_with(", shown, hides in 29 seconds"));
         assert!(!row_label(&view, cx, 1).contains("stand-in"), "VoiceOver never reads the value");
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        let tall = |ix: u64| node(&f, vault::A_VAULT0 + 2 * ix).and_then(|n| n.bounds()).map_or(0., |b| b.height());
+        assert!(tall(1) > tall(2) * 1.5, "revealed: as tall as its value, never squeezed ({} against {})", tall(1), tall(2));
         cx.simulate_keystrokes("v");
         assert_eq!(chip("rota.work"), Phase::Hidden, "and hides it again");
         cx.simulate_keystrokes("enter");
