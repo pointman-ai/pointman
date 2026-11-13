@@ -250,8 +250,12 @@ pub const PRIVATE_COMMANDS: [&str; 4] = ["member", "token", "machine", "pair"];
 /// The private command a reply's text is (its name), or None to post it as usual.
 pub fn private_command(text: &str, commands: &[Command]) -> Option<String> {
     let t = text.trim();
-    let word = t.strip_prefix('/')?.split_whitespace().next()?.to_lowercase();
-    let private = commands.iter().find(|c| c.name == word).is_some_and(|c| c.private) || PRIVATE_COMMANDS.contains(&word.as_str());
+    let mut words = t.strip_prefix('/')?.split_whitespace().map(str::to_lowercase);
+    let word = words.next()?;
+    // /secrets' own verbs (list, get, update, revoke…) are run as well: core refuses them as posts, taking only its
+    // `add` and `share` that way (VEL-129)
+    let secrets = word == "secrets" && words.next().is_some_and(|verb| verb != "add" && verb != "share");
+    let private = secrets || commands.iter().find(|c| c.name == word).is_some_and(|c| c.private) || PRIVATE_COMMANDS.contains(&word.as_str());
     private.then_some(word)
 }
 
@@ -2742,6 +2746,11 @@ impl Board for FixtureBoard {
             }
             ("token", ["revoke", name, ..]) => format!("Token **{name}** revoked."),
             ("token", [] | ["list", ..]) => "Tokens: **laptop-cli** (member, last used today), **ci** (daemon, never used).".into(),
+            // the vault as core answers a typed command: its JSON in a fence, as long as the vault is (VEL-129)
+            ("secrets", ["list", ..]) => {
+                let one = |i: usize| format!("    {{\n      \"id\": \"secret_{i}\",\n      \"name\": \"KEY_{i}\",\n      \"kind\": \"KIND_TEXT\"\n    }}");
+                format!("```json\n{{\n  \"secrets\": [\n{}\n  ]\n}}\n```", (1..=400).map(one).collect::<Vec<_>>().join(",\n"))
+            }
             ("member", [] | ["list", ..]) => {
                 let names: Vec<String> = self.members.iter().map(|m| format!("@{}", m.handle)).collect();
                 format!("{} members: {}", names.len(), names.join(", "))
@@ -4217,6 +4226,9 @@ mod tests {
         assert_eq!(private_command("/pair", &[]), Some("pair".into()), "known before the list has come");
         assert_eq!(private_command("/spawn scout", &cmds), None, "posted, as usual");
         assert_eq!(private_command("hello /token", &cmds), None);
+        assert_eq!(private_command("/secrets list", &cmds), Some("secrets".into()), "its typed verbs are run");
+        assert_eq!(private_command("/secrets share KEY", &cmds), None, "its chip is a post");
+        assert_eq!(private_command("/secrets", &cmds), None);
         let posts = b.posts("thr_28818").len();
         let reply = b.run_command("token", "create ci", Some("thr_28818")).unwrap();
         assert!(reply.contains("`pm_fixture_ci_7f3a9c`"), "{reply}");

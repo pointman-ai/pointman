@@ -61,6 +61,8 @@ const A_VIM: u64 = 190_001;
 const A_ERROR: u64 = 190_002;
 /// a private command's answer, its Copy and its close
 const A_ANSWER: u64 = 190_003;
+/// the most of an answer shown at once, in rems: the rest scrolls
+const ANSWER_MOST: f32 = 16.;
 const A_ANSWER_COPY: u64 = 190_004;
 const A_ANSWER_CLOSE: u64 = 190_005;
 const A_COMMANDS: u64 = 190_010;
@@ -958,7 +960,8 @@ impl ReplyBox {
                         .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
                         .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
                 )
-                .child(div().text_sm().child(answer_markdown(&a.reply, &p, self.board.clone(), &self.target.thread)))
+                // a long one (/secrets list: the whole vault) scrolls in its own height, the box staying on screen (VEL-129)
+                .child(div().id("reply-answer-body").max_h(rems(ANSWER_MOST)).overflow_y_scroll().text_sm().child(answer_markdown(&a.reply, &p, self.board.clone(), &self.target.thread)))
                 .into_any_element(),
         )
     }
@@ -1619,6 +1622,28 @@ mod tests {
         cx.simulate_input("/status");
         cx.simulate_keystrokes("escape enter");
         assert_eq!(board.borrow().posts("thr_28818").len(), posts + 1);
+    }
+
+    /// VEL-129: `/secrets list` answers with the whole vault as JSON (2,000 lines here). It scrolls in its own height
+    /// above the box, which stays on screen, and Copy takes all of it.
+    #[gpui::test]
+    fn a_long_answer_scrolls_in_its_own_height(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_28818"));
+        cx.simulate_input("/secrets list");
+        cx.simulate_keystrokes("escape enter");
+        let reply = cx.read_entity(&view, |r, _| r.answer().cloned()).expect("its answer").reply;
+        assert!(reply.lines().count() > 2_000, "{} lines", reply.lines().count());
+        let began = std::time::Instant::now();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let took = began.elapsed();
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        let tall = node(&f, A_ANSWER).unwrap().bounds().expect("drawn").height();
+        let rem = cx.update(|window, _| f32::from(window.rem_size())) as f64;
+        assert!(tall > rem * 8. && tall < rem * (ANSWER_MOST as f64 + 4.), "{tall} pt tall");
+        assert!(took < std::time::Duration::from_millis(500), "drawn in {took:?}");
+        view.update(cx, |r, cx| r.copy_answer(cx));
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(reply), "Copy takes all of it");
     }
 
     #[gpui::test]
