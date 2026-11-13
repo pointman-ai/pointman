@@ -1300,11 +1300,12 @@ impl FilesView {
             self.board_seen = now;
             self.board_moved(cx);
         }
-        if let Some((id, _, since)) = &self.opening
+        if let Some((_, _, since)) = &self.opening
             && since.elapsed() >= OPEN_WAIT
             && self.status == OPENING
         {
-            self.status = format!("{id}{NOT_COME}");
+            // in words people use, not the file's id (loupe, VEL-121)
+            self.status = format!("This file{NOT_COME}");
             cx.notify();
         }
     }
@@ -4852,13 +4853,13 @@ mod tests {
             v.follow_board(cx);
         });
         cx.run_until_parked();
-        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_9002 isn't on the board any more");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "This file isn't on the board any more");
         // it stays said, Retry with it, past the 4 s a toast stands
         v.update(cx, |v, cx| {
             v.age_status(Instant::now(), cx);
             v.age_status(Instant::now() + std::time::Duration::from_secs(10), cx);
         });
-        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_9002 isn't on the board any more", "not aged away");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "This file isn't on the board any more", "not aged away");
         let retry = node(&v, cx, A_RETRY).and_then(|n| n.label().map(str::to_string));
         assert_eq!(retry.as_deref(), Some("Retry"), "Retry beside the words, a node of its own");
         assert!(press(&v, cx, A_RETRY));
@@ -4930,7 +4931,7 @@ mod tests {
             v.opening.as_mut().unwrap().2 -= OPEN_WAIT;
             v.follow_board(cx);
         });
-        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_none isn't on the board any more");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "This file isn't on the board any more");
     }
 
     #[gpui::test]
