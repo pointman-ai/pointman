@@ -519,6 +519,29 @@ pub struct Row {
     pub detail: Option<SharedString>,
 }
 
+/// VEL-103: rota's Claude accounts as an extension pane's spec (Swift's `PaneRequest.accounts`): on the machine a
+/// `rota/accounts@mac-m4` source names, else wherever a node runs it.
+pub fn rota_spec(source: Option<&str>) -> Map<String, Value> {
+    let mut s = Map::new();
+    s.insert("extension".into(), Value::from("rota"));
+    s.insert("open".into(), Value::from("accounts"));
+    s.insert("target".into(), Value::Object(Map::new()));
+    if let Some(m) = source.and_then(|s| s.split_once('@')).map(|(_, m)| m).filter(|m| !m.is_empty()) {
+        s.insert("machine".into(), Value::from(m));
+    }
+    s
+}
+
+/// Whether a pane's spec is rota's accounts.
+fn is_rota(spec: &Map<String, Value>) -> bool {
+    spec.get("extension").and_then(Value::as_str) == Some("rota") && spec.get("open").and_then(Value::as_str) == Some("accounts")
+}
+
+/// A rota accounts pane's source, as Swift keeps it: `rota/accounts@<its machine>`, None with no machine named.
+fn rota_source(spec: &Map<String, Value>) -> Option<String> {
+    spec.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty()).map(|m| format!("rota/accounts@{m}"))
+}
+
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
 /// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
@@ -526,7 +549,7 @@ pub struct Row {
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Thread", None),
     (Kind::Project, "Project", None),
-    (Kind::Rota, "Rota", Some("not in Next yet")),
+    (Kind::Rota, "Rota", None),
     (Kind::Terminal, "Terminal", None),
     (Kind::File, "File", Some("from a post's file")),
     (Kind::Artifact, "Artifact", Some("from a post's file")),
@@ -1144,6 +1167,8 @@ impl Root {
             }
             Kind::Inbox => Panel::Inbox,
             Kind::NeedsYou => Panel::NeedsYou,
+            // VEL-103: rota's Claude accounts, on the first machine that runs rota (Swift's PaneRequest.accounts)
+            Kind::Rota => self.pane_panel(rota_spec(None), None, window, cx),
             // a pane the board lists, kept as Swift's spec with its id
             Kind::Pane(i) => {
                 let pane = self.board.borrow().panes().into_iter().nth(i as usize)?;
@@ -3757,6 +3782,8 @@ impl Root {
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Panes(_) => What::Extensions,
+            // VEL-103: rota's accounts pane is kept as Swift's Rota panel, its machine as its source
+            Panel::Pane(v, _) if v.read(cx).spec().is_some_and(|s| is_rota(&s)) => What::Rota(rota_source(&v.read(cx).spec().unwrap_or_default())),
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
@@ -4049,6 +4076,7 @@ impl Root {
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
+                    What::Rota(src) => Some(self.pane_panel(rota_spec(src.as_deref()), None, window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
                     What::Page(c) if crate::page::panes_on() => self.page_panel(c, window, cx),
@@ -4850,6 +4878,35 @@ mod tests {
         });
         assert_eq!(kept, serde_json::json!({"kind": "inbox", "list": "usage"}).as_object().cloned());
         assert_eq!(kept::what(kept.as_ref()), What::Telemetry);
+    }
+
+    /// VEL-103: Rota in What goes here? is rota's accounts pane (`rota/accounts`, wherever a node runs rota), kept as
+    /// the Mac app keeps its Rota panel; one kept on a machine opens there.
+    #[gpui::test]
+    fn rota_opens_its_accounts_pane_and_is_kept_as_swifts(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.split_panel(Axis::H);
+                assert!(r.pick(Kind::Rota, window, cx), "not \"not in Next yet\" any more");
+            })
+        });
+        draw(cx);
+        let (spec, kept) = root.read_with(cx, |r, cx| {
+            let spec = match r.panels.focused_panel() {
+                Some(Panel::Pane(v, _)) => v.read(cx).spec(),
+                _ => None,
+            };
+            let leaves = r.panels.tiles.leaves();
+            let t = leaves.into_iter().find(|t| t.id == r.panels.tiles.focused).expect("its tile");
+            (spec, r.panel_content(t, cx))
+        });
+        let spec = spec.expect("a pane panel, focused");
+        assert_eq!((spec.get("extension"), spec.get("open"), spec.get("machine")), (Some(&Value::from("rota")), Some(&Value::from("accounts")), None));
+        assert_eq!(kept, serde_json::json!({"kind": "accounts"}).as_object().cloned(), "Swift's Rota panel");
+        let on_m4 = rota_spec(Some("rota/accounts@mac-m4"));
+        assert_eq!(on_m4.get("machine"), Some(&Value::from("mac-m4")));
+        assert_eq!(rota_source(&on_m4).as_deref(), Some("rota/accounts@mac-m4"), "kept with its machine");
     }
 
     #[gpui::test]

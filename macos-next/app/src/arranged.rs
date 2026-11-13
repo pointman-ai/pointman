@@ -260,6 +260,7 @@ impl Root {
             What::Pinned => self.make_panel(Kind::Pinned, window, cx)?,
             What::Machines => self.make_panel(Kind::Machines, window, cx)?,
             What::Telemetry => self.make_panel(Kind::Usage, window, cx)?,
+            What::Rota(src) => self.pane_panel(super::rota_spec(src.as_deref()), None, window, cx),
             What::Inbox => self.make_panel(Kind::Inbox, window, cx)?,
             What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx)?,
             What::Terminal(_) => self.terminal_panel(Some(content), window, cx)?,
