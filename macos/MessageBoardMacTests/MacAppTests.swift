@@ -598,6 +598,7 @@ final class MacAppTests: XCTestCase {
     /// An open form (MB-926) and Sign in yourself (EXT-156) on the Mac: `/browser add` opens rows the person names, shown or
     /// hidden, sealed as one record with `plain`; an ask's fields start the rows; a sign-in's pane opens on the form's machine.
     func testOpenExtensionForms() throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is mac-m4 only here
         let json = #"""
         {"nodes": [{"id": "node_2", "name": "mac", "machine": {"id": "machine_1", "name": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": "browser", "version": "0.2.0", "state": "running", "credentials": [{"id": "login", "title": "Test login", "secret": {"name": "browser.{label}"}, "signIn": true, "open": true}]}]}]}
         """#
