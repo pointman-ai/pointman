@@ -179,6 +179,34 @@ pub fn secrets() -> Vec<pb::Secret> {
     ]
 }
 
+/// VEL-130: `n` secrets for `/secrets list`'s rows: the four above, then made-up ones used by up to five people at
+/// times before now (a few never), an .env, a file, and one no machine can open yet. Never a value.
+pub fn vault(n: usize) -> Vec<pb::Secret> {
+    const NAMES: [&str; 36] = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "LINEAR_API_KEY", "SLACK_WEBHOOK_URL",
+        "STRIPE_TEST_KEY", "AWS_ACCESS_KEY_ID", "CLOUDFLARE_API_TOKEN", "SENTRY_DSN", "POSTHOG_KEY", "ELEVENLABS_API_KEY",
+        "YOUTUBE_API_KEY", "FIGMA_TOKEN", "NOTION_TOKEN", "VERCEL_TOKEN", "FLY_API_TOKEN", "DOCKERHUB_TOKEN", "NPM_TOKEN",
+        "PYPI_TOKEN", "APPLE_APP_PASSWORD", "TESTFLIGHT_KEY", "GOOGLE_OAUTH_CLIENT", "GMAIL_APP_PASSWORD", "TWILIO_AUTH_TOKEN",
+        "RESEND_API_KEY", "SUPABASE_SERVICE_KEY", "DATABASE_URL", "REDIS_URL", "S3_BACKUP_KEY", "HETZNER_TOKEN",
+        "TAILSCALE_AUTHKEY", "SPACESHEEP_KEY", "TIKTOK_CLIENT_SECRET", "DEEPGRAM_KEY", "REPLICATE_TOKEN", "mac-m4.ssh"];
+    const WHO: [&[&str]; 5] = [&["james"], &["james", "velocity"], &["velocity", "airlane"], &["james", "loupe", "airlane", "dd-files", "shipwright"], &["loupe"]];
+    let now = crate::unix_now();
+    let mut out = secrets();
+    out.extend(NAMES.iter().enumerate().map(|(i, name)| {
+        let who: Vec<_> = WHO[i % WHO.len()].iter().map(|h| json!({"id": format!("mem_{}", h.len()), "name": h})).collect();
+        let (kind, machines) = match i {
+            35 => ("KIND_FILE", json!([{"id": "machine_1", "name": "mac-m4"}])),
+            i if i % 13 == 6 => ("KIND_UNSPECIFIED", json!([])),
+            i if i % 9 == 4 => ("KIND_ENV", json!([{"id": "machine_1", "name": "mac-m4"}])),
+            _ => ("KIND_VALUE", json!([{"id": "machine_1", "name": "mac-m4"}, {"id": "machine_3", "name": "nixos"}])),
+        };
+        let at = crate::iso(now - 600 - i as i64 * 5_400);
+        let log = if i % 4 == 3 { json!([]) } else { json!([{"action": "ACTION_RUN", "by": who[i % who.len()], "at": at}]) };
+        from(json!({"name": name, "id": format!("secret_{}", 100 + i), "kind": kind, "access": who, "machines": machines, "log": log}))
+    }));
+    out.truncate(n);
+    out
+}
+
 pub fn extensions() -> Vec<Extension> {
     let on = |node: &str, machine: &str, state: &str, version: &str| {
         let id = match machine {

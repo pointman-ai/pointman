@@ -213,6 +213,9 @@ struct State {
     flows: workflow_writes::FlowsState,
     /// the vault's items: names, kinds, notes, expiry (never a value)
     secrets: Vec<pb::Secret>,
+    /// VEL-130: how the last ListSecrets went (None: no answer yet, Loading), and when the list was read
+    secrets_load: Option<ListLoad>,
+    secrets_at: Option<i64>,
     /// your `app.links.open` (GetConfig)
     links_open: next_board::LinksOpen,
     /// your `app.today.sections` (GetConfig); None until core has said
@@ -2187,6 +2190,24 @@ impl Board for LiveBoard {
 
     fn secrets(&self) -> Vec<pb::Secret> {
         self.shared.state.lock().unwrap().secrets.clone()
+    }
+
+    fn secrets_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().secrets_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    fn secrets_read_at(&self) -> Option<i64> {
+        self.shared.state.lock().unwrap().secrets_at
+    }
+
+    /// Retry after a failure says Loading until the answer; otherwise the list here stays while it's read again
+    fn reload_secrets(&mut self) {
+        let mut st = self.shared.state.lock().unwrap();
+        if matches!(st.secrets_load, Some(ListLoad::Failed { .. })) {
+            st.secrets_load = Some(ListLoad::Loading);
+        }
+        drop(st);
+        self.shared.want(Want::Secrets);
     }
 
     fn links_open(&self) -> next_board::LinksOpen {

@@ -509,6 +509,11 @@ impl Root {
     /// A reply box's posts and its Esc reach the window: each thread panel has one.
     pub(crate) fn watch_reply(reply: &Entity<ReplyBox>, window_id: WindowId, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe(reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
+        // VEL-130: a vault row's C, as a chip's Copy (secret_keys.rs)
+        cx.subscribe(reply, |r: &mut Root, _, e: &next_reply::vault::VaultCopy, cx| {
+            r.secret_event(next_reply::vault::VAULT, &e.0, next_posts::ctx::SecretAct::Copy, cx)
+        })
+        .detach();
         cx.subscribe_in(reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
             // Esc with no list open: the keys go back to the posts, the draft kept
             r.area = Area::Thread;

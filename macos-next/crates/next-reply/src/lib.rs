@@ -21,6 +21,7 @@ pub mod icons;
 pub mod looks;
 pub mod mention;
 pub mod named;
+pub mod vault;
 pub mod vim;
 // dd-files
 pub mod upload_chip;
@@ -155,6 +156,8 @@ pub struct ReplyBox {
     answer: Option<Answer>,
     /// where a long answer is scrolled to (⇞ ⇟ from the box)
     answer_scroll: gpui::ScrollHandle,
+    /// VEL-130: `/secrets list`'s answer, drawn as the vault's rows (vault.rs)
+    vault: Option<vault::Panel>,
     /// dd-tasks: what it's called in place of "Reply to …" (a task card's "Comment on VEL-40"; named.rs)
     called: Option<String>,
     /// files going up: the chips are drawn again on a timer while any is (VEL-84)
@@ -324,6 +327,7 @@ impl ReplyBox {
             error: None,
             answer: None,
             answer_scroll: gpui::ScrollHandle::new(),
+            vault: None,
             called: None,
             watching: false,
             send_when_up: None,
@@ -366,7 +370,8 @@ impl ReplyBox {
 
     /// Outside insert mode the vim keys take ⌫ ⌦ and the arrows, which the box would otherwise edit with first.
     fn vim_keys_to_box(&mut self, cx: &mut Context<Self>) {
-        let pass = self.vim.as_ref().is_some_and(|v| v.mode() != Mode::Insert);
+        // and while the vault's list has the keys, its ↑ ↓ (VEL-130)
+        let pass = self.vim.as_ref().is_some_and(|v| v.mode() != Mode::Insert) || self.vault_keys();
         self.input.update(cx, |t, _| t.set_pass_keys(pass));
     }
 
@@ -392,6 +397,7 @@ impl ReplyBox {
 
     pub fn close_answer(&mut self, cx: &mut Context<Self>) {
         self.answer = None;
+        self.close_vault(cx);
         cx.notify();
     }
 
@@ -455,6 +461,9 @@ impl ReplyBox {
         self.error = None;
         if let Some(v) = self.vim.as_mut() {
             v.reset();
+        }
+        if let Some(v) = self.vault.as_mut() {
+            v.keys = false;
         }
         self.vim_keys_to_box(cx);
         self.want_focus = true;
@@ -544,6 +553,10 @@ impl ReplyBox {
     /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
     /// (/token, /member) is run instead and never posted: its answer shows above the box, the typed text goes.
     pub fn send(&mut self, cx: &mut Context<Self>) {
+        // the vault's list has the keys: Return reveals or hides the picked row (VEL-130)
+        if self.vault_keys() {
+            return self.vault_toggle(cx);
+        }
         // editing your post: Return saves it (editing.rs)
         if self.editing.is_some() {
             return self.save_edit(cx);
@@ -555,11 +568,17 @@ impl ReplyBox {
         let private = next_board::private_command(&text, &self.board.borrow().commands());
         if let Some(name) = private {
             let args = text[1..].trim_start()[name.len()..].trim().to_string();
-            let ran = self.board.borrow_mut().run_command(&name, &args, Some(&self.target.thread));
+            // `/secrets list`: the vault's rows, read through the board's own ListSecrets, not core's JSON (VEL-130)
+            let list = name == "secrets" && args.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("list"));
+            let ran = if list { Ok(String::new()) } else { self.board.borrow_mut().run_command(&name, &args, Some(&self.target.thread)) };
             match ran {
                 Ok(reply) => {
                     self.answer = Some(Answer { command: name, reply });
                     self.answer_scroll = gpui::ScrollHandle::new();
+                    self.close_vault(cx);
+                    if list {
+                        self.open_vault(cx);
+                    }
                     self.error = None;
                     if let Some(v) = self.vim.as_mut() {
                         v.reset();
@@ -699,13 +718,18 @@ impl ReplyBox {
     /// ⌦ ← → ↑ ↓, which the box passes on to them there (`vim_keys_to_box`). ⌘ and ⌃ keys, and the other keys the box
     /// binds, Esc and Return among them, go on as they did. In insert mode the box types them.
     fn vim_key(&mut self, e: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // the vault's list: Tab into it, then its own keys (VEL-130, vault.rs)
+        if self.vault_key(e, cx) {
+            return cx.stop_propagation();
+        }
         let m = &e.keystroke.modifiers;
         // an answer above the box takes ⇞ ⇟ (a page of it) and ⌥⌘C (Copy) from the box, no pointer needed (VEL-129)
         if self.answer.is_some() {
             let page = match (e.keystroke.key.as_str(), m.modified()) {
                 ("pageup", false) => 1.,
                 ("pagedown", false) => -1.,
-                ("c", true) if m.platform && m.alt && !m.shift && !m.control => {
+                // the vault's one Copy is C on a row
+                ("c", true) if m.platform && m.alt && !m.shift && !m.control && self.vault.is_none() => {
                     self.copy_answer(cx);
                     return cx.stop_propagation();
                 }
@@ -757,6 +781,10 @@ impl ReplyBox {
     /// Esc with no list open: normal mode, with the vim keys on (once more, nothing pending: the keys go back to the
     /// posts); without them, the keys go back at once. The draft is kept either way.
     fn escaped(&mut self, cx: &mut Context<Self>) {
+        // the vault's list had the keys: back to the box (VEL-130)
+        if self.vault_keys() {
+            return self.vault_take_keys(false, cx);
+        }
         let mut b = self.buffer(cx);
         if let Some(vim) = self.vim.as_mut()
             && vim.press(Key::Escape, &mut b) == Outcome::Handled
@@ -767,6 +795,10 @@ impl ReplyBox {
         // editing your post: Esc leaves it as it was, the keys staying here
         if self.cancel_edit(cx) {
             return;
+        }
+        // the vault's rows above the box: Esc closes them first
+        if self.vault.is_some() {
+            return self.close_answer(cx);
         }
         cx.emit(Left);
     }
@@ -955,9 +987,13 @@ impl ReplyBox {
     /// a private command's answer: for you only, with Copy (its token or link) and ×
     fn answer_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let a = self.answer.clone()?;
-        let p = palette(cx);
+        let p = palette(cx).clone();
+        let p = &p;
+        // VEL-130: `/secrets list` is the vault's rows, its keys in the header, no Copy (C on a row is its one)
+        let vault = self.vault.is_some();
+        let rows = if vault { self.vault_body(p, cx) } else { vec![] };
         // more than its height shows: known once it's drawn, and guessed from its lines before
-        let long = self.answer_scroll.max_offset().height > px(0.) || a.reply.lines().count() > ANSWER_MOST as usize;
+        let long = self.answer_scroll.max_offset().height > px(0.) || a.reply.lines().count() > ANSWER_MOST as usize || rows.len() > 12;
         let small = |id: u64, name: &'static str, label: &'static str| {
             div().id(name).relative().flex_none().px_1().cursor_pointer().text_color(p.dim).child(track(&self.rects, id)).child(label)
         };
@@ -981,13 +1017,25 @@ impl ReplyBox {
                         .gap_2()
                         .text_xs()
                         .text_color(p.dim)
-                        .child(div().flex_1().child(format!("/{}: only you see this", a.command)))
+                        .child(div().flex_1().child(if vault { self.vault_title() } else { format!("/{}: only you see this", a.command) }))
+                        .when(vault, |d| d.child(self.vault_hint()))
                         .when(long, |d| d.child("\u{21DE} \u{21DF} scroll"))
-                        .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy \u{2325}\u{2318}C").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
+                        .when(!vault, |d| d.child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy \u{2325}\u{2318}C").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx)))))
                         .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
                 )
-                // a long one (/secrets list: the whole vault) scrolls in its own height, the box staying on screen (VEL-129)
-                .child(div().id("reply-answer-body").max_h(rems(ANSWER_MOST)).overflow_y_scroll().track_scroll(&self.answer_scroll).text_sm().child(answer_markdown(&a.reply, p, self.board.clone(), &self.target.thread)))
+                .children(if vault { self.vault_status(p, cx) } else { None })
+                // a long one scrolls in its own height, the box staying on screen (VEL-129); the vault's rows are its
+                // children, one a row, so ↑ ↓ bring the picked one into view
+                .child(
+                    div()
+                        .id("reply-answer-body")
+                        .max_h(rems(ANSWER_MOST))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.answer_scroll)
+                        .text_sm()
+                        .when(vault, |d| d.flex().flex_col().children(rows))
+                        .when(!vault, |d| d.child(answer_markdown(&a.reply, p, self.board.clone(), &self.target.thread))),
+                )
                 .into_any_element(),
         )
     }
@@ -1179,7 +1227,20 @@ impl Screen for ReplyBox {
             bounds(&mut menu, menu_id);
             add(menu_id, menu, &mut kids);
         }
-        if let Some(a) = &self.answer {
+        if self.answer.is_some() && self.vault.is_some() {
+            let mut close = Node::new(Role::Button);
+            close.set_label("Close the vault");
+            close.add_action(A11yAction::Click);
+            bounds(&mut close, A_ANSWER_CLOSE);
+            add(A_ANSWER_CLOSE, close, &mut Vec::new());
+            let mut inside = self.vault_nodes(&bounds, &mut |id, n| add(id, n, &mut Vec::new()));
+            inside.push(NodeId(A_ANSWER_CLOSE));
+            let mut n = Node::new(Role::GenericContainer);
+            n.set_label(format!("{}. {}", self.vault_title(), self.vault_hint_spoken()));
+            n.set_children(inside);
+            bounds(&mut n, A_ANSWER);
+            add(A_ANSWER, n, &mut kids);
+        } else if let Some(a) = &self.answer {
             let mut copy = Node::new(Role::Button);
             copy.set_label("Copy");
             copy.add_action(A11yAction::Click);
@@ -1295,11 +1356,12 @@ impl Screen for ReplyBox {
             (editing::A_EDIT_CANCEL, A11yAction::Click) => {
                 self.cancel_edit(cx);
             }
+            (i, A11yAction::Click) if self.vault_act(i, cx) => {}
             (A_ANSWER_COPY, A11yAction::Click) => self.copy_answer(cx),
             (A_ANSWER_CLOSE, A11yAction::Click) => self.close_answer(cx),
             (i, A11yAction::Click) if (A_ITEM0..A_ITEMS_END).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
             (i, A11yAction::Click) if (A_COMMAND0..A_CHIPS).contains(&i) => self.pick((i - A_COMMAND0) as usize, cx),
-            (i, A11yAction::Click) if (A_CHIP_CLEAR0..A_END).contains(&i) => {
+            (i, A11yAction::Click) if (A_CHIP_CLEAR0..vault::A_VAULT0).contains(&i) => {
                 if let Some(f) = self.files().get((i - A_CHIP_CLEAR0) as usize).map(|f| f.id) {
                     self.remove_file(f, cx);
                 }
@@ -1314,7 +1376,8 @@ impl Screen for ReplyBox {
 mod tests {
     use super::*;
     use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, WindowHandle};
-    use next_board::{Board, FixtureBoard};
+    use next_board::secrets::Phase;
+    use next_board::{Board, FixtureBoard, ListLoad};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -1650,37 +1713,186 @@ mod tests {
         assert_eq!(board.borrow().posts("thr_28818").len(), posts + 1);
     }
 
-    /// VEL-129: `/secrets list` answers with the whole vault as JSON (2,000 lines here). It scrolls in its own height
-    /// above the box, which stays on screen, and Copy takes all of it.
-    #[gpui::test]
-    fn a_long_answer_scrolls_in_its_own_height(cx: &mut TestAppContext) {
-        let (view, _, cx) = keyed(cx);
+    /// VEL-129: a long answer is copied whole (no one `code` in it to take).
+    #[test]
+    fn copy_takes_a_long_answer_whole() {
+        let reply = "Vault:\n```json\n{\"secrets\": [{\"name\": \"K\"}]}\n```".to_string();
+        assert_eq!(Answer { command: "secrets".into(), reply: reply.clone() }.copyable(), reply);
+    }
+
+    /// The fixture's 40-secret vault on the board, and the box on a thread with `/secrets list` run.
+    fn vault_open(cx: &mut TestAppContext, set: impl FnOnce(&mut FixtureBoard)) -> (Entity<ReplyBox>, Rc<RefCell<FixtureBoard>>, &mut VisualTestContext) {
+        let (view, board, cx) = keyed(cx);
+        board.borrow_mut().vault = next_board::fixture_vault(40);
+        set(&mut board.borrow_mut());
         opened(&view, cx, Target::thread("thr_28818"));
         cx.simulate_input("/secrets list");
         cx.simulate_keystrokes("escape enter");
-        let reply = cx.read_entity(&view, |r, _| r.answer().cloned()).expect("its answer").reply;
-        assert!(reply.lines().count() > 2_000, "{} lines", reply.lines().count());
-        let began = std::time::Instant::now();
         cx.update(|window, cx| window.draw(cx).clear());
-        let took = began.elapsed();
+        (view, board, cx)
+    }
+
+    fn row_label(view: &Entity<ReplyBox>, cx: &mut VisualTestContext, ix: u64) -> String {
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(view, |r, cx| r.fragment(cx));
+        node(&f, vault::A_VAULT0 + 2 * ix).and_then(|n| n.label()).unwrap_or_default().to_string()
+    }
+
+    /// VEL-130: `/secrets list` is the vault's rows, read through the board's ListSecrets (core's typed command isn't
+    /// run), in the answer's panel: its title says how many and that only you see it, no Copy in its header, and 40
+    /// rows scroll in its own height, ⇟ and ⇞ a page at a time from the box.
+    #[gpui::test]
+    fn secrets_list_is_the_vaults_rows_in_the_answers_own_height(cx: &mut TestAppContext) {
+        let (view, board, cx) = vault_open(cx, |_| {});
+        assert_eq!(board.borrow().runs.last().cloned(), Some(("secrets".into(), "list".into(), None)), "read again through the board");
+        assert!(!board.borrow().runs.iter().any(|r| r.2.is_some() && r.0 == "secrets"), "core's typed command never run");
+        let answer = cx.read_entity(&view, |r, _| r.answer().cloned()).expect("its answer");
+        assert_eq!((answer.command.as_str(), answer.reply.as_str()), ("secrets", ""));
         let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert!(node(&f, A_ANSWER).unwrap().label().unwrap().starts_with("Vault · 40 secrets · only you see this."));
+        assert!(node(&f, A_ANSWER_COPY).is_none(), "no Copy up there: C on a row is the one");
+        assert_eq!(node(&f, vault::A_VAULT).unwrap().children().len(), 40, "a row a secret");
+        let first = row_label(&view, cx, 0);
+        assert!(first.starts_with("GRAFANA_API_KEY, usable by velocity and vel29-trace, last used ") && first.ends_with(" by velocity, hidden"), "{first}");
+        assert_eq!(row_label(&view, cx, 7), "LINEAR_API_KEY, usable by you, loupe, airlane, dd-files and shipwright, never used, hidden");
         let tall = node(&f, A_ANSWER).unwrap().bounds().expect("drawn").height();
         let rem = cx.update(|window, _| f32::from(window.rem_size())) as f64;
-        assert!(tall > rem * 8. && tall < rem * (ANSWER_MOST as f64 + 4.), "{tall} pt tall");
-        assert!(took < std::time::Duration::from_millis(500), "drawn in {took:?}");
-        // ⇟ and ⇞ from the box scroll it a page, stopping at its ends; ⌥⌘C is Copy
+        assert!(tall > rem * 8. && tall < rem * (ANSWER_MOST as f64 + 6.), "{tall} pt tall");
         let top = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| f32::from(r.answer_scroll.offset().y));
         cx.simulate_keystrokes("pagedown");
         cx.update(|window, cx| window.draw(cx).clear());
         let one = top(cx);
         assert!(one < -(rem as f32) * 8., "a page down: {one}");
-        cx.simulate_keystrokes("pagedown");
-        assert!(top(cx) < one);
-        cx.simulate_keystrokes("pageup pageup pageup");
+        cx.simulate_keystrokes("pageup pageup");
         assert_eq!(top(cx), 0., "and back to its top, no further");
         cx.simulate_keystrokes("alt-cmd-c");
-        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(reply), "Copy takes all of it");
+        assert_eq!(cx.read_from_clipboard(), None, "⌥⌘C copies nothing here");
         assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "", "none of them typed");
+        // another private command's answer is Markdown again
+        cx.simulate_input("/token list");
+        cx.simulate_keystrokes("escape enter");
+        assert!(cx.read_entity(&view, |r, _| r.vault.is_none() && r.answer().is_some_and(|a| a.reply.starts_with("Tokens:"))));
+    }
+
+    /// VEL-130: every row reachable and actable without a pointer. Tab gives the list the keys, ↑ ↓ pick, V reveals
+    /// the picked row's value through the chips' own reveal (and hides it as the pick moves), C copies it through the
+    /// app's Copy, never drawing a hidden one; a file and a secret nothing here can open don't reveal; any other key
+    /// types; Esc gives the keys back, Esc again closes the panel, its values let go, then the keys leave the box.
+    #[gpui::test]
+    fn the_vaults_rows_take_the_keys_and_reveal_and_copy_as_a_chip_does(cx: &mut TestAppContext) {
+        let (view, board, cx) = vault_open(cx, |_| {});
+        let left = lefts(&view, cx);
+        // the app's Copy, as secret_keys.rs makes it: the value shown, onto the clipboard
+        let copies = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (b, c) = (board.clone(), copies.clone());
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, e: &vault::VaultCopy, cx| {
+                if let Some(v) = b.borrow().copy_secret(vault::VAULT, &e.0) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(v));
+                }
+                c.borrow_mut().push(e.0.clone());
+            })
+            .detach()
+        });
+        let picked = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.vault_picked());
+        let chip = |name: &str| board.borrow().secret_chip(vault::VAULT, name).phase;
+        let keys = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.vault_keys());
+        assert!(!keys(cx), "the box keeps the keys");
+        cx.simulate_keystrokes("tab");
+        assert!(keys(cx) && has_keys(&view, cx), "Tab: the list has them, the box its focus");
+        assert_eq!(picked(cx).as_deref(), Some("GRAFANA_API_KEY"), "the first row picked");
+        cx.simulate_keystrokes("up down");
+        assert_eq!(picked(cx).as_deref(), Some("rota.work"));
+        cx.simulate_keystrokes("v");
+        assert!(matches!(chip("rota.work"), Phase::Shown { .. }), "V reveals it, as a chip's press");
+        assert!(row_label(&view, cx, 1).ends_with(", shown, hides in 30 seconds") || row_label(&view, cx, 1).ends_with(", shown, hides in 29 seconds"));
+        assert!(!row_label(&view, cx, 1).contains("stand-in"), "VoiceOver never reads the value");
+        cx.simulate_keystrokes("v");
+        assert_eq!(chip("rota.work"), Phase::Hidden, "and hides it again");
+        cx.simulate_keystrokes("enter");
+        assert!(matches!(chip("rota.work"), Phase::Shown { .. }), "Return reveals too");
+        cx.simulate_keystrokes("down");
+        assert_eq!(chip("rota.work"), Phase::Hidden, "hidden again as the pick moves");
+        assert_eq!(picked(cx).as_deref(), Some("YOUTUBE_OAUTH"));
+        cx.simulate_keystrokes("v c down v c");
+        assert_eq!((chip("YOUTUBE_OAUTH"), chip("NEW_TOKEN")), (Phase::Hidden, Phase::Hidden), "a file, and no version ready: no reveal");
+        assert!(copies.borrow().is_empty(), "and no copy");
+        cx.simulate_keystrokes("down");
+        assert_eq!(picked(cx).as_deref(), Some("OPENAI_API_KEY"));
+        cx.simulate_keystrokes("c");
+        assert_eq!(copies.borrow().as_slice(), ["OPENAI_API_KEY"]);
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("stand-in value of OPENAI_API_KEY"), "C copies a hidden one");
+        assert_eq!(chip("OPENAI_API_KEY"), Phase::Hidden, "never shown");
+        assert_eq!(cx.read_entity(&view, |r, _| r.vault.as_ref().and_then(|v| v.copied().map(str::to_string))).as_deref(), Some("OPENAI_API_KEY"), "the row says Copied");
+        cx.simulate_keystrokes("v c");
+        assert!(matches!(chip("OPENAI_API_KEY"), Phase::Shown { .. }), "C on a shown one leaves it shown");
+        assert_eq!(copies.borrow().len(), 2);
+        // a letter: the box has the keys back, and types it
+        cx.simulate_keystrokes("h");
+        assert!(!keys(cx));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "h");
+        cx.simulate_keystrokes("backspace tab escape");
+        assert!(!keys(cx) && cx.read_entity(&view, |r, _| r.vault.is_some()), "Esc: back to the box, the panel open");
+        cx.simulate_keystrokes("escape");
+        assert!(cx.read_entity(&view, |r, _| r.answer().is_none() && r.vault.is_none()), "Esc in the box closes it");
+        assert_eq!(chip("OPENAI_API_KEY"), Phase::Hidden, "its value let go");
+        assert_eq!(left.get(), 0);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(left.get(), 1, "then the keys leave the box, as ever");
+    }
+
+    /// VEL-130: VoiceOver's press on a row reveals or hides it, the picked one's Copy copies it.
+    #[gpui::test]
+    fn voiceover_presses_a_row_and_its_copy(cx: &mut TestAppContext) {
+        let (view, board, cx) = vault_open(cx, |_| {});
+        let copies = Rc::new(Cell::new(0));
+        let c = copies.clone();
+        cx.update(|_, cx| cx.subscribe(&view, move |_, _: &vault::VaultCopy, _| c.set(c.get() + 1)).detach());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let press = |cx: &mut VisualTestContext, id: u64| {
+            view.update(cx, |r, cx| r.act(&accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None }, cx))
+        };
+        assert!(press(cx, vault::A_VAULT0 + 2 * 4));
+        assert_eq!(cx.read_entity(&view, |r, _| r.vault_picked()).as_deref(), Some("OPENAI_API_KEY"), "pressed: picked");
+        assert!(matches!(board.borrow().secret_chip(vault::VAULT, "OPENAI_API_KEY").phase, Phase::Shown { .. }), "and revealed");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, vault::A_VAULT0 + 2 * 4 + 1).unwrap().label(), Some("Copy OPENAI_API_KEY"));
+        assert!(press(cx, vault::A_VAULT0 + 2 * 4 + 1));
+        assert_eq!(copies.get(), 1);
+    }
+
+    /// VEL-130: each state says its next step: reading (nothing, then grey rows), empty, failed with Retry (R, or
+    /// pressed), and offline: the last list, when it's from, and no reveal.
+    #[gpui::test]
+    fn the_vaults_states_each_say_their_next_step(cx: &mut TestAppContext) {
+        let line = |view: &Entity<ReplyBox>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            let f = cx.read_entity(view, |r, cx| r.fragment(cx));
+            (node(&f, vault::A_VAULT_LINE).and_then(|n| n.label()).map(str::to_string), node(&f, vault::A_VAULT_RETRY).is_some())
+        };
+        let (view, board, cx) = vault_open(cx, |b| {
+            b.vault.clear();
+            b.loads.insert("secrets".into(), ListLoad::Loading);
+        });
+        assert_eq!(line(&view, cx), (Some("Reading the vault…".into()), false), "the first read");
+        board.borrow_mut().loads.insert("secrets".into(), ListLoad::Loaded);
+        assert_eq!(line(&view, cx), (Some("No secrets yet. Add one with /secrets add.".into()), false));
+        board.borrow_mut().loads.insert("secrets".into(), ListLoad::Failed { why: "boom".into(), offline: false });
+        assert_eq!(line(&view, cx), (Some("Couldn't read the vault.".into()), true));
+        let reads = |b: &Rc<RefCell<FixtureBoard>>| b.borrow().runs.iter().filter(|r| r.0 == "secrets").count();
+        let before = reads(&board);
+        cx.simulate_keystrokes("tab r");
+        assert_eq!(reads(&board), before + 1, "R reads it again");
+        view.update(cx, |r, cx| r.act(&accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(vault::A_VAULT_RETRY), target_tree: accesskit::TreeId::ROOT, data: None }, cx));
+        assert_eq!(reads(&board), before + 2, "and so does Retry");
+        // offline with a list: the list, when it's from, no reveal
+        board.borrow_mut().vault = next_board::fixture_secrets();
+        board.borrow_mut().loads.insert("secrets".into(), ListLoad::Failed { why: "unreachable".into(), offline: true });
+        assert_eq!(line(&view, cx), (Some("Offline. This list is from 1 h ago.".into()), true));
+        assert!(row_label(&view, cx, 0).ends_with(", hidden, needs a connection"), "{}", row_label(&view, cx, 0));
+        cx.simulate_keystrokes("v");
+        assert_eq!(board.borrow().secret_chip(vault::VAULT, "GRAFANA_API_KEY").phase, Phase::Hidden, "no reveal offline");
     }
 
     #[gpui::test]

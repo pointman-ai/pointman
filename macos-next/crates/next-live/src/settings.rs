@@ -10,7 +10,7 @@
 //! The vault is names only. ListSecrets never carries a value (core has none: values are sealed to machines' keys), and
 //! nothing here calls GetSecret, RevealSecret, UseSecret or any other call that opens one.
 
-use next_board::pb;
+use next_board::{ListLoad, pb};
 use pointman_client::Client;
 use serde_json::json;
 
@@ -75,10 +75,20 @@ pub(crate) fn set_trace_days(shared: &Arc<Shared>, client: &Client, days: i32) -
     Ok(())
 }
 
-/// The vault's items (ListSecrets: all of them, the latest used first).
+/// The vault's items (ListSecrets: all of them, the latest used first). A failure is kept as a list's is (VEL-130:
+/// `/secrets list`'s Failed and offline lines), the list already here staying.
 pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: pb::ListSecretsResponse = call(client, "ListSecrets", json!({}))?;
-    shared.state.lock().unwrap().secrets = got.secrets;
+    let got: pb::ListSecretsResponse = match crate::call_as(client, "ListSecrets", json!({})) {
+        Ok(got) => got,
+        Err(e) => {
+            shared.state.lock().unwrap().secrets_load = Some(crate::failed(&e));
+            return Err(e.to_string());
+        }
+    };
+    let mut st = shared.state.lock().unwrap();
+    st.secrets = got.secrets;
+    st.secrets_load = Some(ListLoad::Loaded);
+    st.secrets_at = Some(next_board::unix_now());
     Ok(())
 }
 

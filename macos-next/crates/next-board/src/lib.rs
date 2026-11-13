@@ -15,7 +15,7 @@ pub use pointman_types::pb;
 pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
 
 mod settings_fixture;
-pub use settings_fixture::{FixtureWorkspace, TRACES_NOT_YOURS, TRACES_REFUSED};
+pub use settings_fixture::{FixtureWorkspace, TRACES_NOT_YOURS, TRACES_REFUSED, secrets as fixture_secrets, vault as fixture_vault};
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
 
 mod workflows;
@@ -985,6 +985,16 @@ pub trait Board {
     fn secrets(&self) -> Vec<pb::Secret> {
         vec![]
     }
+    /// VEL-130: how the last read of the vault went: Loading until the first, Failed keeping the list already here
+    fn secrets_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// VEL-130: when the list `secrets` gives was read (unix seconds); None before the first read
+    fn secrets_read_at(&self) -> Option<i64> {
+        None
+    }
+    /// VEL-130: the vault read again (`/secrets list` opening, its Retry)
+    fn reload_secrets(&mut self) {}
     /// where a web link opens (`GetConfig`'s `app.links.open`); the default until it's loaded
     fn links_open(&self) -> LinksOpen {
         LinksOpen::default()
@@ -1823,6 +1833,8 @@ pub struct FixtureBoard {
     /// unless `reveals_wait` (a test's: they stay Asking till it answers them itself)
     pub reveals: secrets::Reveals,
     pub reveals_wait: bool,
+    /// VEL-130: the vault `secrets` gives (settings_fixture.rs: its four; `vault(40)` for `/secrets list`'s rows)
+    pub vault: Vec<pb::Secret>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2032,7 +2044,7 @@ impl FixtureBoard {
             lists: Default::default(), sidebar: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
-            reveals: Default::default(), reveals_wait: false, calls: Default::default() }
+            reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets() }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
     }
@@ -2746,11 +2758,6 @@ impl Board for FixtureBoard {
             }
             ("token", ["revoke", name, ..]) => format!("Token **{name}** revoked."),
             ("token", [] | ["list", ..]) => "Tokens: **laptop-cli** (member, last used today), **ci** (daemon, never used).".into(),
-            // the vault as core answers a typed command: its JSON in a fence, as long as the vault is (VEL-129)
-            ("secrets", ["list", ..]) => {
-                let one = |i: usize| format!("    {{\n      \"id\": \"secret_{i}\",\n      \"name\": \"KEY_{i}\",\n      \"kind\": \"KIND_TEXT\"\n    }}");
-                format!("```json\n{{\n  \"secrets\": [\n{}\n  ]\n}}\n```", (1..=400).map(one).collect::<Vec<_>>().join(",\n"))
-            }
             ("member", [] | ["list", ..]) => {
                 let names: Vec<String> = self.members.iter().map(|m| format!("@{}", m.handle)).collect();
                 format!("{} members: {}", names.len(), names.join(", "))
@@ -2891,7 +2898,20 @@ impl Board for FixtureBoard {
     }
 
     fn secrets(&self) -> Vec<pb::Secret> {
-        settings_fixture::secrets()
+        self.vault.clone()
+    }
+
+    // VEL-130: the vault's read, as a test sets it (`loads["secrets"]`), an hour ago
+    fn secrets_load(&self) -> ListLoad {
+        self.load("secrets")
+    }
+
+    fn secrets_read_at(&self) -> Option<i64> {
+        (self.load("secrets") != ListLoad::Loading).then_some(self.made - 3_600)
+    }
+
+    fn reload_secrets(&mut self) {
+        self.runs.push(("secrets".into(), "list".into(), None));
     }
 
     fn links_open(&self) -> LinksOpen {

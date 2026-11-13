@@ -173,6 +173,26 @@ mod tests {
         assert_eq!((phase(&fixture, &post, "GRAFANA_API_KEY"), phase(&fixture, &post, "LINEAR_KEY")), (Phase::Hidden, Phase::Hidden), "hidden");
     }
 
+    /// VEL-130: `/secrets list`'s rows copy through this same Copy: C on the picked row puts its value on the
+    /// clipboard (asked for, never drawn), the status line says so, and the row's value is let go again.
+    #[gpui::test]
+    fn a_vault_rows_c_is_a_chips_copy(cx: &mut TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let reply = root.read_with(cx, |r, _| r.reply.clone());
+        reply.update(cx, |b, cx| {
+            b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
+            b.open(next_reply::Target::thread(&thread), cx);
+            b.focus(cx);
+        });
+        draw(cx);
+        cx.simulate_input("/secrets list");
+        cx.simulate_keystrokes("escape enter tab c");
+        draw(cx);
+        assert_eq!(status(&root, cx), COPIED);
+        assert_eq!(cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some("stand-in value of GRAFANA_API_KEY"));
+        assert_eq!(phase(&fixture, next_reply::vault::VAULT, "GRAFANA_API_KEY"), Phase::Hidden, "never shown, let go");
+    }
+
     /// A chip's own presses: a click reveals it, Copy copies it, the eye hides it; leaving the thread hides it too.
     #[gpui::test]
     fn a_chips_click_copy_and_hide(cx: &mut TestAppContext) {

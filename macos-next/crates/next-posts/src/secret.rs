@@ -118,7 +118,7 @@ fn tokens(inl: &Inline) -> Vec<Option<Inline>> {
 }
 
 /// The tint a chip is drawn in, and its icon.
-fn look(phase: &Phase, p: &Palette) -> (Rgba, &'static str) {
+pub fn look(phase: &Phase, p: &Palette) -> (Rgba, &'static str) {
     match phase {
         Phase::Failed(_) => (p.alert, "exclamationmark.triangle.fill"),
         Phase::Offline(_) => (p.dim, "bolt.horizontal.circle"),
@@ -189,7 +189,7 @@ pub fn chip_view(name: &str, chip: &Chip, post: &str, node: Option<u64>, p: &Pal
 
 /// Still dots for a hidden value (SecretDots: the dots never move, only light does). `asking`: how long the ask has
 /// taken, once it's slow, for the light passing along them.
-fn dots(color: Rgba, asking: Option<f64>) -> impl IntoElement {
+pub fn dots(color: Rgba, asking: Option<f64>) -> impl IntoElement {
     let size = 5.;
     div().flex().flex_none().items_center().gap(pt(size * 2. / 3.)).children((0..secrets::DOTS).map(move |i| {
         let lit = asking.map_or(0., |t| secrets::light(i, t, 1.2, 0.08, 0.4)) as f32;
