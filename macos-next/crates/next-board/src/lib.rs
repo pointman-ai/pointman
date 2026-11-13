@@ -2054,12 +2054,16 @@ impl FixtureBoard {
         self.loads.get(key).cloned().unwrap_or(ListLoad::Loaded)
     }
 
-    /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
-    /// values kept as its fields' values. (A tap changes nothing the fixture shows.)
+    /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, added,
+    /// changed, moved or deleted; a form's values kept as its fields' values; a board's card moved, ranked, edited or
+    /// made. (A tap, a select, an open, a comment and the rest change nothing the fixture shows.)
     fn apply_taken(&self, panes: &mut [Value]) {
         for (i, (pane, input)) in self.pane_inputs.iter().enumerate() {
             if self.pane_answer(i as u64 + 1) != Some(PaneAnswer::Taken) {
                 continue;
+            }
+            if let Some(items) = panes.iter_mut().find(|p| p["id"] == json!(pane)).and_then(|p| p.pointer_mut("/snapshot/board/items")).and_then(Value::as_array_mut) {
+                apply_board(items, input, i);
             }
             let Some(blocks) = panes.iter_mut().find(|p| p["id"] == json!(pane)).map(|p| &mut p["snapshot"]["blocks"]) else {
                 continue;
@@ -2081,10 +2085,74 @@ impl FixtureBoard {
                         }
                     }
                 }
-                PaneInput::Tap { .. } => {}
+                PaneInput::Add { text, after, .. } => {
+                    if let Some(items) = block["input"]["checklist"]["items"].as_array_mut() {
+                        let row = json!({"id": format!("added-{}", i + 1), "text": text, "done": false});
+                        let at = after.as_ref().and_then(|a| items.iter().position(|it| it["id"] == json!(a))).map_or(items.len(), |p| p + 1);
+                        items.insert(at, row);
+                    }
+                }
+                PaneInput::EditText { item, text, .. } => {
+                    for it in block["input"]["checklist"]["items"].as_array_mut().into_iter().flatten() {
+                        if it["id"] == json!(item) {
+                            it["text"] = json!(text);
+                        }
+                    }
+                }
+                PaneInput::Delete { item, .. } => {
+                    if let Some(items) = block["input"]["checklist"]["items"].as_array_mut() {
+                        items.retain(|it| it["id"] != json!(item));
+                    }
+                }
+                PaneInput::Reorder { item, before, after, .. } => {
+                    if let Some(items) = block["input"]["checklist"]["items"].as_array_mut() {
+                        move_row(items, item, before.as_deref(), after.as_deref());
+                    }
+                }
+                _ => {}
             }
         }
     }
+}
+
+/// A board's input taken (the fixture's), on its items: a card to another state, before or after another, its fields
+/// changed, or a new one (`created-<n>`, n the input's number).
+fn apply_board(items: &mut Vec<Value>, input: &PaneInput, i: usize) {
+    match input {
+        PaneInput::Move { item, to } => {
+            for it in items.iter_mut().filter(|it| it["id"] == json!(item)) {
+                it["state"] = json!(to);
+            }
+        }
+        PaneInput::Rank { item, before, after } => move_row(items, item, before.as_deref(), after.as_deref()),
+        PaneInput::Edit { item, fields } => {
+            for it in items.iter_mut().filter(|it| it["id"] == json!(item)) {
+                for (k, v) in fields {
+                    it[k.as_str()] = v.clone();
+                }
+            }
+        }
+        PaneInput::Create { fields } => {
+            let mut card = json!({"id": format!("created-{}", i + 1)});
+            for (k, v) in fields {
+                card[k.as_str()] = v.clone();
+            }
+            items.push(card);
+        }
+        _ => {}
+    }
+}
+
+/// `item` moved just before `before`, else just after `after` (a list's rows, a board's cards, by id).
+fn move_row(items: &mut Vec<Value>, item: &str, before: Option<&str>, after: Option<&str>) {
+    let Some(from) = items.iter().position(|it| it["id"] == json!(item)) else { return };
+    let moving = items.remove(from);
+    let at = match (before, after) {
+        (Some(b), _) => items.iter().position(|it| it["id"] == json!(b)),
+        (None, Some(a)) => items.iter().position(|it| it["id"] == json!(a)).map(|p| p + 1),
+        (None, None) => None,
+    };
+    items.insert(at.unwrap_or(from).min(items.len()), moving);
 }
 
 /// Where a block is by its name, among blocks and inside their stacks and tabs (the fixture's JSON), as a JSON
