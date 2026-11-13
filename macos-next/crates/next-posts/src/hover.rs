@@ -2,7 +2,7 @@
 //! one row to the next dirties this small view and the window's root, and leaves the cached thread view (and its
 //! 15 ms of layout) alone. Before, each row's `.hover()` styling notified the whole `ThreadView`.
 
-use gpui::{Bounds, Context, IntoElement, Pixels, Render, SharedString, Window, anchored, deferred, div, point, prelude::*};
+use gpui::{Bounds, Context, IntoElement, Pixels, Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px};
 use next_theme::palette;
 use next_theme::tokens::{Space, TypeStyle, Typed, alpha, pt};
 
@@ -19,6 +19,18 @@ pub struct HoverRow {
     pub time: Option<String>,
     /// its post's id: the quick reactions react to it
     pub post: String,
+    /// dd-files (VEL-120): the file under the pointer in it, whose ⋯ shows on its corner
+    pub tile: Option<HoverTile>,
+}
+
+/// dd-files (VEL-120): a file's tile or card under the pointer: where it is in the window, and what its menu is for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoverTile {
+    pub bounds: Bounds<Pixels>,
+    pub file: String,
+    pub version: Option<String>,
+    /// a page (an HTML artifact): its Open as Panel opens it live
+    pub page: bool,
 }
 
 /// Swift's MessageRow.quickReactions: the post menu's React has all six, R then 1 to 6 picks one (VEL-101)
@@ -57,9 +69,23 @@ impl Render for RowHover {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(r) = self.row.clone() else { return div().into_any_element() };
         let p = palette(cx);
+        // dd-files (VEL-120): the hovered file's ⋯ on its top-right corner, its menu under it
+        let tile_more = r.tile.clone().zip(self.emit.clone()).map(|(t, emit)| {
+            let post = r.post.clone();
+            crate::tiles::more_button("hover-file-more".into(), p)
+                .debug_selector(|| "hover-file-more".to_string())
+                .absolute()
+                .top(t.bounds.top() - r.bounds.top() + px(6.))
+                .right(r.bounds.right() - t.bounds.right() + px(6.))
+                .on_click(move |e, _, cx| {
+                    cx.stop_propagation();
+                    emit(PostEvent::FileMenu { post: post.clone(), file: t.file.clone(), version: t.version.clone(), page: t.page, at: e.position() }, cx)
+                })
+        });
         deferred(
             anchored().position(point(r.bounds.origin.x, r.bounds.origin.y)).child(
                 div()
+                    .relative()
                     .w(r.bounds.size.width)
                     .h(r.bounds.size.height)
                     .flex()
@@ -67,6 +93,7 @@ impl Render for RowHover {
                     .px(pt(Space::L))
                     .py(pt(3.))
                     .bg(with_alpha(p.text, 0.04))
+                    .children(tile_more)
                     .child(
                         div()
                             .relative()

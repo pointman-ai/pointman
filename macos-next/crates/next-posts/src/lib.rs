@@ -204,6 +204,8 @@ impl ThreadView {
         // Show more and the status pill are kept while the app runs, for every view: one opened elsewhere draws here too
         cx.observe_global::<fold::OpenPosts>(|_, cx| cx.notify()).detach();
         cx.observe_global::<status::StatusPills>(|_, cx| cx.notify()).detach();
+        // dd-files (VEL-120): what file cards say a while after their menus acted, for every view of their posts
+        cx.observe_global::<tiles::FileStates>(|_, cx| cx.notify()).detach();
         let hover = cx.new(|_| hover::RowHover::default());
         let emit = ctx.on_event.clone();
         hover.update(cx, |h, _| h.set_emit(emit));
@@ -272,6 +274,46 @@ impl ThreadView {
         self.list.viewport_bounds()
     }
 
+    /// dd-files (VEL-120): the file (a tile or a card) of row `ix` at a window position, as it was last drawn.
+    fn hover_tile(&self, ix: usize, pos: gpui::Point<gpui::Pixels>) -> Option<hover::HoverTile> {
+        let base = self.ctx.seen.borrow().iter().find(|(_, i)| **i == ix).map(|(b, _)| *b)?;
+        let rects = self.ctx.rects.borrow();
+        let nodes = self.ctx.file_nodes.borrow();
+        (0..FILE_NODES).find_map(|n| {
+            let id = base + OFF_FILE + n;
+            let bounds = rects.get(&id).copied().filter(|b| b.contains(&pos))?;
+            let ctx::FileNode::File { file, version, .. } = nodes.get(&id)? else { return None };
+            let page = self.ctx.shown(file, version.as_deref()).kind == "page";
+            Some(hover::HoverTile { bounds, file: file.clone(), version: version.clone(), page })
+        })
+    }
+
+    /// dd-files (VEL-120): `.` (post.menu), as a right-click opens them: a ringed file's own menu, at its ⋯; else the
+    /// selected post's menu, over it. False with no post selected.
+    pub fn menu_key(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) else { return false };
+        let post = self.posts[ix].id.clone();
+        let event = match self.ringed().map(|i| i.opens) {
+            Some(PostEvent::OpenFile { file, version }) => {
+                let rects = self.ctx.rects.borrow();
+                let at = rects
+                    .get(&tiles::A_TILE_MORE)
+                    .map(|b| b.bottom_left())
+                    .or_else(|| rects.get(&ring::A_RING).map(|b| b.origin + gpui::point(gpui::px(24.), gpui::px(24.))))
+                    .unwrap_or_default();
+                let page = self.ctx.shown(&file, version.as_deref()).kind == "page";
+                PostEvent::FileMenu { post, file, version, page, at }
+            }
+            _ => {
+                let at = self.ctx.rects.borrow().get(&post::base_of(ix)).map(|b| b.origin + gpui::point(gpui::px(56.), gpui::px(24.))).unwrap_or_default();
+                PostEvent::Menu { post, at }
+            }
+        };
+        let on = self.ctx.on_event.clone();
+        cx.defer(move |cx| on(event, cx));
+        true
+    }
+
     /// The row at a window position, if it is in the list.
     pub fn hover_row(&self, pos: gpui::Point<gpui::Pixels>) -> Option<hover::HoverRow> {
         if !self.list.viewport_bounds().contains(&pos) {
@@ -289,7 +331,7 @@ impl ThreadView {
                     let at = self.posts[ix].created_at.as_option().map(|t| t.seconds).unwrap_or(0);
                     fmt::clock(at)
                 });
-                return Some(hover::HoverRow { ix, bounds: b, time, post: self.posts[ix].id.clone() });
+                return Some(hover::HoverRow { ix, bounds: b, time, post: self.posts[ix].id.clone(), tile: self.hover_tile(ix, pos) });
             }
             // past the pointer: a row below it going down, above it going up
             if if up { b.bottom() <= pos.y } else { b.top() > pos.y } {
@@ -1005,6 +1047,8 @@ impl Render for ThreadView {
         // dd-calls (VEL-109): the call cards' nodes as this frame draws them (call_card.rs)
         forget(&self.ctx.rects, call_card::A_CARD0..call_card::A_CARD0 + call_card::CARD_RANGE);
         self.ctx.chip_nodes.borrow_mut().clear();
+        // dd-files (VEL-120): the failed card whose Retry has the node, as this frame draws them (tiles.rs)
+        *self.ctx.retry_node.borrow_mut() = None;
         self.watch_chips(window, cx);
         // dd-calls (VEL-109): the Call button's clock moves once a second (call_card.rs)
         self.watch_calls(cx);
@@ -1331,6 +1375,29 @@ impl Screen for ThreadView {
                 }
                 nodes.push((NodeId(ring::A_RING), k));
                 kids.push(NodeId(ring::A_RING));
+                // dd-files (VEL-120): a ringed file's ⋯, its menu (tiles.rs)
+                if matches!(item.opens, PostEvent::OpenFile { .. })
+                    && let Some(b) = rects.get(&tiles::A_TILE_MORE)
+                {
+                    let mut m = Node::new(Role::Button);
+                    m.set_label("More");
+                    m.add_action(A11yAction::Click);
+                    m.set_bounds(arect(*b));
+                    nodes.push((NodeId(tiles::A_TILE_MORE), m));
+                    kids.push(NodeId(tiles::A_TILE_MORE));
+                }
+            }
+            // dd-files (VEL-120): a failed file card's Retry, on its post (the first one drawn)
+            if let Some((on, file)) = self.ctx.retry_node.borrow().clone()
+                && on == post.id
+                && let Some(b) = rects.get(&tiles::A_TILE_RETRY)
+            {
+                let mut r = Node::new(Role::Button);
+                r.set_label(format!("Retry {}", self.ctx.file_name(&file).unwrap_or(file)));
+                r.add_action(A11yAction::Click);
+                r.set_bounds(arect(*b));
+                nodes.push((NodeId(tiles::A_TILE_RETRY), r));
+                kids.push(NodeId(tiles::A_TILE_RETRY));
             }
             // its tables, for VoiceOver: a Table of Rows of Cells, where they were painted (VEL-62; select.rs)
             let prefix = format!("{}-b", post.id);
@@ -1463,6 +1530,16 @@ impl Screen for ThreadView {
         }
         if id == ring::A_RING {
             return req.action == A11yAction::Click && self.ring_open(cx);
+        }
+        // dd-files (VEL-120): a ringed file's ⋯, and a failed card's Retry (tiles.rs)
+        if id == tiles::A_TILE_MORE {
+            return req.action == A11yAction::Click && self.ringed().is_some_and(|i| matches!(i.opens, PostEvent::OpenFile { .. })) && self.menu_key(cx);
+        }
+        if id == tiles::A_TILE_RETRY {
+            let Some((post, file)) = self.ctx.retry_node.borrow().clone().filter(|_| req.action == A11yAction::Click) else { return false };
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(PostEvent::FileRetry { post, file }, cx));
+            return true;
         }
         if (A_FOLD0..A_FOLD0 + FOLDS as u64).contains(&id) {
             let slot = (id - A_FOLD0) as usize;

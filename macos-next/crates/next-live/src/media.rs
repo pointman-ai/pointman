@@ -105,6 +105,16 @@ impl Media {
         names(&st.failed, &key(r)).into_iter().find_map(standing).map(|(why, _)| why.clone())
     }
 
+    /// dd-files (VEL-120): a Retry: the words of its failed fetches (the original's and its copies') gone, so the next
+    /// ask fetches again at once rather than once they've stood `RETRY_AFTER`.
+    pub(crate) fn forget(&self, r: &Rendition) {
+        let mut st = self.state.lock().unwrap();
+        let gone = names(&st.failed, &key(r));
+        for name in gone {
+            st.failed.remove(&name);
+        }
+    }
+
     /// Its bytes here so far while its fetch is under way (the original's, else a copy's); None when none is.
     pub(crate) fn progress(&self, r: &Rendition) -> Option<u64> {
         let st = self.state.lock().unwrap();
@@ -534,6 +544,23 @@ mod tests {
             assert_eq!(fetches(&seen, "/media/").len(), 2);
             let _ = std::fs::remove_dir_all(&d);
         }
+    }
+
+    /// dd-files (VEL-120): a file card's Retry: the failed fetch's words go at once, and the next ask fetches again
+    /// then, not once they've stood a while.
+    #[test]
+    fn a_retry_fetches_again_at_once() {
+        let (b, seen, now, d) = board("retry", 500);
+        let r = render();
+        assert_eq!(b.media_now(&r), None);
+        until("its problem", || b.media_problem(&r).is_some());
+        now.store(200, Ordering::SeqCst);
+        assert_eq!(b.media_now(&r), None, "its words stand: no fetch again by itself");
+        b.media_again(&r);
+        assert_eq!(b.media_problem(&r), None, "gone at once");
+        until("its bytes", || b.media_now(&r).is_some());
+        assert_eq!(fetches(&seen, "/media/").len(), 2, "asked again once");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
