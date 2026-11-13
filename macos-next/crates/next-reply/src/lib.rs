@@ -1729,7 +1729,9 @@ mod tests {
         set(&mut board.borrow_mut());
         opened(&view, cx, Target::thread("thr_28818"));
         cx.simulate_input("/secrets list");
-        cx.simulate_keystrokes("escape enter");
+        // no list is open once the verb's typed whole: Return runs it (an Esc here would give the keys back)
+        assert!(cx.read_entity(&view, |r, _| r.suggestions().is_empty()));
+        cx.simulate_keystrokes("enter");
         cx.update(|window, cx| window.draw(cx).clear());
         (view, board, cx)
     }

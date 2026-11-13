@@ -186,7 +186,8 @@ mod tests {
         });
         draw(cx);
         cx.simulate_input("/secrets list");
-        cx.simulate_keystrokes("escape enter tab c");
+        // Return runs it (no list is open: an Esc would give the keys back to the posts), Tab gives the rows the keys
+        cx.simulate_keystrokes("enter tab c");
         draw(cx);
         assert_eq!(status(&root, cx), COPIED);
         assert_eq!(cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some("stand-in value of GRAFANA_API_KEY"));
