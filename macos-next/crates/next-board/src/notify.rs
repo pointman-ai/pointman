@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn a_records_banner_opens_its_button_else_needs_you() {
-        let mut n = Notified { since: 0, told: Some(BTreeMap::new()) };
+        let mut n = Notified { since: 0, told: Some(BTreeMap::new()), asks: None };
         let mut linked = record("mac-m4/sessions/x/permission", RecordState::Blocked, Some(RecordKind::Permission), true);
         linked.button = Some(("Open the terminal".into(), "pointman://terminal/term_42".into()));
         let bare = record("mac-m4/builds/next", RecordState::Error, None, true);
@@ -979,7 +979,7 @@ mod tests {
 
     #[test]
     fn records_switched_off_are_remembered_not_shown() {
-        let mut n = Notified { since: 0, told: Some(BTreeMap::new()) };
+        let mut n = Notified { since: 0, told: Some(BTreeMap::new()), asks: None };
         let r = record("a/b", RecordState::Error, None, true);
         assert!(n.records(std::slice::from_ref(&r), false).is_empty());
         assert!(n.records(&[r], true).is_empty(), "nor once switched on again");
@@ -987,7 +987,7 @@ mod tests {
 
     #[test]
     fn at_most_three_records_at_once() {
-        let mut n = Notified { since: 0, told: Some(BTreeMap::new()) };
+        let mut n = Notified { since: 0, told: Some(BTreeMap::new()), asks: None };
         let rs: Vec<Record> = (0..5).map(|i| record(&format!("m/{i}"), RecordState::Error, None, true)).collect();
         assert_eq!(n.records(&rs, true).len(), 3);
     }

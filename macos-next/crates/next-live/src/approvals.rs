@@ -134,7 +134,7 @@ pub(crate) fn approve(shared: &Arc<Shared>, client: &Client, id: &str) -> Result
         .name("approval-check".into())
         .spawn(move || {
             // the owner's check first: cancelled or failed, nothing is signed or sent
-            let asked = check(&a.check_reason()).and_then(|_| a.refusal(now()).map_or(Ok(()), Err)); // (the prompt took its time)
+            let asked = check(a.check_reason().as_str()).and_then(|_| a.refusal(now()).map_or(Ok(()), Err)); // (the prompt took its time)
             if let Err(why) = asked {
                 let mut st = shared.state.lock().unwrap();
                 st.approvals.kept.finish(&a.id);
@@ -241,7 +241,7 @@ pub(crate) fn let_in(shared: &Arc<Shared>, client: &Client, id: &str) -> Result<
     std::thread::Builder::new()
         .name("let-in-check".into())
         .spawn(move || {
-            if let Err(why) = check(&rules::let_in_reason(&d)) {
+            if let Err(why) = check(rules::let_in_reason(&d).as_str()) {
                 shared.state.lock().unwrap().refused.push(format!("{}: {why}", rules::LET_IN_REFUSED));
                 shared.changed();
                 return;
@@ -290,7 +290,7 @@ pub(crate) fn not_mine(shared: &Arc<Shared>, client: &Client, id: &str) -> Resul
     std::thread::Builder::new()
         .name("not-mine-check".into())
         .spawn(move || {
-            if let Err(why) = check(&rules::remove_reason(&d)) {
+            if let Err(why) = check(rules::remove_reason(&d).as_str()) {
                 shared.state.lock().unwrap().refused.push(format!("{}: {why}", rules::NOT_MINE_REFUSED));
                 shared.changed();
                 return;

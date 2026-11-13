@@ -270,7 +270,7 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
     let (shared, client) = (shared.clone(), client.clone());
     std::thread::Builder::new()
         .name("permission-check".into())
-        .spawn(move || match check(&reason) {
+        .spawn(move || match check(reason.as_str()) {
             Ok(()) => send_work(&shared, &client, work),
             // cancelled or failed: nothing signed, nothing sent, the card open again
             Err(why) => {
