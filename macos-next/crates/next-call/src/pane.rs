@@ -55,6 +55,8 @@ const A_EXPLAIN: u64 = 300_023;
 const A_STAGE_STOP: u64 = 300_024;
 /// the header's Transcribed tag
 const A_BADGE: u64 = 300_025;
+/// the room left on Live's line, before Transcribed: where the Sharing pill would go (VEL-119)
+const A_ROOM: u64 = 300_026;
 /// a share on the stage: + its place (the large one first)
 const A_SHARE0: u64 = 300_030;
 const SHARES: usize = 16;
@@ -487,6 +489,8 @@ pub struct CallView {
     pub explaining: Option<ShareKind>,
     /// the share picked by ] to show large, by id
     pub staged: Option<String>,
+    /// the status line drew as one row last frame (status_one_row), not with the Sharing pill under it
+    status_one_row: bool,
     /// each share's newest picture as drawn, by its `no`: the picture's seq and its image
     pictures: RefCell<HashMap<u16, (u64, Arc<RenderImage>)>>,
     /// the time the clock counts to (unix seconds); None: the clock's
@@ -537,6 +541,7 @@ impl CallView {
             share_menu: false,
             explaining: None,
             staged: None,
+            status_one_row: true,
             pictures: RefCell::default(),
             now: None,
             seen: (0, 0, 0),
@@ -928,11 +933,24 @@ fn faces_most(height: f32, others: bool) -> f32 {
     (height - SHARE_LEAST - others).max(height * 0.5)
 }
 
-/// The Sharing pill's own line under the status line, where it went last frame (VEL-119): the stage gives it up, so the
-/// captions keep their room (CallStageFit's `around` counts the status line as one). 0 while the pill is on Live's line.
-fn pill_line(rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>) -> f32 {
-    match (rects.get(&A_DOT), rects.get(&A_PILL)) {
-        (Some(dot), Some(pill)) if pill.top() > dot.bottom() => f32::from(pill.size.height) + Space::XS,
+/// Whether the status line draws as one row (CallStatus.swift's ViewThatFits), from where it went last frame: drawn as
+/// one row, it stays one while nothing wrapped under Live's dot; drawn with the Sharing pill under, it goes back to one
+/// row once the room left on Live's line takes the pill and a gap. Before anything's drawn, or with no pill: one row.
+fn status_one_row(rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>, was: bool) -> bool {
+    let (Some(dot), Some(pill)) = (rects.get(&A_DOT), rects.get(&A_PILL)) else { return true };
+    let under = |b: &gpui::Bounds<gpui::Pixels>| b.top() > dot.bottom();
+    if was {
+        !under(pill) && !rects.get(&A_BADGE).is_some_and(under)
+    } else {
+        rects.get(&A_ROOM).is_some_and(|room| f32::from(room.size.width) >= f32::from(pill.size.width) + Space::S + 0.5)
+    }
+}
+
+/// The Sharing pill's own line under the status line, while it's drawn there (VEL-119): the stage gives it up, so the
+/// captions keep their room (CallStageFit's `around` counts the status line as one). 0 on one row.
+fn pill_line(rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>, one_row: bool) -> f32 {
+    match rects.get(&A_PILL) {
+        Some(pill) if !one_row => f32::from(pill.size.height) + Space::XS,
         _ => 0.,
     }
 }
@@ -943,7 +961,7 @@ fn initials(name: &str) -> String {
 }
 
 impl CallView {
-    fn status_el(&self, look: &Look, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn status_el(&self, look: &Look, one_row: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (word, dot) = look.status();
         let mine = look.store.my_shares();
         let pill = (!mine.is_empty() && look.phase() != Phase::Ended).then(|| {
@@ -971,37 +989,46 @@ impl CallView {
                 .child(words)
                 .child(icon("xmark").size(9.).color(p.alert_ink))
         });
-        // one line while it all fits; else it wraps, and as the Transcribed tag comes before the pill, the pill goes
-        // under on a line of its own, whole (CallStatus.swift's ViewThatFits), before anything reaches the panel's
-        // edge; the line itself is cut last (loupe, VEL-119)
-        div()
+        let badge = div()
+            .relative()
+            .flex_none()
+            .px(pt(Space::S))
+            .py(pt(Space::XXS))
+            .rounded(pt(Radius::CHIP))
+            .bg(alpha(p.alert, Fill::CHIP))
+            .typed(TypeStyle::Caption2, p)
+            .text_color(p.alert)
+            .child(track(&self.rects, A_BADGE))
+            .child("Transcribed");
+        // Live's line: its dot, its word and the clock's line (cut last), then the room before what follows it
+        let row = div()
             .relative()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_x(pt(Space::S))
             .gap_y(pt(Space::XS))
-            .child(track(&self.rects, A_STATUS))
             // flex_none: an empty box shrinks first, and the Sharing pill would squeeze it away
             .child(div().relative().flex_none().w(pt(8.)).h(pt(8.)).rounded_full().bg(dot_color(dot, p)).child(track(&self.rects, A_DOT)))
             .child(div().flex_none().typed(TypeStyle::Headline, p).child(word))
             .child(div().min_w_0().truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(look.line(self.now())))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .px(pt(Space::S))
-                    .py(pt(Space::XXS))
-                    .rounded(pt(Radius::CHIP))
-                    .bg(alpha(p.alert, Fill::CHIP))
-                    .typed(TypeStyle::Caption2, p)
-                    .text_color(p.alert)
-                    .child(track(&self.rects, A_BADGE))
-                    .child("Transcribed"),
-            )
-            .children(pill)
-            .into_any_element()
+            .child(div().relative().flex_1().child(track(&self.rects, A_ROOM)));
+        // Swift's order (CallStatus.swift): one row, the pill then Transcribed, while it all fits; else Transcribed
+        // stays on Live's line and the pill goes under on a line of its own, whole, before anything reaches the
+        // panel's edge (loupe, VEL-119)
+        match pill {
+            Some(pill) if one_row => row.child(track(&self.rects, A_STATUS)).child(pill).child(badge).into_any_element(),
+            Some(pill) => div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(pt(Space::XS))
+                .child(track(&self.rects, A_STATUS))
+                .child(row.child(badge))
+                .child(div().flex().child(pill))
+                .into_any_element(),
+            None => row.child(track(&self.rects, A_STATUS)).child(badge).into_any_element(),
+        }
     }
 
     fn face_el(&self, i: usize, f: &Face, size: f32, staged: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -1571,7 +1598,9 @@ impl Render for CallView {
         // the view's size as it was last drawn, read before its rects go (before its first frame: a Mac panel's
         // usual), for where the stage goes
         let size = self.rects.borrow().get(&A_ROOT).map(|b| (f32::from(b.size.width), f32::from(b.size.height))).unwrap_or((360., 720.));
-        let pill_line = pill_line(&self.rects.borrow());
+        let one_row = status_one_row(&self.rects.borrow(), self.status_one_row);
+        self.status_one_row = one_row;
+        let pill_line = pill_line(&self.rects.borrow(), one_row);
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -1590,7 +1619,7 @@ impl Render for CallView {
         let note = self.said.clone().or_else(|| look.note());
         // something's shared: the stage, with the faces small in it, and the captions get the rest (CallStageFit)
         let stage = if staged { self.stage_el(&look, feed.as_ref(), fit, &mut face_els, window, &p, cx) } else { None };
-        let root = root.child(self.status_el(&look, &p, cx));
+        let root = root.child(self.status_el(&look, one_row, &p, cx));
         let root = match stage {
             Some(stage) if fit.captions_beside => root.child(
                 div()
@@ -1995,7 +2024,8 @@ mod tests {
         let (root, stage, faces, captions, shown) = (at(A_ROOT), at(A_STAGE), at(A_FACES), at(A_CAPTIONS), at(A_SHOWN));
         let controls = r.iter().filter(|(id, _)| (A_CONTROL0..A_CONTROL0 + CONTROLS.len() as u64).contains(id)).map(|(_, b)| b.top()).min_by(|a, b| a.partial_cmp(b).unwrap()).expect("the controls");
         // as tall as it fits in the view, less the Sharing pill's own line when the pill went under (VEL-119)
-        let fit = stage_fit(f32::from(root.size.width), f32::from(root.size.height) - pill_line(&r), None);
+        let under = at(A_PILL).top() > at(A_DOT).bottom();
+        let fit = stage_fit(f32::from(root.size.width), f32::from(root.size.height) - pill_line(&r, !under), None);
         assert!((f32::from(stage.size.height) - fit.height).abs() < 1., "the stage as tall as it fits: {stage:?} {fit:?}");
         assert!(faces.top() >= stage.top() && faces.bottom() <= stage.bottom() + gpui::px(0.5), "the faces in the stage: {faces:?} in {stage:?}");
         assert!(captions.top() >= stage.bottom(), "the captions under the stage: {captions:?}");
@@ -2082,9 +2112,32 @@ mod tests {
             assert!((mid(badge) - mid(dot)).abs() < gpui::px(2.), "at {w}: Transcribed on Live's line: {badge:?} {dot:?}");
             if one_line {
                 assert!((mid(pill) - mid(dot)).abs() < gpui::px(2.), "at {w}: one line: {pill:?} {dot:?}");
+                assert!(pill.right() <= badge.left(), "at {w}: Swift's order, the pill then Transcribed: {pill:?} {badge:?}");
             } else {
                 assert!(pill.top() > badge.bottom(), "at {w}: the pill under, on its own line: {pill:?} {badge:?}");
                 assert!(pill.size.width > pill.size.height * 3., "at {w}: the pill whole: {pill:?}");
+            }
+        }
+    }
+
+    /// The status line follows the panel's width both ways (VEL-119): narrowed, the pill goes under; widened again, it
+    /// comes back up beside Transcribed, in Swift's order.
+    #[gpui::test]
+    fn the_header_comes_back_to_one_row_when_the_panel_widens(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let b = joined();
+        b.borrow_mut().share_screen().unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| CallView::new(b.clone(), LIVE_CALL.into(), cx));
+        for (w, one_row) in [(900., true), (350., false), (900., true), (350., false)] {
+            cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(737.)));
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+            let r = view.read_with(cx, |v, _| v.rects.borrow().clone());
+            let (dot, pill, badge) = (r[&A_DOT], r[&A_PILL], r[&A_BADGE]);
+            assert_eq!(pill.top() > dot.bottom(), !one_row, "at {w}: the pill under only when it doesn't fit: {pill:?} {dot:?}");
+            assert!(badge.top() <= dot.bottom(), "at {w}: Transcribed on Live's line: {badge:?} {dot:?}");
+            if one_row {
+                assert!(pill.right() <= badge.left(), "at {w}: the pill then Transcribed: {pill:?} {badge:?}");
             }
         }
     }
