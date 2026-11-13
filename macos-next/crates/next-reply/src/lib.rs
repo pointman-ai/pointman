@@ -987,7 +987,7 @@ impl ReplyBox {
                         .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
                 )
                 // a long one (/secrets list: the whole vault) scrolls in its own height, the box staying on screen (VEL-129)
-                .child(div().id("reply-answer-body").max_h(rems(ANSWER_MOST)).overflow_y_scroll().track_scroll(&self.answer_scroll).text_sm().child(answer_markdown(&a.reply, &p, self.board.clone(), &self.target.thread)))
+                .child(div().id("reply-answer-body").max_h(rems(ANSWER_MOST)).overflow_y_scroll().track_scroll(&self.answer_scroll).text_sm().child(answer_markdown(&a.reply, p, self.board.clone(), &self.target.thread)))
                 .into_any_element(),
         )
     }
