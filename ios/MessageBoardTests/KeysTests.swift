@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 246)
+        XCTAssertEqual(keys.actions.count, 250)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -41,8 +41,8 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
                         "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
-                        "App"])
+                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "In a Credential Form",
+                        "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -224,6 +224,10 @@ final class KeysTests: XCTestCase {
             // archiving the open thread, or unarchiving it (MB-638, thread 649 [21292]): ⌃⌘E, E for Gmail's archive, as Mail's
             // ⌃⌘A is the terminal's
             "thread.archive": ["ctrl+cmd+e"],
+            // a credential form's values and Sign in yourself's Save (MB-926, EXT-156): ⌥⌘A adds, as the workflow editor's
+            // Add a Step does (another place), ⇧⌘. shows or hides as Finder's hidden files, ⇧⌘⌫ removes, ⌘S saves
+            "form.add_value": ["opt+cmd+a"], "form.show_value": ["shift+cmd+."], "form.remove_value": ["shift+cmd+delete"],
+            "form.save_sign_in": ["cmd+s"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
@@ -397,6 +401,28 @@ final class KeysTests: XCTestCase {
         let right = try XCTUnwrap(KeyTrigger("right"))
         XCTAssertEqual(Keys.shared.action(for: right, in: "files", on: "mac")?.id, "files.next")
         XCTAssertEqual(Keys.shared.action(for: right, in: "list", on: "mac")?.id, "list.select_post")
+    }
+
+    /// A credential form's keys are its own place's (MB-926): ⌥⌘A adds a value there and a step in a workflow's editor,
+    /// and nothing the window does, so neither takes the other's, nor a menu's.
+    func testACredentialFormsKeysAreItsOwn() throws {
+        XCTAssertTrue(Keys.places.contains("form"))
+        XCTAssertEqual(Keys.groupName("form"), "In a Credential Form")
+        let add = try XCTUnwrap(KeyTrigger("opt+cmd+a"))
+        XCTAssertEqual(Keys.shared.action(for: add, in: "form", on: "mac")?.id, "form.add_value")
+        XCTAssertEqual(Keys.shared.action(for: add, in: "workflows", on: "mac")?.id, "workflows.add_step")
+        XCTAssertNil(Keys.shared.action(for: add, several: false, on: "mac"))
+        for id in ["form.add_value", "form.show_value", "form.remove_value", "form.save_sign_in"] {
+            XCTAssertEqual(Keys.shared.action(id)?.place, "form", id)
+            XCTAssertNil(Keys.shared.shortcut(id), "\(id): no menu's")
+            XCTAssertTrue(Keys.shared.actions(on: "ipad").allSatisfy { $0.id != id }, "\(id): the Mac's")
+        }
+        XCTAssertEqual(Keys.shared.label("form.save_sign_in"), "⌘S")
+        XCTAssertNil(Keys.shared.clash([:]))
+        // yours over them, as every place's
+        Keys.shared.adopt(config(["app.keys.form.show_value": .array([.string("ctrl+cmd+h")])]))
+        XCTAssertEqual(Keys.shared.action(for: try XCTUnwrap(KeyTrigger("ctrl+cmd+h")), in: "form", on: "mac")?.id, "form.show_value")
+        XCTAssertNil(Keys.shared.action(for: try XCTUnwrap(KeyTrigger("shift+cmd+.")), in: "form", on: "mac"))
     }
 
     // MARK: presses one after the other

@@ -469,8 +469,10 @@ struct SecretRequest: Codable, Hashable {
     let by: String
     let status: String
     var storedBy: String? = nil
+    /// the values it asked for by name (MB-926): the card's form starts with them as rows, and seals one record
+    var fields: [CredentialField]? = nil
 
-    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by" }
+    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by", fields }
 
     var isOpen: Bool { status == "open" }
 }

@@ -19,7 +19,7 @@
 #   - in one place: list.* (the thread list), needs.* (Needs you's selected row), post.* (a selected post),
 #     pinned.* (Pinned's selected row), sidebar.* (the sidebar), files.* (a file open full size) and call.* (a call's
 #     panel) are taken only while that place has the focus, never while you type, so they can be a key on its own:
-#     "j", "shift+/" (?).
+#     "j", "shift+/" (?). A credential form's (form.*) are taken while you type in it, those with cmd or ctrl only.
 #   - not in a terminal: a terminal keeps every key without cmd (ctrl+w, ctrl+c, ctrl+h are the shell's
 #     and Neovim's there), as in Ghostty; ⌘ keys still work, and so do keys you set yourself, as Ghostty's
 #     keybinds do (James, thread 1018 [7106]).
@@ -1581,6 +1581,38 @@ id = "trace.pop_out"
 name = "Open in a Panel"
 keys = ["opt+enter"]
 doc = "In the trace navigator, the trace in a panel of its own (EXT-70)"
+on = ["mac"]
+
+# A credential form (form.*, MB-926 and EXT-156): an open form's values, where you name each one, and Sign in yourself's
+# Save. Taken while the cursor is in the form, typing too, so only keys with cmd or ctrl act there, as the workflow
+# editor's; Save also while you sign in on its page beside the form
+
+[[action]]
+id = "form.add_value"
+name = "Add a Value"
+keys = ["opt+cmd+a"]
+doc = "In an open form: a new value at the end, hidden, its name with the cursor"
+on = ["mac"]
+
+[[action]]
+id = "form.show_value"
+name = "Show or Hide the Value"
+keys = ["shift+cmd+."]
+doc = "The value with the cursor: shown as it's typed, so agents may see it, or hidden, so they use it but never see it"
+on = ["mac"]
+
+[[action]]
+id = "form.remove_value"
+name = "Remove the Value"
+keys = ["shift+cmd+delete"]
+doc = "The value with the cursor, but one an agent asked for by name; the cursor goes on to the next"
+on = ["mac"]
+
+[[action]]
+id = "form.save_sign_in"
+name = "Save the Sign-in"
+keys = ["cmd+s"]
+doc = "Sign in yourself: once you've signed in on the page beside the form, keep that session as this login"
 on = ["mac"]
 
 # Panels: Ghostty's keys and Neovim's ctrl+w ones

@@ -156,7 +156,7 @@ enum Nodes {
                                           guard let name = f.name else { return nil }
                                           return CredentialField(name: name, title: f.title ?? name, value: f.value, placeholder: f.placeholder,
                                                                  plain: f.plain ?? false, optional: f.optional ?? false)
-                                      })
+                                      }, open: c.open)
             }
             return NodeExtension(id: id, version: e.version, state: e.state, credentials: forms)
         }

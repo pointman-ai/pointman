@@ -127,6 +127,23 @@ struct PanelsView: View {
             guard let link = note.object as? String else { return }
             withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
         }
+        // Sign in yourself's pane (EXT-156): beside its form's thread, as a link's pane opens, on the form's machine; gone
+        // once it's saved or cancelled
+        .onReceive(NotificationCenter.default.publisher(for: .signInPane)) { note in
+            guard let open = note.object as? SignInPanes.Open else { return }
+            withAnimation(.snappy(duration: 0.2)) {
+                if let thread = open.thread ?? nav.thread {
+                    panels.openPane(open.request, from: thread)
+                } else {
+                    let r = open.request
+                    panels.open(PanelContent(kind: .pane, pane: .ext(r.ext, open: r.open, target: r.target, machine: r.machine)))
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .signInPaneDone)) { note in
+            guard let request = note.object as? PaneRequest else { return }
+            withAnimation(.snappy(duration: 0.2)) { panels.closePanes(showing: request) }
+        }
         // a post's side thread (Reply, its line): beside its thread, opened by you, so at its newest reply marked (ThreadOpens)
         // (inside its thread's panel, which a thread just opened may not be in yet: there first, as `nav.thread` puts it)
         .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
