@@ -75,6 +75,10 @@ impl Root {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.file_menu_event(e, Some(thread), cx));
                 }
+                // dd-files (VEL-120): a file card's Retry (file_menu.rs)
+                next_posts::ctx::PostEvent::FileRetry { post, file } => {
+                    let _ = me.update(cx, |r, cx| r.retry_file(&post, &file, cx));
+                }
                 // dd-files: a chart post's chart in its window (chart_window.rs)
                 next_posts::ctx::PostEvent::OpenChart { post, block } => {
                     let thread = side_thread.clone();
@@ -331,6 +335,17 @@ impl Root {
             }
             // y ⇧Y r t o w p u z, as in the thread (post_keys.rs)
             k if super::super::post_keys::KEYS.contains(&k) => self.run_side_post_key(key, k, window, cx),
+            // dd-files (VEL-120): `.`, a ringed file's menu, else the selected reply's, as in the thread (file_menu.rs)
+            "post.menu" => {
+                if posts.read(cx).selected().is_none() {
+                    posts.update(cx, |v, cx| {
+                        let last = v.posts().len().checked_sub(1);
+                        v.select(last, cx);
+                    });
+                    return true;
+                }
+                posts.update(cx, |v, cx| v.menu_key(cx))
+            }
             // h and l ring the selected reply's items, as in the thread
             "post.item_next" | "post.item_previous" => {
                 if posts.read(cx).selected().is_none() {

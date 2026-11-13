@@ -226,6 +226,8 @@ final class KeysTests: XCTestCase {
             // archiving the open thread, or unarchiving it (MB-638, thread 649 [21292]): ⌃⌘E, E for Gmail's archive, as Mail's
             // ⌃⌘A is the terminal's
             "thread.archive": ["ctrl+cmd+e"],
+            // a menu from the keyboard (VEL-120, James, 649 [56489]): . opens the selected post's menu, or its ringed file's
+            "post.menu": ["."],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

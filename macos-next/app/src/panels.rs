@@ -4068,6 +4068,10 @@ impl Root {
                             r.file_menu_event(e, Some(thread.clone()), cx)
                         });
                     }
+                    // dd-files (VEL-120): a file card's Retry (file_menu.rs)
+                    next_posts::ctx::PostEvent::FileRetry { post, file } => {
+                        let _ = root.update(cx, |r, cx| r.retry_file(&post, &file, cx));
+                    }
                     // dd-files: a chart post's chart in its window (chart_window.rs)
                     next_posts::ctx::PostEvent::OpenChart { post, block } => {
                         let thread = thread.clone();

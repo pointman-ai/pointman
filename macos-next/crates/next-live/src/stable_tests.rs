@@ -79,6 +79,20 @@ fn a_refused_token_is_swapped_for_the_keychain_s_new_one_and_the_board_loads() {
 }
 
 #[test]
+fn a_refusal_before_the_refresh_is_set_still_takes_the_keychain_s_new_one() {
+    // VEL-123: the board's stream (and calls' start) go out from with_client, before the app sets its refresh; one
+    // turned away first used to leave it Signed out with the Keychain's new token never read
+    let (url, seen) = core();
+    let b = LiveBoard::with_client(Client::new(&url, "old"));
+    wait_for("a refusal before the refresh is set", || b.signed_out());
+    let b = b.with_refresh(Arc::new(|| Some("new".into())));
+    b.load_first(&["ch_2".to_string()]);
+    wait_for("the threads, with the new token", || has_planning(&b));
+    assert!(!b.signed_out());
+    assert!(seen.lock().unwrap().iter().any(|t| t.starts_with("new ")));
+}
+
+#[test]
 fn with_no_new_token_it_is_signed_out_and_signing_in_again_carries_on_without_a_relaunch() {
     let (url, _seen) = core();
     let keychain = Arc::new(StdMutex::new(None::<String>));

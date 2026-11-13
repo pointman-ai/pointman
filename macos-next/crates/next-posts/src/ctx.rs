@@ -44,6 +44,8 @@ pub enum PostEvent {
     /// dd-files (VEL-102): a file tile right-clicked (or VoiceOver's Show Menu on it), where: its own menu, as Swift's
     /// attachment menu (MessageViews.swift:639); `page`: a page (an HTML artifact)
     FileMenu { post: String, file: String, version: Option<String>, page: bool, at: gpui::Point<gpui::Pixels> },
+    /// dd-files (VEL-120): a file card's Retry, after the download its menu item waited for failed: that item again
+    FileRetry { post: String, file: String },
     /// dd-files (VEL-102): a chart post's open-in-window button: its chart (`block`) in a window of its own (Swift's
     /// ChartWindow)
     OpenChart { post: String, block: String },
@@ -130,6 +132,11 @@ pub struct PostCtx {
     pub file_nodes: RefCell<HashMap<u64, FileNode>>,
     /// dd-chips (VEL-102): each secret chip's node as it was drawn (secret.rs's `node`): its post and the secret's name
     pub chip_nodes: RefCell<HashMap<u64, (String, String)>>,
+    /// dd-files (VEL-120): what the posts' file cards say for a while, by (post, file), as the app last set it
+    /// (tiles.rs's `FileStates`), read as each post is drawn
+    pub file_states: RefCell<HashMap<(String, String), crate::tiles::FileState>>,
+    /// dd-files (VEL-120): the failed card whose Retry has the accessibility node this frame (the first drawn)
+    pub retry_node: RefCell<Option<(String, String)>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
     pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
@@ -161,6 +168,8 @@ impl PostCtx {
             ring: RefCell::default(),
             file_nodes: RefCell::default(),
             chip_nodes: RefCell::default(),
+            file_states: RefCell::default(),
+            retry_node: RefCell::default(),
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),

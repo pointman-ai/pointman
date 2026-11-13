@@ -358,6 +358,23 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// dd-files (VEL-121): a post's activity of a test's own in `thread` (its reactions, side thread and core's
+    /// references in its words), in place of what the fixture has for that post: the board changes.
+    pub fn put_activity(&mut self, thread: &str, activity: crate::PostActivity) {
+        let post = activity.post.as_option().map(|p| p.id.clone()).unwrap_or_default();
+        let at = match self.context.iter().position(|(t, _)| t == thread) {
+            Some(at) => at,
+            None => {
+                self.context.push((thread.to_string(), crate::ListPostsResponse::default()));
+                self.context.len() - 1
+            }
+        };
+        let list = &mut self.context[at].1.activity;
+        list.retain(|a| a.post.as_option().is_none_or(|p| p.id != post));
+        list.push(activity);
+        self.changes += 1;
+    }
+
     /// A test's own images, on a new post in `thread` (made if the fixture hasn't it): each an image file at one
     /// version, its bytes at its path. Their ids, in order.
     pub fn post_images(&mut self, thread: &str, paths: &[PathBuf]) -> Vec<String> {

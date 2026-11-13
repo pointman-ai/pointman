@@ -1302,6 +1302,9 @@ pub trait Board {
     fn media_progress(&self, _rendition: &Rendition) -> Option<u64> {
         None
     }
+    /// dd-files (VEL-120): a rendition's failed fetch forgotten, so the next ask fetches it again at once (a file
+    /// card's Retry), not once its words have stood a while. A board that fetches nothing has nothing to forget.
+    fn media_again(&self, _rendition: &Rendition) {}
     /// Files' Delete from Board… (DeleteFile; file_writes.rs): the file, every version and note, gone at once from the
     /// files lists and from posts' files, then core; the Mac's own file isn't touched. One core turns down is put back,
     /// and its line ("Couldn't delete it: …") waits in `take_refused`. An Err: nothing changed or sent.

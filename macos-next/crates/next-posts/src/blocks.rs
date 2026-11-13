@@ -148,11 +148,17 @@ pub(crate) fn block_refs(ctx: &PostCtx, post: &str, block: &str) -> Vec<md::Ref>
         .iter()
         .filter(|r| r.block.as_option().is_some_and(|b| b.id == block))
         .filter_map(|r| {
+            let o = r.object.as_option()?;
+            // a file's link is the app's own pass's (md::link_assets, VEL-121), as Swift's PostRefs leaves it: its
+            // `v` and `t` stay in the link
+            if matches!(o.kind, Some(pb::__buffa::oneof::object_ref::Kind::File(_))) {
+                return None;
+            }
             Some(md::Ref {
                 start: r.start.max(0) as usize,
                 end: r.end.max(0) as usize,
                 written: r.written.clone(),
-                target: object_target(r.object.as_option()?, ctx)?,
+                target: object_target(o, ctx)?,
             })
         })
         .collect()

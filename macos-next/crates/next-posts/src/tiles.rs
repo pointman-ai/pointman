@@ -27,6 +27,61 @@ pub const MOST: usize = 8;
 /// a card's widest, in points (`AttachmentCard`'s `maxWidth: 420`)
 pub const CARD_WIDE: f32 = 420.;
 
+/// dd-files (VEL-120): the ringed file's ⋯ (its menu), and a failed card's Retry (the first drawn), for VoiceOver
+pub const A_TILE_MORE: u64 = 109_997;
+pub const A_TILE_RETRY: u64 = 109_998;
+
+/// VEL-120: how long a download its menu item waits for goes before the card shows how it's going
+pub const PROGRESS_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
+/// what a card says when the download its menu item waited for failed, with Retry under it
+pub const COULDNT: &str = "Couldn't download the file";
+
+/// VEL-120: what a file's card says for a while after its menu acted: "Copied" (about a second), how its download is
+/// going (after `PROGRESS_AFTER`), or that it failed, with Retry.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileState {
+    Copied,
+    /// a download the item waits for: since when, and its bytes so far and in all (0: not known)
+    Fetching { since: std::time::Instant, got: u64, total: u64 },
+    Failed,
+}
+
+/// Every post's files' states, by (post, file): the app sets them (file_menu.rs), every posts view draws them.
+#[derive(Clone, Debug, Default)]
+pub struct FileStates(pub std::collections::HashMap<(String, String), FileState>);
+
+impl gpui::Global for FileStates {}
+
+/// A file's card's state set (None: gone), for every view of its post.
+pub fn set_state(cx: &mut gpui::App, post: &str, file: &str, state: Option<FileState>) {
+    let key = (post.to_string(), file.to_string());
+    let all = cx.default_global::<FileStates>();
+    match state {
+        Some(s) => {
+            all.0.insert(key, s);
+        }
+        None => {
+            all.0.remove(&key);
+        }
+    }
+}
+
+/// A file's card's state, as the app last set it.
+pub fn state_of(cx: &gpui::App, post: &str, file: &str) -> Option<FileState> {
+    cx.try_global::<FileStates>()?.0.get(&(post.to_string(), file.to_string())).cloned()
+}
+
+/// A post's files' states, as it's drawn (post.rs): what its tiles say (`ctx.file_states`).
+pub fn take_states(ctx: &PostCtx, post: &str, cx: &gpui::App) {
+    let mut mine = ctx.file_states.borrow_mut();
+    mine.retain(|(p, _), _| p != post);
+    if let Some(all) = cx.try_global::<FileStates>() {
+        for ((p, f), s) in all.0.iter().filter(|((p, _), _)| p == post) {
+            mine.insert((p.clone(), f.clone()), s.clone());
+        }
+    }
+}
+
 /// What a file's tile draws, at the version its post attached.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -444,7 +499,113 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
                 .child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::BOLD).text_color(grey(1., 1.)).child(format!("+{n}"))),
         );
     }
-    t.when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false))).into_any_element()
+    // VEL-120: what its menu's item is doing (Copied, its download, a failure with Retry), and its ⋯ while it's ringed
+    let ringed = plus.is_none() && crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file));
+    t.children(state_layer(e, bx, 10.))
+        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)))
+        .when(ringed, |d| d.child(more_on(e, bx, block_ix)))
+        .into_any_element()
+}
+
+/// VEL-120: a ringed file's ⋯ in its top-right corner (a hovered one's is drawn over the row: hover.rs), its menu
+/// under it, as a right-click on it opens.
+fn more_on(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
+    let (c, post, file, version, page) = (bx.ctx.clone(), bx.post.to_string(), e.file.clone(), e.version.clone(), e.shown.kind == "page");
+    more_button(SharedString::from(format!("{}-f{block_ix}-{}-more", bx.post, e.ix)), bx.p)
+        .absolute()
+        .top(pt(6.))
+        .right(pt(6.))
+        .child(track(&bx.ctx.rects, A_TILE_MORE))
+        .on_click(move |ev, _, cx| {
+            cx.stop_propagation();
+            c.emit(PostEvent::FileMenu { post: post.clone(), file: file.clone(), version: version.clone(), page, at: ev.position() }, cx)
+        })
+        .into_any_element()
+}
+
+/// VEL-120: a file's More: a 24 pt round button, a dark veil with a white ⋯ that reads on any picture, darker under the
+/// pointer. Its click is its caller's.
+pub fn more_button(id: SharedString, p: &Palette) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(pt(24.))
+        .rounded_full()
+        .bg(grey(0., 0.55))
+        .hover(|d| d.bg(grey(0., 0.78)))
+        .cursor_pointer()
+        .typed(TypeStyle::Body, p)
+        .font_weight(FontWeight::BOLD)
+        .text_color(grey(1., 1.))
+        .line_height(gpui::relative(1.))
+        .child("⋯")
+}
+
+/// VEL-120: what a file's menu item is doing, over its picture: "Copied"; its download's progress once it has taken
+/// `PROGRESS_AFTER` (a bar along its foot); or that it failed, with Retry. None when it says nothing.
+fn state_layer(e: &Entry, bx: &Bx, radius: f32) -> Option<AnyElement> {
+    let state = bx.ctx.file_states.borrow().get(&(bx.post.to_string(), e.file.clone())).cloned()?;
+    let p = bx.p;
+    let capsule = || {
+        div().px(pt(10.)).py(pt(4.)).rounded_full().bg(grey(0., 0.72)).typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(grey(1., 1.)).text_center()
+    };
+    let layer = div().absolute().top_0().left_0().size_full().rounded(pt(radius)).flex().flex_col().items_center().justify_center().gap(pt(Space::XS)).p(pt(Space::XS));
+    Some(match state {
+        FileState::Copied => layer.child(capsule().child("Copied")).into_any_element(),
+        FileState::Fetching { since, got, total } => {
+            if since.elapsed() < PROGRESS_AFTER {
+                return None;
+            }
+            let share = (total > 0).then(|| (got as f32 / total as f32).clamp(0., 1.));
+            let words = match share {
+                Some(s) => format!("Downloading… {}%", (s * 100.).round() as u32),
+                None => "Downloading…".to_string(),
+            };
+            layer
+                .child(capsule().child(words))
+                .child(
+                    div().absolute().left_0().right_0().bottom_0().h(pt(3.)).bg(grey(1., 0.3)).child(div().h_full().bg(p.accent).w(gpui::relative(share.unwrap_or(0.)))),
+                )
+                .into_any_element()
+        }
+        FileState::Failed => {
+            let key = (bx.post.to_string(), e.file.clone());
+            let first = {
+                let mut r = bx.ctx.retry_node.borrow_mut();
+                if r.is_none() {
+                    *r = Some(key.clone());
+                }
+                r.as_ref() == Some(&key)
+            };
+            let (c, (post, file)) = (bx.ctx.clone(), key);
+            layer
+                .bg(grey(0., 0.45))
+                .child(capsule().child(COULDNT))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{}-{}-retry", bx.post, e.file)))
+                        .relative()
+                        .px(pt(12.))
+                        .py(pt(3.))
+                        .rounded_full()
+                        .bg(grey(1., 0.92))
+                        .typed(TypeStyle::Caption, p)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(grey(0., 1.))
+                        .cursor_pointer()
+                        .when(first, |d| d.child(track(&bx.ctx.rects, A_TILE_RETRY)))
+                        .child("Retry")
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            c.emit(PostEvent::FileRetry { post: post.clone(), file: file.clone() }, cx)
+                        }),
+                )
+                .into_any_element()
+        }
+    })
 }
 
 /// A file alone in its block (AttachmentCard): its picture at its own shape (a sound's waveform, three times as wide as
@@ -499,7 +660,9 @@ fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
         .children(node.map(|n| track(&ctx.rects, n)))
         .child(media)
         .child(title_bar(e, p, bar_at))
-        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)));
+        // VEL-120: what its menu's item is doing, and its ⋯ while it's ringed
+        .children(state_layer(e, bx, 12.))
+        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)).child(more_on(e, bx, block_ix)));
     div().flex().w_full().child(card).into_any_element()
 }
 

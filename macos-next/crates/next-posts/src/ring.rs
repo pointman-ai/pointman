@@ -93,7 +93,7 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
         out.iter().filter_map(|i| if let PostEvent::Open(l) = &i.opens { Some(l.clone()) } else { None }).collect();
     for b in &post.blocks {
         let Some(Family::Text(t)) = &b.family else { continue };
-        let src = md::link_refs(&t.markdown, &crate::blocks::block_refs(ctx, &post.id, &b.id));
+        let src = crate::text::words_source(&t.markdown, &crate::blocks::block_refs(ctx, &post.id, &b.id), ctx);
         for block in md::blocks(&src) {
             let inl = match block {
                 md::Block::Heading(_, i) | md::Block::Para(i) | md::Block::Quote(i) | md::Block::Item { text: i, .. } => i,
@@ -226,6 +226,56 @@ mod tests {
             ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: render.jpg"]
         );
         assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile { file: "file_3711".into(), version: None });
+    }
+
+    /// VEL-121: a post's file links ring as the files' names (and "at" a moment), each opening at the version and moment
+    /// its link names, core's references to them too (a `pm:file:` reference had no room for them, and showed the raw
+    /// link); a file the board hasn't is "file <n>". They're drawn in Next's link style, as Swift draws them: no pill.
+    #[test]
+    fn a_posts_file_links_ring_as_their_names_and_open_at_their_version_and_moment() {
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let words = "Pictures: pointman://asset/9001?v=9101 and the cut at pointman://asset/9002?v=9201&t=83.4, gone: pointman://asset/9999.";
+        let post: Post = serde_json::from_value(serde_json::json!({"id": "post_79121", "thread": {"id": "thr_30003"},
+            "author": {"id": "mem_290", "name": "loupe"}, "createdAt": "2026-11-13T03:00:00Z",
+            "blocks": [{"id": "block_79121", "text": {"markdown": words}}]}))
+        .unwrap();
+        // core marks each link as the file it names (the gone one as missing), as it does on the board
+        let refs: Vec<serde_json::Value> = [("pointman://asset/9001?v=9101", "file_9001", "STATE_OPEN"),
+            ("pointman://asset/9002?v=9201&t=83.4", "file_9002", "STATE_OPEN"), ("pointman://asset/9999", "file_9999", "STATE_MISSING")]
+        .iter()
+        .map(|(w, id, state)| {
+            let start = words.find(w).unwrap();
+            serde_json::json!({"block": {"id": "block_79121"}, "start": start, "end": start + w.len(), "written": w,
+                "object": {"file": {"id": id}}, "state": state})
+        })
+        .collect();
+        let activity = serde_json::from_value(serde_json::json!({"post": {"id": "post_79121"}, "refs": refs})).unwrap();
+        fixture.borrow_mut().put_post("thr_30003", post.clone());
+        fixture.borrow_mut().put_activity("thr_30003", activity);
+        let board: next_board::SharedBoard = fixture.clone();
+        let ctx = PostCtx::new(board, "thr_30003");
+        let got: Vec<_> = items(&post, false, &ctx).into_iter().map(|i| (i.label, i.opens)).collect();
+        let open = |l: &str| PostEvent::Open(l.into());
+        assert_eq!(
+            got,
+            [
+                ("↗ render.jpg".to_string(), open("pointman://asset/9001?v=9101")),
+                ("↗ demo-cut.mp4 at 1:23".to_string(), open("pointman://asset/9002?v=9201&t=83.4")),
+                ("↗ file 9999".to_string(), open("pointman://asset/9999")),
+            ]
+        );
+        // drawn as a link: the accent, underlined, nothing behind it (a task's reference has a tint)
+        let p = next_theme::theme::named("day").expect("the day theme");
+        let src = crate::text::words_source(words, &crate::blocks::block_refs(&ctx, "post_79121", "block_79121"), &ctx);
+        let Some(md::Block::Para(inl)) = md::blocks(&src).into_iter().next() else { panic!("a paragraph: {src}") };
+        let runs = crate::text::runs(&inl, &crate::text::Base::new(&p), &p, "james");
+        let at = inl.text.find("↗ render.jpg").unwrap();
+        let mut from = 0;
+        let run = runs.iter().find(|r| {
+            from += r.len;
+            from > at
+        });
+        assert!(run.is_some_and(|r| r.background_color.is_none() && r.underline.is_some()), "a link, not a pill: {inl:?}");
     }
 
     /// A file the post attached at a version opens at that version, as Swift's tile does (Attachment.route), not its

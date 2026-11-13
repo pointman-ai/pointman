@@ -446,28 +446,17 @@ fn columns(p: &Palette, c: &pb::Chart) -> AnyElement {
 fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
     let Some(g) = grid(c) else { return table(p, c) };
     let ts: Vec<f64> = g.xs.iter().enumerate().map(|(i, x)| time(x).unwrap_or(i as f64)).collect();
-    let (t0, t1) = (ts.iter().copied().fold(f64::INFINITY, f64::min), ts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-    let max = g.values.iter().flatten().copied().fold(0., f64::max).max(f64::MIN_POSITIVE);
+    // an area (Swift's AreaMark, ChartView.swift:291) is filled down to its foot and has no line: stacked when the
+    // chart says so, else each from nothing, at 0.85 (0.5 for several series side by side, so they show through)
+    let area = c.r#type.as_known() == Some(Type::TYPE_AREA);
+    let opts = c.options.as_option();
+    let normalized = area && opts.is_some_and(|o| o.normalized);
+    let stack = area && g.series.len() > 1 && (normalized || opts.is_some_and(|o| o.stacked));
+    let fill = if g.series.len() > 1 && !stack { 0.5 } else { 0.85 };
+    let (max, series) = bands(&g, &ts, stack, normalized);
     let fmt = c.encoding.as_option().and_then(|e| e.y.as_option()).and_then(|y| y.format.as_option());
     let cs: Vec<Hsla> = colors(p).into_iter().map(Hsla::from).collect();
     let grid_color = tint(p.text, 0.08);
-    // each series' points, in x order; a series missing at an x leaves a gap there
-    let mut order: Vec<usize> = (0..ts.len()).collect();
-    order.sort_by(|a, b| ts[*a].total_cmp(&ts[*b]));
-    // each series as runs of points it has, so a stretch it's missing from is a gap, not a drop to nothing
-    let series: Vec<Vec<Vec<(f64, f64)>>> = (0..g.series.len())
-        .map(|k| {
-            let mut runs: Vec<Vec<(f64, f64)>> = vec![vec![]];
-            for i in &order {
-                if g.present[*i][k] {
-                    runs.last_mut().unwrap().push(((ts[*i] - t0) / (t1 - t0).max(1.), g.values[*i][k] / max));
-                } else if !runs.last().unwrap().is_empty() {
-                    runs.push(vec![]);
-                }
-            }
-            runs
-        })
-        .collect();
     let first = g.xs.iter().zip(&ts).min_by(|a, b| a.1.total_cmp(b.1)).map(|x| day_label(x.0)).unwrap_or_default();
     let last = g.xs.iter().zip(&ts).max_by(|a, b| a.1.total_cmp(b.1)).map(|x| day_label(x.0)).unwrap_or_default();
     div()
@@ -475,7 +464,7 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap_1()
         .size_full()
-        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(number(max, fmt)))
+        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(if normalized { "100%".to_string() } else { number(max, fmt) }))
         .child(
             div().relative().flex_1().min_h_0().w_full().child(
                 canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
@@ -491,14 +480,26 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
                         }
                     }
                     for (k, runs) in series.iter().enumerate() {
+                        let color = cs[k % cs.len()];
                         for pts in runs.iter().filter(|r| r.len() >= 2) {
+                            if area {
+                                // along its top, then back along its foot
+                                let mut edge: Vec<_> = pts.iter().map(|(x, _, top)| at(*x, *top)).collect();
+                                edge.extend(pts.iter().rev().map(|(x, foot, _)| at(*x, *foot)));
+                                let mut pb = PathBuilder::fill();
+                                pb.add_polygon(&edge, true);
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, Hsla { a: color.a * fill, ..color });
+                                }
+                                continue;
+                            }
                             let mut pb = PathBuilder::stroke(px(1.5));
-                            pb.move_to(at(pts[0].0, pts[0].1));
-                            for (x, y) in &pts[1..] {
+                            pb.move_to(at(pts[0].0, pts[0].2));
+                            for (x, _, y) in &pts[1..] {
                                 pb.line_to(at(*x, *y));
                             }
                             if let Ok(path) = pb.build() {
-                                window.paint_path(path, cs[k % cs.len()]);
+                                window.paint_path(path, color);
                             }
                         }
                     }
@@ -510,6 +511,44 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
         .child(div().flex().justify_between().typed(TypeStyle::Caption, p).text_color(p.dim).child(first).child(last))
         .when(g.series.len() > 1, |d| d.child(legend(p, &g.series)))
         .into_any_element()
+}
+
+/// Each series' runs of points it has, in x order, as (x, foot, top), x and y from 0 to 1: a stretch it's missing from
+/// is a gap, not a drop to nothing. A line's (or an area's) foot is nothing; a stacked area's sits on the series before
+/// it, and a normalized one's are shares of each x's whole. And the most a y reaches, the axis's top.
+type Runs = Vec<Vec<Vec<(f64, f64, f64)>>>;
+
+fn bands(g: &Grid, ts: &[f64], stack: bool, normalized: bool) -> (f64, Runs) {
+    let (t0, t1) = (ts.iter().copied().fold(f64::INFINITY, f64::min), ts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+    let n = g.series.len();
+    let has = |i: usize, k: usize| g.present[i][k];
+    let totals: Vec<f64> = (0..ts.len()).map(|i| (0..n).filter(|k| has(i, *k)).map(|k| g.values[i][k]).sum()).collect();
+    let max = if normalized {
+        1.
+    } else if stack {
+        totals.iter().copied().fold(0., f64::max)
+    } else {
+        g.values.iter().flatten().copied().fold(0., f64::max)
+    }
+    .max(f64::MIN_POSITIVE);
+    let mut order: Vec<usize> = (0..ts.len()).collect();
+    order.sort_by(|a, b| ts[*a].total_cmp(&ts[*b]));
+    let runs = (0..n)
+        .map(|k| {
+            let mut runs: Vec<Vec<(f64, f64, f64)>> = vec![vec![]];
+            for &i in &order {
+                if has(i, k) {
+                    let foot: f64 = if stack { (0..k).filter(|j| has(i, *j)).map(|j| g.values[i][j]).sum() } else { 0. };
+                    let whole = if normalized { totals[i].max(f64::MIN_POSITIVE) } else { max };
+                    runs.last_mut().unwrap().push(((ts[i] - t0) / (t1 - t0).max(1.), foot / whole, (foot + g.values[i][k]) / whole));
+                } else if !runs.last().unwrap().is_empty() {
+                    runs.push(vec![]);
+                }
+            }
+            runs
+        })
+        .collect();
+    (max, runs)
 }
 
 // ---- pie, scatter, heatmap (ChartView.swift's PieChart, XYChart's PointMark, HeatmapChart)
@@ -992,6 +1031,31 @@ mod tests {
             "valence": {"sonnet": "VALENCE_NEGATIVE"},
             "focus": ["opus", "2024"]
         }))
+    }
+
+    /// An area's bands (VEL-116, as Swift's AreaMark stacks them): one series from nothing up to its value; several
+    /// stacked, each on the one before; normalized, as shares of each day's whole; side by side, each from nothing.
+    #[test]
+    fn an_areas_bands_sit_on_nothing_or_stack_as_swifts_do() {
+        let g = Grid {
+            xs: vec!["Mon".into(), "Tue".into()],
+            series: vec!["air".into(), "m4".into()],
+            values: vec![vec![2., 6.], vec![4., 4.]],
+            present: vec![vec![true, true], vec![true, true]],
+        };
+        let ts = [0., 1.];
+        let (max, side) = bands(&g, &ts, false, false);
+        assert_eq!(max, 6.);
+        assert_eq!(side[1], vec![vec![(0., 0., 1.), (1., 0., 4. / 6.)]], "each from nothing");
+        let (max, stacked) = bands(&g, &ts, true, false);
+        assert_eq!(max, 8.);
+        assert_eq!(stacked[0], vec![vec![(0., 0., 0.25), (1., 0., 0.5)]]);
+        assert_eq!(stacked[1], vec![vec![(0., 0.25, 1.), (1., 0.5, 1.)]], "on the series before");
+        let (max, shares) = bands(&g, &ts, true, true);
+        assert_eq!(max, 1.);
+        assert_eq!(shares[1], vec![vec![(0., 0.25, 1.), (1., 0.5, 1.)]], "shares of each day's whole");
+        let one = Grid { xs: g.xs.clone(), series: vec![String::new()], values: vec![vec![3.], vec![6.]], present: vec![vec![true], vec![true]] };
+        assert_eq!(bands(&one, &ts, false, false).1, vec![vec![vec![(0., 0., 0.5), (1., 0., 1.)]]]);
     }
 
     #[test]

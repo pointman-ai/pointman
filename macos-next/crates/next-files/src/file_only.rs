@@ -24,11 +24,12 @@ pub const NAME_LEAST: f32 = 180.;
 
 impl FilesView {
     /// The panel's page: the viewer, filling it, and its zoom controls over its bottom right (ZoomControls); "Opening…"
-    /// until the file's there.
+    /// until the file's there, and nothing once it's given up on it (VEL-121: the toast says why, with Retry).
     pub(crate) fn file_only_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let Some(f) = self.file.clone() else {
-            return div().flex_1().flex().items_center().justify_center().text_color(p.dim).child(OPENING).into_any_element();
+            let words = if self.open_lost() { "" } else { OPENING };
+            return div().flex_1().flex().items_center().justify_center().text_color(p.dim).child(words).into_any_element();
         };
         let viewer = self.viewer(&f, window, cx);
         let button = |id: &'static str, a: u64, content: AnyElement| {
