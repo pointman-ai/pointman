@@ -14,6 +14,8 @@
 
 pub mod awake;
 pub mod mcp_form;
+// dd-security (VEL-105 step 3): Privacy & Security's machine keys and vault
+pub mod security;
 pub mod pages;
 pub mod rows;
 pub mod storage;
@@ -425,9 +427,11 @@ impl SettingsView {
     fn read_board(&mut self) {
         let (storage, updates, test_board) = (self.data.storage.take(), self.data.updates.take(), self.data.test_board.take());
         let here = std::mem::take(&mut self.data.awake);
+        let security = security::keep(&mut self.data, &mut *self.board.borrow_mut());
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
+        security::put(&mut self.data, &*board, security);
         // your keys as core has them now (VEL-108)
         self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
@@ -463,6 +467,7 @@ impl SettingsView {
         if page != self.page {
             self.data.awake.open = None;
             self.data.awake.asking = false;
+            self.security_show(page);
         }
         self.drop_mcp(cx);
         self.page = page;
@@ -475,7 +480,7 @@ impl SettingsView {
     /// window opens on it, any search cleared and the keys in the sidebar. A sheet or question that's up stays, and so
     /// does its page: they're modal here, as they are to the keys.
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.asking.is_some() || self.mcp.github || self.mcp.removing.is_some() {
+        if self.editing.is_some() || self.asking.is_some() || self.mcp.github || self.mcp.removing.is_some() || self.data.security.asking.is_some() {
             return;
         }
         self.set_query("", cx);
@@ -550,6 +555,9 @@ impl SettingsView {
                     return;
                 }
             }
+        }
+        if self.page == Page::Security && row.id.as_deref().is_some_and(|id| self.security_activate(id, cx)) {
+            return;
         }
         match row.kind {
             Kind::Toggle { on, .. } => self.toggle(row.id.as_deref(), !on, cx),
@@ -1157,6 +1165,9 @@ impl SettingsView {
         if let Some(handled) = self.mcp_key(&s, window, cx) {
             return handled;
         }
+        if let Some(handled) = self.security_key(&s, cx) {
+            return handled;
+        }
         let typing = self.search.focus_handle(cx).is_focused(window);
         let ctrl = s.mods == next_actions::CTRL;
         let ctrl_shift = s.mods == next_actions::CTRL | next_actions::SHIFT;
@@ -1467,6 +1478,9 @@ impl SettingsView {
         if let Some(h) = self.mcp_hints() {
             return h;
         }
+        if let Some(h) = self.security_hints() {
+            return h;
+        }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         match self.side {
             Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
@@ -1636,7 +1650,7 @@ impl SettingsView {
                     )
                 })
                 .when(row.id.is_some(), |d| {
-                    let opens = row.id.as_deref().is_some_and(rows::opens);
+                    let opens = row.id.as_deref().is_some_and(|i| rows::opens(i) || security::opens(&self.data, i));
                     d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {
                         v.select(ix, cx);
                         if opens {
@@ -2035,6 +2049,7 @@ impl Render for SettingsView {
         let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
         let edit = self.editing.is_some().then(|| self.edit_el(&p, cx));
         let mcp = self.mcp_overlay(&p, cx);
+        let security = self.security_overlay(&p, cx);
         div()
             .id("settings")
             .key_context("Settings")
@@ -2110,6 +2125,7 @@ impl Render for SettingsView {
             .children(ask)
             .children(edit)
             .children(mcp)
+            .children(security)
     }
 }
 
@@ -2427,7 +2443,7 @@ impl Screen for SettingsView {
                 }
                 Kind::Info { title, lines, badge, .. } => {
                     // one that opens something is a button (Today's sections' Edit…)
-                    let opens = row.id.as_deref().is_some_and(rows::opens);
+                    let opens = row.id.as_deref().is_some_and(|i| rows::opens(i) || security::opens(&self.data, i));
                     let mut n = Node::new(if opens { Role::Button } else { Role::Label });
                     if opens {
                         n.add_action(A11yAction::Click);
@@ -2584,6 +2600,7 @@ impl Screen for SettingsView {
             focus = Some(NodeId(A_ASK_YES));
         }
         self.mcp_fragment(&mut nodes, &mut kids, &mut focus, &rects);
+        self.security_fragment(&mut nodes, &mut kids, &mut focus, &rects);
 
         if let Some(e) = &self.editing {
             let current = e.current();
@@ -2654,6 +2671,9 @@ impl Screen for SettingsView {
             _ => None,
         };
         if let Some(r) = self.mcp_act(id, req.action, cx) {
+            return r;
+        }
+        if let Some(r) = self.security_act(id, req.action, cx) {
             return r;
         }
         match (id, req.action) {

@@ -60,6 +60,8 @@ pub struct Data {
     pub awake: crate::awake::Here,
     /// the test board as the app opened it at launch; None: none is set
     pub test_board: Option<TestBoard>,
+    /// dd-security (VEL-105 step 3): what Privacy & Security has open, kept while the board is read again (security.rs)
+    pub security: crate::security::Here,
 }
 
 /// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
@@ -126,6 +128,7 @@ impl Data {
             }).collect(),
             awake: crate::awake::Here { now: next_board::unix_now(), ..Default::default() },
             test_board: None,
+            security: Default::default(),
         }
     }
 
@@ -520,7 +523,7 @@ fn device_state(d: &Device) -> (String, Tone) {
     }
 }
 
-fn machine_key_row(m: &Machine, id: String) -> Row {
+pub(crate) fn machine_key_row(m: &Machine, id: String) -> Row {
     use pb::machine::State::*;
     let mut lines = vec![m.fingerprint.clone()];
     if let (true, Some(old)) = (m.state == STATE_CHANGED, &m.approved_fingerprint) {
@@ -597,7 +600,7 @@ fn secret_kind(s: &pb::Secret) -> &'static str {
 /// A vault item's row: its name, kind and expiry, and nothing else of it. Its note is on the item's own page, as the
 /// Mac's row (Vault.swift) doesn't show it either; who may use it, its machines, versions and log stay out, and a value
 /// is never there to show.
-fn secret_row(s: &pb::Secret, id: String) -> Row {
+pub(crate) fn secret_row(s: &pb::Secret, id: String) -> Row {
     let mut lines = vec![secret_kind(s).to_string()];
     if let Some(t) = at(s.expires_at.as_option().map(|t| t.seconds)) {
         lines.push(format!("{} {t}", if s.expired { "Expired" } else { "Expires" }));
@@ -896,22 +899,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             }
         },
         Page::Security => {
-            out.push(Row::section("Machine keys"));
-            for (i, m) in data.machine_keys.iter().enumerate() {
-                out.push(machine_key_row(m, if i == 0 { "security.machines".to_string() } else { format!("security.machine.{}", m.name) }));
+            // dd-security (VEL-105 step 3): Machine keys and Vault, or a vault item's own page in the page's place
+            if crate::security::rows(data, &mut out) {
+                return out;
             }
-            if data.machine_keys.is_empty() {
-                out.push(Row::info(Some("security.machines".into()), "None yet", vec![], None));
-            }
-            out.push(Row::note("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: `pointman machine fingerprint` on it. Approving: not in Pointman Next yet."));
-            out.push(Row::section("Vault"));
-            for (i, s) in data.secrets.iter().enumerate() {
-                out.push(secret_row(s, if i == 0 { "security.vault".to_string() } else { format!("security.vault.{}", s.name) })); // (Vault.swift's stops)
-            }
-            if data.secrets.is_empty() {
-                out.push(Row::info(Some("security.vault".into()), "Nothing stored yet", vec![], None));
-            }
-            out.push(Row::note("Secrets agents keep by name. They use them without seeing them, on machines you've approved; values never show here. Who can use each, its log and revoking: not in Pointman Next yet."));
             out.push(Row::section("Workspace"));
             // the workspace's owners and admins pick it (←→), as Swift's picker; everyone else reads it
             match data.trace_days {

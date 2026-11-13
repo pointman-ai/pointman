@@ -918,7 +918,8 @@ fn on_a_board_that_signs_a_terminals_row_says_here_elsewhere_or_approve(cx: &mut
 fn the_vault_lists_names_with_their_kind_and_expiry_and_nothing_else(cx: &mut TestAppContext) {
     let (v, cx) = windowed(cx, "vault", next_board::fixture());
     let (role, first) = row_node(&v, cx, Page::Security, "security.vault");
-    assert_eq!(role, Role::Label, "read-only: nothing to open or reveal");
+    // dd-security (VEL-105 step 3): Return opens the item's own page (VaultItemSheet), its value never shown
+    assert_eq!(role, Role::Button, "opens its page: nothing to reveal");
     let labels = [
         first,
         row_node(&v, cx, Page::Security, "security.vault.rota.work").1,
