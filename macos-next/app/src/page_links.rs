@@ -4,9 +4,14 @@
 //! focus. Set to your browser, or with page panels switched off (page.rs's `PAGE_PANES`), the link opens in your
 //! browser (root.rs's `open_link`).
 //!
+//! Add to Chat on a page (its right-click menu, next-panes' web.rs) puts the element picked in the reply of the thread
+//! the page was opened from, as Swift's PageAdditions: the page once, then a line per element; that thread's panel
+//! takes the keys, with the caret after it.
+//!
 //! A child module of panels.rs, so it reaches the panels' own makers (arranged.rs's `page_panel` and `put_beside`).
 
 use gpui::{App, Context, Entity, Window};
+use next_panes::web::{self, Pick};
 use serde_json::json;
 
 use super::*;
@@ -59,6 +64,26 @@ impl Root {
         self.enter_panel(false, window, cx);
         cx.notify();
     }
+
+    /// Add to Chat: `pick`, on `page`, into `thread`'s reply, whose panel takes the keys (its reply box, the caret after
+    /// what was added). Where no panel shows that thread, a line says so and nothing changes.
+    pub(crate) fn add_to_reply(&mut self, thread: Option<String>, pick: &Pick, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tile) = thread.as_deref().and_then(|t| self.thread_tile(t)) else {
+            self.status = "Add to Chat: open the page's thread to put it in its reply".into();
+            cx.notify();
+            return;
+        };
+        self.back_to_panels();
+        self.panels.tiles.zoomed = None;
+        self.panels.tiles.focus(tile);
+        // a thread panel taking the keys from a reply box: it's the active one now, its reply box the window's, focused
+        self.enter_panel(true, window, cx);
+        let text = web::adding(pick, page, &self.reply.read(cx).text(cx));
+        let input = self.reply.read(cx).input().clone();
+        input.update(cx, |i, cx| i.set_text(&text, cx));
+        self.status.clear();
+        cx.notify();
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +92,7 @@ mod tests {
     use next_theme::settings::Settings;
 
     use super::*;
+    use crate::page::PageEvent;
 
     fn open(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         cx.update(|cx| {
@@ -195,6 +221,40 @@ mod tests {
         assert_eq!(urls.len(), 2, "{urls:?}");
         assert!(urls.contains(&("https://example.com/a".to_string(), first)), "the first thread's stays on its page: {urls:?}");
         assert!(urls.contains(&("https://example.com/c".to_string(), Some(other))), "{urls:?}");
+    }
+
+    /// Add to Chat on a page: the element into its thread's reply (the page once, then a line each), the thread's panel
+    /// taking the keys; a page whose thread isn't shown says so.
+    #[gpui::test]
+    fn add_to_chat_puts_the_element_in_its_threads_reply(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let (root, cx) = open(cx);
+        let thread = root.read_with(cx, |r, _| r.current_thread()).expect("a thread open");
+        click(&root, "https://example.com/pricing", cx);
+        let page = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Page(v)) => Some(v.clone()),
+            _ => None,
+        });
+        let page = page.expect("the page panel, focused");
+        let before = root.read_with(cx, |r, cx| r.reply.read(cx).text(cx));
+        let pick = Pick { selector: "#pricing > p:nth-of-type(2)".into(), text: "Plans from $9".into() };
+        page.update(cx, |_, cx| cx.emit(PageEvent::AddToChat { pick: pick.clone(), page: "https://example.com/pricing#top".into() }));
+        draw(cx);
+        let want = web::adding(&pick, "https://example.com/pricing#top", &before);
+        assert!(want.ends_with("On https://example.com/pricing:\n- `#pricing > p:nth-of-type(2)` “Plans from $9” "), "{want:?}");
+        root.read_with(cx, |r, cx| {
+            assert_eq!(r.reply.read(cx).text(cx), want, "in the thread's reply");
+            assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()));
+            assert_eq!(Some(r.panels.tiles.focused), r.thread_tile(&thread), "the thread's panel takes the keys");
+        });
+        // a second element: its own line, the page not again
+        let h1 = Pick { selector: "h1".into(), text: "Pricing".into() };
+        page.update(cx, |_, cx| cx.emit(PageEvent::AddToChat { pick: h1.clone(), page: "https://example.com/pricing".into() }));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, cx| r.reply.read(cx).text(cx)), web::adding(&h1, "https://example.com/pricing", &want));
+        // its thread not shown: nothing added, a line says why
+        cx.update(|window, cx| root.update(cx, |r, cx| r.add_to_reply(Some("thr_404".into()), &h1, "https://example.com/", window, cx)));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Add to Chat: open the page's thread to put it in its reply");
     }
 
     /// Your browser when you said so, or with page panels off: no panel; with them off, a line says why.

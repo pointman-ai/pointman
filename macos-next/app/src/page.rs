@@ -43,6 +43,9 @@ pub const HELD_WHY: &str = "Not loaded yet: last time the app stopped responding
 pub enum PageEvent {
     /// the person clicked in the page: its panel takes the focus
     Clicked,
+    /// Add to Chat, from the page's right-click menu: the element picked, and the page it's on, for the reply of the
+    /// thread the page was opened from (Swift's PageAddition)
+    AddToChat { pick: web::Pick, page: String },
 }
 
 pub struct PagePanel {
@@ -211,6 +214,9 @@ impl PagePanel {
         }
         if self.page.take_clicked() {
             cx.emit(PageEvent::Clicked);
+        }
+        for (pick, page) in self.page.take_added() {
+            cx.emit(PageEvent::AddToChat { pick, page });
         }
     }
 

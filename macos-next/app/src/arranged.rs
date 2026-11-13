@@ -210,6 +210,11 @@ impl Root {
         let v: Entity<PagePanel> = cx.new(|cx| PagePanel::new(s, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         cx.subscribe_in(&v, window, |r: &mut Root, v, e: &PageEvent, window, cx| match e {
+            // into the reply of the thread it was opened from, else the window's (page_links.rs)
+            PageEvent::AddToChat { pick, page } => {
+                let thread = v.read(cx).thread().map(str::to_string).or_else(|| r.current_thread());
+                r.add_to_reply(thread, pick, page, window, cx);
+            }
             PageEvent::Clicked => {
                 let tile = r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(p)) if p == v)).map(|t| t.id);
                 if let Some(tile) = tile

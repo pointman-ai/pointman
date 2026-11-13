@@ -132,6 +132,56 @@ pub fn link_goes(app_scheme: bool, new_window: bool, tapped: bool) -> LinkGoes {
     }
 }
 
+/// An element picked on a page with a right-click (Swift's PagePick): a selector that finds it alone, and what it says
+/// (or the words selected in it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub selector: String,
+    pub text: String,
+}
+
+impl Pick {
+    /// What the picker script sends: `{"selector": …, "text": …}`, as JSON text.
+    pub fn of(json: &str) -> Option<Pick> {
+        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let selector = v.get("selector")?.as_str()?.to_string();
+        if selector.is_empty() {
+            return None;
+        }
+        let text = v.get("text").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+        Some(Pick { selector, text })
+    }
+
+    /// Its line in a reply: the selector, and its words in quotes when it has any (Swift's PageRefs.line).
+    pub fn line(&self) -> String {
+        if self.text.is_empty() { format!("`{}`", self.selector) } else { format!("`{}` “{}”", self.selector, self.text) }
+    }
+}
+
+/// A picked element added to a reply, as Swift's PageRefs.adding: the page once (without its #fragment), then a line
+/// per element, each by its selector (an agent finds it with document.querySelector) and its words, then yours.
+pub fn adding(pick: &Pick, page: &str, draft: &str) -> String {
+    let address = page.split('#').next().unwrap_or(page);
+    let mut out = draft.trim_end_matches(' ').to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !draft.contains(address) {
+        out.push_str(&format!("On {address}:\n"));
+    }
+    out + "- " + &pick.line() + " "
+}
+
+/// Copy Element Reference's text: the page and the element's line, as Add to Chat would put them in an empty reply.
+pub fn reference(pick: &Pick, page: &str) -> String {
+    adding(pick, page, "").trim_matches([' ', '\t']).to_string()
+}
+
+/// The picker script (page_pick.js, Swift's PagePicker.script), its world and the name it sends picks to.
+pub const PICK_SCRIPT: &str = include_str!("page_pick.js");
+pub const PICK_WORLD: &str = "messageboard";
+pub const PICK_HANDLER: &str = "mbPick";
+
 /// Pages wait to be asked for after a launch that stopped responding while its pages loaded (Swift's PageLoads: on
 /// 9 Oct the Mac app froze at launch, launch after launch, inside macOS's own code as its page panels loaded). A file
 /// marks pages loading; it goes once a page has loaded, or once the app has gone on answering for 15 s. A launch that
@@ -250,17 +300,18 @@ mod mac {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Method, NSObject, NSObjectProtocol, ProtocolObject, Sel};
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{
-        NSAccessibilityUnignoredChildren, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow,
-        NSWorkspace,
+        NSAccessibilityUnignoredChildren, NSColor, NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+        NSPasteboard, NSPasteboardTypeString, NSResponder, NSView, NSWindow, NSWorkspace,
     };
     use objc2_foundation::{NSArray, NSError, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
     use objc2_web_kit::{
-        WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType, WKUIDelegate, WKWebView,
+        WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType,
+        WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
         WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
     };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    use super::{KeyGoes, LinkGoes, Placed, Shown, key_goes, link_goes, loads};
+    use super::{KeyGoes, LinkGoes, PICK_HANDLER, PICK_SCRIPT, PICK_WORLD, Pick, Placed, Shown, key_goes, link_goes, loads, reference};
 
     thread_local! {
         /// every page made, for the frame's sweep and the key monitor
@@ -378,11 +429,138 @@ mod mac {
         }
     }
 
+    /// The page whose view `web` is.
+    fn page_of(web: &WKWebView) -> Option<Rc<Page>> {
+        live().into_iter().find(|p| p.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.web, web)))
+    }
+
     /// A page's load ended (loaded or not): one that loaded clears the pages-loading mark.
     fn loaded(web: &WKWebView, ok: bool) {
-        if ok && live().iter().any(|p| p.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.web, web))) {
+        if ok && page_of(web).is_some() {
             loads::clear();
         }
+    }
+
+    define_class!(
+        // SAFETY: WKWebView may be subclassed; this keeps nothing of its own and has no Drop, and its two overrides call
+        // WKWebView's first.
+        #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPageWebView"]
+        struct PageWebView;
+
+        // Swift's PageWebView: a right-click on anything in the page offers to put that element in the reply.
+        impl PageWebView {
+            #[unsafe(method(willOpenMenu:withEvent:))]
+            fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+                let _: () = unsafe { msg_send![super(self), willOpenMenu: menu, withEvent: event] };
+                menu_items(self, menu);
+            }
+
+            #[unsafe(method(didCloseMenu:withEvent:))]
+            fn did_close_menu(&self, menu: &NSMenu, event: Option<&NSEvent>) {
+                let _: () = unsafe { msg_send![super(self), didCloseMenu: menu, withEvent: event] };
+                if let Some(p) = page_of(self) {
+                    p.picker("unmark");
+                }
+            }
+
+            #[unsafe(method(mbAddPicked:))]
+            fn add_picked(&self, _sender: Option<&AnyObject>) {
+                if let Some(p) = page_of(self) {
+                    p.add_picked();
+                }
+            }
+
+            #[unsafe(method(mbCopyPicked:))]
+            fn copy_picked(&self, _sender: Option<&AnyObject>) {
+                if let Some(p) = page_of(self) {
+                    p.copy_picked();
+                }
+            }
+        }
+    );
+
+    impl PageWebView {
+        fn new(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Retained<WKWebView> {
+            let this = PageWebView::alloc(mtm).set_ivars(());
+            let web: Retained<PageWebView> = unsafe { msg_send![super(this), initWithFrame: rect((0., 0., 100., 100.)), configuration: config] };
+            Retained::into_super(web)
+        }
+    }
+
+    /// Add to Chat and Copy Element Reference at the top of the page's menu, for the element this right-click picked
+    /// (the picker's note from the last 2 s, not an earlier click's).
+    fn menu_items(web: &PageWebView, menu: &NSMenu) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        if page_of(web).and_then(|p| p.picked_now()).is_none() {
+            return;
+        }
+        let target: &AnyObject = web;
+        let items = [("Add to Chat", sel!(mbAddPicked:)), ("Copy Element Reference", sel!(mbCopyPicked:))];
+        for (i, (title, action)) in items.into_iter().enumerate() {
+            let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), Some(action), &NSString::from_str("")) };
+            unsafe { item.setTarget(Some(target)) };
+            menu.insertItem_atIndex(&item, i as isize);
+        }
+        menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), items.len() as isize);
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPagePicker"]
+        struct PickHandler;
+
+        unsafe impl NSObjectProtocol for PickHandler {}
+
+        // The picker script's notes: what a right-click was on, kept on its page for the menu.
+        unsafe impl WKScriptMessageHandler for PickHandler {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn received(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+                let body = unsafe { message.body() };
+                let Some(json) = body.downcast_ref::<NSString>() else { return };
+                let Some(pick) = Pick::of(&json.to_string()) else { return };
+                let Some(web) = (unsafe { message.webView() }) else { return };
+                if let Some(p) = page_of(&web) {
+                    p.note_pick(pick, unsafe { message.frameInfo() });
+                }
+            }
+        }
+    );
+
+    impl PickHandler {
+        fn new(mtm: MainThreadMarker) -> Retained<PickHandler> {
+            let this = PickHandler::alloc(mtm).set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// The picker in `config`: its script in its own world, and its notes to a handler.
+    fn install_picker(config: &WKWebViewConfiguration, mtm: MainThreadMarker) {
+        unsafe {
+            let world = WKContentWorld::worldWithName(&NSString::from_str(PICK_WORLD), mtm);
+            let controller = config.userContentController();
+            let handler = PickHandler::new(mtm);
+            controller.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*handler), &world, &NSString::from_str(PICK_HANDLER));
+            let source = NSString::from_str(&PICK_SCRIPT.replace("ACCENT", &accent()));
+            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm),
+                &source,
+                WKUserScriptInjectionTime::AtDocumentEnd,
+                false,
+                &world,
+            );
+            controller.addUserScript(&script);
+        }
+    }
+
+    /// The system's accent colour, as the page's CSS takes it (the picked element's outline).
+    fn accent() -> String {
+        let Some(c) = NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else { return "#0a84ff".into() };
+        let byte = |v: f64| (v.clamp(0., 1.) * 255.).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", byte(c.redComponent()), byte(c.greenComponent()), byte(c.blueComponent()))
     }
 
     /// The web view's settings with WebKit's single sign-on check off, as Swift's `WKWebViewConfiguration.board()`:
@@ -417,6 +595,10 @@ mod mac {
         clicked: Cell<bool>,
         /// waiting for Load (`loads`): its view isn't made until it's asked for
         held: Cell<bool>,
+        /// what the latest right-click was on (the picker's note), when, and the frame it's in
+        picked: RefCell<Option<(Pick, std::time::Instant, Retained<WKFrameInfo>)>>,
+        /// Add to Chat's picks the panel hasn't taken yet, each with the page it was on
+        added: RefCell<Vec<(Pick, String)>>,
         /// for POINTMAN_NEXT_AX_TRACE: what hid it last, and how often it's been set showing and been hidden
         hid_by: Cell<&'static str>,
         shown_n: Cell<u32>,
@@ -436,6 +618,8 @@ mod mac {
                 covered: Cell::new(false),
                 clicked: Cell::new(false),
                 held: Cell::new(held),
+                picked: RefCell::new(None),
+                added: RefCell::new(vec![]),
                 hid_by: Cell::new("never shown"),
                 shown_n: Cell::new(0),
                 hidden_n: Cell::new(0),
@@ -455,7 +639,8 @@ mod mac {
                 let config = WKWebViewConfiguration::new(mtm);
                 config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
                 sso_off(&config);
-                let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect((0., 0., 100., 100.)), &config);
+                install_picker(&config, mtm);
+                let web = PageWebView::new(&config, mtm);
                 web.setAllowsBackForwardNavigationGestures(true);
                 let delegate = PageDelegate::new(mtm);
                 web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -581,6 +766,57 @@ mod mac {
         /// waiting for Load
         pub fn is_held(&self) -> bool {
             self.held.get()
+        }
+
+        fn note_pick(&self, pick: Pick, frame: Retained<WKFrameInfo>) {
+            *self.picked.borrow_mut() = Some((pick, std::time::Instant::now(), frame));
+        }
+
+        /// this right-click's pick: one noted in the last 2 s
+        fn picked_now(&self) -> Option<(Pick, Retained<WKFrameInfo>)> {
+            let picked = self.picked.borrow();
+            let (pick, at, frame) = picked.as_ref()?;
+            (at.elapsed() < std::time::Duration::from_secs(2)).then(|| (pick.clone(), frame.clone()))
+        }
+
+        /// The page it's on now (after links followed), else where it opened.
+        fn now_url(&self) -> String {
+            let now = self.shown().url;
+            if now.is_empty() { self.url.borrow().clone() } else { now }
+        }
+
+        /// Add to Chat: the pick goes to the panel (`take_added`), and the element flashes.
+        fn add_picked(&self) {
+            let Some((pick, _)) = self.picked.borrow().as_ref().map(|(p, _, f)| (p.clone(), f.clone())) else { return };
+            let url = self.now_url();
+            self.added.borrow_mut().push((pick, url));
+            self.picker("flash");
+        }
+
+        /// Copy Element Reference: the page and the element's line on the pasteboard, and the element flashes.
+        fn copy_picked(&self) {
+            let Some(pick) = self.picked.borrow().as_ref().map(|(p, _, _)| p.clone()) else { return };
+            let text = reference(&pick, &self.now_url());
+            let board = NSPasteboard::generalPasteboard();
+            board.clearContents();
+            board.setString_forType(&NSString::from_str(&text), unsafe { NSPasteboardTypeString });
+            self.picker("flash");
+        }
+
+        /// The picker's outline round the picked element, in the frame it's in: `flash` or `unmark`.
+        fn picker(&self, call: &str) {
+            let (Some(w), Some(mtm)) = (self.web(), MainThreadMarker::new()) else { return };
+            let frame = self.picked.borrow().as_ref().map(|(_, _, f)| f.clone());
+            unsafe {
+                let world = WKContentWorld::worldWithName(&NSString::from_str(PICK_WORLD), mtm);
+                let js = NSString::from_str(&format!("window.__mbPick && __mbPick.{call}()"));
+                w.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&js, frame.as_deref(), &world, None);
+            }
+        }
+
+        /// Add to Chat's picks since last asked, each with the page it was on (the panel's poll).
+        pub fn take_added(&self) -> Vec<(Pick, String)> {
+            std::mem::take(&mut *self.added.borrow_mut())
         }
 
         /// Where it opened, or where `navigate` last sent it.
@@ -1036,6 +1272,9 @@ mod other {
         pub fn take_clicked(&self) -> bool {
             false
         }
+        pub fn take_added(&self) -> Vec<(super::Pick, String)> {
+            vec![]
+        }
     }
 
     pub fn sweep() -> impl gpui::IntoElement {
@@ -1088,6 +1327,23 @@ mod tests {
         assert_eq!(p.page_frame(true), (0., -20., 400., 300.));
         let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800. };
         assert!(!gone.shows(), "scrolled out of its clip");
+    }
+
+    #[test]
+    fn a_picked_element_reads_in_a_reply_as_swifts_page_refs() {
+        let pick = Pick::of(r##"{"selector": "#pricing > p:nth-of-type(2)", "text": "Plans from $9"}"##).expect("the picker's note");
+        assert_eq!(pick.line(), "`#pricing > p:nth-of-type(2)` “Plans from $9”");
+        assert_eq!(Pick::of(r#"{"selector": "img", "text": ""}"#).map(|p| p.line()).as_deref(), Some("`img`"), "no words: the selector alone");
+        assert_eq!(Pick::of(r#"{"selector": ""}"#), None);
+        assert_eq!(Pick::of("not json"), None);
+        let page = "https://example.com/pricing#top";
+        let one = adding(&pick, page, "");
+        assert_eq!(one, "On https://example.com/pricing:\n- `#pricing > p:nth-of-type(2)` “Plans from $9” ", "the page once, without its #fragment");
+        let h1 = Pick { selector: "h1".into(), text: "Pricing".into() };
+        assert_eq!(adding(&h1, page, &one), format!("{}\n- `h1` “Pricing” ", one.trim_end()), "a second element: its line, the page not again");
+        assert_eq!(adding(&h1, page, "Can you check  "), "Can you check\nOn https://example.com/pricing:\n- `h1` “Pricing” ", "after your words");
+        assert_eq!(reference(&h1, page), "On https://example.com/pricing:\n- `h1` “Pricing”");
+        assert!(PICK_SCRIPT.contains("mbPick.postMessage(JSON.stringify(") && PICK_SCRIPT.contains("ACCENT"), "the script sends JSON text, its outline coloured here");
     }
 
     #[test]
