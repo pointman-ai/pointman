@@ -801,6 +801,17 @@ impl FixtureApprovals {
         Ok(())
     }
 
+    /// Remove (Settings › Account, VEL-105 step 2): the owner's check, then the device off your list, and those it let
+    /// in with it, as core takes them out.
+    pub fn remove(&mut self, devices: &[pb::Device], id: &str) -> Result<(), String> {
+        let d = devices.iter().find(|d| d.id == id).ok_or("That device isn't on your list any more.")?;
+        self.ask(&remove_reason(d))?;
+        let with = crate::account::leaving_with(d, devices);
+        self.devices_done.push((id.to_string(), false));
+        self.devices_done.extend(with.iter().filter(|x| !x.current).map(|x| (x.id.clone(), false)));
+        Ok(())
+    }
+
     /// Deny: unsigned, no check; only an open card.
     pub fn deny(&mut self, id: &str, now: f64) -> Result<(), String> {
         let a = self.kept.get(id).cloned().ok_or("That approval isn't here any more.")?;

@@ -13,6 +13,9 @@
 //! - **Let in:** the owner's check, then `device.join` signed by this Mac with no machine (JoinDevice).
 //! - **Not mine:** the owner's check (Swift's remove asks it too), then the waiting device off your list, unsigned
 //!   (DeleteDevice), and its own sign-in ended when it has one (DeleteApp).
+//! - **Settings › Account (step 2):** Pair a Device's code (CreatePairing); Remove (Not mine's, and for a device that's
+//!   in, `device.leave` signed by this Mac: LeaveDevice); Sign Out on another app (DeleteApp); Sign Out of this Mac
+//!   (Next's kept token forgotten, the client handed none, so core's next refusal signs it out, as VEL-87's).
 
 use std::sync::Arc;
 
@@ -21,7 +24,7 @@ use next_board::pb;
 use pointman_client::Client;
 use serde_json::{Value, json};
 
-use crate::writes::{Work, send_work, words};
+use crate::writes::{Job, Work, send, send_work, words};
 use crate::{LiveBoard, Shared, State, call, call_as, posts};
 
 /// What the live board keeps for approvals and the let-in sheet: one field of `State`.
@@ -34,7 +37,17 @@ pub(crate) struct Approvals {
     pub devices_stale: bool,
     /// the owner's check: None asks the system's; a test's own otherwise (`LiveBoard::with_owner_check`)
     pub check: Option<next_device::owner::Check>,
+    /// step 2: Pair a Device's code once core has answered
+    pub pairing: Option<Result<next_board::account::Pairing, String>>,
+    /// the apps signed in as you (ListApps), read with the devices; None until then
+    pub apps: Option<Vec<pb::App>>,
+    /// Sign Out of this Mac: what forgets the kept token (None: the Keychain's item); and that it's been done
+    pub forget_token: Option<TokenForget>,
+    pub signed_out_here: bool,
 }
+
+/// What forgets Next's kept token for the board (the Keychain item, or a test's stand-in).
+pub(crate) type TokenForget = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 /// Now, in unix seconds with its fraction (a card's expiry has milliseconds).
 pub(crate) fn now() -> f64 {
@@ -49,6 +62,12 @@ impl LiveBoard {
     /// Uses `check` for the owner's check in place of the system's (tests: it answers at once).
     pub fn with_owner_check(self, check: next_device::owner::Check) -> LiveBoard {
         self.shared.state.lock().unwrap().approvals.check = Some(check);
+        self
+    }
+
+    /// Uses `forget` in place of the Keychain when this Mac signs out (tests).
+    pub fn with_token_forgetter(self, forget: impl Fn() -> Result<(), String> + Send + Sync + 'static) -> LiveBoard {
+        self.shared.state.lock().unwrap().approvals.forget_token = Some(Arc::new(forget));
         self
     }
 }
@@ -95,8 +114,16 @@ pub(crate) fn devices_changed(shared: &Shared) {
     }
 }
 
-/// Your devices read again (ListDevices), for the let-in sheet.
+/// Your devices read again (ListDevices), for the let-in sheet and Settings › Account, and the apps signed in as you
+/// with them (ListApps).
 pub(crate) fn reload_devices(shared: &Arc<Shared>, client: &Client) {
+    send_work(shared, client, Work::Run {
+        run: Box::new(|_, c| call(c, "ListApps", json!({}))),
+        back: Box::new(|_, _| None),
+        took: Box::new(|st, v| {
+            st.approvals.apps = Some(serde_json::from_value(v["apps"].clone()).unwrap_or_default());
+        }),
+    });
     send_work(shared, client, Work::Run {
         run: Box::new(|_, c| call(c, "ListDevices", json!({"page": {"limit": 200}}))),
         // a list that didn't come keeps the one here; the sheet says "…" until one has
@@ -274,24 +301,46 @@ pub(crate) fn let_in(shared: &Arc<Shared>, client: &Client, id: &str) -> Result<
     Ok(())
 }
 
-/// Not mine (see the top of this file).
+/// Not mine (see the top of this file): Remove, for a device that isn't in.
 pub(crate) fn not_mine(shared: &Arc<Shared>, client: &Client, id: &str) -> Result<(), String> {
-    let (d, app, check) = {
+    {
+        let st = shared.state.lock().unwrap();
+        let devices = st.approvals.devices.clone().unwrap_or_default();
+        let d = devices.iter().find(|d| d.id == id).ok_or(DEVICE_GONE)?;
+        if rules::is_in(d) {
+            return Err(format!("{} is in: remove it in Settings › Account.", rules::device_name(d)));
+        }
+    }
+    remove(shared, client, id, rules::NOT_MINE_REFUSED)
+}
+
+/// Remove (Settings › Account): the owner's check, then `device.leave` signed by this Mac for a device that's in
+/// (LeaveDevice) or the device forgotten unsigned for one that isn't (DeleteDevice), and its own sign-in ended
+/// (DeleteApp) when it has one. `refused`: its line's start when core turns it down.
+pub(crate) fn remove_device(shared: &Arc<Shared>, client: &Client, id: &str) -> Result<(), String> {
+    remove(shared, client, id, next_board::account::REMOVE_REFUSED)
+}
+
+fn remove(shared: &Arc<Shared>, client: &Client, id: &str, refused: &'static str) -> Result<(), String> {
+    let (d, app, leaving, check) = {
         let st = shared.state.lock().unwrap();
         let devices = st.approvals.devices.clone().unwrap_or_default();
         let d = devices.iter().find(|d| d.id == id).cloned().ok_or(DEVICE_GONE)?;
-        if rules::is_in(&d) {
-            return Err(format!("{} is in: remove it in Settings › Account.", rules::device_name(&d)));
-        }
-        let app = rules::signs_out(&d, &devices);
-        (d, app, check_of(&st))
+        let app = match next_board::account::sign_in_of(&d, &devices) {
+            next_board::account::SignIn::SignsOut(app) => Some(app),
+            _ => None,
+        };
+        let leaving: Vec<String> = next_board::account::leaving_with(&d, &devices).into_iter().map(|x| x.id).collect();
+        (d, app, leaving, check_of(&st))
     };
+    // one that's in leaves signed by this Mac: none to sign with, nothing changes
+    let key = if rules::is_in(&d) { Some(posts::signer(shared).ok_or(rules::NO_KEY)?) } else { None };
     let (shared, client) = (shared.clone(), client.clone());
     std::thread::Builder::new()
-        .name("not-mine-check".into())
+        .name("remove-check".into())
         .spawn(move || {
             if let Err(why) = check(rules::remove_reason(&d).as_str()) {
-                shared.state.lock().unwrap().refused.push(format!("{}: {why}", rules::NOT_MINE_REFUSED));
+                shared.state.lock().unwrap().refused.push(format!("{refused}: {why}"));
                 shared.changed();
                 return;
             }
@@ -299,7 +348,17 @@ pub(crate) fn not_mine(shared: &Arc<Shared>, client: &Client, id: &str) -> Resul
             let (id_back, id_took, name_back) = (d.id.clone(), d.id.clone(), name.clone());
             send_work(&shared, &client, Work::Run {
                 run: Box::new(move |_, c| {
-                    call::<Value>(c, "DeleteDevice", json!({"device": {"id": d.id}}))?;
+                    match key {
+                        Some(k) => {
+                            let ws = workspace(c)?;
+                            let payload = next_device::payload(&ws, None, &rules::leave_fields(&d), next_device::now(), &next_device::nonce());
+                            let signed = k.sign(&payload).map_err(|e| e.to_string())?.json();
+                            call::<Value>(c, "LeaveDevice", rules::device_request(&d.id, signed))?;
+                        }
+                        None => {
+                            call::<Value>(c, "DeleteDevice", json!({"device": {"id": d.id}}))?;
+                        }
+                    }
                     if let Some(app) = app {
                         call::<Value>(c, "DeleteApp", json!({"app": {"id": app}})).map_err(|e| rules::still_signed_in(&name, &words(&e)))?;
                     }
@@ -313,16 +372,78 @@ pub(crate) fn not_mine(shared: &Arc<Shared>, client: &Client, id: &str) -> Resul
                         }
                         return Some(e.to_string());
                     }
-                    Some(format!("{}: {}", rules::NOT_MINE_REFUSED, words(e)))
+                    Some(format!("{refused}: {}", words(e)))
                 }),
                 took: Box::new(move |st, _| {
                     if let Some(list) = st.approvals.devices.as_mut() {
-                        list.retain(|x| x.id != id_took);
+                        list.retain(|x| x.id != id_took && !leaving.contains(&x.id));
                     }
+                    st.approvals.devices_stale = true;
                 }),
             });
         })
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- Settings › Account (step 2)
+
+/// Pair a Device's code (CreatePairing): it comes as `pairing`, a refusal there and as a line.
+pub(crate) fn make_pairing(shared: &Arc<Shared>, client: &Client) {
+    shared.state.lock().unwrap().approvals.pairing = None;
+    send_work(shared, client, Work::Run {
+        run: Box::new(|_, c| call(c, "CreatePairing", json!({"pairing": {}}))),
+        back: Box::new(|st, e| {
+            st.approvals.pairing = Some(Err(words(e)));
+            Some(format!("{}: {}", next_board::account::PAIR_REFUSED, words(e)))
+        }),
+        took: Box::new(|st, v| {
+            st.approvals.pairing = match serde_json::from_value::<pb::Pairing>(v["pairing"].clone()) {
+                Ok(p) if !p.link.is_empty() => Some(Ok(next_board::account::Pairing::of(&p, now()))),
+                _ => Some(Err("Core made no code.".into())),
+            };
+        }),
+    });
+}
+
+/// Sign Out on another app (DeleteApp): off the list once core says so; a refusal as a line.
+pub(crate) fn sign_out_app(shared: &Arc<Shared>, client: &Client, id: &str) -> Result<(), String> {
+    {
+        let st = shared.state.lock().unwrap();
+        let a = st.approvals.apps.as_ref().and_then(|l| l.iter().find(|a| a.id == id)).ok_or("That app isn't signed in any more.")?;
+        if a.current {
+            return Err("That's this app: use Sign Out of This Mac.".into());
+        }
+    }
+    let gone = id.to_string();
+    send(shared, client, Job {
+        method: "DeleteApp",
+        req: json!({"app": {"id": id}}),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{}: {}", next_board::account::SIGN_OUT_APP_REFUSED, words(e)))),
+        took: Box::new(move |st, _| {
+            if let Some(list) = st.approvals.apps.as_mut() {
+                list.retain(|a| a.id != gone);
+            }
+        }),
+    });
+    Ok(())
+}
+
+/// Sign Out of this Mac (SignOutSection): Next's kept token forgotten (`forget`), and the client handed none, so the
+/// board asks to sign in again (`signed_out`). The device key stays, as Swift's unpair leaves it.
+pub(crate) fn sign_out_here(shared: &Shared, client: &Client, address: &str) -> Result<(), String> {
+    let forget = shared.state.lock().unwrap().approvals.forget_token.clone();
+    match forget {
+        Some(f) => f()?,
+        None => {
+            let host = crate::sign_in::address(address)?;
+            next_device::set_keychain_item(crate::board::TOKEN_SERVICE, &host, b"").map_err(|e| format!("Next couldn't forget its sign-in: {e}"))?;
+        }
+    }
+    client.set_token("");
+    shared.state.lock().unwrap().approvals.signed_out_here = true;
+    shared.changed();
     Ok(())
 }
 
@@ -387,7 +508,19 @@ mod tests {
                 }
                 ("GET", "/v1/me/devices") => (200, json!({"devices": [
                     {"id": "dev_11", "label": "James's Mac mini", "state": "STATE_ROOT", "fingerprint": "1A2B-3C4D-5E6F-7A8B", "current": true, "app": {"id": "app_1"}},
-                    {"id": "dev_13", "label": "James's iPad", "state": "STATE_WAITING", "fingerprint": "C0FF-EE12-3456-7890", "key": "BAAA", "app": {"id": "app_7"}}]})),
+                    {"id": "dev_13", "label": "James's iPad", "state": "STATE_WAITING", "fingerprint": "C0FF-EE12-3456-7890", "key": "BAAA", "app": {"id": "app_7"}},
+                    {"id": "dev_12", "label": "James's iPhone", "state": "STATE_JOINED", "fingerprint": "9F8E-7D6C-5B4A-3928", "approvedBy": "1A2B-3C4D-5E6F-7A8B"},
+                    {"id": "dev_15", "label": "James's old Mac", "state": "STATE_JOINED", "fingerprint": "AAAA-BBBB-CCCC-DDDD", "approvedBy": "9F8E-7D6C-5B4A-3928"}]})),
+                ("GET", "/v1/me/apps") => (200, json!({"apps": [{"id": "app_1", "name": "Mac mini (Pointman Next)", "current": true},
+                    {"id": "app_7", "name": "James's iPad", "current": false}]})),
+                ("POST", "/v1/me/pairings") => {
+                    if s != 200 {
+                        return (s, json!({"error": {"code": "forbidden", "message": "not an owner"}}));
+                    }
+                    (200, json!({"pairing": {"code": "ABC123", "link": "pointman://pair?url=https%3A%2F%2Fpointman.ai&code=ABC123",
+                        "expiresAt": next_board::approvals::written((next_board::unix_now() + 600, 0))}}))
+                }
+                ("POST", r) if r.ends_with(":leave") => (s, if s == 200 { json!({"device": {"id": "dev_12"}}) } else { json!({"error": {"code": "conflict", "message": "no"}}) }),
                 ("POST", r) if r.ends_with(":approve") || r.ends_with(":deny") || r.ends_with(":join") => {
                     if s != 200 {
                         return (s, json!({"error": {"code": "conflict", "message": "it's denied: nothing to approve"}}));
@@ -537,6 +670,85 @@ mod tests {
         assert_eq!(asked.lock().unwrap().clone(), vec!["remove James's iPad".to_string()]);
         until("off the list", || b.devices().iter().all(|d| d.id != "dev_13"));
         assert!(b.not_my_device("dev_11").is_err(), "this Mac is in");
+    }
+
+    /// Step 2: Pair a Device's code comes from CreatePairing with its link and ten minutes; a refusal says core's words.
+    #[test]
+    fn pair_a_device_makes_a_code() {
+        let (mut b, seen, status, _, _, _) = board(Ok(()));
+        b.make_pairing().unwrap();
+        until("the code", || b.pairing().is_some());
+        let p = b.pairing().unwrap().unwrap();
+        assert_eq!(p.code, "ABC123");
+        assert!(p.link.starts_with("pointman://pair?") && p.left(now()).is_some_and(|l| l > 590 && l <= 600));
+        assert!(seen.lock().unwrap().iter().any(|(m, path, _)| m == "POST" && path == "/v1/me/pairings"));
+        // (422: a 401 or 403 would read as core refusing the token itself)
+        status.store(422, Ordering::SeqCst);
+        b.make_pairing().unwrap();
+        until("the refusal", || matches!(b.pairing(), Some(Err(_))));
+        assert_eq!(b.pairing(), Some(Err("not an owner".into())));
+        assert_eq!(b.take_refused(), vec![format!("{}: not an owner", next_board::account::PAIR_REFUSED)]);
+    }
+
+    /// Remove on a device that's in asks the owner, then signs device.leave (no machine) and sends LeaveDevice; the
+    /// devices it let in come off with it. Cancelled, nothing's signed or sent.
+    #[test]
+    fn remove_signs_a_leave_for_a_device_thats_in() {
+        let (mut b, seen, _, asked, public, fp) = board(Ok(()));
+        b.reload_devices();
+        until("the devices", || b.devices_loaded() && b.devices().len() == 4);
+        b.remove_device("dev_12").unwrap();
+        until("LeaveDevice", || !writes(&seen).is_empty());
+        let (m, path, req) = writes(&seen)[0].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/me/devices/dev_12:leave"));
+        let p = signed_payload(&req, &public, &fp);
+        assert_eq!(p, json!({"op": "device.leave", "device": "9F8E-7D6C-5B4A-3928", "ws": "ws_1", "ts": p["ts"], "nonce": p["nonce"]}));
+        assert_eq!(asked.lock().unwrap().clone(), vec!["remove James's iPhone".to_string()]);
+        until("off the list, with the Mac it let in", || b.devices().iter().all(|d| d.id != "dev_12" && d.id != "dev_15"));
+        // cancelled: nothing
+        let (mut b, seen, _, _, _, _) = board(Err(next_device::owner::CANCELLED.into()));
+        b.reload_devices();
+        until("the devices", || b.devices_loaded());
+        b.remove_device("dev_12").unwrap();
+        until("the line", || !b.shared.state.lock().unwrap().refused.is_empty());
+        assert_eq!(b.take_refused(), vec![format!("{}: Cancelled.", next_board::account::REMOVE_REFUSED)]);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(writes(&seen).is_empty());
+    }
+
+    /// Sign Out on another app sends DeleteApp and takes it off the list; this app's isn't Sign Out's; a refusal says
+    /// core's words and leaves it.
+    #[test]
+    fn sign_out_on_another_app() {
+        let (mut b, seen, status, _, _, _) = board(Ok(()));
+        b.reload_devices();
+        until("the apps", || b.apps().len() == 2);
+        assert!(b.sign_out_app("app_1").is_err(), "this app: Sign Out of This Mac");
+        status.store(409, Ordering::SeqCst);
+        b.sign_out_app("app_7").unwrap();
+        until("the line", || !b.shared.state.lock().unwrap().refused.is_empty());
+        assert!(b.take_refused()[0].starts_with(next_board::account::SIGN_OUT_APP_REFUSED));
+        assert_eq!(b.apps().len(), 2, "still there");
+        status.store(200, Ordering::SeqCst);
+        b.sign_out_app("app_7").unwrap();
+        until("off the list", || b.apps().iter().all(|a| a.id != "app_7"));
+        assert!(writes(&seen).iter().any(|(m, path, _)| m == "DELETE" && path == "/v1/me/apps/app_7"));
+    }
+
+    /// Sign Out of this Mac forgets the kept token (a stand-in here, never the Keychain) and the board is signed out.
+    #[test]
+    fn sign_out_of_this_mac_forgets_the_token() {
+        let (b, _, _, _, _, _) = board(Ok(()));
+        let forgot = Arc::new(Mutex::new(0));
+        let f2 = forgot.clone();
+        let mut b = b.with_token_forgetter(move || {
+            *f2.lock().unwrap() += 1;
+            Ok(())
+        });
+        assert!(!b.signed_out());
+        b.sign_out_here().unwrap();
+        assert_eq!(*forgot.lock().unwrap(), 1, "the token forgotten");
+        assert!(b.signed_out(), "the app asks to sign in again");
     }
 
     /// Held to the scratch thread or read-only, none of these goes: refused before anything is asked.

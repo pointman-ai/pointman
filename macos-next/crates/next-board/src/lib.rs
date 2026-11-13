@@ -66,6 +66,7 @@ pub mod call_room;
 pub mod calls;
 pub mod calls_fixture;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+pub mod account;
 pub mod approvals;
 // ---- end of step 1
 //
@@ -1752,6 +1753,27 @@ pub trait Board {
     fn devices_loaded(&self) -> bool {
         true
     }
+    /// VEL-105 step 2: Pair a Device's code made (CreatePairing); it comes as `pairing`, a refusal there too
+    fn make_pairing(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The code made last: None until one's asked for and core has answered; Err: core's words
+    fn pairing(&self) -> Option<Result<account::Pairing, String>> {
+        None
+    }
+    /// Remove a device: the owner's check, then LeaveDevice signed by this Mac for one that's in or DeleteDevice for
+    /// one that isn't, and its own sign-in ended (DeleteApp) when it has one; a refusal comes back as a line
+    fn remove_device(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Sign Out on another app (DeleteApp), at once; a refusal comes back as a line
+    fn sign_out_app(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Sign Out of this Mac: Next forgets its token and signs out of the board (`signed_out`); its device key stays
+    fn sign_out_here(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -1929,6 +1951,8 @@ pub struct FixtureBoard {
     /// the approvals and what was done to them and to waiting devices (approvals.rs); none unless asked for
     /// (`with_approvals`, or POINTMAN_NEXT_APPROVALS=1 for stills), so other tests' counts stay as they are
     pub approvals: approvals::FixtureApprovals,
+    /// VEL-105 step 2: Account's writes (account.rs)
+    pub account: account::FixtureAccount,
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2147,6 +2171,7 @@ impl FixtureBoard {
             reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
             // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
             approvals: approvals_from_env(),
+            account: Default::default(),
             // ---- end of step 1
             //
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2961,7 +2986,7 @@ impl Board for FixtureBoard {
     }
 
     fn apps(&self) -> Vec<pb::App> {
-        settings_fixture::apps()
+        self.account.apps(settings_fixture::apps())
     }
 
     fn nodes(&self) -> Vec<Node> {
@@ -3736,6 +3761,41 @@ impl Board for FixtureBoard {
         self.approvals.not_mine(&devices, id)?;
         self.changes += 1;
         Ok(())
+    }
+
+    fn make_pairing(&mut self) -> Result<(), String> {
+        let done = self.account.make_pairing(unix_now() as f64);
+        self.changes += 1;
+        done
+    }
+
+    fn pairing(&self) -> Option<Result<account::Pairing, String>> {
+        self.account.pairing.clone()
+    }
+
+    fn remove_device(&mut self, id: &str) -> Result<(), String> {
+        let devices = self.devices();
+        self.approvals.remove(&devices, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn sign_out_app(&mut self, id: &str) -> Result<(), String> {
+        let apps = self.apps();
+        self.account.sign_out_app(&apps, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn sign_out_here(&mut self) -> Result<(), String> {
+        self.account.signed_out_here = true;
+        self.changes += 1;
+        Ok(())
+    }
+
+    // signed out of this Mac (Sign Out of This Mac…): the app asks to sign in again, as after core refused the token
+    fn signed_out(&self) -> bool {
+        self.account.signed_out_here
     }
     // ---- end of step 1
     //

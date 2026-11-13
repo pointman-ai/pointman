@@ -2114,7 +2114,8 @@ impl Board for LiveBoard {
 
     /// Core refused its token and the Keychain had no other (pointman-client's auth.rs, VEL-87).
     fn signed_out(&self) -> bool {
-        self.client.signed_out()
+        // VEL-105: or signed out of this Mac in Settings › Account (approvals.rs)
+        self.client.signed_out() || self.shared.state.lock().unwrap().approvals.signed_out_here
     }
 
     /// The Keychain read again after a pairing: a new token goes on at once (the stream connects, everything reloads).
@@ -2904,6 +2905,41 @@ impl Board for LiveBoard {
 
     fn devices_loaded(&self) -> bool {
         self.shared.state.lock().unwrap().approvals.devices.is_some()
+    }
+
+    fn make_pairing(&mut self) -> Result<(), String> {
+        if let Some(why) = self.withheld("making a pairing code", None) {
+            return Err(why);
+        }
+        approvals::make_pairing(&self.shared, &self.client);
+        Ok(())
+    }
+
+    fn pairing(&self) -> Option<Result<next_board::account::Pairing, String>> {
+        self.shared.state.lock().unwrap().approvals.pairing.clone()
+    }
+
+    fn remove_device(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("removing a device", None) {
+            return Err(why);
+        }
+        approvals::remove_device(&self.shared, &self.client, id)
+    }
+
+    fn sign_out_app(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("signing an app out", None) {
+            return Err(why);
+        }
+        approvals::sign_out_app(&self.shared, &self.client, id)
+    }
+
+    fn sign_out_here(&mut self) -> Result<(), String> {
+        approvals::sign_out_here(&self.shared, &self.client, &self.address)
+    }
+
+    // the apps signed in as you, read with your devices (Settings › Account)
+    fn apps(&self) -> Vec<next_board::pb::App> {
+        self.shared.state.lock().unwrap().approvals.apps.clone().unwrap_or_default()
     }
 
     // your devices as the let-in sheet last read them; read again when one changed since

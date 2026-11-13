@@ -531,8 +531,10 @@ impl Root {
     pub(super) fn not_mine_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let devices = self.board.borrow().devices();
         let Some(d) = devices.iter().find(|d| d.id == id) else { return };
-        let title = remove_title(d, &devices);
-        let answer = window.prompt(PromptLevel::Warning, &format!("Remove {}?", rules::device_name(d)), Some(&removing(d, &devices)), &[title, "Cancel"], cx);
+        // Settings › Account's Remove words (next-board's account.rs), as Swift's confirmation shares them
+        let title = next_board::account::remove_title(d, &devices);
+        let words = next_board::account::removing(d, &devices);
+        let answer = window.prompt(PromptLevel::Warning, &next_board::account::remove_ask(d), Some(&words), &[title, "Cancel"], cx);
         let id = id.to_string();
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
@@ -573,20 +575,6 @@ fn device_words(d: &pb::Device) -> String {
         "Its key is {}. Let it in only if that's what it shows: it can then open terminals and act on your machines.",
         d.fingerprint
     )
-}
-
-/// Not mine's button, as Swift's DevicesSection.removeTitle: "Remove and Sign Out" when its own sign-in ends with it.
-fn remove_title(d: &pb::Device, devices: &[pb::Device]) -> &'static str {
-    if rules::signs_out(d, devices).is_some() { "Remove and Sign Out" } else { "Remove" }
-}
-
-/// What Remove says it does, before it's done (DevicesSection.removing, for a device that isn't in).
-fn removing(d: &pb::Device, devices: &[pb::Device]) -> String {
-    let name = rules::device_name(d);
-    if rules::signs_out(d, devices).is_some() {
-        return format!("{name} comes off your list and is signed out of the board: it needs a new pairing to come back.");
-    }
-    format!("{name} comes off your list. If it's yours, it shows again when its app next starts.")
 }
 
 /// This Mac's offset from UTC at `t`, in seconds east (next-trace's tz_offset).
@@ -743,13 +731,13 @@ mod tests {
     fn not_mines_confirmation_says_what_it_does() {
         let mut devices = next_board::FixtureBoard::new().devices();
         let ipad = devices.iter().find(|d| d.id == "dev_13").unwrap().clone();
-        assert_eq!(remove_title(&ipad, &devices), "Remove");
-        assert_eq!(removing(&ipad, &devices), "James's iPad comes off your list. If it's yours, it shows again when its app next starts.");
+        assert_eq!(next_board::account::remove_title(&ipad, &devices), "Remove");
+        assert_eq!(next_board::account::removing(&ipad, &devices), "James's iPad comes off your list. If it's yours, it shows again when its app next starts.");
         let mut with_app = serde_json::to_value(&ipad).unwrap();
         with_app["app"] = serde_json::json!({"id": "app_7"});
         let ipad: pb::Device = serde_json::from_value(with_app).unwrap();
         devices.retain(|d| d.id != "dev_13");
         devices.push(ipad.clone());
-        assert_eq!(remove_title(&ipad, &devices), "Remove and Sign Out");
+        assert_eq!(next_board::account::remove_title(&ipad, &devices), "Remove and Sign Out");
     }
 }
