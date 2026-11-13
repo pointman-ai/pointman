@@ -15,7 +15,10 @@ item's access list, and the answer @mentions it, which wakes it to use_secret or
 A login with several values (MB-926; James, thread 40337 [56910]: a form's fields should be what the agent asks
 for): the agent names them in `fields`, {name, title?, plain?, optional?}, at most 12. They're kept as
 `secret_request.fields`, and the card's Add it opens the open form with those rows first; the item is sealed as one
-record, {"kind":"env","vars":{NAME: value},"plain":[shown names]}, as an extension's open form seals it.
+record, {"kind":"env","vars":{NAME: value},"plain":[shown names]}, as an extension's open form seals it. Stored, it
+isn't shared with the asker: its extension reads it on its node, as it does one the person added themselves, and the
+form tells them a hidden value is never shown to the agent. An agent that needs the values asks again, which is the
+"Let @agent use it" decision, the person's explicit yes.
 """
 
 from __future__ import annotations
@@ -155,7 +158,8 @@ def check(conn, post_id: int, name: str) -> None:
 
 def answered(conn, secret, by: int) -> int | None:
     """A version answering a request went live (inside the caller's transaction): the asker is given
-    access, the card says who stored it, and a reply from them @mentions the asker. Returns the reply."""
+    access (not for an ask with `fields`: that's a login for an extension, which reads it on its node), the card says
+    who stored it, and a reply from them @mentions the asker. Returns the reply."""
     post_id = secret["message_id"]
     m = board.message(conn, post_id) if post_id else None
     meta = db.loads(m["meta"], {}) or {} if m else {}
@@ -165,15 +169,19 @@ def answered(conn, secret, by: int) -> int | None:
     asker = board.member_by_handle(conn, req["by"])
     if asker is None:
         return None
-    vault.give(conn, secret["item"], asker["id"], by)
+    for_extension = bool(req.get("fields"))
+    if not for_extension:
+        vault.give(conn, secret["item"], asker["id"], by)
     who = board.member(conn, by)["handle"]
     req.update(status="stored", stored_by=who, version=secret["version"])
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post_id))
     # under the card, in its side thread (its own when it's in the main stream; James, 649 [35011], MB-866)
     under = {} if m["deleted"] else {"reply_to": post_id, "side_of": m["side_of"] or m["id"]}
-    return board.post(conn, m["channel_id"], by,
-                      f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it "
-                      "by name.", thread_id=m["thread_id"] or m["id"], **under)
+    text = (f"@{req['by']} **{req['name']}** is in the vault for its extension: use it by its label (browser.run's "
+            "login). It isn't shared with you; ask_secret it again if you need the values yourself."
+            if for_extension else
+            f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it by name.")
+    return board.post(conn, m["channel_id"], by, text, thread_id=m["thread_id"] or m["id"], **under)
 
 
 def out(meta: dict) -> dict | None:

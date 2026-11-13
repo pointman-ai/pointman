@@ -298,8 +298,28 @@ def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
     assert r.status_code == 200, r.text
     got = c.get(f"{NEXT}/posts/{card['id']}", headers=james).json()["post"]
     assert ask_of(got)["state"] == "STATE_ANSWERED" and ask_of(got)["secret"]["fields"] == fields, got
-    # as any request's, the asker is given the item (unlike one added with /browser add: only its person)
-    assert access(env, "browser.spark-prod-demo") == ["james", "scene"]
+    # a login for its extension isn't shared with the asker, as one added with /browser add isn't; the reply says so
+    assert access(env, "browser.spark-prod-demo") == ["james"]
+    sql = db.connect(env["data"] / "board.db")
+    said = sql.execute("SELECT body FROM messages WHERE reply_to = ? ORDER BY id DESC LIMIT 1",
+                       (int(card["id"].split("_")[1]),)).fetchone()[0]
+    assert said == ("@scene **browser.spark-prod-demo** is in the vault for its extension: use it by its label "
+                    "(browser.run's login). It isn't shared with you; ask_secret it again if you need the values "
+                    "yourself."), said
+    # asking again is the person's explicit yes: "Let @scene use it"
+    r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo:ask", headers=scene, json={**ask, "fields": []})
+    assert r.status_code == 200 and r.json()["stored"] is True, r.text
+    # an ask without fields still gives the asker the item
+    plain = next(p for p in c.get(f"{NEXT}/posts", headers=james, params={"thread": f"thr_{root}", "limit": 20}
+                                  ).json()["posts"] if "ask" in str(p.get("blocks")) and
+                 ask_of(p)["secret"]["name"] == "GRAFANA_API_KEY")
+    made = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY/versions", headers=app,
+                  json={"request": {"id": plain["id"]}}).json()["secretVersion"]
+    r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal", headers=app,
+               json={"seals": [{"machine": {"name": "studio"}, "sealed": "S"}, {"machine": {"name": "nixos"},
+                                                                                "sealed": "N"}]})
+    assert r.status_code == 200, r.text
+    assert access(env, "GRAFANA_API_KEY") == ["james", "scene"]
 
 
 def test_a_sign_in_starts_at_the_page_typed_and_may_sign_in_in_a_pane(env):  # noqa: F811
