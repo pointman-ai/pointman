@@ -25,7 +25,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Corner, Edges, Keystroke, Pixels, Point, Window, anchored, point, prelude::*, px};
+use gpui::{AnyElement, Context, Corner, Edges, Keystroke, Pixels, Point, Window, anchored, point, prelude::*, px};
 use next_board::calls::{self as board_calls, CallStore, Phase, Toggle};
 use next_call::bar::{self, Bar, BarAct};
 use next_call::start::{self, Asked, Click, Picker};
