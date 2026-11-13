@@ -153,6 +153,8 @@ pub struct ReplyBox {
     error: Option<String>,
     /// a private command's answer (/token, /member), for you only, above the box until closed
     answer: Option<Answer>,
+    /// where a long answer is scrolled to (⇞ ⇟ from the box)
+    answer_scroll: gpui::ScrollHandle,
     /// dd-tasks: what it's called in place of "Reply to …" (a task card's "Comment on VEL-40"; named.rs)
     called: Option<String>,
     /// files going up: the chips are drawn again on a timer while any is (VEL-84)
@@ -321,6 +323,7 @@ impl ReplyBox {
             vim: None,
             error: None,
             answer: None,
+            answer_scroll: gpui::ScrollHandle::new(),
             called: None,
             watching: false,
             send_when_up: None,
@@ -556,6 +559,7 @@ impl ReplyBox {
             match ran {
                 Ok(reply) => {
                     self.answer = Some(Answer { command: name, reply });
+                    self.answer_scroll = gpui::ScrollHandle::new();
                     self.error = None;
                     if let Some(v) = self.vim.as_mut() {
                         v.reset();
@@ -696,6 +700,25 @@ impl ReplyBox {
     /// binds, Esc and Return among them, go on as they did. In insert mode the box types them.
     fn vim_key(&mut self, e: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let m = &e.keystroke.modifiers;
+        // an answer above the box takes ⇞ ⇟ (a page of it) and ⌥⌘C (Copy) from the box, no pointer needed (VEL-129)
+        if self.answer.is_some() {
+            let page = match (e.keystroke.key.as_str(), m.modified()) {
+                ("pageup", false) => 1.,
+                ("pagedown", false) => -1.,
+                ("c", true) if m.platform && m.alt && !m.shift && !m.control => {
+                    self.copy_answer(cx);
+                    return cx.stop_propagation();
+                }
+                _ => 0.,
+            };
+            if page != 0. {
+                let h = &self.answer_scroll;
+                let to = h.offset().y + h.bounds().size.height * 0.85 * page;
+                h.set_offset(gpui::point(h.offset().x, to.clamp(-h.max_offset().height, px(0.))));
+                cx.notify();
+                return cx.stop_propagation();
+            }
+        }
         if self.vim.is_none() || m.platform || m.control || m.function || self.input.read(cx).is_composing() {
             return;
         }
@@ -933,6 +956,8 @@ impl ReplyBox {
     fn answer_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let a = self.answer.clone()?;
         let p = palette(cx);
+        // more than its height shows: known once it's drawn, and guessed from its lines before
+        let long = self.answer_scroll.max_offset().height > px(0.) || a.reply.lines().count() > ANSWER_MOST as usize;
         let small = |id: u64, name: &'static str, label: &'static str| {
             div().id(name).relative().flex_none().px_1().cursor_pointer().text_color(p.dim).child(track(&self.rects, id)).child(label)
         };
@@ -957,11 +982,12 @@ impl ReplyBox {
                         .text_xs()
                         .text_color(p.dim)
                         .child(div().flex_1().child(format!("/{}: only you see this", a.command)))
-                        .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
+                        .when(long, |d| d.child("\u{21DE} \u{21DF} scroll"))
+                        .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy \u{2325}\u{2318}C").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
                         .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
                 )
                 // a long one (/secrets list: the whole vault) scrolls in its own height, the box staying on screen (VEL-129)
-                .child(div().id("reply-answer-body").max_h(rems(ANSWER_MOST)).overflow_y_scroll().text_sm().child(answer_markdown(&a.reply, &p, self.board.clone(), &self.target.thread)))
+                .child(div().id("reply-answer-body").max_h(rems(ANSWER_MOST)).overflow_y_scroll().track_scroll(&self.answer_scroll).text_sm().child(answer_markdown(&a.reply, &p, self.board.clone(), &self.target.thread)))
                 .into_any_element(),
         )
     }
@@ -1642,8 +1668,19 @@ mod tests {
         let rem = cx.update(|window, _| f32::from(window.rem_size())) as f64;
         assert!(tall > rem * 8. && tall < rem * (ANSWER_MOST as f64 + 4.), "{tall} pt tall");
         assert!(took < std::time::Duration::from_millis(500), "drawn in {took:?}");
-        view.update(cx, |r, cx| r.copy_answer(cx));
+        // ⇟ and ⇞ from the box scroll it a page, stopping at its ends; ⌥⌘C is Copy
+        let top = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| f32::from(r.answer_scroll.offset().y));
+        cx.simulate_keystrokes("pagedown");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let one = top(cx);
+        assert!(one < -(rem as f32) * 8., "a page down: {one}");
+        cx.simulate_keystrokes("pagedown");
+        assert!(top(cx) < one);
+        cx.simulate_keystrokes("pageup pageup pageup");
+        assert_eq!(top(cx), 0., "and back to its top, no further");
+        cx.simulate_keystrokes("alt-cmd-c");
         assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(reply), "Copy takes all of it");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "", "none of them typed");
     }
 
     #[gpui::test]
