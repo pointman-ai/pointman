@@ -3045,7 +3045,7 @@ impl Root {
     /// sends `tap "added"` (secret_form.rs).
     pub(super) fn pane_credential(&mut self, v: &Entity<next_panes::PanesView>, e: &next_panes::PanesEvent, cx: &mut Context<Self>) {
         if let next_panes::PanesEvent::Credential { form, label, pane, block } = e {
-            self.want_credential_form(form.clone(), label.clone(), (v.downgrade(), pane.clone(), block.clone()), cx);
+            self.want_credential_form(form.clone(), label.clone(), Some((v.downgrade(), pane.clone(), block.clone())), cx);
         }
     }
 

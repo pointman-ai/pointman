@@ -77,17 +77,18 @@ impl Root {
         cx.notify();
     }
 
-    /// VEL-103: a pane's credential block's Add: the form opens in the next frame; once it's stored, the pane that asked
-    /// (`pane`: its view, the pane's id and the block's) sends its extension `tap "added"`.
+    /// VEL-103: an extension's credential form (a pane's credential block's Add, or Machines' Fix): the sheet opens in
+    /// the next frame; once it's stored, the pane that asked, if one did (`pane`: its view, the pane's id and the
+    /// block's), sends its extension `tap "added"`.
     pub(crate) fn want_credential_form(
         &mut self,
         form: ExtensionForm,
         label: Option<String>,
-        pane: (WeakEntity<next_panes::PanesView>, String, String),
+        pane: Option<(WeakEntity<next_panes::PanesView>, String, String)>,
         cx: &mut Context<Self>,
     ) {
         self.secret_wanted = Some(Asked { name: form.form.item.clone(), thread: self.current_thread(), form: Some(form), label, ..Default::default() });
-        self.credential_for = Some(pane);
+        self.credential_for = pane;
         cx.notify();
     }
 
@@ -330,7 +331,7 @@ mod tests {
         let board: next_board::SharedBoard = fixture.clone();
         let panes = cx.update(|_, cx| next_panes::view(board, cx));
         let form = next_board::ext_forms::fixture().remove(0);
-        root.update(cx, |r, cx| r.want_credential_form(form, None, (panes.downgrade(), "pane_1".into(), "token".into()), cx));
+        root.update(cx, |r, cx| r.want_credential_form(form, None, Some((panes.downgrade(), "pane_1".into(), "token".into())), cx));
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| (r.sheet.as_ref().map(|s| s.kind), r.sheet_title())), (Some(Kind::Credential), "Add a Claude account".to_string()));
         assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().map(|s| (s.fields.len(), s.at))), Some((3, 0)), "label, value, who else; the keys in the label");
@@ -363,7 +364,7 @@ mod tests {
         let board: next_board::SharedBoard = fixture.clone();
         let panes = cx.update(|_, cx| next_panes::view(board, cx));
         let form = next_board::ext_forms::fixture().remove(1);
-        root.update(cx, |r, cx| r.want_credential_form(form, None, (panes.downgrade(), "pane_1".into(), "key".into()), cx));
+        root.update(cx, |r, cx| r.want_credential_form(form, None, Some((panes.downgrade(), "pane_1".into(), "key".into())), cx));
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.sheet.as_ref().map(|s| (s.fields.len(), s.at))), Some((2, 0)), "the value, then who else");
         cx.simulate_input("xai-1");
