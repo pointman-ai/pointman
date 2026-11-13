@@ -600,9 +600,13 @@ fn position(cols: &[Column], id: &str) -> Option<(usize, usize)> {
     cols.iter().enumerate().find_map(|(c, col)| col.cards.iter().position(|x| x.id == id).map(|r| (c, r)))
 }
 
-/// What a click on a board's control does: what ↩ on it does.
+/// What a click on a board's control does: what ↩ on it does. `cx.listener`'s body, written out: the closure
+/// `listener` gives carries `cx`'s borrow in its type, which `use<>` refuses (E0700); this one holds only the view.
 fn click(tile: TileId, spot: Spot, cx: &Context<PanesView>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<> {
-    cx.listener(move |v: &mut PanesView, _: &ClickEvent, window, cx| v.board_press(tile, spot.clone(), Some(window), cx))
+    let view = cx.entity().downgrade();
+    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+        view.update(cx, |v, cx| v.board_press(tile, spot.clone(), Some(window), cx)).ok();
+    }
 }
 
 /// One of a board's boxes. Return and Esc (and a picker's ↑ ↓) come back to the view as `Ev`s, with the box they're
