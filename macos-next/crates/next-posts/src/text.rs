@@ -325,6 +325,13 @@ pub(crate) fn md_blocks(src: &str, p: &Palette, ctx: &Rc<PostCtx>, post: &str, b
                 .into_any_element(),
             Block::Code { language, text } => crate::blocks::code_card_in(&text, language.as_deref(), p, id, region.map(|(post, r)| (ctx, post, r))),
             Block::Rule => div().h(px(1.)).my(rems(0.3)).bg(p.edge).into_any_element(),
+            // a table, as wide as its cells or its rows stacked (table.rs)
+            Block::Table { header, align, rows } => div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(crate::table::table(header, rows, align, p, ctx, format!("{post}-b{block_ix}-t{i}"), false))
+                .into_any_element(),
         };
         col = col.child(el);
     }

@@ -95,8 +95,16 @@ pub fn copy_tables_title(n: usize) -> &'static str {
     if n == 1 { "Copy Table" } else { "Copy Tables" }
 }
 
-/// A markdown row's cells: between its pipes, `\|` kept as a pipe, each trimmed, its marks off.
-fn cells(line: &str) -> Vec<String> {
+/// How a column's cells line up: its delimiter's colons (`:--`, `:-:`, `--:`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Leading,
+    Center,
+    Trailing,
+}
+
+/// A markdown row's cells, as written: between its pipes, `\|` kept as a pipe, each trimmed (PostSegments.cells).
+pub fn table_cells(line: &str) -> Vec<String> {
     let s = line.trim();
     let s = s.strip_prefix('|').unwrap_or(s);
     let s = s.strip_suffix('|').filter(|r| !r.ends_with('\\')).unwrap_or(s);
@@ -112,7 +120,7 @@ fn cells(line: &str) -> Vec<String> {
             c => out.last_mut().unwrap().push(c),
         }
     }
-    out.iter().map(|c| plain(c.trim())).collect()
+    out.iter().map(|c| c.trim().to_string()).collect()
 }
 
 /// A cell's words without markdown's marks: bold, italic, code, strike, and a link's words for the link.
@@ -130,21 +138,51 @@ fn plain(s: &str) -> String {
     t
 }
 
-/// A delimiter row under a header of `n` cells: only pipes, dashes, colons and spaces, a dash in each of its `n` cells.
-fn delimiter(line: &str, n: usize) -> bool {
+/// The row under a table's header (`|---|:--:|--:|`): each column's alignment, or None if it isn't one
+/// (PostSegments.delimiters).
+fn aligns(line: &str) -> Option<Vec<Align>> {
     let s = line.trim();
-    s.contains('-') && s.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) && {
-        let c = cells(s);
-        c.len() == n && c.iter().all(|c| c.contains('-'))
+    if !s.contains('|') || !s.contains('-') {
+        return None;
     }
+    let one = |c: &str| {
+        let dashes = c.trim_matches(':');
+        (!dashes.is_empty() && dashes.chars().all(|d| d == '-')).then(|| match (c.starts_with(':'), c.ends_with(':')) {
+            (true, true) => Align::Center,
+            (false, true) => Align::Trailing,
+            _ => Align::Leading,
+        })
+    };
+    table_cells(s).iter().map(|c| one(c)).collect()
 }
 
-/// The tables in some markdown: a row of cells, a delimiter row under it, then its rows to the first line with no pipe;
-/// none inside fenced code.
+/// A table's start, as the Mac app finds one (PostSegments.split): `line` has a pipe, and `next` is a delimiter row
+/// with as many cells. Its header's cells, as written, and its columns' alignments.
+pub fn table_head(line: &str, next: &str) -> Option<(Vec<String>, Vec<Align>)> {
+    let align = line.contains('|').then(|| aligns(next)).flatten()?;
+    let header = table_cells(line);
+    (header.len() == align.len()).then_some((header, align))
+}
+
+/// A row of a table whose header has `n` cells: its first `n`, filled to `n`; None: the table has ended (a blank line,
+/// or one with no pipe).
+pub fn table_row(line: &str, n: usize) -> Option<Vec<String>> {
+    let s = line.trim();
+    if s.is_empty() || !s.contains('|') {
+        return None;
+    }
+    let mut c = table_cells(s);
+    c.resize(n, String::new());
+    Some(c)
+}
+
+/// The tables in some markdown, their cells' marks off: a row of cells, a delimiter row under it, then its rows to the
+/// first blank line or line with no pipe; none inside fenced code.
 pub fn markdown_tables(md: &str) -> Vec<(Vec<String>, Vec<Vec<String>>)> {
     let lines: Vec<&str> = md.lines().collect();
     let mut out = vec![];
     let (mut i, mut fence) = (0, None::<&str>);
+    let plain_row = |r: Vec<String>| r.iter().map(|c| plain(c)).collect::<Vec<_>>();
     while i < lines.len() {
         let l = lines[i].trim_start();
         if let Some(f) = fence {
@@ -159,18 +197,14 @@ pub fn markdown_tables(md: &str) -> Vec<(Vec<String>, Vec<Vec<String>>)> {
             i += 1;
             continue;
         }
-        let row = |s: &str| s.contains('|') && !s.trim().is_empty();
-        let header = if row(l) { cells(l) } else { vec![] };
-        if !header.is_empty() && i + 1 < lines.len() && delimiter(lines[i + 1], header.len()) {
+        if let Some((header, _)) = lines.get(i + 1).and_then(|n| table_head(l, n)) {
             let mut body = vec![];
             i += 2;
-            while i < lines.len() && row(lines[i]) {
-                let mut r = cells(lines[i]);
-                r.resize(header.len(), String::new());
-                body.push(r);
+            while let Some(r) = lines.get(i).and_then(|l| table_row(l, header.len())) {
+                body.push(plain_row(r));
                 i += 1;
             }
-            out.push((header, body));
+            out.push((plain_row(header), body));
             continue;
         }
         i += 1;

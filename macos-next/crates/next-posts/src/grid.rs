@@ -239,7 +239,7 @@ impl Element for Grid {
         let Some((ctx, key, _)) = self.picks.clone() else { return };
         let words: Vec<Vec<String>> =
             std::iter::once(&self.header).chain(self.rows.iter()).map(|r| r.iter().map(|w| w.to_string()).collect()).collect();
-        ctx.tables.borrow_mut().insert(key.clone(), crate::select::TableMap { cells: places.clone(), words });
+        ctx.tables.borrow_mut().insert(key.clone(), crate::select::TableMap { cells: places.clone(), words, labels: vec![] });
         if let Some(hitbox) = hitbox.clone() {
             let (c, k, cells) = (ctx.clone(), key.clone(), places.clone());
             window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, window, cx| {

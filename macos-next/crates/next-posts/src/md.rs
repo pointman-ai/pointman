@@ -7,6 +7,9 @@
 
 use std::ops::Range;
 
+pub use next_board::post_copy::Align;
+use next_board::post_copy::{table_head, table_row};
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpanKind {
     Bold,
@@ -40,6 +43,23 @@ pub enum Block {
     Quote(Inline),
     Code { language: Option<String>, text: String },
     Rule,
+    /// a pipe table (PostTables.swift): its header's cells, each column's alignment, its rows (as many cells each)
+    Table { header: Vec<Inline>, align: Vec<Align>, rows: Vec<Vec<Inline>> },
+}
+
+impl Block {
+    /// A table's cells as one run of words, a space between each: where h/l find its links (ring.rs).
+    pub fn joined(&self) -> Inline {
+        let mut out = Inline::default();
+        let Block::Table { header, rows, .. } = self else { return out };
+        for c in header.iter().chain(rows.iter().flatten()) {
+            let at = out.text.len();
+            out.text.push_str(&c.text);
+            out.text.push(' ');
+            out.spans.extend(c.spans.iter().map(|s| Span { range: s.range.start + at..s.range.end + at, kind: s.kind.clone() }));
+        }
+        out
+    }
 }
 
 /// Core's mark on some words: where they are in the source (chars), what they say, and what they name.
@@ -226,6 +246,16 @@ pub fn blocks(src: &str) -> Vec<Block> {
                 code.push(l);
             }
             out.push(Block::Code { language, text: code.join("\n") });
+        } else if let Some((head, align)) = lines.peek().and_then(|next| table_head(t, next)) {
+            // a table cuts its paragraph where it starts, as the Mac app's PostSegments.split does
+            flush(&mut para, &mut out);
+            lines.next();
+            let mut rows = vec![];
+            while let Some(r) = lines.peek().and_then(|l| table_row(l, head.len())) {
+                rows.push(r.iter().map(|c| inline(c)).collect());
+                lines.next();
+            }
+            out.push(Block::Table { header: head.iter().map(|c| inline(c)).collect(), align, rows });
         } else if t.is_empty() {
             flush(&mut para, &mut out);
         } else if let Some((level, rest)) = heading(t) {
@@ -544,6 +574,38 @@ mod tests {
     fn an_unfinished_fence_runs_to_the_end() {
         let b = blocks("```\nabc");
         assert_eq!(b, vec![Block::Code { language: None, text: "abc".into() }]);
+    }
+
+    /// VEL-122: a pipe table between paragraphs is a table, the words before and after it kept in place, its cells'
+    /// marks drawn (bold, code, links), a delimiter's colons aligning its columns, a short row filled and a long one
+    /// cut to the header's width (MacAppTests' PostSegments cases).
+    #[test]
+    fn a_table_between_paragraphs() {
+        let b = blocks("Before it.\n| Check | **Result** |\n|:---|--:|\n| `iOS` | [pass](https://x) |\n| Mac |\n\nAfter it.");
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert!(matches!(&b[0], Block::Para(p) if p.text == "Before it."));
+        let Block::Table { header, align, rows } = &b[1] else { panic!("a table: {b:?}") };
+        let words = |r: &[Inline]| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
+        assert_eq!(words(header), ["Check", "Result"]);
+        assert_eq!(header[1].spans[0].kind, SpanKind::Bold);
+        assert_eq!(align, &[Align::Leading, Align::Trailing]);
+        assert_eq!(rows.iter().map(|r| words(r)).collect::<Vec<_>>(), [["iOS", "pass"], ["Mac", ""]]);
+        assert_eq!((&rows[0][0].spans[0].kind, &rows[0][1].spans[0].kind), (&SpanKind::Code, &SpanKind::Link("https://x".into())));
+        assert!(matches!(&b[2], Block::Para(p) if p.text == "After it."));
+        assert!(b[1].joined().spans.iter().any(|s| s.kind == SpanKind::Link("https://x".into())), "its links ring with the post's");
+        let Block::Table { rows, .. } = &blocks("a | b\n--|--\n1 |\n1 | 2 | 3")[0] else { panic!("no outer pipes: a table") };
+        assert_eq!(rows.iter().map(|r| words(r)).collect::<Vec<_>>(), [["1", ""], ["1", "2"]]);
+    }
+
+    /// A malformed table stays words: no delimiter row, a delimiter with another number of cells, one that isn't
+    /// dashes, and one in fenced code.
+    #[test]
+    fn a_malformed_table_stays_text() {
+        for src in ["| a | b |\n| 1 | 2 |", "| a | b |\n|---|\n| 1 | 2 |", "| a | b |\n| x-y | z |", "a | b, no delimiter"] {
+            assert!(blocks(src).iter().all(|b| matches!(b, Block::Para(_))), "{src:?}: {:?}", blocks(src));
+        }
+        let fenced = blocks("```\n| a | b |\n|---|---|\n```");
+        assert!(matches!(&fenced[..], [Block::Code { text, .. }] if text == "| a | b |\n|---|---|"), "{fenced:?}");
     }
 
     #[test]

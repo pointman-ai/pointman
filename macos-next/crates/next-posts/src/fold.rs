@@ -41,19 +41,39 @@ pub fn is_long(post: &Post) -> bool {
 /// The first `most` lines of `text` (wrapped lines counted as `lines` counts them), and how many it used. A line
 /// that runs past the fold is cut at the letters that fit, with "…"; all of it fitting gives the text as it is.
 pub fn cut(text: &str, most: usize) -> (String, usize) {
+    use next_board::post_copy::{table_head, table_row};
+    let lines: Vec<&str> = text.split('\n').collect();
     let mut out = String::new();
     let mut used = 0;
-    for (i, line) in text.split('\n').enumerate() {
-        if used >= most {
+    // in a table: its lines so far (1 its header, 2 its delimiter row, 3 its first row…), and whether it began above
+    // the fold
+    let (mut table, mut began) = (0, false);
+    for (i, line) in lines.iter().enumerate() {
+        table = if table == 1 {
+            2
+        } else if table >= 2 && table_row(line, 1).is_some() {
+            table + 1
+        } else if lines.get(i + 1).is_some_and(|n| table_head(line, n).is_some()) {
+            began = used < most;
+            1
+        } else {
+            0
+        };
+        let n = line.chars().count().div_ceil(CHARS_PER_LINE).max(1);
+        // a table at the fold shows its header and first row, and only whole rows (PostShape.shown: max(1, left - 2))
+        let first = began && (1..=3).contains(&table);
+        if used >= most && !first {
             return (out.trim_end().to_string(), used);
+        }
+        if table > 3 && used + n > most {
+            return (out.trim_end().to_string(), most);
         }
         if i > 0 {
             out.push('\n');
         }
-        let n = line.chars().count().div_ceil(CHARS_PER_LINE).max(1);
-        if used + n <= most {
+        if used + n <= most || table > 0 {
             out.push_str(line);
-            used += n;
+            used = (used + n).min(most);
         } else {
             out.extend(line.chars().take((most - used) * CHARS_PER_LINE));
             // "…" on the last letter shown: after a space it is a word of its own, alone on a line when the line is full
@@ -152,6 +172,18 @@ mod tests {
     fn cut_drops_blank_lines_at_the_fold() {
         let (shown, _) = cut("one\n\n\n\nfive", 3);
         assert_eq!(shown, "one");
+    }
+
+    /// VEL-122: a table at the fold shows its header and first row, only whole rows, and nothing under it (the Mac's
+    /// PostShape.shown); one starting below the fold isn't shown.
+    #[test]
+    fn a_table_at_the_fold_keeps_its_header_and_a_row() {
+        let table = "| Check | Result |\n|---|---|\n| one | 1 |\n| two | 2 |\n| three | 3 |";
+        let text = format!("a\nb\nc\nd\ne\nf\n{table}\nafter");
+        assert_eq!(cut(&text, 8), ("a\nb\nc\nd\ne\nf\n| Check | Result |\n|---|---|\n| one | 1 |".to_string(), 8), "two lines left: a row, no less");
+        assert_eq!(cut(&text, 10).0, "a\nb\nc\nd\ne\nf\n| Check | Result |\n|---|---|\n| one | 1 |\n| two | 2 |", "whole rows to the fold");
+        assert_eq!(cut(&format!("{table}\nafter"), 20).0, format!("{table}\nafter"), "it fits: as it is");
+        assert_eq!(cut(&format!("1\n2\n3\n4\n5\n6\n7\n8\n{table}"), 8).0, "1\n2\n3\n4\n5\n6\n7\n8", "below the fold: not shown");
     }
 
     #[test]
