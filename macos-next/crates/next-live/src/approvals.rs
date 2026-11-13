@@ -48,6 +48,8 @@ pub(crate) struct Approvals {
     pub signed_out_here: bool,
     /// you as GetMe has you, read with your devices and after your picture changes (Settings › Account's card)
     pub profile: Option<pb::Member>,
+    /// step 4: the last sign-in started, by its extension's id, and where it got to
+    pub sign_in: Option<(String, Result<next_board::agents_writes::SignIn, String>)>,
 }
 
 /// What forgets Next's kept token for the board (the Keychain item, or a test's stand-in).
@@ -422,6 +424,43 @@ pub(crate) fn set_avatar(shared: &Arc<Shared>, client: &Client, path: &std::path
     Ok(())
 }
 
+// ---------------------------------------------------------------- Settings › Agents (step 4)
+
+/// An extension added to machines (InstallExtension) or taken off them (UninstallExtension); the list read again once
+/// core says so, a refusal as a line.
+pub(crate) fn change_extension(shared: &Arc<Shared>, client: &Client, id: &str, change: next_board::agents_writes::Change) {
+    use next_board::agents_writes::{self as aw, Change};
+    let (method, machines, refused) = match change {
+        Change::Add(m) => ("InstallExtension", m, aw::ADD_REFUSED),
+        Change::Remove(m) => ("UninstallExtension", m, aw::REMOVE_REFUSED),
+    };
+    let s2 = shared.clone();
+    send(shared, client, Job {
+        method,
+        req: aw::change_request(id, &machines),
+        late: None,
+        back: Box::new(move |_, e| Some(format!("{refused}: {}", words(e)))),
+        took: Box::new(move |_, _| s2.want(crate::Want::Extensions)),
+    });
+}
+
+/// Sign in to an extension or an MCP server (CreateSignIn): where it got to comes as `sign_in`.
+pub(crate) fn start_sign_in(shared: &Arc<Shared>, client: &Client, id: &str) {
+    use next_board::agents_writes::{self as aw, SignIn};
+    shared.state.lock().unwrap().approvals.sign_in = None;
+    let (i1, i2) = (id.to_string(), id.to_string());
+    send(shared, client, Job {
+        method: "CreateSignIn",
+        req: json!({"extension": {"id": id}}),
+        late: None,
+        back: Box::new(move |st, e| {
+            st.approvals.sign_in = Some((i1, Err(words(e))));
+            Some(format!("{}: {}", aw::SIGN_IN_REFUSED, words(e)))
+        }),
+        took: Box::new(move |st, v| st.approvals.sign_in = Some((i2, Ok(SignIn::of(&v["signIn"]))))),
+    });
+}
+
 /// Your picture taken off (DeleteAvatar). Then you're read again.
 pub(crate) fn remove_avatar(shared: &Arc<Shared>, client: &Client) {
     let (s2, c2) = (shared.clone(), client.clone());
@@ -567,6 +606,10 @@ mod tests {
                     (200, json!({"pairing": {"code": "ABC123", "link": "pointman://pair?url=https%3A%2F%2Fpointman.ai&code=ABC123",
                         "expiresAt": next_board::approvals::written((next_board::unix_now() + 600, 0))}}))
                 }
+                ("POST", r) if r.ends_with(":install") || r.ends_with(":uninstall") => {
+                    (s, if s == 200 { json!({"extension": {"id": "linear"}}) } else { json!({"error": {"code": "forbidden_role", "message": "an owner's"}}) })
+                }
+                ("POST", "/v1/workspaces/ws_1/signIns") => (200, json!({"signIn": {"id": "sgn_1", "state": "STATE_WAITING", "url": "https://linear.app/oauth?x=1"}})),
                 ("POST", r) if r.ends_with(":leave") => (s, if s == 200 { json!({"device": {"id": "dev_12"}}) } else { json!({"error": {"code": "conflict", "message": "no"}}) }),
                 ("POST", r) if r.ends_with(":approve") || r.ends_with(":deny") || r.ends_with(":join") => {
                     if s != 200 {
@@ -796,6 +839,29 @@ mod tests {
         b.sign_out_here().unwrap();
         assert_eq!(*forgot.lock().unwrap(), 1, "the token forgotten");
         assert!(b.signed_out(), "the app asks to sign in again");
+    }
+
+    /// Step 4: an extension added to one machine (InstallExtension with its node), taken off every one
+    /// (UninstallExtension, no nodes), a refusal in core's words; a sign-in's link as CreateSignIn gives it.
+    #[test]
+    fn extensions_change_machines_and_sign_in() {
+        use next_board::agents_writes::{Change, SignIn};
+        let (mut b, seen, status, _, _, _) = board(Ok(()));
+        b.change_extension("linear", Change::Add(Some(vec!["nixos".into()]))).unwrap();
+        b.change_extension("linear", Change::Remove(None)).unwrap();
+        until("both", || writes(&seen).len() == 2);
+        let w = writes(&seen);
+        assert_eq!((w[0].1.as_str(), w[0].2["nodes"].clone()), ("/v1/workspaces/ws_1/extensions/linear:install", json!([{"name": "nixos"}])));
+        assert_eq!(w[1].1, "/v1/workspaces/ws_1/extensions/linear:uninstall");
+        assert!(w[1].2.get("nodes").is_none(), "every node");
+        status.store(422, Ordering::SeqCst);
+        b.change_extension("linear", Change::Add(None)).unwrap();
+        until("the line", || !b.shared.state.lock().unwrap().refused.is_empty());
+        assert_eq!(b.take_refused(), vec![format!("{}: an owner's", next_board::agents_writes::ADD_REFUSED)]);
+        status.store(200, Ordering::SeqCst);
+        b.start_sign_in("linear").unwrap();
+        until("the sign-in", || b.sign_in().is_some());
+        assert_eq!(b.sign_in(), Some(("linear".to_string(), Ok(SignIn::Link("https://linear.app/oauth?x=1".into())))));
     }
 
     /// Held to the scratch thread or read-only, none of these goes: refused before anything is asked.

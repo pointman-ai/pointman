@@ -67,6 +67,7 @@ pub mod calls;
 pub mod calls_fixture;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
 pub mod account;
+pub mod agents_writes;
 pub mod approvals;
 // ---- end of step 1
 //
@@ -1783,6 +1784,23 @@ pub trait Board {
     fn remove_avatar(&mut self) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// VEL-105 step 4: the agents held back from your panes (`app.panes.blocked`), as core reads them
+    fn panes_blocked(&self) -> Vec<String> {
+        vec![]
+    }
+    /// An extension added to every machine (None) or these (InstallExtension), or taken off them (UninstallExtension):
+    /// shown once core says so, a refusal as a line
+    fn change_extension(&mut self, _id: &str, _change: agents_writes::Change) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Sign in to an extension or an MCP server (CreateSignIn): its answer comes as `sign_in`
+    fn start_sign_in(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The last sign-in started and where it got to, by the extension's id; Err: core's words
+    fn sign_in(&self) -> Option<(String, Result<agents_writes::SignIn, String>)> {
+        None
+    }
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -1962,6 +1980,8 @@ pub struct FixtureBoard {
     pub approvals: approvals::FixtureApprovals,
     /// VEL-105 step 2: Account's writes (account.rs)
     pub account: account::FixtureAccount,
+    /// VEL-105 step 4: Agents' adds, removes and sign-ins (agents_writes.rs)
+    pub agents: agents_writes::FixtureAgents,
     // ---- end of step 1
     //
     // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -2181,6 +2201,7 @@ impl FixtureBoard {
             // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
             approvals: approvals_from_env(),
             account: Default::default(),
+            agents: Default::default(),
             // ---- end of step 1
             //
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
@@ -3818,6 +3839,26 @@ impl Board for FixtureBoard {
         self.account.avatar = Some(None);
         self.changes += 1;
         Ok(())
+    }
+
+    fn panes_blocked(&self) -> Vec<String> {
+        self.shown().panes_blocked
+    }
+
+    fn change_extension(&mut self, id: &str, change: agents_writes::Change) -> Result<(), String> {
+        self.agents.change(id, change)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn start_sign_in(&mut self, id: &str) -> Result<(), String> {
+        let done = self.agents.start_sign_in(id);
+        self.changes += 1;
+        done
+    }
+
+    fn sign_in(&self) -> Option<(String, Result<agents_writes::SignIn, String>)> {
+        self.agents.sign_in.clone()
     }
     // ---- end of step 1
     //

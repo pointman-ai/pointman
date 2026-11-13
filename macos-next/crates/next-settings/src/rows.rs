@@ -40,6 +40,9 @@ pub struct Data {
     pub mac_updates: bool,
     /// whether agents may arrange your panes (`app.panes.agents`; dd-panes)
     pub panes_agents: bool,
+    /// VEL-105 step 4: the agents held back from your panes, and the workspace's agents' handles (agents.rs)
+    pub panes_blocked: Vec<String>,
+    pub agent_handles: Vec<String>,
     /// the vault's items: their names, kinds, who can use them, last use and expiry are shown (a note is the item's
     /// page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
@@ -65,6 +68,8 @@ pub struct Data {
     pub security: crate::security::Here,
     /// dd-notify (VEL-105 step 2): what Account has up, kept while the board is read again (account.rs)
     pub account: crate::account::Here,
+    /// dd-notify (VEL-105 step 4): what Agents has up (agents.rs)
+    pub agents: crate::agents::Here,
 }
 
 /// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
@@ -119,6 +124,12 @@ impl Data {
             look_config: board.look_config(),
             mac_updates: board.mac_updates(),
             panes_agents: board.panes_agents(),
+            panes_blocked: board.panes_blocked(),
+            agent_handles: {
+                let mut h: Vec<String> = board.members().iter().filter(|m| m.kind == pb::member::Kind::KIND_AGENT).map(|m| m.handle.clone()).collect();
+                h.sort();
+                h
+            },
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
@@ -133,6 +144,7 @@ impl Data {
             test_board: None,
             security: Default::default(),
             account: Default::default(),
+            agents: Default::default(),
         }
     }
 
@@ -877,9 +889,15 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::section("Extensions"));
             for (i, e) in ordered(&rest).iter().enumerate() {
                 let id = (i == 0).then(|| "agents.extensions".to_string());
-                // an MCP server as Swift's McpServerRow: Return opens its form, ⌫ removes it (mcp_form.rs)
-                out.push(if next_board::mcp_writes::is_server(e) { crate::mcp_form::server_row(e, id, data) } else { extension_row(e, id) });
+                // an MCP server as Swift's McpServerRow: Return opens its form, ⌫ removes it (mcp_form.rs); any other
+                // extension a stop of its own, whose Return opens its menu (agents.rs, VEL-105)
+                out.push(if next_board::mcp_writes::is_server(e) {
+                    crate::mcp_form::server_row(e, id, data)
+                } else {
+                    extension_row(e, id.or_else(|| Some(format!("{}{}", crate::agents::EXTENSION, e.id))))
+                });
             }
+            crate::agents::extensions_line(data, &mut out);
             if rest.is_empty() {
                 out.push(Row::info(Some("agents.extensions".into()), "None yet", vec![], None));
             }
@@ -887,11 +905,12 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             if data.owns_workspace {
                 out.push(Row::stop(crate::mcp_form::ADD, Kind::Button { title: "Add MCP Server…".into(), role: ButtonRole::Plain, enabled: true }));
             }
-            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos. Adding an extension to a machine, removing one, and signing in: not in Pointman Next yet."));
+            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos; any other's Return signs in to it, adds it to your machines or takes it off them."));
             // dd-panes: PaneSettings.swift's AgentPanesSection, as a plain row (its look is loupe's)
             out.push(Row::section("Panes"));
             out.push(Row::stop("agents.panes", Kind::Toggle { title: "Let agents arrange my panes".into(), on: data.panes_agents }));
-            out.push(Row::note("Agents open, move and close panes on your screen to show you what they're on: a page, a thread, a shell to type in. Off, they can't, and they're told so. Holding back one agent, and Allow for one held back: not in Pointman Next yet."));
+            // VEL-105 step 4: Not @handle for each held back, Not this agent…, Swift's footer (agents.rs)
+            crate::agents::panes_rows(data, &mut out);
             if !profiles.is_empty() {
                 out.push(Row::section("Agent profiles"));
                 for (i, e) in ordered(&profiles).iter().enumerate() {

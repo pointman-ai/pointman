@@ -44,6 +44,8 @@ pub struct Shown {
     pub mac_updates: bool,
     /// Settings › Agents & Extensions › "Let agents arrange my panes" (`app.panes.agents`; dd-panes)
     pub panes_agents: bool,
+    /// VEL-105: the agents held back from your panes (`app.panes.blocked`), as core reads the list
+    pub panes_blocked: Vec<String>,
     /// your keys: each `app.keys.<id>` that's a list, its strings (Keys.swift's `keys(_:for:)`; anything else is the
     /// action's own keys)
     pub keys: std::collections::HashMap<String, Vec<String>>,
@@ -61,6 +63,7 @@ impl Shown {
             mac_updates: values.get(MAC_UPDATES_KEY).and_then(Value::as_bool).unwrap_or(true),
             // unset is on, as core reads it (pane_agents.allowed)
             panes_agents: values.get(crate::arranged::AGENTS_KEY).and_then(Value::as_bool).unwrap_or(true),
+            panes_blocked: crate::agents_writes::blocked_of(values.get(crate::arranged::BLOCKED_KEY)),
             keys: values
                 .iter()
                 .filter(|(k, _)| k.starts_with(KEYS_PREFIX))
@@ -82,6 +85,7 @@ impl Shown {
             VIGNETTE_KEY => Value::from(self.look_config.vignette),
             MAC_UPDATES_KEY => Value::from(self.mac_updates),
             crate::arranged::AGENTS_KEY => Value::from(self.panes_agents),
+            crate::arranged::BLOCKED_KEY => Value::from(self.panes_blocked.clone()),
             // not set: null, so a refused first key is taken off again
             k if k.starts_with(KEYS_PREFIX) => self.keys.get(k).map_or(Value::Null, |l| Value::from(l.clone())),
             _ => return None,
@@ -106,6 +110,7 @@ impl Shown {
             VIGNETTE_KEY => self.look_config.vignette = read.look_config.vignette,
             MAC_UPDATES_KEY => self.mac_updates = read.mac_updates,
             crate::arranged::AGENTS_KEY => self.panes_agents = read.panes_agents,
+            crate::arranged::BLOCKED_KEY => self.panes_blocked = read.panes_blocked,
             k if k.starts_with(KEYS_PREFIX) => match read.keys.get(k) {
                 Some(l) => {
                     self.keys.insert(k.to_string(), l.clone());
@@ -185,6 +190,7 @@ impl FixtureBoard {
             look_config: self.look_config.clone(),
             mac_updates: self.mac_updates,
             panes_agents: crate::arranged::fixture_agents(),
+            panes_blocked: crate::arranged::fixture_blocked(),
             keys: self.your_keys.clone(),
         }
     }
@@ -197,6 +203,7 @@ impl FixtureBoard {
         self.mac_updates = s.mac_updates;
         self.your_keys = s.keys;
         crate::arranged::fixture_agents_set(s.panes_agents);
+        crate::arranged::fixture_blocked_set(s.panes_blocked);
         self.changes += 1;
     }
 

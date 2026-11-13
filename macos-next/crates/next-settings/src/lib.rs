@@ -15,6 +15,8 @@
 pub mod awake;
 // dd-notify (VEL-105 step 2): Account's buttons, questions and Pair a Device's sheet
 pub mod account;
+// dd-notify (VEL-105 step 4): Agents' extension menu, holding back an agent, signing in
+pub mod agents;
 pub mod mcp_form;
 // dd-security (VEL-105 step 3): Privacy & Security's machine keys and vault
 pub mod security;
@@ -322,6 +324,8 @@ impl SettingsView {
                         v.rebuild(false);
                         cx.notify();
                     }
+                    // VEL-105 step 4: a sign-in's link opens once core has it (agents.rs)
+                    v.agents_follow(cx);
                 });
                 if followed.is_err() {
                     return;
@@ -431,12 +435,14 @@ impl SettingsView {
         let here = std::mem::take(&mut self.data.awake);
         // VEL-105 step 2: Account's question or sheet stays up while the board's read again (account.rs)
         let account = std::mem::take(&mut self.data.account);
+        let agents = std::mem::take(&mut self.data.agents);
         let security = security::keep(&mut self.data, &mut *self.board.borrow_mut());
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
         security::put(&mut self.data, &*board, security);
         self.data.account = account;
+        self.data.agents = agents;
         // your keys as core has them now (VEL-108)
         self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
@@ -474,6 +480,7 @@ impl SettingsView {
             self.data.awake.asking = false;
             self.security_show(page);
             self.account_show(page);
+            self.agents_show();
         }
         self.drop_mcp(cx);
         self.page = page;
@@ -489,6 +496,9 @@ impl SettingsView {
         if self.editing.is_some() || self.asking.is_some() || self.mcp.github || self.mcp.removing.is_some() || self.data.security.asking.is_some()
             || self.data.account.asking.is_some()
             || self.data.account.pairing
+            || self.data.agents.menu.is_some()
+            || self.data.agents.asking.is_some()
+            || self.data.agents.picker.is_some()
         {
             return;
         }
@@ -567,6 +577,10 @@ impl SettingsView {
         }
         // VEL-105 step 2: Account's buttons (account.rs)
         if self.page == Page::Account && row.id.as_deref().is_some_and(|id| self.account_activate(id, cx)) {
+            return;
+        }
+        // VEL-105 step 4: Agents' extension menus and held-back agents (agents.rs)
+        if self.page == Page::Agents && row.id.as_deref().is_some_and(|id| self.agents_activate(id, cx)) {
             return;
         }
         if self.page == Page::Security && row.id.as_deref().is_some_and(|id| self.security_activate(id, cx)) {
@@ -1178,6 +1192,10 @@ impl SettingsView {
         if let Some(handled) = self.account_key(&s, cx) {
             return handled;
         }
+        // VEL-105 step 4: Agents' menu, list and question; ⌫ on a held-back agent (agents.rs)
+        if let Some(handled) = self.agents_key(&s, cx) {
+            return handled;
+        }
         // the GitHub sheet, a removal's question, the MCP server form and its field (mcp_form.rs)
         if let Some(handled) = self.mcp_key(&s, window, cx) {
             return handled;
@@ -1493,6 +1511,9 @@ impl SettingsView {
             return vec![("↑↓", "pick"), ("⌥↑↓", "move"), ("Space", "hide or show"), ("Return", "save"), ("Esc", "cancel")];
         }
         if let Some(h) = self.account_hints() {
+            return h;
+        }
+        if let Some(h) = self.agents_hints() {
             return h;
         }
         if let Some(h) = self.mcp_hints() {
@@ -2069,6 +2090,7 @@ impl Render for SettingsView {
         let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
         let edit = self.editing.is_some().then(|| self.edit_el(&p, cx));
         let account = self.account_overlay(&p, cx);
+        let agents = self.agents_overlay(&p, cx);
         let mcp = self.mcp_overlay(&p, cx);
         let security = self.security_overlay(&p, cx);
         div()
@@ -2146,6 +2168,7 @@ impl Render for SettingsView {
             .children(ask)
             .children(edit)
             .children(account)
+            .children(agents)
             .children(mcp)
             .children(security)
     }
@@ -2622,6 +2645,7 @@ impl Screen for SettingsView {
             focus = Some(NodeId(A_ASK_YES));
         }
         self.account_fragment(&mut nodes, &mut kids, &mut focus, &rects);
+        self.agents_fragment(&mut nodes, &mut kids, &mut focus, &rects);
         self.mcp_fragment(&mut nodes, &mut kids, &mut focus, &rects);
         self.security_fragment(&mut nodes, &mut kids, &mut focus, &rects);
 
@@ -2694,6 +2718,9 @@ impl Screen for SettingsView {
             _ => None,
         };
         if let Some(r) = self.account_act(id, req.action, cx) {
+            return r;
+        }
+        if let Some(r) = self.agents_act(id, req.action, cx) {
             return r;
         }
         if let Some(r) = self.mcp_act(id, req.action, cx) {

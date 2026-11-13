@@ -239,6 +239,19 @@ pub fn fixture_agents_set(on: bool) {
     FIXTURE_AGENTS.with(|a| a.set(on));
 }
 
+thread_local! {
+    /// VEL-105: the fixture board's `app.panes.blocked`, beside its `app.panes.agents`
+    static FIXTURE_BLOCKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn fixture_blocked() -> Vec<String> {
+    FIXTURE_BLOCKED.with(|b| b.borrow().clone())
+}
+
+pub fn fixture_blocked_set(handles: Vec<String>) {
+    FIXTURE_BLOCKED.with(|b| *b.borrow_mut() = handles);
+}
+
 /// The panes the fixture board was told the person closed, oldest first (tests).
 pub fn fixture_closed() -> Vec<Map<String, Value>> {
     FIXTURE_CLOSED.with(|f| f.borrow().clone())

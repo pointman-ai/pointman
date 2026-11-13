@@ -2952,6 +2952,31 @@ impl Board for LiveBoard {
         Ok(())
     }
 
+    fn panes_blocked(&self) -> Vec<String> {
+        let st = self.shared.state.lock().unwrap();
+        next_board::config_writes::Shown::of(&st.config.as_ref().map(|c| c.values.clone()).unwrap_or_default()).panes_blocked
+    }
+
+    fn change_extension(&mut self, id: &str, change: next_board::agents_writes::Change) -> Result<(), String> {
+        if let Some(why) = self.withheld("changing an extension's machines", None) {
+            return Err(why);
+        }
+        approvals::change_extension(&self.shared, &self.client, id, change);
+        Ok(())
+    }
+
+    fn start_sign_in(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("signing in", None) {
+            return Err(why);
+        }
+        approvals::start_sign_in(&self.shared, &self.client, id);
+        Ok(())
+    }
+
+    fn sign_in(&self) -> Option<(String, Result<next_board::agents_writes::SignIn, String>)> {
+        self.shared.state.lock().unwrap().approvals.sign_in.clone()
+    }
+
     // you as GetMe last had you (Settings › Account's card), read with your devices
     fn profile(&self) -> Option<next_board::Member> {
         self.shared.state.lock().unwrap().approvals.profile.clone()
