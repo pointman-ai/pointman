@@ -638,7 +638,7 @@ impl SettingsView {
     /// Return on a button row.
     pub(crate) fn press_button(&mut self, id: &str, cx: &mut Context<Self>) {
         // VEL-105: a click (or VoiceOver's press) on Account's or Security's buttons does what Return does there
-        if self.account_activate(id, cx) || self.security_activate(id, cx) {
+        if self.account_activate(id, cx) || self.security_activate(id, cx) || self.agents_activate(id, cx) {
             return;
         }
         match id {
