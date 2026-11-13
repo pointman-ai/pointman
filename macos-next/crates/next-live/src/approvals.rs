@@ -503,6 +503,7 @@ mod tests {
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
 
+    use super::now;
     use crate::LiveBoard;
 
     fn until(what: &str, mut ok: impl FnMut() -> bool) {
