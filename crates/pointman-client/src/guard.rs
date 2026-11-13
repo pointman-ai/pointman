@@ -85,6 +85,11 @@ pub const READS: &[&str] = &[
     // Link to Task…'s suggestions (VEL-101): core's typed/posts.py `SuggestTasks` and server/post_tasks.py `suggest`
     // only SELECT (the post, its thread, the tasks near it) and ask the search service for meaning
     "SuggestTasks",
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // ---- end of step 3
 ];
 
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their

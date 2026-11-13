@@ -67,6 +67,11 @@ mod call_feed;
 mod call_path;
 mod call_share;
 mod call_sound;
+// ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+// ---- end of step 1
+//
+// ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+// ---- end of step 3
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -280,6 +285,11 @@ struct State {
     runs_asked: HashMap<String, Result<next_board::pb::Run, String>>,
     /// dd-tasks (VEL-104): how the last ListPostPins went, for Pinned's stale banner (pins.rs)
     pins_load: Option<ListLoad>,
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // ---- end of step 3
 }
 
 struct Shared {
@@ -2832,6 +2842,11 @@ impl Board for LiveBoard {
     fn share_camera(&mut self) -> Result<(), String> {
         call_share::camera(&self.shared, &self.client)
     }
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // ---- end of step 3
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.

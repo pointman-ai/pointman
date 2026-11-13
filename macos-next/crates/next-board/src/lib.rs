@@ -65,6 +65,11 @@ pub use uploads::UploadState;
 pub mod call_room;
 pub mod calls;
 pub mod calls_fixture;
+// ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+// ---- end of step 1
+//
+// ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+// ---- end of step 3
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
@@ -1703,6 +1708,11 @@ pub trait Board {
     }
     /// Your pins read again (Pinned's Retry)
     fn reload_pins(&mut self) {}
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // ---- end of step 3
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1835,6 +1845,11 @@ pub struct FixtureBoard {
     pub reveals_wait: bool,
     /// VEL-130: the vault `secrets` gives (settings_fixture.rs: its four; `vault(40)` for `/secrets list`'s rows)
     pub vault: Vec<pb::Secret>,
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // ---- end of step 3
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2044,7 +2059,13 @@ impl FixtureBoard {
             lists: Default::default(), sidebar: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
-            reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets() }
+            reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
+            // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+            // ---- end of step 1
+            //
+            // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+            // ---- end of step 3
+            }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
     }
@@ -3572,6 +3593,11 @@ impl Board for FixtureBoard {
     fn unlink_post(&mut self, post: &str, task: &str) -> Result<(), String> {
         self.fixture_link(post, task, false)
     }
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // ---- end of step 3
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.
