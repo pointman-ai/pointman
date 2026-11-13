@@ -2155,6 +2155,11 @@ impl Board for LiveBoard {
         self.shared.media.progress(rendition)
     }
 
+    /// dd-files (VEL-120): a Retry: its failed fetch's words gone, the next ask fetching at once (media.rs).
+    fn media_again(&self, rendition: &pb::Rendition) {
+        self.shared.media.forget(rendition)
+    }
+
     fn take_refused(&mut self) -> Vec<String> {
         std::mem::take(&mut self.shared.state.lock().unwrap().refused)
     }

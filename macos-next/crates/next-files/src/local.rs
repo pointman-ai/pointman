@@ -100,9 +100,111 @@ pub fn reveal(p: &Path) -> bool {
     recorded.is_some() || crate::native::reveal(p)
 }
 
+/// VEL-120: where Show in Finder puts a file that isn't on this Mac yet, as a browser's download: ~/Downloads.
+pub fn downloads() -> PathBuf {
+    home().join("Downloads")
+}
+
+/// VEL-120: where Copy keeps a file under its own name for the clipboard (the board's bytes are kept by their hash, in
+/// `offline`): a folder of its own for each, by `key` (its hash), so its name is the file's as it is.
+pub fn named_dir(key: &str) -> PathBuf {
+    let key: String = key.chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
+    let key = if key.is_empty() { "file".to_string() } else { key };
+    home().join("Library/Application Support/Pointman Next/named").join(key)
+}
+
+/// VEL-120: `src` (a file's bytes on this Mac) as `name` in `dir`. A file there already with the same bytes is used as
+/// it is; else it's copied in under the first name no other file has ("render 2.jpg", as a browser numbers a download),
+/// written aside and moved in, so a half file never shows. Where it is.
+pub fn place_copy(dir: &Path, name: &str, src: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let name = safe_name(name);
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => (stem.to_string(), format!(".{ext}")),
+        _ => (name.clone(), String::new()),
+    };
+    for n in 1..1000 {
+        let candidate = if n == 1 { name.clone() } else { format!("{stem} {n}{ext}") };
+        let at = dir.join(&candidate);
+        match std::fs::symlink_metadata(&at) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let part = dir.join(format!(".{candidate}.{}.part", std::process::id()));
+                std::fs::copy(src, &part)?;
+                if let Err(e) = std::fs::rename(&part, &at) {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(e);
+                }
+                return Ok(at);
+            }
+            Err(e) => return Err(e),
+            Ok(m) if m.file_type().is_file() && same_bytes(&at, src)? => return Ok(at),
+            Ok(_) => {}
+        }
+    }
+    Err(std::io::Error::other("no free name for the file"))
+}
+
+/// A file's name as a name in a folder: its last part, no slash or colon, not hidden; "file" when nothing's left.
+fn safe_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let clean: String = last.chars().map(|c| if c == ':' || c.is_control() { '-' } else { c }).collect();
+    let clean = clean.trim().trim_start_matches('.').trim().to_string();
+    if clean.is_empty() { "file".into() } else { clean }
+}
+
+/// Whether two files have the same bytes: their sizes, then their bytes a piece at a time.
+fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut bx, mut by) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let n = x.read(&mut bx)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        y.read_exact(&mut by[..n])?;
+        if bx[..n] != by[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// VEL-120: a download goes in under its own name; the same file again is the one there; another file of that name
+    /// goes in as "name 2"; a name with a path or a leading dot is made a plain one.
+    #[test]
+    fn a_copy_goes_in_under_its_name_reusing_only_the_same_bytes() {
+        let dir = std::env::temp_dir().join(format!("next-files-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = std::env::temp_dir().join(format!("next-files-place-src-{}", std::process::id()));
+        std::fs::create_dir_all(&src).unwrap();
+        let (a, b) = (src.join("a"), src.join("b"));
+        std::fs::write(&a, b"render one").unwrap();
+        std::fs::write(&b, b"render two").unwrap();
+        let downloads = dir.join("Downloads");
+        let first = place_copy(&downloads, "render.jpg", &a).unwrap();
+        assert_eq!(first, downloads.join("render.jpg"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"render one");
+        assert_eq!(place_copy(&downloads, "render.jpg", &a).unwrap(), first, "the same bytes: the one there");
+        let second = place_copy(&downloads, "render.jpg", &b).unwrap();
+        assert_eq!(second, downloads.join("render 2.jpg"), "another file of that name");
+        assert_eq!(std::fs::read(&first).unwrap(), b"render one", "not written over");
+        assert_eq!(place_copy(&downloads, "render.jpg", &b).unwrap(), second, "and that one found again");
+        assert_eq!(place_copy(&downloads, "../../.hidden/notes", &a).unwrap(), downloads.join("notes"));
+        assert_eq!(place_copy(&downloads, ".env", &a).unwrap(), downloads.join("env"));
+        assert_eq!(place_copy(&downloads, "", &a).unwrap(), downloads.join("file"));
+        let left: Vec<_> = std::fs::read_dir(&downloads).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(!left.iter().any(|n| n.ends_with(".part")), "no half file left: {left:?}");
+        assert!(named_dir("ab12/../..").ends_with("named/ab12"), "a key is a plain name");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&src);
+    }
 
     #[test]
     fn root_and_path_under_a_full_root_and_under_home() {

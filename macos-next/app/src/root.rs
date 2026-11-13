@@ -1702,6 +1702,8 @@ impl Root {
                 true
             }
             "post.show_in_finder" => self.show_post_in_finder(cx),
+            // dd-files (VEL-120): `.`, a ringed file's menu, else the selected post's (file_menu.rs)
+            "post.menu" => self.menu_key(window, cx),
             // E, dd, ⌘E: your post's words in the reply box, "Delete this post?" (post_writes.rs)
             "post.edit" | "post.delete" | "thread.edit_last" => self.run_post_write(id, window, cx),
             // ⇧P ⌥⇧P pin the selected post, F follows its side thread (writes.rs)
@@ -3064,6 +3066,10 @@ impl Root {
                         }
                         e @ next_posts::ctx::PostEvent::FileMenu { .. } => {
                             let _ = root.update(cx, |r, cx| r.file_menu_event(e, r.thread_of_view(view), cx));
+                        }
+                        // dd-files (VEL-120): a file card's Retry (file_menu.rs)
+                        next_posts::ctx::PostEvent::FileRetry { post, file } => {
+                            let _ = root.update(cx, |r, cx| r.retry_file(&post, &file, cx));
                         }
                         next_posts::ctx::PostEvent::OpenChart { post, block } => {
                             let _ = root.update(cx, |r, cx| r.open_chart_window(r.thread_of_view(view), &post, &block, cx));

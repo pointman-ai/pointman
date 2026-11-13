@@ -876,6 +876,13 @@ doc = "Show the selected post's file in Finder, when it's on this Mac too (in it
 on = ["mac"]
 
 [[action]]
+id = "post.menu"
+name = "Show Menu"
+keys = ["."]
+doc = "Open the selected post's menu, as a right-click on it does; with one of its files ringed (h/l), that file's own menu (Show in Finder, Copy, Copy ID). ↑ and ↓ move in it, ↩ picks, Esc closes it"
+on = ["mac"]
+
+[[action]]
 id = "post.unfold"
 name = "Open or Fold Its Files"
 keys = ["z"]

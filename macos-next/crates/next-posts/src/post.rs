@@ -56,6 +56,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let (ctx, post) = (&item.ctx, &item.post);
     let base = base_of(item.index);
     ctx.seen.borrow_mut().insert(base, item.index);
+    // dd-files (VEL-120): what its files' cards say a while after their menus acted (tiles.rs)
+    crate::tiles::take_states(ctx, &post.id, cx);
     let bx = Bx { ctx, p, post: &post.id, base, index: item.index, files: Default::default(), chart: crate::chart_post::of(post).map(|(b, _)| b.id.as_str()) };
     let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
     let author = post.author.as_option();
