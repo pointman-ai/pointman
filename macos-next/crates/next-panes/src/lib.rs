@@ -1685,6 +1685,12 @@ impl PanesView {
             cx.notify();
             return;
         }
+        // a card's description box: ⌘↩ saves it (its Return is a new line: board_edit.rs)
+        if m.platform && !(m.shift || m.control || m.alt || m.function) && ks.key == "enter" && self.board_body_save(window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if m.platform || m.control || m.alt || m.function {
             return; // the app's keys
         }

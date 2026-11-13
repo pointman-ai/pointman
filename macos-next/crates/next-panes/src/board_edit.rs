@@ -1069,7 +1069,7 @@ impl PanesView {
         Some(e)
     }
 
-    /// The description's Save (or Return in its box).
+    /// The description's Save (or ⌘Return in its box).
     fn board_save_body(&mut self, tile: TileId, cx: &mut Context<Self>) {
         let Some((key, _)) = self.board_pane(tile) else { return };
         let Some(o) = self.boards.by.get_mut(&key).and_then(|s| s.opened.as_mut()) else { return };
@@ -1080,6 +1080,28 @@ impl PanesView {
         let (id, text) = (o.id.clone(), o.body.read(cx).value().to_string());
         self.boards.at = Some((tile, Spot::EditBody));
         self.board_edit_field(tile, &id, "body", Value::String(text), cx);
+    }
+
+    /// Return in the description's box: a new line where the caret is (over what's selected), the keys staying there.
+    fn board_body_newline(&mut self, tile: TileId, cx: &mut Context<Self>) {
+        let Some(e) = self.board_box_of(tile, &Spot::Body) else { return };
+        e.update(cx, |t, cx| {
+            let at = t.selection();
+            t.replace_range(at, "\n", cx);
+        });
+    }
+
+    /// ⌘↩ while the description's box has the keys (Swift's Save, `.return` with `.command`): it's saved, and the keys
+    /// go back to its Edit. False: that box doesn't have the keys.
+    pub(crate) fn board_body_save(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let tile = self.tiles.focused;
+        let Some(e) = self.board_box_of(tile, &Spot::Body) else { return false };
+        if !e.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        self.board_save_body(tile, cx);
+        self.boards.keys_back = true;
+        true
     }
 
     /// The description's Cancel (or Esc in its box): as it was.
@@ -1163,9 +1185,10 @@ impl PanesView {
                 self.board_unsync_parent(key);
                 Some(Spot::Open)
             }
+            // Return is a new line in the description, as Swift's TextEditor's; ⌘↩ saves it (`board_body_save`)
             (Spot::Body, Ev::Submit) => {
-                self.board_save_body(tile, cx);
-                Some(Spot::EditBody)
+                self.board_body_newline(tile, cx);
+                None
             }
             (Spot::Body, Ev::Escape) => {
                 self.board_cancel_body(tile);
@@ -1947,7 +1970,7 @@ impl PanesView {
         let mut desc = div().flex().flex_col().gap(pt(Space::S)).child(dhead);
         desc = if o.editing {
             desc.child(self.board_box_el(tile, Spot::Body, "Description", &o.body, at, TypeStyle::Body, p, cx))
-                .child(div().typed(TypeStyle::Caption, p).text_color(p.faint).child(format!("Return saves it to {tool}, Esc puts it back.")))
+                .child(div().typed(TypeStyle::Caption, p).text_color(p.faint).child(format!("⌘Return saves it to {tool}, Esc puts it back.")))
         } else if let Some(t) = text("body") {
             desc.child(self.board_words(tile, "card-description", Role::Paragraph, t, TypeStyle::Body, p.text, p))
         } else if !has_body && !has_comments && !o.answered {
@@ -2381,6 +2404,33 @@ mod tests {
         typed(&v, "Shipped", cx);
         assert!(click_node(&v, "card-send", cx));
         assert_eq!(sent(&fx)[2], PaneInput::Comment { item: "lin_0".into(), body: "Shipped".into() });
+    }
+
+    /// VEL-103: a card's description box takes Return as a new line and ⌘Return saves it, as Swift's TextEditor and its
+    /// Save on ⌘Return (PaneCard.swift:214, :227).
+    #[gpui::test]
+    fn the_description_takes_return_as_a_new_line_and_cmd_return_saves_it(cx: &mut TestAppContext) {
+        let (v, fx, cx) = linear(cx);
+        opened(&v, &fx, cx);
+        keys(&v, "b", cx);
+        assert_eq!(at(&v, cx), Some(Spot::Body));
+        assert!(cx.update(|window, cx| v.read(cx).board_typing(window, cx)), "the description's box has the keys");
+        let tile = v.read_with(cx, |v, _| v.tiles.focused);
+        let text = |v: &Entity<PanesView>, cx: &mut VisualTestContext| {
+            v.read_with(cx, |v, cx| v.board_box_of(tile, &Spot::Body).map(|e| e.read(cx).value().to_string())).expect("its box")
+        };
+        let before = text(&v, cx);
+        typed(&v, "One", cx);
+        keys(&v, "enter", cx);
+        typed(&v, "Two", cx);
+        assert_eq!(sent(&fx).len(), 1, "Return is a new line: nothing sent");
+        assert!(cx.update(|window, cx| v.read(cx).board_typing(window, cx)), "the box keeps the keys");
+        let now = text(&v, cx);
+        assert_eq!(now, format!("{before}One\nTwo"));
+        keys(&v, "cmd-enter", cx);
+        assert_eq!(sent(&fx)[1], edit("lin_0", "body", json!(now)), "⌘Return saves it, as Swift's edit");
+        assert_eq!(at(&v, cx), Some(Spot::EditBody), "the keys back on its Edit");
+        assert!(!cx.update(|window, cx| v.read(cx).board_typing(window, cx)));
     }
 
     #[gpui::test]
