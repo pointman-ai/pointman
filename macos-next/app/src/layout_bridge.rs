@@ -310,6 +310,40 @@ fn build(n: &Value, unused: &mut Vec<SPanel>, fresh: &mut dyn FnMut() -> String)
     SNode::Split { axis, ratio: share.clamp(MIN_RATIO, 1.0 - MIN_RATIO), first: Box::new(a), second: Box::new(b) }
 }
 
+/// Whether this app saves its panels to core as this device's layout, unless `POINTMAN_NEXT_CORE_LAYOUT` says (`1`/`on`:
+/// yes; `0`/`off`: no). Off until it's known which device Next's token saves as on a real board: core keys a layout by
+/// the device the token registered (panes.py's `device_of`), and a token with none saves the shared layout the CLI and
+/// nodes use, so a save could replace panels arranged in the Mac app or elsewhere.
+pub const CORE_SAVE: bool = false;
+
+thread_local! {
+    /// a test's own choice, whatever the launch's (`force_save`)
+    static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Saving to core on or off on this thread, whatever the switch says (tests of the save).
+pub fn force_save(on: Option<bool>) {
+    FORCED.with(|f| f.set(on));
+}
+
+/// `CORE_SAVE`, unless the variable's value says otherwise.
+pub fn save_on_from(value: Option<&str>) -> bool {
+    match value.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if ["0", "off", "false", "no"].contains(&v.as_str()) => false,
+        Some(v) if ["1", "on", "true", "yes"].contains(&v.as_str()) => true,
+        _ => CORE_SAVE,
+    }
+}
+
+/// Whether this launch saves its panels to core (read once).
+pub fn save_on() -> bool {
+    if let Some(on) = FORCED.with(|f| f.get()) {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| save_on_from(std::env::var("POINTMAN_NEXT_CORE_LAYOUT").ok().as_deref()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,5 +422,14 @@ mod tests {
         assert!(matches!(lone, SNode::Leaf { .. }), "a split of one is its child");
         let squeezed = tree(&json!({"split": {"axis": "AXIS_H", "ratio": 0.01, "children": [{"pane": {"kind": "inbox"}}, {"pane": {"kind": "thread"}}]}}), None, &mut || String::from("y"));
         assert!(matches!(squeezed, SNode::Split { ratio, .. } if ratio == MIN_RATIO), "never thinner than the least share");
+    }
+
+    #[test]
+    fn saving_to_core_is_off_unless_the_variable_says() {
+        assert!(!save_on_from(None), "off until Next's device on a real board is known");
+        assert!(save_on_from(Some(" On ")));
+        assert!(save_on_from(Some("1")));
+        assert!(!save_on_from(Some("off")));
+        assert_eq!(save_on_from(Some("maybe")), CORE_SAVE, "not a word it knows: the default");
     }
 }

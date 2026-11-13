@@ -3819,8 +3819,9 @@ impl Root {
             c.insert("pane".into(), Value::Object(spec.clone()));
         }
         // VEL-103: a panel opened for an agent's pane keeps its spec, so saving the layout to core keeps the agent's pane
-        // (layout_bridge's spec says it again while the panel still shows the same)
-        if !c.contains_key("pane")
+        // (layout_bridge's spec says it again while the panel still shows the same); only while saving to core is on
+        if crate::layout_bridge::save_on()
+            && !c.contains_key("pane")
             && c.get("kind").and_then(Value::as_str) != Some("pane")
             && let Some(spec) = self.arranged_spec(&key, cx)
         {
@@ -3855,9 +3856,9 @@ impl Root {
 
     /// Writes the panels where they're kept if they've changed since they were last (each change, as Swift's persist(),
     /// on the window's 500 ms tick; not while something's dragged, so a divider is written once, where it's let go).
-    /// VEL-103: and saves them to core as this device's layout once they've settled (`CORE_SETTLE`, Swift's LayoutSync),
-    /// trying again while the board doesn't take it yet. What an agent opens still opens beside (VEL-85): core's
-    /// layout isn't followed here.
+    /// VEL-103: and, with saving to core switched on (layout_bridge's `CORE_SAVE`, off), saves them to core as this
+    /// device's layout once they've settled (`CORE_SETTLE`, Swift's LayoutSync), trying again while the board doesn't
+    /// take it yet. What an agent opens still opens beside (VEL-85): core's layout isn't followed here.
     pub fn keep_panels(&mut self, cx: &gpui::App) {
         if self.panels.store == Store::None || cx.has_active_drag() {
             return;
@@ -3867,6 +3868,9 @@ impl Root {
         if bytes != self.panels.kept {
             self.panels.store.write(&bytes);
             self.panels.kept = bytes;
+        }
+        if !crate::layout_bridge::save_on() {
+            return;
         }
         let node = crate::layout_bridge::node(&saved.tree);
         if self.panels.core_sent.as_ref() == Some(&node) {
@@ -4950,6 +4954,7 @@ mod tests {
     /// panel an agent opened keeps the agent's spec there (who opened it), so core doesn't read its pane as gone.
     #[gpui::test]
     fn the_panels_go_to_core_once_settled_keeping_an_agents_spec(cx: &mut TestAppContext) {
+        crate::layout_bridge::force_save(Some(true));
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let (root, cx) = open_on(cx, fx.clone());
         let f = temp("core-layout");
@@ -4980,6 +4985,27 @@ mod tests {
         assert_eq!(fx.borrow().layout_saves.len(), 2);
         let panes = next_board::arranged::panes(&serde_json::json!({"windows": [{"tab": 0, "tabs": [{"root": last}]}]}));
         assert!(panes.contains(&page), "the agent's pane as its layout had it: {panes:?}");
+        crate::layout_bridge::force_save(None);
+        crate::page::force_panes(None);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// VEL-103: with saving to core switched off (the default), the panels are kept on this Mac as before and nothing
+    /// goes to core, however long they stay the same.
+    #[gpui::test]
+    fn with_saving_to_core_off_nothing_goes_to_core(cx: &mut TestAppContext) {
+        crate::layout_bridge::force_save(Some(false));
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let f = temp("core-layout-off");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        draw(cx);
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        assert!(fx.borrow().layout_saves.is_empty(), "nothing saved to core: {:?}", fx.borrow().layout_saves);
+        assert!(std::fs::metadata(&f).is_ok_and(|m| m.len() > 0), "still kept on this Mac");
+        crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
     }
 
