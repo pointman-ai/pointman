@@ -917,6 +917,17 @@ pub fn stage_fit(w: f32, h: f32, aspect: Option<f32>) -> StageFit {
     StageFit { beside: false, height, captions_beside: false }
 }
 
+/// a small share's height (share_el's 112 by 63), its caption line and their gaps: what the large share keeps at least
+/// when the faces under it need the room (VEL-119)
+const SHARE_LEAST: f32 = 63. + 16. + Space::XXS + Space::S;
+
+/// How tall the faces under the share may be, in a stage `height` tall (with the other shares' row or not): half the
+/// stage, or more while the large share keeps a small one's height.
+fn faces_most(height: f32, others: bool) -> f32 {
+    let others = if others { 63. + Space::S } else { 0. };
+    (height - SHARE_LEAST - others).max(height * 0.5)
+}
+
 /// The Sharing pill's own line under the status line, where it went last frame (VEL-119): the stage gives it up, so the
 /// captions keep their room (CallStageFit's `around` counts the status line as one). 0 while the pill is on Live's line.
 fn pill_line(rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>) -> f32 {
@@ -1383,6 +1394,7 @@ impl CallView {
             others.push(self.share_el(i + 1, s, false, look, feed, window, p, cx));
         }
         let big = self.share_el(0, &big, true, look, feed, window, p, cx);
+        let others_row = !others.is_empty();
         let faces = div().id("call-faces").relative().flex().gap(pt(Space::M)).child(track(&self.rects, A_FACES)).children(std::mem::take(faces));
         let stage = div().id("call-stage").relative().flex().flex_none().h(pt(fit.height)).child(track(&self.rects, A_STAGE));
         Some(if fit.beside {
@@ -1408,9 +1420,10 @@ impl CallView {
                 .flex_col()
                 .gap(pt(Space::S))
                 .child(div().flex_1().min_h_0().w_full().child(big))
-                .when(!others.is_empty(), |d| d.child(div().id("call-stage-others").flex().flex_none().gap(pt(Space::S)).overflow_x_scroll().children(others)))
-                // wrapped as the full stage's faces are; many of them scroll rather than take the share's room
-                .child(faces.flex_none().flex_wrap().justify_center().max_h(pt(fit.height * 0.5)).overflow_y_scroll())
+                .when(others_row, |d| d.child(div().id("call-stage-others").flex().flex_none().gap(pt(Space::S)).overflow_x_scroll().children(others)))
+                // wrapped as the full stage's faces are, whole: the large share gives them the height, down to a small
+                // share's (VEL-119); more than that scroll rather than take the rest of the share's room
+                .child(faces.flex_none().flex_wrap().justify_center().max_h(pt(faces_most(fit.height, others_row))).overflow_y_scroll())
                 .into_any_element()
         })
     }
@@ -2047,6 +2060,12 @@ mod tests {
         let first = at(A_CAPTION0);
         assert!(first.size.height > gpui::px(0.), "a caption drawn: {first:?}");
         assert!(first.top() >= stage.bottom() && first.bottom() <= captions.bottom() + gpui::px(0.5), "the first caption whole, under the stage: {first:?} in {captions:?}, stage {stage:?}");
+        // and the share gives the faces their height: all four whole, the busy one's words and Force Invite too
+        let faces = at(A_FACES);
+        for j in 0..4 {
+            let tile = at(A_FACE0 + j);
+            assert!(tile.bottom() <= faces.bottom() + gpui::px(0.5), "face {j} whole in the faces' box: {tile:?} in {faces:?}");
+        }
     }
 
     /// The header while sharing (loupe, VEL-119): nothing reaches past the panel's padding. In a panel as narrow as the
