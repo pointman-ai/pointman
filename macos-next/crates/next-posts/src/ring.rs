@@ -230,7 +230,7 @@ mod tests {
 
     /// VEL-121: a post's file links ring as the files' names (and "at" a moment), each opening at the version and moment
     /// its link names, core's references to them too (a `pm:file:` reference had no room for them, and showed the raw
-    /// link); a file the board hasn't is "file <n>". They're drawn as core's references are: pills.
+    /// link); a file the board hasn't is "file <n>". They're drawn in Next's link style, as Swift draws them: no pill.
     #[test]
     fn a_posts_file_links_ring_as_their_names_and_open_at_their_version_and_moment() {
         let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
@@ -264,7 +264,7 @@ mod tests {
                 ("↗ file 9999".to_string(), open("pointman://asset/9999")),
             ]
         );
-        // drawn as a pill: the accent's tint behind it, as a task's reference
+        // drawn as a link: the accent, underlined, nothing behind it (a task's reference has a tint)
         let p = next_theme::theme::named("day").expect("the day theme");
         let src = crate::text::words_source(words, &crate::blocks::block_refs(&ctx, "post_79121", "block_79121"), &ctx);
         let Some(md::Block::Para(inl)) = md::blocks(&src).into_iter().next() else { panic!("a paragraph: {src}") };
@@ -275,7 +275,7 @@ mod tests {
             from += r.len;
             from > at
         });
-        assert!(run.is_some_and(|r| r.background_color.is_some()), "a pill: {inl:?}");
+        assert!(run.is_some_and(|r| r.background_color.is_none() && r.underline.is_some()), "a link, not a pill: {inl:?}");
     }
 
     /// A file the post attached at a version opens at that version, as Swift's tile does (Attachment.route), not its

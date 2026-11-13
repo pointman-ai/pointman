@@ -83,8 +83,7 @@ pub fn runs(inl: &Inline, base: &Base, p: &Palette, me: &str) -> Vec<TextRun> {
                 SpanKind::Italic => f.italic = true,
                 SpanKind::Strike => f.strike = true,
                 SpanKind::Code => f.code = true,
-                // core's references, and a board file's link (VEL-121): pills
-                SpanKind::Link(u) if u.starts_with("pm:") || md::is_asset_link(u) => {
+                SpanKind::Link(u) if u.starts_with("pm:") => {
                     f.link = true;
                     f.pill = true;
                 }

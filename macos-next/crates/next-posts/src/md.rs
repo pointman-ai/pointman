@@ -154,13 +154,6 @@ pub fn link_assets(src: &str, name: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
-/// Whether `link` is a board file's link (`pointman://asset/<n>`, `messageboard://asset/<n>`), as `link_assets` writes
-/// them: drawn as a pill, as core's references are.
-pub fn is_asset_link(link: &str) -> bool {
-    let c: Vec<char> = link.chars().collect();
-    asset_at(&c, 0).is_some_and(|(end, _)| end == c.len())
-}
-
 const ASSET_LINKS: [&str; 2] = ["pointman://asset/", "messageboard://asset/"];
 
 /// A file link at `i`: where it ends and the file's number. Its query runs to a space, `)` or `]` (Swift's pattern),
@@ -501,10 +494,6 @@ mod tests {
             assert_eq!(link_assets(s, none), s, "{s}");
         }
         assert_eq!(link_assets("```\npointman://asset/1\n```\npointman://asset/2", none), "```\npointman://asset/1\n```\n[↗ file 2](pointman://asset/2)");
-        assert!(is_asset_link("pointman://asset/5711?v=9199"));
-        assert!(is_asset_link("messageboard://asset/12"));
-        assert!(!is_asset_link("pointman://asset/file_5711"));
-        assert!(!is_asset_link("https://x.dev/?u=pointman://asset/1"));
     }
 
     #[test]
