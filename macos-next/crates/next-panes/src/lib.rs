@@ -8,11 +8,13 @@
 //!     credential, read-only.
 //!   - `slot.rs`: where a native view (a web page) goes, and what its owner must do (`NativeHost`). Not built here.
 //!   - `video.rs`: a video pane's pictures, drawn by GPUI (dd-files).
+//!   - `board_edit.rs`: a board pane's gestures, as Swift's: cards moved, ranked, opened, edited, commented on and made.
 //!   - this file: the view, its actions and its accessibility tree (node ids 130_000 to 139_999).
 //!
 //! Terminal and call panes are later waves: a tile for one says so. Sizes are rems, colours `palette(cx)`, data `Board`.
 
 pub mod blocks;
+pub mod board_edit;
 pub mod content;
 pub mod inputs;
 pub mod one;
@@ -28,7 +30,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Render, Window, div, prelude::*,
-    px, relative, rems,
+    px, relative,
 };
 use next_actions::Action;
 use next_board::pb::{self, PaneFormat};
@@ -119,6 +121,8 @@ pub struct PanesView {
     /// dd-calls (VEL-109): a call's panel (a spec `{kind: call, call, machine}`, Swift's PaneLayout.Spec.call): the
     /// call's own view in place of a pane's
     call: Option<Entity<next_call::pane::CallView>>,
+    /// each board pane's gestures: the card open, what's out and waiting its turn, the keys (board_edit.rs, VEL-103)
+    boards: board_edit::Boards,
 }
 
 /// What a pane panel asks of the window it's in.
@@ -178,6 +182,7 @@ impl PanesView {
             asked: None,
             before: vec![],
             call: None,
+            boards: Default::default(),
         }
     }
 }
@@ -748,52 +753,9 @@ impl PanesView {
             .into_any_element()
     }
 
+    /// A board's columns and cards, each card dragged, dropped on, opened and edited as Swift's (board_edit.rs).
     fn board(&self, tile: TileId, b: &content::BoardView, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx).clone();
-        let s = place(tile);
-        let mut n = 0u64;
-        let mut cols = div().id(("board", tile as usize)).flex().flex_row().gap_2().size_full().overflow_x_scroll();
-        for (ci, c) in b.columns.iter().enumerate() {
-            let mut col = div()
-                .id(("column", tile as usize * 100 + ci))
-                .flex_none()
-                .w(rems(13.))
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.dim)
-                        .child(format!("{} · {}", c.name, c.cards.len())),
-                );
-            for card in &c.cards {
-                let node = A_CARD0 + s * 100 + n.min(99);
-                n += 1;
-                col = col.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(p.edge)
-                        .child(track(&self.rects, node))
-                        .child(div().text_xs().text_color(p.dim).child(card.reference.clone()))
-                        .child(div().text_sm().child(card.title.clone()))
-                        .child(div().text_xs().text_color(p.dim).child(
-                            [card.owner.clone(), card.priority.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · "),
-                        )),
-                );
-            }
-            cols = cols.child(col);
-        }
-        cols.into_any_element()
+        self.board_draw(tile, b, cx)
     }
 }
 
@@ -1067,6 +1029,8 @@ impl PanesView {
             self.refresh_content();
             cx.notify();
         }
+        // a board's next input goes once the last is answered (board_edit.rs)
+        self.board_answers(cx);
         self.inputs.values().any(|s| s.waiting())
     }
 
@@ -1172,7 +1136,13 @@ impl PanesView {
         if m.platform || m.control || m.alt || m.function {
             return; // the app's keys
         }
-        let typing = self.typing(window, cx);
+        // a board's own keys first (board_edit.rs)
+        if self.board_key(e, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let typing = self.typing(window, cx) || self.board_typing(window, cx);
         let done = match ks.key.as_str() {
             "tab" => self.step(if m.shift { -1 } else { 1 }, window, cx),
             "space" | "enter" if !typing => match self.at.clone() {
@@ -1233,6 +1203,7 @@ impl Render for PanesView {
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         self.prepare_inputs(cx);
+        self.board_focus(window);
         self.videos_drawn.borrow_mut().clear();
         let mut shown = HashSet::new();
         let area = match (self.call.clone(), self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned())) {
@@ -1273,7 +1244,7 @@ impl Screen for PanesView {
     fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
         // on a control (a box of its own has the keys while it's typed in): that control's node
         if self.focus.contains_focused(window, cx) {
-            if let Some(n) = self.at_node() {
+            if let Some(n) = self.board_at_node().or_else(|| self.at_node()) {
                 return Some(NodeId(n));
             }
         }
@@ -1363,10 +1334,10 @@ impl Screen for PanesView {
                     kids.push(NodeId(id));
                 }
             } else {
-                let mut c = 0;
-                while let Some(n) = put(&mut nodes, A_CARD0 + s * 100 + c, Role::ListItem, String::new(), false) {
+                // a board's cards and controls, each a node of its own (board_edit.rs)
+                for (n, node) in self.board_nodes(t.id, &rects) {
                     kids.push(n);
-                    c += 1;
+                    nodes.push((n, node));
                 }
             }
             if let Content::Extension(p) = &t.content {
@@ -1392,15 +1363,6 @@ impl Screen for PanesView {
                 n.set_children(kids);
                 nodes.push((NodeId(id), n));
                 root_children.push(NodeId(id));
-            }
-        }
-        // cards carry their words: the label of a card node is its reference and title
-        let labels = self.card_labels();
-        for (id, n) in nodes.iter_mut() {
-            if (A_CARD0..A_END).contains(&id.0) {
-                if let Some(l) = labels.get(&id.0) {
-                    n.set_label(l.clone());
-                }
             }
         }
         let mut root = Node::new(Role::Group);
@@ -1431,6 +1393,10 @@ impl Screen for PanesView {
             // a blocks tile's control: what a click on it does
             let (s, n) = ((id - A_CARD0) / 100, ((id - A_CARD0) % 100) as usize);
             let Some(tile) = self.tile_with_place(s) else { return false };
+            // a board's control (board_edit.rs)
+            if let Some(done) = self.board_act(tile, n, cx) {
+                return done;
+            }
             let c = self.seen.get(&tile).and_then(|v| v.borrow().get(n).filter(|x| !x.disabled).and_then(|x| x.control.clone()));
             let Some(c) = c else { return false };
             self.press(tile, c, None, cx);
@@ -1480,27 +1446,6 @@ fn block_role(name: &str) -> Role {
         "tabs" => Role::TabList,
         "form" => Role::Form,
         _ => Role::Group,
-    }
-}
-
-impl PanesView {
-    /// "VEL-29 Rewrite…, james, high" by a card's node id, for the tiles showing a board
-    fn card_labels(&self) -> std::collections::HashMap<u64, String> {
-        let mut out = std::collections::HashMap::new();
-        for t in self.tiles.leaves() {
-            if let Content::Extension(p) = &t.content {
-                if let Body::Board(b) = content::body(p) {
-                    let mut n = 0;
-                    for c in b.columns.iter().flat_map(|c| c.cards.iter().map(move |card| (c, card))) {
-                        let (col, card) = c;
-                        let owner = card.owner.clone().map(|o| format!(", {o}")).unwrap_or_default();
-                        out.insert(A_CARD0 + place(t.id) * 100 + n.min(99), format!("{} {}, {}{owner}", card.reference, card.title, col.name));
-                        n += 1;
-                    }
-                }
-            }
-        }
-        out
     }
 }
 
