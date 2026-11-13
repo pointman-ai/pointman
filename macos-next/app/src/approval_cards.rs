@@ -24,10 +24,22 @@ use next_board::notify::{Open, Tone};
 use next_board::{Board, pb};
 use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon};
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::{Rects, track};
 
 use super::Root;
 use super::list_panels::PanelRow;
 use super::notify::RowItem;
+
+/// VoiceOver's nodes for the cards: A_CARD0 + a card's slot × 10 + its part (the card, its first button, its second,
+/// Dismiss). A slot is a card in a panel, kept for the session (at most `SLOTS`), so a press finds it again.
+pub const A_CARD0: u64 = 760_000;
+pub const A_CARD_END: u64 = A_CARD0 + SLOTS as u64 * 10;
+const SLOTS: usize = 500;
+const P_CARD: u64 = 0;
+const P_FIRST: u64 = 1;
+const P_SECOND: u64 = 2;
+const P_DISMISS: u64 = 3;
 
 /// A card's inset at the list's sides: the rows' (list_panels.rs's INSET less their own padding).
 const INSET_CARD: f32 = 20. - Space::S;
@@ -140,7 +152,8 @@ enum Look {
     Plain,
 }
 
-fn button(id: String, words: &'static str, look: Look, p: &Palette, cx: &mut Context<Root>, press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn button(id: String, words: &'static str, look: Look, node: Option<(Rects, u64)>, p: &Palette, cx: &mut Context<Root>, press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static) -> AnyElement {
     let (fg, bg, edge): (Rgba, Option<Rgba>, Option<Rgba>) = match look {
         Look::Ink => (p.ink, Some(p.accent), Some(p.accent)),
         Look::Destructive => (p.alert, Some(p.surface), Some(p.edge)),
@@ -158,7 +171,9 @@ fn button(id: String, words: &'static str, look: Look, p: &Palette, cx: &mut Con
         .typed(if look == Look::Plain { TypeStyle::Caption } else { TypeStyle::Callout }, p)
         .whitespace_nowrap()
         .cursor_pointer()
+        .relative()
         .child(words)
+        .when_some(node, |d, (rects, id)| d.child(track(&rects, id)))
         .on_click(cx.listener(move |r, _, window, cx| {
             press(r, window, cx);
             cx.notify();
@@ -211,6 +226,9 @@ impl Root {
         let open = a.is_open(t);
         let left = a.seconds_left(t);
         let id = a.id.clone();
+        let slot = self.card_slot(key, &id);
+        let rects = self.rects.clone();
+        let node = move |part: u64| slot.map(|s| (rects.clone(), s + part));
         let header = div()
             .flex()
             .items_start()
@@ -277,10 +295,10 @@ impl Root {
             let mut buttons = div().flex().items_center().gap(pt(Space::S));
             if why_not.is_none() {
                 let i = id.clone();
-                buttons = buttons.child(button(format!("approval-approve-{id}"), "Approve", Look::Ink, p, cx, move |r, _, _| r.approve_card(&i)));
+                buttons = buttons.child(button(format!("approval-approve-{id}"), "Approve", Look::Ink, node(P_FIRST), p, cx, move |r, _, _| r.approve_card(&i)));
             }
             let i = id.clone();
-            buttons = buttons.child(button(format!("approval-deny-{id}"), "Deny", Look::Destructive, p, cx, move |r, _, _| r.deny_card(&i)));
+            buttons = buttons.child(button(format!("approval-deny-{id}"), "Deny", Look::Destructive, node(P_SECOND), p, cx, move |r, _, _| r.deny_card(&i)));
             if on && why_not.is_none() {
                 buttons = buttons.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).whitespace_nowrap().child(KEYS_LINE));
             }
@@ -309,7 +327,7 @@ impl Root {
                     .gap(pt(Space::S))
                     .child(icon(outcome_symbol(a)).size(TypeStyle::Subheadline.size()).color(if working { p.done } else { p.dim }))
                     .child(div().flex_1().min_w_0().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::MEDIUM).text_color(if working { p.done } else { p.dim }).child(a.outcome(&time)))
-                    .child(button(format!("approval-dismiss-{id}"), "Dismiss", Look::Plain, p, cx, move |r, _, _| r.dismiss_card(&i))),
+                    .child(button(format!("approval-dismiss-{id}"), "Dismiss", Look::Plain, node(P_DISMISS), p, cx, move |r, _, _| r.dismiss_card(&i))),
             );
             for c in &a.calls {
                 let ok = c.status.is_none_or(|s| (200..300).contains(&s));
@@ -323,7 +341,7 @@ impl Root {
                 );
             }
         }
-        self.card_frame(key, &format!("approval-{id}"), &id, on, body.into_any_element(), p, cx)
+        self.card_frame(key, &format!("approval-{id}"), &id, on, node(P_CARD), body.into_any_element(), p, cx)
     }
 
     /// A device waiting to be let in (DeviceWaitingCard).
@@ -332,6 +350,10 @@ impl Root {
         let id = d.id.clone();
         let machine = d.kind == pb::device::Kind::KIND_MACHINE;
         let (i1, i2) = (id.clone(), id.clone());
+        let key_id = format!("{DEVICE}{id}");
+        let slot = self.card_slot(key, &key_id);
+        let rects = self.rects.clone();
+        let node = move |part: u64| slot.map(|s| (rects.clone(), s + part));
         let body = div()
             .flex()
             .flex_col()
@@ -350,19 +372,20 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap(pt(Space::S))
-                    .child(button(format!("device-card-let-in-{id}"), "Let in", Look::Ink, p, cx, move |r, _, _| r.let_in_card(&i1)))
-                    .child(button(format!("device-card-not-mine-{id}"), "Not mine…", Look::Destructive, p, cx, move |r, window, cx| r.not_mine_card(&i2, window, cx))),
+                    .child(button(format!("device-card-let-in-{id}"), "Let in", Look::Ink, node(P_FIRST), p, cx, move |r, _, _| r.let_in_card(&i1)))
+                    .child(button(format!("device-card-not-mine-{id}"), "Not mine…", Look::Destructive, node(P_SECOND), p, cx, move |r, window, cx| r.not_mine_card(&i2, window, cx))),
             );
-        let key_id = format!("{DEVICE}{id}");
-        self.card_frame(key, &format!("device-waiting-{id}"), &key_id, false, body.into_any_element(), p, cx)
+        self.card_frame(key, &format!("device-waiting-{id}"), &key_id, false, node(P_CARD), body.into_any_element(), p, cx)
     }
 
     /// A card's frame: the card's surface, the picked one's red edge (where Return and ⌫ go), a click picks it.
     #[allow(clippy::too_many_arguments)]
-    fn card_frame(&mut self, key: &str, el: &str, row_key: &str, on: bool, body: AnyElement, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn card_frame(&mut self, key: &str, el: &str, row_key: &str, on: bool, node: Option<(Rects, u64)>, body: AnyElement, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (panel, picks) = (key.to_string(), row_key.to_string());
         div()
             .id(SharedString::from(format!("{key}-{el}")))
+            .relative()
+            .when_some(node, |d, (rects, id)| d.child(track(&rects, id)))
             .mx(pt(INSET_CARD))
             .my(px(3.))
             .p(pt(Space::M))
@@ -379,6 +402,102 @@ impl Root {
                 cx.notify();
             }))
             .into_any_element()
+    }
+
+    /// The card's slot for VoiceOver's nodes (its base id), kept for the session; None past `SLOTS` (no nodes then).
+    fn card_slot(&mut self, panel: &str, row: &str) -> Option<u64> {
+        let at = match self.card_slots.iter().position(|(p, r)| p == panel && r == row) {
+            Some(i) => i,
+            None if self.card_slots.len() < SLOTS => {
+                self.card_slots.push((panel.to_string(), row.to_string()));
+                self.card_slots.len() - 1
+            }
+            None => return None,
+        };
+        Some(A_CARD0 + at as u64 * 10)
+    }
+
+    /// VoiceOver's cards: each one drawn this frame a group named for it (who asks, the time left, the command; or how
+    /// it went), its buttons inside it, each pressed as its click.
+    pub(super) fn card_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) {
+        let rects = self.rects.borrow();
+        let b = self.board.borrow();
+        let (approvals, devices) = (b.approvals(), b.devices());
+        let t = now();
+        for (slot, (_, row)) in self.card_slots.iter().enumerate() {
+            let base = A_CARD0 + slot as u64 * 10;
+            let Some(card) = rects.get(&(base + P_CARD)) else { continue };
+            let (label, buttons): (String, Vec<(u64, &str, String)>) = if let Some(a) = approvals.iter().find(|a| &a.id == row) {
+                if a.is_open(t) {
+                    let mut bs = vec![];
+                    if a.refusal(t).is_none() {
+                        bs.push((P_FIRST, "Approve", format!("approval-approve-{row}")));
+                    }
+                    bs.push((P_SECOND, "Deny", format!("approval-deny-{row}")));
+                    (format!("{}, {} left: {}", headline(a), rules::clock(a.seconds_left(t)), a.command), bs)
+                } else {
+                    let n = t as i64;
+                    (format!("{}: {}", headline(a), a.outcome(&move |e: f64| until(e as i64, n))), vec![(P_DISMISS, "Dismiss", format!("approval-dismiss-{row}"))])
+                }
+            } else if let Some(d) = row.strip_prefix(DEVICE).and_then(|id| devices.iter().find(|d| d.id == id)) {
+                let buttons = vec![(P_FIRST, "Let in", format!("device-card-let-in-{}", d.id)), (P_SECOND, "Not mine…", format!("device-card-not-mine-{}", d.id))];
+                (format!("{} wants in", rules::device_name(d)), buttons)
+            } else {
+                continue;
+            };
+            let mut inner = vec![];
+            for (part, words, ident) in buttons {
+                let Some(r) = rects.get(&(base + part)) else { continue };
+                let mut n = Node::new(Role::Button);
+                n.set_label(words);
+                n.set_author_id(ident);
+                n.add_action(A11yAction::Click);
+                n.set_bounds(next_ui::arect(*r));
+                nodes.push((NodeId(base + part), n));
+                inner.push(NodeId(base + part));
+            }
+            let mut g = Node::new(Role::Group);
+            g.set_label(label);
+            g.set_author_id(format!("approval-card-{row}"));
+            g.set_bounds(next_ui::arect(*card));
+            g.set_children(inner);
+            nodes.push((NodeId(base + P_CARD), g));
+            kids.push(NodeId(base + P_CARD));
+        }
+    }
+
+    /// One of the cards' nodes.
+    pub(super) fn is_card_node(&self, i: u64) -> bool {
+        (A_CARD0..A_CARD_END).contains(&i)
+    }
+
+    /// VoiceOver's press on a card's button: as its click. Not mine…'s confirmation needs the window, so it asks on the
+    /// next frame (`card_frame_deferred`).
+    pub(super) fn card_node_press(&mut self, i: u64) -> bool {
+        let (slot, part) = (((i - A_CARD0) / 10) as usize, (i - A_CARD0) % 10);
+        let Some((_, row)) = self.card_slots.get(slot).cloned() else { return false };
+        if let Some(id) = row.strip_prefix(DEVICE) {
+            match part {
+                P_FIRST => self.let_in_card(id),
+                P_SECOND => self.card_deferred = Some(id.to_string()),
+                _ => return false,
+            }
+            return true;
+        }
+        match part {
+            P_FIRST => self.approve_card(&row),
+            P_SECOND => self.deny_card(&row),
+            P_DISMISS => self.dismiss_card(&row),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Not mine… pressed by VoiceOver on the frame before: its confirmation, with the window.
+    pub(super) fn card_frame_deferred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = self.card_deferred.take() {
+            self.not_mine_card(&d, window, cx);
+        }
     }
 
     // ---- what the cards' buttons and keys do: the board's, each line it gives back on the status line
@@ -586,6 +705,37 @@ mod tests {
         assert_eq!(until(start_of_day + 86_400 + 60, now), format!("tomorrow {}", hm(start_of_day + 86_400 + 60)));
         assert!(until(start_of_day + 3 * 86_400, now).ends_with(&hm(start_of_day + 3 * 86_400)));
         assert!(until(start_of_day + 3 * 86_400, now).contains(" Nov "), "its day and month");
+    }
+
+    /// VoiceOver reaches each card and its buttons (loupe: "VoiceOver reaching Approve and Deny"), and a press on one is
+    /// its click.
+    #[gpui::test]
+    fn voiceover_reaches_the_cards_and_presses_their_buttons(cx: &mut gpui::TestAppContext) {
+        use crate::root::post_writes::tests::{draw, window};
+        use next_ui::a11y::Screen as _;
+        let (root, cx, fixture, _, _) = window(cx);
+        fixture.borrow_mut().approvals = rules::FixtureApprovals::new(next_board::unix_now());
+        cx.update(|window, cx| root.update(cx, |r, cx| r.open_banner(Open::NeedsYou, window, cx)));
+        draw(cx);
+        let window_id = root.read_with(cx, |r, _| r.window_id);
+        let nodes = cx.update(|_, cx| next_ui::a11y::nodes(cx, window_id));
+        let has = |ident: &str| nodes.iter().any(|(_, n)| n.author_id() == Some(ident));
+        assert!(has("approval-approve-apr_12") && has("approval-deny-apr_12"), "Approve and Deny, for VoiceOver");
+        assert!(has("device-card-let-in-dev_13") && has("device-card-not-mine-dev_13"), "the iPad's Let in and Not mine…");
+        assert!(!has("approval-approve-apr_14"), "the upgrade card has no Approve here");
+        let card = nodes.iter().find(|(_, n)| n.author_id() == Some("approval-card-apr_12")).map(|(_, n)| n.clone()).expect("the card");
+        assert_eq!(card.role(), Role::Group);
+        assert!(card.label().is_some_and(|l| l.starts_with("mac-m4 asks to act as you, ") && l.contains("left: pm post")), "{:?}", card.label());
+        // a press on Approve: as its click
+        let slot = root.read_with(cx, |r, _| r.card_slots.iter().position(|(_, k)| k == rules::FIXTURE_COMMAND)).expect("its slot");
+        let req = next_ui::accesskit::ActionRequest {
+            action: A11yAction::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: NodeId(A_CARD0 + slot as u64 * 10 + P_FIRST),
+            data: None,
+        };
+        assert!(root.update(cx, |r, cx| r.act(&req, cx)));
+        assert_eq!(fixture.borrow().approvals.decided, vec![(rules::FIXTURE_COMMAND.to_string(), true)]);
     }
 
     /// Not mine's words are Swift's: the iPad has its own sign-in, so it's Remove and Sign Out.
