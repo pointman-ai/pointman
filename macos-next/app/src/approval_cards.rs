@@ -1,0 +1,558 @@
+//! Needs you's approvals and waiting devices (VEL-105 step 1), as the Mac app's NeedsYouListView has them
+//! (ThreadListView.swift:977: DeviceWaitingCards, then an ApprovalCard per approval, each a row of the list), the card
+//! drawn as Approvals.swift's ApprovalCard and TrustedDevices.swift's DeviceWaitingCard draw theirs:
+//!
+//! - **An approval:** which machine asks and what for ("mac-m4 asks to act as you"; a read card's "asks to read as you"),
+//!   the time left ("9:41 left", red under a minute), what it does, the command as typed in mono, a read card's asker and
+//!   "Read-only, for 12 h once approved", what it may call ("May call 1 route, up to 3 calls", each route listed while
+//!   the card is picked), then Approve and Deny, and "Return approves, ⌫ denies" while it's picked. A card that can't be
+//!   approved says why (a setup or upgrade card, a hash that isn't its own) and keeps Deny. Decided, how it went
+//!   ("Approved: running as you until 20:40 · 1 call ran"), the calls it made, and Dismiss.
+//! - **A waiting device:** "James's iPad wants in", what letting it in does, Let in and Not mine… (asked first, as Swift's
+//!   confirmation, then the owner's check).
+//!
+//! The rows come before Needs you's own, so J/K, the picked row, ↩ (Approve, Let in), ⌫ (Deny) and E (Dismiss a decided
+//! card) work on them as on any row (thread_writes.rs). The badge counts the open approvals, as Swift's countNeedsYou.
+//!
+//! A child module of root.rs, so it reaches the window's own fields.
+
+use gpui::{AnyElement, Context, FontWeight, PromptLevel, Rgba, SharedString, Window, div, prelude::*, px};
+use next_board::approvals::{self as rules, Approval, Kind, State};
+use next_board::notify::{Open, Tone};
+use next_board::{Board, pb};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{Palette, icon};
+
+use super::Root;
+use super::list_panels::PanelRow;
+use super::notify::RowItem;
+
+/// A card's inset at the list's sides: the rows' (list_panels.rs's INSET less their own padding).
+const INSET_CARD: f32 = 20. - Space::S;
+
+/// A waiting device's row key: `device:dev_13` (an approval's is its id, `apr_12`).
+pub const DEVICE: &str = "device:";
+
+/// Now, unix seconds with its fraction.
+fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.)
+}
+
+impl PanelRow {
+    /// The approval this row is, if it's one.
+    pub fn approval_id(&self) -> Option<&str> {
+        let k = self.key();
+        (self.item.is_some() && k.starts_with("apr_")).then_some(k)
+    }
+
+    /// The waiting device this row is, if it's one.
+    pub fn device_id(&self) -> Option<&str> {
+        self.item.as_ref().and_then(|_| self.key().strip_prefix(DEVICE))
+    }
+}
+
+/// A card's row: no thread, one line of its own for VoiceOver; what a click does is the card's buttons.
+fn row(id: String, title: String, symbol: &'static str) -> PanelRow {
+    PanelRow {
+        thread: String::new(),
+        title: title.clone(),
+        why: "needs",
+        place: String::new(),
+        at: 0,
+        unread: false,
+        handle: String::new(),
+        name: String::new(),
+        agent: false,
+        words: String::new(),
+        item: Some(RowItem { id, open: Open::NeedsYou, label: title, symbol, tone: Tone::NeedsYou, record: None }),
+    }
+}
+
+/// Your devices this Mac can let in (DeviceNetwork.waitingForMe): waiting, not this one, while this one is in.
+pub fn waiting_for_me(devices: &[pb::Device]) -> Vec<pb::Device> {
+    let this_is_in = devices.iter().any(|d| d.current && rules::is_in(d));
+    if !this_is_in {
+        return vec![];
+    }
+    devices.iter().filter(|d| rules::is_waiting(d) && !d.current).cloned().collect()
+}
+
+/// Needs you's rows before its own: each device waiting to be let in, then each approval (shownApprovals).
+pub fn rows(b: &dyn Board) -> Vec<PanelRow> {
+    let mut out: Vec<PanelRow> = waiting_for_me(&b.devices())
+        .iter()
+        .map(|d| row(format!("{DEVICE}{}", d.id), format!("{} wants in", rules::device_name(d)), "lock.shield"))
+        .collect();
+    out.extend(b.approvals().iter().map(|a| row(a.id.clone(), headline(a), symbol(a))));
+    out
+}
+
+/// The banners' words for what waits on you now (Notified::asks): an open approval's headline and what it does; a
+/// waiting device's "Let James's iPad in?", as core's push says it.
+pub fn banners(b: &dyn Board) -> Vec<(String, String, String)> {
+    let t = now();
+    let mut out: Vec<(String, String, String)> = waiting_for_me(&b.devices())
+        .iter()
+        .map(|d| (format!("device-{}", d.id), format!("Let {} in?", rules::device_name(d)), "One of your devices is waiting to be let in.".to_string()))
+        .collect();
+    out.extend(b.approvals().iter().filter(|a| a.is_open(t)).map(|a| {
+        let body = if a.summary.is_empty() { a.command.clone() } else { a.summary.clone() };
+        (format!("approval-{}", a.id), headline(a), body)
+    }));
+    out
+}
+
+/// The card's first line: "mac-m4 asks to act as you", "Upgrade scene 1.2.0 → 1.3.0".
+pub fn headline(a: &Approval) -> String {
+    match (&a.setup, &a.upgrade, &a.kind) {
+        (Some(s), _, _) => format!("Set up @{} from {} {} on {}", s.agent, s.profile, s.version, s.machine),
+        (None, Some(u), _) => format!("Upgrade {} {} → {}", u.profile, u.from, u.to),
+        (None, None, Kind::Read) => format!("{} asks to read as you", a.machine),
+        _ => format!("{} asks to act as you", a.machine),
+    }
+}
+
+/// Its kind's mark (ApprovalCard's header icon).
+fn symbol(a: &Approval) -> &'static str {
+    match a.kind {
+        Kind::Setup => "person.crop.circle.badge.plus",
+        Kind::Upgrade => "arrow.up.circle.fill",
+        Kind::Read => "eye.fill",
+        _ => "person.badge.key.fill",
+    }
+}
+
+/// A decided card's mark (ApprovalCard.symbol).
+fn outcome_symbol(a: &Approval) -> &'static str {
+    match a.state {
+        State::Approved => "play.circle.fill",
+        State::Done => "checkmark.circle.fill",
+        State::Denied => "xmark.circle",
+        _ => "clock.badge.xmark",
+    }
+}
+
+/// "Return approves, ⌫ denies": the keys' line beside a picked card's buttons.
+pub const KEYS_LINE: &str = "Return approves, ⌫ denies";
+
+/// A button as the cards have them: Approve and Let in in the ink, Deny and Not mine… bordered in red, Dismiss plain.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Ink,
+    Destructive,
+    Plain,
+}
+
+fn button(id: String, words: &'static str, look: Look, p: &Palette, cx: &mut Context<Root>, press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static) -> AnyElement {
+    let (fg, bg, edge): (Rgba, Option<Rgba>, Option<Rgba>) = match look {
+        Look::Ink => (p.ink, Some(p.accent), Some(p.accent)),
+        Look::Destructive => (p.alert, Some(p.surface), Some(p.edge)),
+        Look::Plain => (p.accent, None, None),
+    };
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .px(pt(if look == Look::Plain { 0. } else { Space::M }))
+        .py(pt(4.))
+        .rounded(pt(Radius::CONTROL))
+        .when_some(bg, |d, bg| d.bg(bg))
+        .when_some(edge, |d, e| d.border_1().border_color(e))
+        .text_color(fg)
+        .typed(if look == Look::Plain { TypeStyle::Caption } else { TypeStyle::Callout }, p)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .child(words)
+        .on_click(cx.listener(move |r, _, window, cx| {
+            press(r, window, cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+impl Root {
+    /// A card's row in Needs you, if `row` is one (an approval, a waiting device); None: a row of its own kind.
+    pub(super) fn needs_card(&mut self, key: &str, row: &PanelRow, on: bool, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(id) = row.approval_id() {
+            let a = self.board.borrow().approval(id)?;
+            self.tick_cards(cx);
+            return Some(self.approval_card(key, &a, on, p, cx));
+        }
+        let id = row.device_id()?.to_string();
+        let d = self.board.borrow().devices().into_iter().find(|d| d.id == id)?;
+        Some(self.device_card(key, &d, on, p, cx))
+    }
+
+    /// The cards' clocks once a second while any is shown.
+    fn tick_cards(&mut self, cx: &mut Context<Self>) {
+        if self.cards_tick.is_some() {
+            return;
+        }
+        self.cards_tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let _ = this.update(cx, |r, cx| {
+                r.cards_tick = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// One approval's card (ApprovalCard).
+    fn approval_card(&mut self, key: &str, a: &Approval, on: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let t = now();
+        let open = a.is_open(t);
+        let left = a.seconds_left(t);
+        let id = a.id.clone();
+        let header = div()
+            .flex()
+            .items_start()
+            .gap(pt(Space::S))
+            .child(icon(symbol(a)).size(TypeStyle::Headline.size()).color(p.alert))
+            .child(div().flex_1().min_w_0().typed(TypeStyle::Headline, p).text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(headline(a)))
+            .when(open, |d| {
+                d.child(div().flex_none().mono(TypeStyle::Caption).whitespace_nowrap().text_color(if left < 60 { p.alert } else { p.dim }).child(format!("{} left", rules::clock(left))))
+            });
+        let command = div()
+            .id(SharedString::from(format!("approval-command-{id}")))
+            .px(pt(Space::M))
+            .py(pt(Space::S))
+            .rounded(pt(Radius::CONTROL))
+            .bg(alpha(p.text, 0.06))
+            .mono(TypeStyle::Callout)
+            .text_color(p.text)
+            .child(a.command.clone());
+        let mut body = div().flex().flex_col().gap(pt(Space::S)).child(header);
+        if a.setup.is_none() && a.upgrade.is_none() && !a.summary.is_empty() {
+            body = body.child(div().typed(TypeStyle::Callout, p).text_color(p.text).child(a.summary.clone()));
+        }
+        if let (true, Some(asker)) = (a.is_read(), &a.asker) {
+            body = body.child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(rules::asker_line(asker)));
+        }
+        body = body.child(command);
+        if let (true, true, Some(lasts)) = (a.is_read(), a.is_pending(), a.lasts) {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::XS))
+                    .typed(TypeStyle::Subheadline, p)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text)
+                    .child(icon("lock.fill").size(TypeStyle::Subheadline.size()).color(p.text))
+                    .child(rules::read_only(lasts)),
+            );
+        }
+        // what it may call: a line, each route listed while the card's picked (its DisclosureGroup, opened)
+        let may = if a.plan > 0 {
+            format!("Approve runs {} call{}", a.plan, if a.plan == 1 { "" } else { "s" })
+        } else {
+            format!("{}{}", if a.is_read() { "May read " } else { "May call " }, a.routes_line())
+        };
+        body = body.child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(may));
+        if on {
+            for (m, path) in &a.routes {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(pt(Space::S))
+                        .child(div().flex_none().min_w(pt(48.)).mono(TypeStyle::Caption).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(m.to_uppercase()))
+                        .child(div().min_w_0().mono(TypeStyle::Caption).text_color(p.text).child(path.clone())),
+                );
+            }
+            if a.asked_by != a.machine && !a.asked_by.is_empty() {
+                body = body.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(format!("Asked by {}", a.asked_by)));
+            }
+        }
+        if open {
+            let why_not = a.refusal(t);
+            let mut buttons = div().flex().items_center().gap(pt(Space::S));
+            if why_not.is_none() {
+                let i = id.clone();
+                buttons = buttons.child(button(format!("approval-approve-{id}"), "Approve", Look::Ink, p, cx, move |r, _, _| r.approve_card(&i)));
+            }
+            let i = id.clone();
+            buttons = buttons.child(button(format!("approval-deny-{id}"), "Deny", Look::Destructive, p, cx, move |r, _, _| r.deny_card(&i)));
+            if on && why_not.is_none() {
+                buttons = buttons.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).whitespace_nowrap().child(KEYS_LINE));
+            }
+            if let Some(why) = why_not {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(pt(Space::XS))
+                        .typed(TypeStyle::Caption, p)
+                        .text_color(p.alert)
+                        .child(icon("exclamationmark.triangle.fill").size(TypeStyle::Caption.size()).color(p.alert))
+                        .child(div().min_w_0().child(why)),
+                );
+            }
+            body = body.child(buttons);
+        } else {
+            let working = a.state == State::Approved || a.state == State::Done;
+            let i = id.clone();
+            let time = |e: f64| hm(e as i64);
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .child(icon(outcome_symbol(a)).size(TypeStyle::Subheadline.size()).color(if working { p.done } else { p.dim }))
+                    .child(div().flex_1().min_w_0().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::MEDIUM).text_color(if working { p.done } else { p.dim }).child(a.outcome(&time)))
+                    .child(button(format!("approval-dismiss-{id}"), "Dismiss", Look::Plain, p, cx, move |r, _, _| r.dismiss_card(&i))),
+            );
+            for c in &a.calls {
+                let ok = c.status.is_none_or(|s| (200..300).contains(&s));
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(pt(Space::S))
+                        .child(div().flex_none().min_w(pt(28.)).mono(TypeStyle::Caption).font_weight(FontWeight::SEMIBOLD).text_color(if ok { p.dim } else { p.alert }).child(c.status.map_or("…".to_string(), |s| s.to_string())))
+                        .child(div().min_w_0().mono(TypeStyle::Caption).text_color(p.text).child(format!("{} {}", c.method.to_uppercase(), c.path))),
+                );
+            }
+        }
+        self.card_frame(key, &format!("approval-{id}"), &id, on, body.into_any_element(), p, cx)
+    }
+
+    /// A device waiting to be let in (DeviceWaitingCard).
+    fn device_card(&mut self, key: &str, d: &pb::Device, on: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let name = rules::device_name(d);
+        let id = d.id.clone();
+        let machine = d.kind == pb::device::Kind::KIND_MACHINE;
+        let (i1, i2) = (id.clone(), id.clone());
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::S))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .child(icon(if machine { "desktopcomputer" } else { "lock.shield" }).size(TypeStyle::Headline.size()).color(p.alert))
+                    .child(div().min_w_0().typed(TypeStyle::Headline, p).text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(format!("{name} wants in"))),
+            )
+            .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(device_words(d)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .child(button(format!("device-card-let-in-{id}"), "Let in", Look::Ink, p, cx, move |r, _, _| r.let_in_card(&i1)))
+                    .child(button(format!("device-card-not-mine-{id}"), "Not mine…", Look::Destructive, p, cx, move |r, window, cx| r.not_mine_card(&i2, window, cx)))
+                    .when(on, |b| b.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).whitespace_nowrap().child("Return lets it in"))),
+            );
+        let key_id = format!("{DEVICE}{id}");
+        self.card_frame(key, &format!("device-waiting-{id}"), &key_id, on, body.into_any_element(), p, cx)
+    }
+
+    /// A card's frame: the card's surface, the picked one's red edge (where Return and ⌫ go), a click picks it.
+    #[allow(clippy::too_many_arguments)]
+    fn card_frame(&mut self, key: &str, el: &str, row_key: &str, on: bool, body: AnyElement, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (panel, picks) = (key.to_string(), row_key.to_string());
+        div()
+            .id(SharedString::from(format!("{key}-{el}")))
+            .mx(pt(INSET_CARD))
+            .my(px(3.))
+            .p(pt(Space::M))
+            .rounded(pt(Radius::CARD))
+            .bg(p.surface)
+            .border_1()
+            .border_color(if on { alpha(p.alert, 0.7) } else { alpha(p.text, 0.08) })
+            .when(on, |d| d.border_2())
+            .child(body)
+            .on_click(cx.listener(move |r, _, _, cx| {
+                if let Some(s) = r.list_panels.get_mut(&panel) {
+                    s.picked = Some(picks.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    // ---- what the cards' buttons and keys do: the board's, each line it gives back on the status line
+
+    pub(super) fn approve_card(&mut self, id: &str) {
+        let done = self.board.borrow_mut().approve_approval(id);
+        if let Err(why) = done {
+            self.status = why;
+        }
+    }
+
+    pub(super) fn deny_card(&mut self, id: &str) {
+        let done = self.board.borrow_mut().deny_approval(id);
+        if let Err(why) = done {
+            self.status = why;
+        }
+    }
+
+    pub(super) fn dismiss_card(&mut self, id: &str) {
+        self.board.borrow_mut().dismiss_approval(id);
+    }
+
+    pub(super) fn let_in_card(&mut self, id: &str) {
+        let done = self.board.borrow_mut().let_in_device(id);
+        if let Err(why) = done {
+            self.status = why;
+        }
+    }
+
+    /// Not mine…: asked first ("Remove James's iPad?"), as Swift's confirmation; then the board's own check.
+    pub(super) fn not_mine_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let devices = self.board.borrow().devices();
+        let Some(d) = devices.iter().find(|d| d.id == id) else { return };
+        let title = remove_title(d, &devices);
+        let answer = window.prompt(PromptLevel::Warning, &format!("Remove {}?", rules::device_name(d)), Some(&removing(d, &devices)), &[title, "Cancel"], cx);
+        let id = id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |r, cx| {
+                    let done = r.board.borrow_mut().not_my_device(&id);
+                    if let Err(why) = done {
+                        r.status = why;
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// ↩, ⌫ or E on Needs you's picked card: Approve (Let in), Deny, Dismiss a decided one. None: the picked row isn't
+    /// a card, so the key is the row's own.
+    pub(super) fn card_key(&mut self, row: &PanelRow, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        if let Some(a) = row.approval_id() {
+            let card = self.board.borrow().approval(a)?;
+            let open = card.is_open(now());
+            match id {
+                "list.reply" if open => self.approve_card(a),
+                "list.deny" if open => self.deny_card(a),
+                "list.done" if !open => self.dismiss_card(a),
+                _ => return Some(false),
+            }
+            return Some(true);
+        }
+        let d = row.device_id()?.to_string();
+        match id {
+            "list.reply" => self.let_in_card(&d),
+            "list.deny" => self.not_mine_card(&d, window, cx),
+            _ => return Some(false),
+        }
+        Some(true)
+    }
+}
+
+/// What letting a waiting device in does (DeviceWaitingCard.words): it can open terminals and act on your machines.
+fn device_words(d: &pb::Device) -> String {
+    if d.kind == pb::device::Kind::KIND_MACHINE {
+        return format!("{}'s own key: let it in only if its fingerprint, {}, is what the machine shows.", rules::device_name(d), d.fingerprint);
+    }
+    format!(
+        "Its key is {}. Let it in only if that's what it shows: it can then open terminals and act on your machines.",
+        d.fingerprint
+    )
+}
+
+/// Not mine's button, as Swift's DevicesSection.removeTitle: "Remove and Sign Out" when its own sign-in ends with it.
+fn remove_title(d: &pb::Device, devices: &[pb::Device]) -> &'static str {
+    if rules::signs_out(d, devices).is_some() { "Remove and Sign Out" } else { "Remove" }
+}
+
+/// What Remove says it does, before it's done (DevicesSection.removing, for a device that isn't in).
+fn removing(d: &pb::Device, devices: &[pb::Device]) -> String {
+    let name = rules::device_name(d);
+    if rules::signs_out(d, devices).is_some() {
+        return format!("{name} comes off your list and is signed out of the board: it needs a new pairing to come back.");
+    }
+    format!("{name} comes off your list. If it's yours, it shows again when its app next starts.")
+}
+
+/// "20:40", the window's clock for an approval's end (UTC here: the window has no time zone of its own yet).
+fn hm(t: i64) -> String {
+    let s = t.rem_euclid(86_400);
+    format!("{:02}:{:02}", s / 3600, s % 3600 / 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs you's cards come first: the iPad waiting (this Mac is in), then the approvals newest first; none of the
+    /// devices when this Mac isn't in itself.
+    #[test]
+    fn needs_you_lists_the_waiting_device_then_the_approvals() {
+        let board = next_board::FixtureBoard::new().with_approvals();
+        let rows = rows(&board);
+        let keys: Vec<&str> = rows.iter().map(|r| r.key()).collect();
+        assert_eq!(keys, vec!["device:dev_13", rules::FIXTURE_COMMAND, rules::FIXTURE_READ, rules::FIXTURE_UPGRADE]);
+        assert_eq!(rows[0].device_id(), Some("dev_13"));
+        assert_eq!(rows[1].approval_id(), Some(rules::FIXTURE_COMMAND));
+        assert_eq!(rows[1].title, "mac-m4 asks to act as you");
+        assert_eq!(rows[2].title, "jamess-macbook-air asks to read as you");
+        assert_eq!(rows[3].title, "Upgrade scene 1.2.0 → 1.3.0");
+        let mut devices = next_board::FixtureBoard::new().devices();
+        for d in devices.iter_mut().filter(|d| d.current) {
+            d.state = pb::device::State::STATE_WAITING.into();
+        }
+        assert!(waiting_for_me(&devices).is_empty(), "this Mac isn't in: it can't let anyone in");
+    }
+
+    /// In Needs you: a banner's click picks its card; ↩ approves the picked approval (the owner's check asked first),
+    /// E dismisses it once decided, ⌫ denies the read card (nothing asked), ↩ lets the waiting iPad in (asked first);
+    /// the badge counts the open approvals.
+    #[gpui::test]
+    fn needs_yous_cards_take_return_delete_and_e(cx: &mut gpui::TestAppContext) {
+        use super::super::notify::{Clicked, needs_badge};
+        use crate::root::post_writes::tests::{draw, window};
+        let (root, cx, fixture, _, _) = window(cx);
+        let before = needs_badge(&*fixture.borrow());
+        fixture.borrow_mut().approvals = rules::FixtureApprovals::new(next_board::unix_now());
+        assert_eq!(needs_badge(&*fixture.borrow()), before + 3, "three open approvals");
+        let pick = |row: &str, cx: &mut gpui::VisualTestContext| {
+            let row = row.to_string();
+            cx.update(|window, cx| root.update(cx, |r, cx| r.banner_clicked(Clicked::Pick(row), window, cx)));
+            draw(cx);
+        };
+        let key = |k: &str, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&gpui::Keystroke::parse(k).unwrap(), window, cx)));
+            draw(cx);
+        };
+        pick(rules::FIXTURE_COMMAND, cx);
+        key("enter", cx);
+        assert_eq!(fixture.borrow().approvals.decided, vec![(rules::FIXTURE_COMMAND.to_string(), true)]);
+        assert_eq!(fixture.borrow().approvals.checks.len(), 1, "the owner's check, first");
+        assert_eq!(needs_badge(&*fixture.borrow()), before + 2);
+        key("e", cx);
+        assert!(fixture.borrow().approvals.kept.get(rules::FIXTURE_COMMAND).is_none(), "dismissed once decided");
+        pick(rules::FIXTURE_READ, cx);
+        key("backspace", cx);
+        assert_eq!(fixture.borrow().approvals.decided.last(), Some(&(rules::FIXTURE_READ.to_string(), false)));
+        assert_eq!(fixture.borrow().approvals.checks.len(), 1, "Deny asked nothing");
+        pick("device:dev_13", cx);
+        key("enter", cx);
+        assert_eq!(fixture.borrow().approvals.devices_done, vec![("dev_13".to_string(), true)]);
+        assert_eq!(fixture.borrow().approvals.checks.last().map(String::as_str), Some("let James's iPad in"));
+        // the upgrade card can't be approved here: ↩ says why on the status line and nothing's decided
+        pick(rules::FIXTURE_UPGRADE, cx);
+        key("enter", cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), rules::IN_THE_APP);
+        assert_eq!(fixture.borrow().approvals.decided.len(), 2);
+    }
+
+    /// Not mine's words are Swift's: the iPad has its own sign-in, so it's Remove and Sign Out.
+    #[test]
+    fn not_mines_confirmation_says_what_it_does() {
+        let mut devices = next_board::FixtureBoard::new().devices();
+        let ipad = devices.iter().find(|d| d.id == "dev_13").unwrap().clone();
+        assert_eq!(remove_title(&ipad, &devices), "Remove");
+        assert_eq!(removing(&ipad, &devices), "James's iPad comes off your list. If it's yours, it shows again when its app next starts.");
+        let mut with_app = serde_json::to_value(&ipad).unwrap();
+        with_app["app"] = serde_json::json!({"id": "app_7"});
+        let ipad: pb::Device = serde_json::from_value(with_app).unwrap();
+        devices.retain(|d| d.id != "dev_13");
+        devices.push(ipad.clone());
+        assert_eq!(remove_title(&ipad, &devices), "Remove and Sign Out");
+    }
+}

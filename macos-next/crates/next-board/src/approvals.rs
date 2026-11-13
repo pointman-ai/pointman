@@ -970,6 +970,25 @@ mod tests {
         assert_eq!(fx.checks, vec!["remove James's iPad".to_string()]);
     }
 
+    /// A banner for each approval or waiting device new since the last look; none on the first look or with banners
+    /// off, and one already announced isn't again.
+    #[test]
+    fn asks_banner_once_each_and_never_on_the_first_look() {
+        let mut n = crate::notify::Notified::default();
+        let one = vec![("approval-apr_1".to_string(), "mac-m4 asks to act as you".to_string(), "Posts as you".to_string())];
+        assert!(n.asks(&one, true).is_empty(), "the first look only remembers");
+        let mut two = one.clone();
+        two.push(("device-dev_13".into(), "Let James's iPad in?".into(), "x".into()));
+        let b = n.asks(&two, true);
+        assert_eq!(b.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), vec!["device-dev_13"]);
+        assert_eq!(b[0].title, "Let James's iPad in?");
+        assert!(n.asks(&two, true).is_empty(), "announced already");
+        let mut three = two.clone();
+        three.push(("approval-apr_2".into(), "t".into(), "b".into()));
+        assert!(n.asks(&three, false).is_empty(), "banners off: remembered, not shown");
+        assert!(n.asks(&three, true).is_empty());
+    }
+
     /// Swift's words for the clock, a read card's span and a decided card's outcome.
     #[test]
     fn the_cards_words_are_swifts() {

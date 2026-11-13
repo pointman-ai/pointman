@@ -620,6 +620,9 @@ pub struct Notified {
     /// each record that notifies you, as its last banner said it; None: never looked
     #[serde(default)]
     pub told: Option<BTreeMap<String, String>>,
+    /// VEL-105: the approvals and waiting devices announced, by their banner's id; None: never looked
+    #[serde(default)]
+    pub asks: Option<std::collections::BTreeSet<String>>,
 }
 
 /// At most this many banners at once, of posts and of records each (Notifier's `prefix(3)`).
@@ -674,6 +677,30 @@ impl Notified {
                     open: r.button.as_ref().map_or(Open::NeedsYou, |(_, link)| Open::Link(link.clone())),
                     needs: false,
                 }
+            })
+            .collect()
+    }
+}
+
+impl Notified {
+    /// VEL-105: a banner for each approval or waiting device that wasn't here at the last look, as core's pushes
+    /// announce them ("mac-m4 asks to act as you", "Let James's iPad in?"); none on the first look or while banners
+    /// are off (the look is remembered either way). `open`: each one waiting now, as (its banner's id, title, body),
+    /// the id `approval-apr_12` or `device-dev_13`. Clicked, Needs you with it picked.
+    pub fn asks(&mut self, open: &[(String, String, String)], enabled: bool) -> Vec<Banner> {
+        let now: std::collections::BTreeSet<String> = open.iter().map(|(id, _, _)| id.clone()).collect();
+        let Some(before) = self.asks.replace(now).filter(|_| enabled) else { return vec![] };
+        open.iter()
+            .filter(|(id, _, _)| !before.contains(id))
+            .take(AT_ONCE)
+            .map(|(id, title, body)| Banner {
+                id: id.clone(),
+                title: title.clone(),
+                subtitle: String::new(),
+                body: body.clone(),
+                group: "needs".into(),
+                open: Open::NeedsYou,
+                needs: false,
             })
             .collect()
     }
@@ -816,7 +843,7 @@ mod tests {
 
     #[test]
     fn only_unread_alerts_newer_than_the_last_look_banner() {
-        let mut n = Notified { since: 10, told: None };
+        let mut n = Notified { since: 10, told: None, asks: None };
         let inbox = [
             post(15, 1, "velocity", Why::Mention, true, true),
             post(14, 2, "airlane", Why::Reply, true, false), // a reply waits unannounced
@@ -835,7 +862,7 @@ mod tests {
 
     #[test]
     fn at_most_three_of_the_newest_oldest_first() {
-        let mut n = Notified { since: 1, told: None };
+        let mut n = Notified { since: 1, told: None, asks: None };
         let inbox: Vec<Item> = (2..=6).rev().map(|i| post(i, i, "velocity", Why::Mention, true, true)).collect();
         assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), on())), ["message-4", "message-5", "message-6"]);
     }
@@ -844,23 +871,23 @@ mod tests {
     fn none_for_the_thread_on_screen_while_the_app_is_in_front() {
         let inbox = [post(21, 7, "velocity", Why::Mention, true, true), post(20, 8, "velocity", Why::Dm, true, true)];
         let looking = Looking { open_thread: Some("thr_7"), active: true, ..on() };
-        let mut n = Notified { since: 19, told: None };
+        let mut n = Notified { since: 19, told: None, asks: None };
         assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), looking)), ["message-20"]);
         // in the background, the open thread isn't being looked at
-        let mut n = Notified { since: 19, told: None };
+        let mut n = Notified { since: 19, told: None, asks: None };
         assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), Looking { active: false, ..looking })), ["message-20", "message-21"]);
     }
 
     #[test]
     fn none_for_your_own_posts() {
-        let mut n = Notified { since: 1, told: None };
+        let mut n = Notified { since: 1, told: None, asks: None };
         let inbox = [post(3, 1, "james", Why::Dm, true, true), post(2, 1, "velocity", Why::Dm, true, true)];
         assert_eq!(ids(&n.posts(&inbox, &HashSet::new(), on())), ["message-2"]);
     }
 
     #[test]
     fn switched_off_none_but_the_look_is_kept() {
-        let mut n = Notified { since: 1, told: None };
+        let mut n = Notified { since: 1, told: None, asks: None };
         let inbox = [post(5, 1, "velocity", Why::Mention, true, true)];
         assert!(n.posts(&inbox, &HashSet::new(), Looking { enabled: false, ..on() }).is_empty());
         assert_eq!(n.since, 5, "switched on again, it doesn't announce what came while it was off");
@@ -869,14 +896,14 @@ mod tests {
 
     #[test]
     fn an_empty_inbox_moves_nothing() {
-        let mut n = Notified { since: 7, told: None };
+        let mut n = Notified { since: 7, told: None, asks: None };
         assert!(n.posts(&[], &HashSet::new(), on()).is_empty());
         assert_eq!(n.since, 7);
     }
 
     #[test]
     fn a_needs_you_post_says_so_and_files_alone_say_what_they_share() {
-        let mut n = Notified { since: 1, told: None };
+        let mut n = Notified { since: 1, told: None, asks: None };
         let mut shared = post(3, 1, "velocity", Why::Dm, true, true);
         (shared.words, shared.files) = (String::new(), 2);
         let mut one = post(2, 1, "velocity", Why::Needs, true, true);

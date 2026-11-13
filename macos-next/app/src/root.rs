@@ -104,6 +104,9 @@ pub mod search;
 /// dd-calls (VEL-109): into a call from the window: ⇧⌘H, ⌥⌘3, the Call button, Start a Call…'s picker, a row's call items
 #[path = "calls.rs"]
 pub mod calls;
+// VEL-105: Needs you's approvals and waiting devices
+#[path = "approval_cards.rs"]
+pub mod approval_cards;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -354,6 +357,8 @@ pub struct Root {
     call_seen: u64,
     /// dd-calls: while you're in a call, the bar's clock once a second
     call_tick: Option<gpui::Task<()>>,
+    /// VEL-105: Needs you's approval cards' clocks, once a second while one is shown (approval_cards.rs)
+    cards_tick: Option<gpui::Task<()>>,
     /// dd-calls-start: what of the call's pill the list's toolbar has room for, from last frame's sizes (calls.rs)
     pill_fit: calls::PillFit,
     call_thread: Option<String>,
@@ -495,6 +500,7 @@ impl Root {
             call_close_wanted: None,
             call_seen: 0,
             call_tick: None,
+            cards_tick: None,
             pill_fit: calls::PillFit::default(),
             call_thread: None,
         };

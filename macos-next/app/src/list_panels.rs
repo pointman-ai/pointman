@@ -207,14 +207,18 @@ impl Root {
     /// A list's rows as the board has them now.
     pub(super) fn panel_rows(&self, which: Which) -> Vec<PanelRow> {
         let b = self.board.borrow();
+        // VEL-105: Needs you's waiting devices and approvals first, each a card (approval_cards.rs)
+        let mut out = if which == Which::NeedsYou { super::approval_cards::rows(&*b) } else { vec![] };
         if let Some(rows) = super::notify::item_rows(&*b, which) {
-            return rows;
+            out.extend(rows);
+            return out;
         }
         let threads = match which {
             Which::Inbox => b.inbox(),
             Which::NeedsYou => b.needs_you(),
         };
-        threads.iter().map(|t| PanelRow::of(t, which, &*b)).collect()
+        out.extend(threads.iter().map(|t| PanelRow::of(t, which, &*b)));
+        out
     }
 
     /// How far a list has got. The board doesn't say yet for these two (asked of vel29-term2: `inbox_load`,
@@ -281,7 +285,11 @@ impl Root {
     /// symbol, when, and a dot while there's something new; the title (the Inbox's with its number); who and what they
     /// said, two lines. Needs you's posts are lit (NeedsYouLit), its records plain; a picked row the highlight's chip.
     #[allow(clippy::too_many_arguments)]
-    fn panel_row(&self, key: &str, which: Which, row: PanelRow, on: bool, separator: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn panel_row(&mut self, key: &str, which: Which, row: PanelRow, on: bool, separator: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        // VEL-105: an approval or a waiting device is a card of its own (approval_cards.rs)
+        if let Some(card) = self.needs_card(key, &row, on, p, cx) {
+            return card;
+        }
         let needs = which == Which::NeedsYou;
         let tint = match &row.item {
             // one of core's items: its own colour (Asked of you's orange, a done record's green: notify.rs)
