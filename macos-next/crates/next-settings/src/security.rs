@@ -729,7 +729,9 @@ mod tests {
     }
 
     fn windowed<'a>(cx: &'a mut TestAppContext, name: &str, board: SharedBoard) -> (Entity<SettingsView>, &'a mut VisualTestContext) {
-        let file = std::env::temp_dir().join(format!("next-settings-security-{name}-{}.toml", std::process::id()));
+        // a folder of its own, as tests.rs's: Storage's row measures the settings file's folder as the view opens
+        let file = crate::scratch_file(&format!("security-{name}"));
+        crate::ensure(&file);
         std::fs::write(&file, "").unwrap();
         cx.update(|cx| {
             next_theme::install(cx, "night");
