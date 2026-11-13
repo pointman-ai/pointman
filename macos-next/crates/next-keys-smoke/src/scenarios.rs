@@ -572,6 +572,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Terminal(..)) => "terminal",
         Some(Panel::Pinned(_)) => "pinned",
         Some(Panel::Machines(_)) => "machines",
+        Some(Panel::Telemetry(_)) => "telemetry",
         Some(Panel::Inbox) => "inbox",
         Some(Panel::NeedsYou) => "needs_you",
         Some(Panel::Side(_)) => "side",
