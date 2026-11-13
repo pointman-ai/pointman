@@ -327,8 +327,13 @@ def test_a_sign_in_starts_at_the_page_typed_and_may_sign_in_in_a_pane(env):  # n
     assert c.get(f"{NEXT}/signIns/{s}", headers=app).json()["signIn"]["state"] == "STATE_CODE", "15 minutes, not 10"
     r = c.post(f"{NEXT}/signIns/{s}:answer", headers=app, json={"code": "save"})
     assert r.status_code == 200 and r.json()["signIn"]["state"] == "STATE_STORING", r.text
-    claim(c, mac, "credential.code")
+    code = claim(c, mac, "credential.code")
     assert c.get(f"/v1/node/sign-ins/{s}/code", params={"machine": "studio"}, headers=mac).json() == {"code": "save"}
+    # done: the extension's line about what it kept goes to the apps with it
+    kept = "The session was too big for the vault, so only app.example's cookies and storage were kept."
+    finish(c, mac, code, {"item": "browser.spark", "version": 1, "note": kept})
+    got = c.get(f"{NEXT}/signIns/{s}", headers=app).json()["signIn"]
+    assert (got["state"], got["version"], got["note"]) == ("STATE_DONE", 1, kept), got
     # without a start, none goes to the node; only an https page is taken
     assert c.post(f"{NEXT}/signIns", json={**body, "start": None}, headers=app).status_code == 201
     assert "start" not in claim(c, mac, "credential.sign_in")["params"]

@@ -562,10 +562,12 @@ class CredentialsCodeRequest(_message.Message):
     def __init__(self, form: _Optional[str] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., code: _Optional[str] = ...) -> None: ...
 
 class CredentialsCodeResponse(_message.Message):
-    __slots__ = ("value",)
+    __slots__ = ("value", "note")
     VALUE_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     value: str
-    def __init__(self, value: _Optional[str] = ...) -> None: ...
+    note: str
+    def __init__(self, value: _Optional[str] = ..., note: _Optional[str] = ...) -> None: ...
 
 class CredentialsWaitRequest(_message.Message):
     __slots__ = ("form", "session")

@@ -839,6 +839,8 @@ message CredentialCodeParams {
 message CredentialCodeResult {
   SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
+  // The extension's line for the person about what it kept (EXT-156).
+  optional string note = 3 [(buf.validate.field).string.max_len = 300];
 }
 
 // credential.wait: wait for the extension's page to say yes, then finish the sign-in.

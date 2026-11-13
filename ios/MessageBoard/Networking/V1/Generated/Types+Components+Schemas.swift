@@ -8027,6 +8027,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CredentialCodeResult`.
         internal struct CredentialCodeResult: Codable, Hashable, Sendable {
+            /// The extension's line for the person about what it kept (EXT-156).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/note`.
+            internal var note: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/secret`.
             internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/version`.
@@ -8034,16 +8038,20 @@ extension Components {
             /// Creates a new `CredentialCodeResult`.
             ///
             /// - Parameters:
+            ///   - note: The extension's line for the person about what it kept (EXT-156).
             ///   - secret:
             ///   - version:
             internal init(
+                note: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 version: Swift.String? = nil
             ) {
+                self.note = note
                 self.secret = secret
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case note
                 case secret
                 case version
             }
@@ -29454,6 +29462,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/job`.
             internal var job: Components.Schemas.JobRef?
+            /// Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignIn/note`.
+            internal var note: Swift.String?
             /// Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code "save".
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/pane`.
@@ -29487,6 +29499,7 @@ extension Components {
             ///   - error:
             ///   - id:
             ///   - job: The node's job that starts it.
+            ///   - note: Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).
             ///   - pane: Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code "save".
             ///   - prompt: What to tell the person about the code.
             ///   - secret: The vault item it stores, like rota.work.
@@ -29499,6 +29512,7 @@ extension Components {
                 error: Swift.String? = nil,
                 id: Swift.String? = nil,
                 job: Components.Schemas.JobRef? = nil,
+                note: Swift.String? = nil,
                 pane: Components.Schemas.SignInPane? = nil,
                 prompt: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
@@ -29511,6 +29525,7 @@ extension Components {
                 self.error = error
                 self.id = id
                 self.job = job
+                self.note = note
                 self.pane = pane
                 self.prompt = prompt
                 self.secret = secret
@@ -29524,6 +29539,7 @@ extension Components {
                 case error
                 case id
                 case job
+                case note
                 case pane
                 case prompt
                 case secret

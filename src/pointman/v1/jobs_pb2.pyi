@@ -1162,12 +1162,14 @@ class CredentialCodeParams(_message.Message):
     def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
 
 class CredentialCodeResult(_message.Message):
-    __slots__ = ("secret", "version")
+    __slots__ = ("secret", "version", "note")
     SECRET_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     secret: _refs_pb2.SecretRef
     version: int
-    def __init__(self, secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
+    note: str
+    def __init__(self, secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., note: _Optional[str] = ...) -> None: ...
 
 class CredentialWaitParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")

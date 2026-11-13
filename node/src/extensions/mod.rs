@@ -2826,7 +2826,18 @@ impl Extensions {
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
-        Ok((message, jobparams::value(&CredentialCodeResult { secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), version, ..Default::default() })))
+        // its line for the person about what it kept (EXT-156: a session cut down to its site's to fit the vault)
+        let note =
+            got.note.as_deref().map(|n| n.trim().chars().take(300).collect::<String>()).filter(|n| !n.is_empty());
+        Ok((
+            message,
+            jobparams::value(&CredentialCodeResult {
+                secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(),
+                version,
+                note,
+                ..Default::default()
+            }),
+        ))
     }
 
     /// A signed-in value into the vault: core makes the sign-in's one version, this node seals it to every machine

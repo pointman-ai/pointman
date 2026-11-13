@@ -361,7 +361,7 @@ def sign_in_pb(s) -> secrets_pb2.SignIn:
         out.id = s.id
     if s.job:
         out.job.id = s.job
-    for f in ("url", "prompt", "code", "version", "error"):
+    for f in ("url", "prompt", "code", "version", "error", "note"):
         put(out, f, getattr(s, f))
     put(out, "secret", s.item)
     sec.pane_into(out, s.pane)

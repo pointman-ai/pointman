@@ -5315,6 +5315,10 @@
    },
    "CredentialCodeResult": {
     "properties": {
+     "note": {
+      "description": "The extension's line for the person about what it kept (EXT-156).",
+      "type": "string"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef"
      },
@@ -19182,6 +19186,10 @@
      "job": {
       "$ref": "#/components/schemas/JobRef",
       "description": "The node's job that starts it."
+     },
+     "note": {
+      "description": "Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).",
+      "type": "string"
      },
      "pane": {
       "$ref": "#/components/schemas/SignInPane",

@@ -1746,6 +1746,9 @@ class CredentialsCodeResponse(Message):
 
     # What goes in the vault: never shown or logged.
     value: str = ""
+    # What to tell the person about what was kept, in a line (EXT-156: a session too big for the vault keeps only its
+    # site's cookies and storage). Never a value.
+    note: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -2399,7 +2402,7 @@ CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None),
 CredentialsSignInResponse.Pane._SPEC = (('open', 'open', 'string', None, 'one', None), ('target', 'target', 'struct', None, 'opt', None))
 CredentialsSignInResponse._SPEC = (('url', 'url', 'string', None, 'one', None), ('prompt', 'prompt', 'string', None, 'opt', None), ('waits', 'waits', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None), ('state', 'state', 'string', None, 'opt', None), ('pane', 'pane', 'message', CredentialsSignInResponse.Pane, 'opt', None))
 CredentialsCodeRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('code', 'code', 'string', None, 'one', None))
-CredentialsCodeResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
+CredentialsCodeResponse._SPEC = (('value', 'value', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
 CredentialsWaitRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None))
 CredentialsWaitResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 OauthSharedClientRequest._SPEC = (('provider', 'provider', 'string', None, 'one', None),)

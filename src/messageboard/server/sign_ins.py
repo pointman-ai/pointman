@@ -163,9 +163,9 @@ def _awaited(sid: int) -> bool:
 
 
 def state(conn, s) -> dict:
-    """{state, url, prompt, code, waits, item, version, error, pane} from its jobs."""
+    """{state, url, prompt, code, waits, item, version, error, pane, note} from its jobs."""
     out = {"state": "starting", "url": None, "prompt": None, "code": None, "waits": False, "item": None,
-           "version": None, "error": None, "pane": None}
+           "version": None, "error": None, "pane": None, "note": None}
     first, second = _req(conn, s["start_request"]), _req(conn, s["code_request"])
     back = False
     if first is not None and first["status"] == "done":
@@ -181,7 +181,9 @@ def state(conn, s) -> dict:
     if second is not None:
         if second["status"] == "done":
             got = db.loads(second["result"], {}) or {}
-            return {**out, "state": "done", "item": got.get("item") or out["item"], "version": got.get("version")}
+            note = got.get("note") if isinstance(got.get("note"), str) else None     # what it kept (EXT-156)
+            return {**out, "state": "done", "item": got.get("item") or out["item"], "version": got.get("version"),
+                    "note": (note or "").strip()[:300] or None}
         if not out["waits"] or back:        # a pasted code, or the one its redirect brought: its node stores it now
             out["state"] = "storing"
     give_up = GIVE_UP_WAITING if out["waits"] or out["pane"] else GIVE_UP     # a pane's person signs in there

@@ -1541,6 +1541,8 @@ class ExtensionSignInOut(BaseModel):
     pane: dict | None = Field(None, description="sign in in this pane of the extension, in place of `url` (EXT-156): "
                                                 "{open, target}, opened on the sign-in's machine beside the form "
                                                 "with Control on; Save sends the code \"save\"")
+    note: str | None = Field(None, description="done: the extension's line about what it kept, to show with it "
+                                               "(EXT-156)")
 
 
 class ExtensionSignInCode(BaseModel):

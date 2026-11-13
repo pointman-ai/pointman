@@ -618,6 +618,9 @@ message CredentialsCodeRequest {
 message CredentialsCodeResponse {
   // What goes in the vault: never shown or logged.
   string value = 1 [(buf.validate.field).string.min_len = 1];
+  // What to tell the person about what was kept, in a line (EXT-156: a session too big for the vault keeps only its
+  // site's cookies and storage). Never a value.
+  optional string note = 2 [(buf.validate.field).string.max_len = 300];
 }
 
 message CredentialsWaitRequest {

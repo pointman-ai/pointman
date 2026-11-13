@@ -97,7 +97,7 @@ def sign_in_pb(q) -> secrets_pb2.SignIn:
     if q.job:
         out.job.id = q.job
     for name, field in (("url", "url"), ("prompt", "prompt"), ("code", "code"), ("item", "secret"),
-                        ("version", "version"), ("error", "error")):
+                        ("version", "version"), ("error", "error"), ("note", "note")):
         if getattr(q, name) is not None:
             if field == "secret":
                 out.secret.name = q.item

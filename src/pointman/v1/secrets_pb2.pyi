@@ -165,7 +165,7 @@ class Seal(_message.Message):
     def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., sealed: _Optional[str] = ...) -> None: ...
 
 class SignIn(_message.Message):
-    __slots__ = ("id", "state", "job", "url", "prompt", "code", "waits", "secret", "version", "error", "pane")
+    __slots__ = ("id", "state", "job", "url", "prompt", "code", "waits", "secret", "version", "error", "pane", "note")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[SignIn.State]
@@ -202,6 +202,7 @@ class SignIn(_message.Message):
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     id: str
     state: SignIn.State
     job: _refs_pb2.JobRef
@@ -213,4 +214,5 @@ class SignIn(_message.Message):
     version: int
     error: str
     pane: SignIn.Pane
-    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[SignIn.State, str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., url: _Optional[str] = ..., prompt: _Optional[str] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., error: _Optional[str] = ..., pane: _Optional[_Union[SignIn.Pane, _Mapping]] = ...) -> None: ...
+    note: str
+    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[SignIn.State, str]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., url: _Optional[str] = ..., prompt: _Optional[str] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., error: _Optional[str] = ..., pane: _Optional[_Union[SignIn.Pane, _Mapping]] = ..., note: _Optional[str] = ...) -> None: ...
