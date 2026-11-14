@@ -74,6 +74,10 @@ mod approvals;
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
 mod security;
 // ---- end of step 3
+//
+// ---- VEL-105 step 7, dd-machines (dd/settings-machines): Machines' parts and fixes
+mod health_fix;
+// ---- end of step 7
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -164,6 +168,8 @@ enum Want {
     TaskPosts(String),
     /// dd-posts (VEL-101): core's tasks for a post's Link to Task… (SuggestTasks; post_tasks.rs)
     Suggest(String),
+    /// VEL-105 step 7 (dd-machines): every machine's parts (ListHealth {all}; health_fix.rs)
+    Health,
     Stop,
 }
 
@@ -298,6 +304,10 @@ struct State {
     /// the Security page's machine keys, items' pages and writes (security.rs)
     security: security::Security,
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 7, dd-machines: the machines' parts and their fixes (health_fix.rs)
+    health: health_fix::Health,
+    // ---- end of step 7
 }
 
 struct Shared {
@@ -953,6 +963,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
             Ok(())
         }
+        Want::Health => health_fix::health_of(shared, client),
         Want::Stop => Ok(()),
     }
 }
@@ -3112,6 +3123,35 @@ impl Board for LiveBoard {
         security::busy(&self.shared)
     }
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' parts and fixes (health_fix.rs)
+    fn health(&self) -> Option<Vec<next_board::pb::Health>> {
+        health_fix::parts(&self.shared)
+    }
+    fn fix_health(&mut self, fixes: Vec<next_board::health_fix::Fix>) -> Result<(), String> {
+        if let Some(why) = self.withheld("fixing a machine's part", None) {
+            return Err(why);
+        }
+        health_fix::fix(&self.shared, &self.client, fixes);
+        Ok(())
+    }
+    fn fix_progress(&self) -> HashMap<String, next_board::health_fix::Progress> {
+        self.shared.state.lock().unwrap().health.fixes.progress.clone()
+    }
+    fn take_fix_link(&mut self) -> Option<String> {
+        self.shared.state.lock().unwrap().health.fixes.take_link()
+    }
+    fn check_health(&mut self) -> Result<(), String> {
+        if let Some(why) = self.withheld("checking machines' parts", None) {
+            return Err(why);
+        }
+        health_fix::check(&self.shared, &self.client);
+        Ok(())
+    }
+    fn checking_health(&self) -> bool {
+        self.shared.state.lock().unwrap().health.fixes.checking
+    }
+    // ---- end of step 7
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.
