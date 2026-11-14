@@ -42,6 +42,7 @@ use gpui::{
     SharedString, Window, WindowId, canvas, deferred, div, prelude::*, rems,
 };
 use next_actions::Action;
+use next_board::terminal_apps::Outside;
 use next_board::{SharedBoard, TermFrame, TermInput, Terminal, pb};
 use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
 use next_theme::{icon, palette};
@@ -60,6 +61,9 @@ pub const A_SCREEN: u64 = 140_002;
 pub const A_BUTTON0: u64 = 140_010;
 pub const A_CLOSED: u64 = 140_100;
 pub const A_CLOSED_BUTTON0: u64 = 140_110;
+/// VEL-105 step 5b: the placeholder of a terminal open in your own app, and its buttons
+pub const A_OUTSIDE: u64 = 140_200;
+pub const A_OUTSIDE_BUTTON0: u64 = 140_210;
 pub const A_END: u64 = 150_000;
 
 /// The header's buttons, in order: (action id, label).
@@ -218,6 +222,9 @@ pub struct TerminalPane {
     generation: u64,
     /// shown in a panel (TerminalPanel.swift's TerminalPane): no bar or border of its own, the panel's strip says it
     bare: bool,
+    /// VEL-105 step 5b: open in your own terminal app (Settings › Terminals › Open terminals in), as the board has it
+    /// at the last frame; the pane is its placeholder then (TerminalPane.swift's OutsideTerminalPlaceholder)
+    outside: Option<Outside>,
     pub stats: Stats,
 }
 
@@ -334,6 +341,7 @@ impl TerminalPane {
             had_focus: Rc::default(),
             generation: 0,
             bare: false,
+            outside: None,
             stats: Stats::default(),
         }
     }
@@ -347,6 +355,9 @@ impl TerminalPane {
     /// What a panel's strip says under its title, as its bar would (PanelTitles.subtitle's terminal): the path its bytes
     /// take, and an agent's session's keys; "closed" once it's ended.
     pub fn subtitle(&self) -> Option<String> {
+        if let (Some(o), Phase::Live) = (&self.outside, &self.phase) {
+            return Some(format!("in {}", o.app.name()));
+        }
         match self.phase {
             Phase::Live => {
                 let path = if self.streamed { "via core" } else { "this Mac" };
@@ -360,7 +371,8 @@ impl TerminalPane {
 
     /// An agent's session's Take Over or Give Back, for a panel's strip (TerminalKeysButton): its action and label.
     pub fn keys_button(&self) -> Option<(&'static str, &'static str)> {
-        (self.kind == Kind::Session && self.phase == Phase::Live)
+        // your own app has the keys of one open there (Swift shows no Take over then)
+        (self.kind == Kind::Session && self.phase == Phase::Live && self.outside.is_none())
             .then_some(if self.keys_on { ("terminal.give_back", "Give back") } else { ("terminal.take_over", "Take over") })
     }
 
@@ -489,7 +501,15 @@ impl TerminalPane {
         self.generation += 1;
         let stream = self.board.borrow().terminal_stream(&self.terminal.id);
         self.streamed = stream.is_some();
+        // VEL-105 step 5b: open in your own app, its stream brings only its end; no Ghostty here
+        self.outside = self.board.borrow().terminal_outside(&self.terminal.id);
         match stream {
+            Some(st) if self.outside.is_some() => {
+                let exit_tx = tx.clone();
+                pump(st.frames, |_| {}, || false, move |code: i32| {
+                    let _ = exit_tx.unbounded_send(Event::Exited(code));
+                });
+            }
             Some(st) => {
                 let io: Arc<dyn host::Io> = Arc::new(StreamIo { input: st.input.clone(), keys_on: self.keys_flag.clone() });
                 let count = self.bytes_in.clone();
@@ -611,6 +631,21 @@ impl TerminalPane {
             "terminal.font_reset" => bind("reset_font_size"),
             "terminal.copy" => bind("copy_to_clipboard"),
             "terminal.paste" => bind("paste_from_clipboard"),
+            // VEL-105 step 5b: one open in your own app closes there and at its node (closing either closes both); its
+            // end comes back on its stream
+            "terminal.close" if self.outside.is_some() => {
+                self.board.borrow().close_outside(&self.terminal.id);
+                true
+            }
+            "terminal.outside" => {
+                // as the board has it now, not at the last frame: attach may have linked since
+                self.outside = self.board.borrow().terminal_outside(&self.terminal.id);
+                if self.outside.as_ref().is_some_and(|o| o.linked) {
+                    self.board.borrow().bring_outside_forward(&self.terminal.id);
+                }
+                cx.notify();
+                true
+            }
             "terminal.close" => {
                 match &self.pty {
                     Some(p) => p.hang_up(),
@@ -646,6 +681,83 @@ impl TerminalPane {
         done
     }
 
+    /// Its bar's buttons: one open in your own app has only Close there (its keys, font and screen are the app's).
+    fn header_buttons(&self) -> Vec<(&'static str, &'static str)> {
+        if self.outside.is_some() {
+            return vec![("terminal.close", "Close")];
+        }
+        buttons(self.kind, self.keys_on)
+    }
+
+    /// The placeholder's buttons (TerminalPane.swift's OutsideTerminalPlaceholder): "In Ghostty", which brings it
+    /// forward once attach is there, and Close; one that couldn't open there, Done.
+    fn outside_buttons(&self) -> Vec<(&'static str, String)> {
+        match &self.outside {
+            Some(o) if o.failed.is_some() => vec![("terminal.done", "Done".into())],
+            Some(o) => vec![("terminal.outside", format!("In {}", o.app.name())), ("terminal.close", "Close".into())],
+            None => vec![],
+        }
+    }
+
+    /// What the placeholder says: opening the app, then the terminal's title, or why it couldn't open there.
+    fn outside_words(&self, o: &Outside) -> String {
+        match &o.failed {
+            Some(why) => why.clone(),
+            None if o.linked => format!("{} on {}", self.title(), self.machine()),
+            None => format!("Opening {}…", o.app.name()),
+        }
+    }
+
+    /// One open in your own app (P9): the pane keeps its place and says where it is; "In Ghostty ↗" brings that window
+    /// forward, and Close closes both. As TerminalPane.swift's OutsideTerminalPlaceholder: on black at 90%, its mark,
+    /// its words, then the white button (dim until attach is there) and Close.
+    fn outside_view(&self, o: &Outside, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let linked = o.linked;
+        let mut row = div().flex().flex_row().gap(pt(Space::M));
+        for (ix, (id, label)) in self.outside_buttons().into_iter().enumerate() {
+            let prominent = id == "terminal.outside";
+            row = row.child(
+                div()
+                    .id(SharedString::from(id))
+                    .relative()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(pt(Space::XS))
+                    .px(pt(Space::M))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CHIP))
+                    .when(prominent, |d| d.bg(gpui::rgb(0xffffff)).text_color(gpui::rgb(0x000000)).when(!linked, |d| d.opacity(0.5)))
+                    .when(!prominent, |d| d.bg(gpui::rgba(0xffffff33)).text_color(gpui::rgb(0xffffff)))
+                    .typed(TypeStyle::Callout, &p)
+                    .cursor_pointer()
+                    .child(track(&self.rects, A_OUTSIDE_BUTTON0 + ix as u64))
+                    .when(prominent, |d| d.child(icon("arrow.up.forward.app").size(TypeStyle::Callout.size()).color(gpui::rgba(0x000000ff))))
+                    .child(label)
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.run(id, window, cx);
+                    })),
+            );
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(pt(Space::M))
+            .p(pt(Space::XL))
+            .bg(gpui::rgba(0x000000e6))
+            .text_color(gpui::rgb(0xffffff))
+            .child(track(&self.rects, A_OUTSIDE))
+            .child(icon("macwindow.on.rectangle").size(TypeStyle::LargeTitle.size()).color(gpui::rgba(0xffffffb3)))
+            .child(div().typed(TypeStyle::Callout, &p).text_center().opacity(0.85).child(self.outside_words(o)))
+            .child(row)
+            .into_any_element()
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let live = self.phase == Phase::Live;
@@ -672,7 +784,7 @@ impl TerminalPane {
             )
             .child(div().text_xs().text_color(p.dim).child(self.machine()))
             .child(div().flex_1());
-        for (ix, (id, label)) in buttons(self.kind, self.keys_on).into_iter().enumerate() {
+        for (ix, (id, label)) in self.header_buttons().into_iter().enumerate() {
             row = row.child(
                 div()
                     .id(SharedString::from(id))
@@ -762,6 +874,10 @@ fn gpui_view(window: &Window) -> Option<&'static objc2_app_kit::NSView> {
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.start(window, cx);
+        // VEL-105 step 5b: whether attach is there yet, or why it couldn't open, as the board has it now
+        if self.outside.is_some() {
+            self.outside = self.board.borrow().terminal_outside(&self.terminal.id);
+        }
         forget(&self.rects, A_PANE..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -846,6 +962,7 @@ impl Render for TerminalPane {
                 )
                 .with_priority(usize::MAX),
             )
+            .when_some(self.outside.clone().filter(|_| self.phase == Phase::Live), |d, o| d.child(self.outside_view(&o, cx)))
             .when_some(match self.phase {
                 Phase::Closed(code) => Some(code),
                 _ => None,
@@ -901,7 +1018,7 @@ impl Screen for TerminalPane {
         let mut t = Node::new(Role::Label);
         t.set_label(format!("{} on {}", self.title(), self.machine()));
         add(A_TITLE, t, &mut nodes);
-        for (ix, (_, label)) in buttons(self.kind, self.keys_on).into_iter().enumerate() {
+        for (ix, (_, label)) in self.header_buttons().into_iter().enumerate() {
             let mut b = Node::new(Role::Button);
             b.set_label(label);
             b.add_action(A11yAction::Click);
@@ -913,6 +1030,17 @@ impl Screen for TerminalPane {
             s.set_value(h.screen_text().trim_end().to_string());
         }
         add(A_SCREEN, s, &mut nodes);
+        if let Some(o) = self.outside.as_ref().filter(|_| self.phase == Phase::Live) {
+            let mut g = Node::new(Role::Group);
+            g.set_label(self.outside_words(o));
+            add(A_OUTSIDE, g, &mut nodes);
+            for (ix, (_, label)) in self.outside_buttons().into_iter().enumerate() {
+                let mut b = Node::new(Role::Button);
+                b.set_label(label);
+                b.add_action(A11yAction::Click);
+                add(A_OUTSIDE_BUTTON0 + ix as u64, b, &mut nodes);
+            }
+        }
         if let Phase::Closed(code) = self.phase {
             let mut c = Node::new(Role::Group);
             c.set_label(format!("The shell ended (exit {code})"));
@@ -953,7 +1081,9 @@ impl Screen for TerminalPane {
             return false;
         }
         let action = if (A_BUTTON0..A_CLOSED).contains(&id) {
-            buttons(self.kind, self.keys_on).get((id - A_BUTTON0) as usize).map(|b| b.0)
+            self.header_buttons().get((id - A_BUTTON0) as usize).map(|b| b.0)
+        } else if id >= A_OUTSIDE_BUTTON0 {
+            self.outside_buttons().get((id - A_OUTSIDE_BUTTON0) as usize).map(|b| b.0)
         } else if id >= A_CLOSED_BUTTON0 {
             ["terminal.open_again", "terminal.done"].get((id - A_CLOSED_BUTTON0) as usize).copied()
         } else {
@@ -1046,6 +1176,87 @@ mod tests {
         assert_eq!(buttons(Kind::Session, false)[0].0, "terminal.take_over");
         assert_eq!(buttons(Kind::Session, true)[0].0, "terminal.give_back");
         assert!(buttons(Kind::Shell, true).iter().all(|b| !b.0.starts_with("terminal.take") && b.0 != "terminal.give_back"));
+    }
+
+    /// VEL-105 step 5b, dd-termapp: the fixture's terminals with one open in Ghostty, as `outside` says, and what the
+    /// pane asks of it. Nothing is opened: the board only says where it is.
+    struct Outsider {
+        fx: next_board::FixtureBoard,
+        outside: std::cell::RefCell<Option<Outside>>,
+        asked: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl next_board::Board for Outsider {
+        fn me(&self) -> String { self.fx.me() }
+        fn counts(&self) -> next_board::Counts { self.fx.counts() }
+        fn projects(&self) -> Vec<next_board::Project> { self.fx.projects() }
+        fn channels(&self) -> Vec<next_board::Channel> { self.fx.channels() }
+        fn groups(&self) -> Vec<next_board::Group> { self.fx.groups() }
+        fn threads(&self, c: &str) -> Vec<next_board::Thread> { self.fx.threads(c) }
+        fn inbox(&self) -> Vec<next_board::Thread> { self.fx.inbox() }
+        fn needs_you(&self) -> Vec<next_board::Thread> { self.fx.needs_you() }
+        fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fx.tasks(p) }
+        fn panes(&self) -> Vec<next_board::Pane> { self.fx.panes() }
+        fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fx.posts(t) }
+        fn reply(&mut self, t: &str, text: &str) -> Option<next_board::Post> { self.fx.reply(t, text) }
+        fn read(&mut self, t: &str) { self.fx.read(t) }
+        fn terminals(&self) -> Vec<Terminal> { self.fx.terminals() }
+        // its stream: never its bytes here, only its end
+        fn terminal_stream(&self, _id: &str) -> Option<next_board::TerminalStream> { Some(next_board::terminal_stream::canned().0) }
+        fn terminal_outside(&self, _id: &str) -> Option<Outside> { self.outside.borrow().clone() }
+        fn bring_outside_forward(&self, id: &str) { self.asked.borrow_mut().push(format!("forward {id}")) }
+        fn close_outside(&self, id: &str) { self.asked.borrow_mut().push(format!("close {id}")) }
+    }
+
+    #[gpui::test]
+    fn a_terminal_open_in_your_own_app_is_a_placeholder_that_says_where(cx: &mut gpui::TestAppContext) {
+        use next_board::TerminalApp;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let outsider = Rc::new(RefCell::new(Outsider {
+            fx: next_board::FixtureBoard::new(),
+            outside: std::cell::RefCell::new(Some(Outside { app: TerminalApp::Ghostty, linked: false, failed: None })),
+            asked: std::cell::RefCell::new(vec![]),
+        }));
+        let board: SharedBoard = outsider.clone();
+        let shell = board.borrow().terminals()[0].clone();
+        let (pane, cx) = cx.add_window_view(|_, cx| TerminalPane::new(board.clone(), shell, cx));
+        let nodes = |cx: &mut gpui::VisualTestContext| -> Vec<(u64, String)> {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            let f = cx.update(|_, cx| pane.read(cx).fragment(cx));
+            let mut n: Vec<(u64, String)> = f.nodes.iter().map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string())).collect();
+            n.sort();
+            n
+        };
+        let run = |cx: &mut gpui::VisualTestContext, action: &str| {
+            cx.update(|window, cx| pane.update(cx, |p, cx| p.run(action, window, cx)));
+        };
+        // while attach isn't there: Opening Ghostty…, its button dim, and only Close in its bar
+        let n = nodes(cx);
+        assert!(n.contains(&(A_OUTSIDE, "Opening Ghostty…".into())), "{n:?}");
+        assert!(n.contains(&(A_OUTSIDE_BUTTON0, "In Ghostty".into())) && n.contains(&(A_OUTSIDE_BUTTON0 + 1, "Close".into())), "{n:?}");
+        assert!(n.contains(&(A_BUTTON0, "Close".into())) && !n.iter().any(|(id, _)| *id == A_BUTTON0 + 1), "only Close in its bar: {n:?}");
+        pane.read_with(cx, |p, _| {
+            assert_eq!(p.subtitle().as_deref(), Some("in Ghostty"));
+            assert_eq!(p.phase(), &Phase::Live);
+            assert!(p.host().is_none(), "no Ghostty in the pane");
+        });
+        run(cx, "terminal.outside");
+        assert!(outsider.borrow().asked.borrow().is_empty(), "nothing to bring forward yet");
+        // attach is there: In Ghostty brings it forward, the first click too, before the pane has drawn again; its title
+        *outsider.borrow().outside.borrow_mut() = Some(Outside { app: TerminalApp::Ghostty, linked: true, failed: None });
+        run(cx, "terminal.outside");
+        let n = nodes(cx);
+        assert!(n.contains(&(A_OUTSIDE, "~/vel29 on mac-m4".into())), "{n:?}");
+        run(cx, "terminal.close");
+        assert_eq!(*outsider.borrow().asked.borrow(), ["forward term_12", "close term_12"], "Close closes both");
+        // it couldn't open there: why, and Done
+        let why = "Couldn't open it in Ghostty: Your terminal app didn't connect within 30 s.";
+        *outsider.borrow().outside.borrow_mut() = Some(Outside { app: TerminalApp::Ghostty, linked: false, failed: Some(why.into()) });
+        let n = nodes(cx);
+        assert!(n.contains(&(A_OUTSIDE, why.into())) && n.contains(&(A_OUTSIDE_BUTTON0, "Done".into())), "{n:?}");
+        run(cx, "terminal.done");
+        pane.read_with(cx, |p, _| assert_eq!(p.phase(), &Phase::Done));
     }
 
     #[gpui::test]

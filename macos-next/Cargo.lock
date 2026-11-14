@@ -3807,6 +3807,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "image",
+ "libc",
  "next-board",
  "next-device",
  "objc2 0.6.5",

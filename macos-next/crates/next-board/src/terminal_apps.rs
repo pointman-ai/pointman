@@ -105,6 +105,17 @@ impl TerminalApp {
     }
 }
 
+/// A terminal opened from here in your own terminal app, as its pane shows it (the Mac app's placeholder: "Opening
+/// Ghostty…", then the terminal's title and "In Ghostty ↗").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outside {
+    pub app: TerminalApp,
+    /// `pointman attach` there has connected and has the terminal
+    pub linked: bool,
+    /// it couldn't open there, and why; the terminal is closed
+    pub failed: Option<String>,
+}
+
 /// `s` in single quotes for zsh, a quote in it closed, escaped and opened again.
 fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
