@@ -3468,7 +3468,7 @@ needs! {
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
-    g_termcopy_copy_on_select => "needs copy on select in the terminal (next-terminal copies on ⌘C only: no drag or double-click copy)";
+    g_termcopy_copy_on_select => "needs a native terminal view: copy on select is Ghostty's view's (next-terminal host.rs, mouse-up: a drag's text, a double-click's word, never a click, blank cells or ⌘A; its rule is tested there), and GPUI's tests have no Ghostty view to drag in";
     /// linktask: ⇧T on a post suggests tasks; Esc links none; ↩ links one; the menu unlinks
     g_linktask_link_to_task => "needs Link to Task (post.link_task)";
     /// movetask: ⌥⌘P moves a task to another project, under an epic

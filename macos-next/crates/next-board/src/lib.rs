@@ -73,7 +73,7 @@ pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 // dd-panes (VEL-103): a screen pane's Mac controlled from here
 pub mod pane_control;
 pub use pane_control::{PaneControl, RemoteEvent};
-pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+pub use terminal_stream::{DriverMode, TermDriver, TermFrame, TermInput, TerminalStream};
 pub use video_feed::{VideoFeed, VideoHint, VideoPhase, VideoPicture};
 pub use today::TodayAnswer;
 pub use search::{SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread};

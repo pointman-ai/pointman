@@ -128,7 +128,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | pinned | PinnedKeys.swift:38 | `shift+p`, `opt+shift+p`, `enter`, `delete` | posts, Pinned | pin and unpin; the Pinned panel | `g_pinned_posts` | pass: ⇧P ⌥⇧P pin at once with Undo (PinPost, UnpinPost), the post's mark, ⌫ in Pinned; a refusal goes back saying why. Not here: a post's right-click menu (Next has none) |
 | paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | pass: by the bar, onto the side nearest the pointer; Esc cancels |
 | taskclose | TaskClose.swift:113 | `opt+cmd+x`, `opt+cmd+o`, `opt+cmd+delete` | board card | close as not needed, duplicate; delete | `g_taskclose_close_and_delete` | ignored: task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫) |
-| termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: copy on select in the terminal (next-terminal copies on ⌘C only) |
+| termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: needs a native terminal view (copy on select is Ghostty's view's, on mouse-up; its rule is tested in next-terminal host.rs) |
 | linktask | LinkTaskKeys.swift:55 | `shift+t`, `escape`, `enter` | posts | Link to Task by keys | `g_linktask_link_to_task` | ignored: Link to Task (post.link_task) |
 | movetask | MoveTaskKeys.swift:167 | `opt+cmd+p`, `enter` | board card | move a task to another project | `g_movetask_move_to_project` | ignored: Move to Project (⌥⌘P) on the project board |
 | refcards | RefCards.swift:81 | `opt+cmd+l`, `enter` | board card | a card's references | `g_refcards_card_references` | ignored: a card's references on the project board (task cards, profiles) |

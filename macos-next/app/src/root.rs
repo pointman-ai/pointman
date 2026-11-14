@@ -311,6 +311,8 @@ pub struct Root {
     refs_deferred: Option<refs::Ref>,
     /// VEL-103: a web link clicked, and the thread it was clicked in: its page panel opens as the frame draws
     page_deferred: Option<(String, Option<String>)>,
+    /// dd-panes-term (VEL-103): a terminal's link followed: its panel opens as the frame draws (panels.rs)
+    terminal_deferred: Option<String>,
     /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
     pub side_wanted: Option<(String, String, Option<String>)>,
     /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
@@ -476,6 +478,7 @@ impl Root {
             refs: None,
             refs_deferred: None,
             page_deferred: None,
+            terminal_deferred: None,
             side_wanted: None,
             bar_in_list: false,
             bar_folded: false,
@@ -980,6 +983,8 @@ impl Root {
             Link::NotHere { kind, id } if kind == "member" => {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Member(id) });
             }
+            // dd-panes-term (VEL-103): a terminal, in its panel with the keys, as the frame draws (it needs the window)
+            Link::NotHere { kind, id } if kind == "terminal" => self.terminal_deferred = Some(id),
             // dd-tasks (VEL-104): a run, at the post that started it once core says where (thread_writes.rs)
             Link::NotHere { kind, id } if kind == "run" => return self.open_run(&id, link, cx),
             // dd-tasks (VEL-104): a project's or an epic's board, a workflow, Settings (thread_writes.rs)
@@ -1815,6 +1820,16 @@ impl Root {
             "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
+            // dd-panes-term (VEL-103): ⌃⌘A's picker over the shell, the thread's agents first; Take Back, from the
+            // terminal with the keys, else the focused terminal panel's
+            "terminal.let_agent" => {
+                let panel = self.menu_terminal_panel(window, cx);
+                self.let_agent(None, panel, window, cx)
+            }
+            "terminal.take_back" => {
+                let panel = self.menu_terminal_panel(window, cx);
+                self.take_back_terminal(panel, window, cx)
+            }
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
@@ -1862,6 +1877,58 @@ impl Root {
         self.open_item(ix);
         self.items_list.scroll_to_reveal_item(ix);
         true
+    }
+
+    /// dd-panes-term (VEL-103): Let an Agent into the Terminal… (⌃⌘A; `only` from a terminal panel's Let an Agent Read…
+    /// or Type…): its picker over the shell, offering the open thread's agents first (terminals::hand_over_agents). The
+    /// status says why not.
+    pub(crate) fn let_agent(
+        &mut self,
+        only: Option<next_board::DriverMode>,
+        panel: Option<Entity<crate::terminals::TerminalPanel>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let agents = {
+            let b = self.board.borrow();
+            let posts = self.current_thread().map(|t| b.posts(&t)).unwrap_or_default();
+            crate::terminals::hand_over_agents(&b.members(), &posts)
+        };
+        let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
+        match self.terminals.let_agent(agents, only, panel.as_ref(), on, other, window, cx) {
+            Ok(()) => {
+                self.status.clear();
+                true
+            }
+            Err(why) => {
+                self.status = why;
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Take Back the Terminal, from `panel`'s shell, else the terminal with the keys, else the one on screen.
+    pub(crate) fn take_back_terminal(&mut self, panel: Option<Entity<crate::terminals::TerminalPanel>>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
+        let done = self.terminals.take_back(panel.as_ref(), on, other, window, cx);
+        if !done {
+            self.status = "No agent is in the terminal to take it back from".into();
+            cx.notify();
+        }
+        done
+    }
+
+    /// The terminal panel an action from the menu bar or a key is for: the focused panel, if it's a terminal panel and
+    /// no terminal has the keys (one that has them is the one meant).
+    fn menu_terminal_panel(&self, window: &Window, cx: &gpui::App) -> Option<Entity<crate::terminals::TerminalPanel>> {
+        if Terminals::focused(window, cx) {
+            return None;
+        }
+        match self.panels.focused_panel() {
+            Some(panels::Panel::Terminal(v, _)) => Some(v.clone()),
+            _ => None,
+        }
     }
 
     /// Show Terminal (⌃`): a terminal takes the keys (terminals.rs says which).
@@ -2688,6 +2755,10 @@ impl Render for Root {
         // VEL-103: a web link clicked, in a page panel beside its thread (page_links.rs)
         if let Some((url, thread)) = self.page_deferred.take() {
             self.open_page_beside(&url, thread, window, cx);
+        }
+        // dd-panes-term (VEL-103): a terminal's link, in its panel (panels.rs)
+        if let Some(id) = self.terminal_deferred.take() {
+            self.open_terminal_link(&id, window, cx);
         }
         // dd-files: a file link's panel
         self.open_asset_waiting(window, cx);
@@ -5161,6 +5232,107 @@ mod tests {
         assert!(key(&root, cx, "j"), "j is the sidebar's again");
         assert_ne!(root.read_with(cx, |r, _| r.cursor), before);
         assert!(root.read_with(cx, |r, _| r.terminals.beside_pane()).is_some(), "the terminal stays open beside the thread");
+    }
+
+    /// dd-panes-term (VEL-103): ⌃⌘A on an agent's session beside the thread: only a live shell this Mac opened can let
+    /// an agent in, so the status says so and nothing comes up; Take Back with nobody in says that.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn let_an_agent_in_is_for_a_shell_this_mac_opened_and_says_why_not(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let channel = board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .map(|c| c.id.clone())
+            .expect("the planning thread's channel");
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel.clone()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(key(&root, cx, "ctrl-`"));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let pane = root.read_with(cx, |r, _| r.terminals.beside_pane()).expect("velocity's session beside the thread");
+        assert!(!cx.update(|window, cx| root.update(cx, |r, cx| r.run("terminal.let_agent", window, cx))));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Only a live shell this Mac opened can let an agent in");
+        assert!(pane.read_with(cx, |p, _| p.letting().is_none()), "no picker");
+        assert!(!cx.update(|window, cx| root.update(cx, |r, cx| r.run("terminal.take_back", window, cx))));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "No agent is in the terminal to take it back from");
+    }
+
+    /// dd-panes-term (VEL-103): a terminal's link (`pointman://terminal/term_12`) opens its panel beside the focused one,
+    /// with the keys (the fixture holds every terminal's key); followed again from elsewhere, that panel takes them and no
+    /// second opens; one the board doesn't list says so.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_terminals_link_opens_its_panel(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let channel = board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .map(|c| c.id.clone())
+            .expect("the planning thread's channel");
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel.clone()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+        });
+        draw(cx);
+        let shows = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                r.panels
+                    .tiles
+                    .leaves()
+                    .iter()
+                    .filter_map(|t| match t.content.key().and_then(|k| r.panels.held.get(&k)) {
+                        Some(panels::Panel::Terminal(v, _)) => Some((t.id, crate::terminals::panel_shows(v, cx))),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert!(shows(&root, cx).is_empty());
+        root.update(cx, |r, cx| {
+            r.open_link("pointman://terminal/term_12", cx);
+        });
+        draw(cx);
+        let got = shows(&root, cx);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].1.as_deref(), Some("term_12"), "its panel shows it");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.focused), got[0].0, "with the keys");
+
+        // followed again from the thread's panel: the same panel takes the keys, no second one
+        let thread_tile = root.read_with(cx, |r, _| r.panels.tiles.leaves().iter().map(|t| t.id).find(|t| *t != got[0].0)).expect("the thread's");
+        root.update(cx, |r, cx| {
+            r.panels.tiles.focus(thread_tile);
+            r.open_link("pointman://terminal/term_12", cx);
+        });
+        draw(cx);
+        assert_eq!(shows(&root, cx), got, "no second panel");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.focused), got[0].0);
+
+        // a terminal the board doesn't list
+        root.update(cx, |r, cx| {
+            r.open_link("pointman://terminal/term_404", cx);
+        });
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find that terminal on this board");
     }
 
     #[gpui::test]

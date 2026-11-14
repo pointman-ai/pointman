@@ -3003,6 +3003,7 @@ mod tests {
                     code = Some(c);
                     break;
                 }
+                TermFrame::Driver(_) => {}
             }
         }
         let screen = String::from_utf8(screen).unwrap();
