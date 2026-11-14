@@ -28,7 +28,7 @@ use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Changed, MenuKey};
 use next_ui::{TextInput, track};
 
-use crate::rows::{ButtonRole, Data, Kind, Row, Tone};
+use crate::rows::{ButtonRole, Data, Kind, Row, RowButton, Tone};
 use crate::{Side, SettingsView, bounds, tint};
 
 /// Add MCP Server…'s stop (Swift's `SettingsItem.addMcpServer`)
@@ -1097,15 +1097,7 @@ impl SettingsView {
     /// A button's row: Add MCP Server…, Add Header, Remove Server…, Cancel, Add (Save).
     pub(crate) fn button_el(&self, ix: usize, title: String, role: ButtonRole, enabled: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = self.rows.get(ix).and_then(|r| r.id.clone()).unwrap_or_default();
-        // McpServerForm.swift:571-596: Add/Save is the ink button (Tokens.swift InkButton: the highlight, the sky's colour
-        // on it), Remove Server… the destructive one, the rest the system's bordered buttons
-        let (bg, fg) = match role {
-            ButtonRole::Default if enabled => (p.highlight, p.top),
-            // a card's answer in Needs you (approval_cards.rs's Look::Ink): the accent, the ink on it
-            ButtonRole::Primary if enabled => (p.accent, p.ink),
-            ButtonRole::Destructive => (p.quaternary, p.alert),
-            _ => (p.quaternary, if enabled { p.text } else { p.dim }),
-        };
+        let (bg, fg) = button_colours(role, enabled, p);
         self.card(ix, p)
             .items_center()
             .cursor_pointer()
@@ -1125,6 +1117,52 @@ impl SettingsView {
                 v.press_button(&id, cx);
             }))
             .into_any_element()
+    }
+
+    /// VEL-105: a row of buttons (a keep-awake time's Cancel and Save, Delete Time at its far end; loupe), each drawn
+    /// as `button_el` draws one. While the row has the keys, a ring a little outside the picked one: Return presses it.
+    pub(crate) fn buttons_el(&self, ix: usize, buttons: Vec<RowButton>, picked: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let keyed = self.stop == Some(ix) && self.side == Side::Page;
+        let base = self.button_base(ix);
+        let mut row = self.card(ix, p).items_center().gap(pt(Space::S - 2.));
+        let mut far = false;
+        for (j, b) in buttons.into_iter().enumerate() {
+            // the far end's buttons after a space that takes the rest of the row
+            if b.end && !far {
+                far = true;
+                row = row.child(div().flex_1());
+            }
+            let (bg, fg) = button_colours(b.role, b.enabled, p);
+            let ring: gpui::Rgba = if keyed && j == picked { p.accent } else { gpui::transparent_black().into() };
+            let id = b.id.clone();
+            let face = div()
+                .px(pt(Space::M - 2.))
+                .py(pt(3.))
+                .rounded(pt(Radius::CHIP))
+                .bg(bg)
+                .text_color(fg)
+                .typed(TypeStyle::Callout, p)
+                .when(matches!(b.role, ButtonRole::Default | ButtonRole::Primary), |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(b.title);
+            row = row.child(
+                div()
+                    .id(("settings-row-button", base as usize + j))
+                    .relative()
+                    .p(pt(2.))
+                    .rounded(pt(Radius::CHIP + 2.))
+                    .border_2()
+                    .border_color(ring)
+                    .child(track(&self.rects, base + j as u64))
+                    .child(face)
+                    .when(b.enabled, |d| {
+                        d.cursor_pointer().on_click(cx.listener(move |v, _, _, cx| {
+                            v.select(ix, cx);
+                            v.press_button(&id, cx);
+                        }))
+                    }),
+            );
+        }
+        row.into_any_element()
     }
 
     /// GitHub's sheet or a removal's question over the page, modal as the Mac's.
@@ -1285,6 +1323,18 @@ impl SettingsView {
             let field = if self.typing_in() == Some(NEW_VALUE) { &self.mcp.value } else { &self.mcp.field };
             window.focus(&field.focus_handle(cx));
         }
+    }
+}
+
+/// A button's fill and words' colour. McpServerForm.swift:571-596: Add/Save is the ink button (Tokens.swift InkButton:
+/// the highlight, the sky's colour on it), Remove Server… the destructive one, the rest the system's bordered buttons.
+fn button_colours(role: ButtonRole, enabled: bool, p: &Palette) -> (gpui::Rgba, gpui::Rgba) {
+    match role {
+        ButtonRole::Default if enabled => (p.highlight, p.top),
+        // a card's answer in Needs you (approval_cards.rs's Look::Ink): the accent, the ink on it
+        ButtonRole::Primary if enabled => (p.accent, p.ink),
+        ButtonRole::Destructive => (p.quaternary, p.alert),
+        _ => (p.quaternary, if enabled { p.text } else { p.dim }),
     }
 }
 

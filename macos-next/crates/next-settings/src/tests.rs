@@ -1340,6 +1340,52 @@ const EDITOR: [&str; 9] = [
     "machines.edit.to",
 ];
 
+/// A row of buttons' button by what pressing it does: its row, and its node's id.
+fn button_of(v: &SettingsView, id: &str) -> (usize, u64) {
+    v.rows()
+        .iter()
+        .enumerate()
+        .find_map(|(ix, r)| match &r.kind {
+            Kind::Buttons { buttons, .. } => buttons.iter().position(|b| b.id == id).map(|j| (ix, v.button_base(ix) + j as u64)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no button {id}"))
+}
+
+/// VoiceOver's press on a row of buttons' button.
+fn ax_button(v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str) -> bool {
+    let done = v.update(cx, |v, cx| {
+        let (_, node) = button_of(v, id);
+        let req = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(node), data: None };
+        v.act(&req, cx)
+    });
+    cx.run_until_parked();
+    done
+}
+
+/// A row of buttons' button as VoiceOver has it, its row drawn in sight first.
+fn button_node(v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str) -> Node {
+    let ix = v.read_with(cx, |v, _| button_of(v, id).0);
+    v.update(cx, |v, cx| v.select(ix, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let node = v.read_with(cx, |v, _| button_of(v, id).1);
+    let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+    f.nodes.iter().find(|(n, _)| n.0 == node).map(|(_, n)| n.clone()).unwrap_or_else(|| panic!("{id} isn't in the tree"))
+}
+
+/// The time's editor's buttons, and the one Return presses.
+fn editor_buttons_now(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> (Vec<rows::RowButton>, usize) {
+    v.read_with(cx, |v, _| match &v.rows()[stop_of(v, awake::EDIT_BUTTONS)].kind {
+        Kind::Buttons { buttons, picked } => (buttons.clone(), *picked),
+        k => panic!("{k:?}"),
+    })
+}
+
+fn add_a_time_on(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> bool {
+    v.read_with(cx, |v, _| matches!(&v.rows()[stop_of(v, "machines.time.add")].kind, Kind::Button { enabled: true, .. }))
+}
+
 #[gpui::test]
 fn keep_awake_times_by_keys_are_added_changed_and_removed_each_saved_whole(cx: &mut TestAppContext) {
     let (f, board, v, cx) = air_page(cx, "awake-times", FixtureBoard::new());
@@ -1353,9 +1399,13 @@ fn keep_awake_times_by_keys_are_added_changed_and_removed_each_saved_whole(cx: &
     press(cx, "enter");
     let mut want = vec!["machines.time.add"];
     want.extend(EDITOR);
-    want.extend(["machines.edit.cancel", "machines.edit.save"]);
-    assert_eq!(time_ids(&v, cx), want, "a new one has no Delete Time");
+    want.push(awake::EDIT_BUTTONS);
+    assert_eq!(time_ids(&v, cx), want);
+    let (buttons, picked) = editor_buttons_now(&v, cx);
+    let titles: Vec<&str> = buttons.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!((titles, picked), (vec!["Cancel", "Save"], 1), "one row, Save picked; a new one has no Delete Time");
     assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.edit.day.1"));
+    assert!(!add_a_time_on(&v, cx), "Add a time… is dimmed while a time's editor is open");
     v.read_with(cx, |v, _| {
         assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.5")].kind, Kind::Toggle { title, on: true } if title == "Friday"));
         assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.6")].kind, Kind::Toggle { title, on: false } if title == "Saturday"));
@@ -1385,20 +1435,55 @@ fn keep_awake_times_by_keys_are_added_changed_and_removed_each_saved_whole(cx: &
     press(cx, "enter");
     let mut want = vec!["machines.time.0"];
     want.extend(EDITOR);
-    want.extend(["machines.edit.delete", "machines.edit.cancel", "machines.edit.save", "machines.time.add"]);
+    want.extend([awake::EDIT_BUTTONS, "machines.time.add"]);
     assert_eq!(time_ids(&v, cx), want);
+    // Cancel and Save on one row, Save in the accent as Let in and Approve, Delete Time at its far end (loupe)
+    let (buttons, _) = editor_buttons_now(&v, cx);
+    let looks: Vec<(&str, rows::ButtonRole, bool)> = buttons.iter().map(|b| (b.title.as_str(), b.role, b.end)).collect();
+    assert_eq!(
+        looks,
+        [("Cancel", rows::ButtonRole::Plain, false), ("Save", rows::ButtonRole::Primary, false), ("Delete Time", rows::ButtonRole::Destructive, true)]
+    );
+    assert!(!add_a_time_on(&v, cx));
     press(cx, "space");
     assert!(v.read_with(cx, |v, _| matches!(&v.rows()[stop_of(v, "machines.edit.day.1")].kind, Kind::Toggle { on: false, .. })));
+    // ←→ on the buttons' row pick one, as far as the row goes; the hint bar says so
+    go_to(&v, cx, awake::EDIT_BUTTONS);
+    assert!(v.read_with(cx, |v, cx| v.hints(cx)).contains(&("←→", "pick a button")));
+    press(cx, "left");
+    assert_eq!(editor_buttons_now(&v, cx).1, 0, "Cancel");
+    press(cx, "left");
+    assert_eq!(editor_buttons_now(&v, cx).1, 0, "the row's start");
+    press(cx, "right right right");
+    assert_eq!(editor_buttons_now(&v, cx).1, 2, "Delete Time, the row's end");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some(awake::EDIT_BUTTONS), "the keys stay on the row");
     press(cx, "escape");
     assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"]);
     assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.time.0"), "Esc: the keys back on its row, still on the page");
     assert_eq!(acts(&f).len(), 2, "Esc sends nothing");
     assert_eq!(times_of(&board, air)[0].days, [1, 2, 3, 4, 5, 6]);
-    // ⌫ on it removes it: the mask names them and none go; the keys on Add a time…
+    // ⌫ on it removes it at once, as Swift's: the mask names them and none go; an Undo line in its place has the keys
     press(cx, "backspace");
     assert_eq!(acts(&f)[2], r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{}} version=v3"#);
     assert!(times_of(&board, air).is_empty());
-    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.time.add"));
+    assert_eq!(time_ids(&v, cx), [awake::UNDO, "machines.time.add"]);
+    assert_eq!(stop_now(&v, cx).as_deref(), Some(awake::UNDO));
+    assert_eq!(title_of(&v, cx, awake::UNDO), "Removed Mon–Sat 08:00 to 22:00");
+    assert!(v.read_with(cx, |v, cx| v.hints(cx)).contains(&("Return", "undo")));
+    // Return on it puts it back where it was, saved whole again
+    press(cx, "enter");
+    assert_eq!(acts(&f)[3], acts(&f)[1].replace("version=v2", "version=v4"));
+    assert_eq!(title_of(&v, cx, "machines.time.0"), "Mon–Sat 08:00 to 22:00");
+    assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"], "the line goes once it's undone");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.time.0"));
+    // removed again, then another change: the line goes, nothing put back
+    press(cx, "backspace");
+    assert_eq!(time_ids(&v, cx), [awake::UNDO, "machines.time.add"]);
+    go_to(&v, cx, "machines.time.add");
+    press(cx, "enter");
+    assert!(!time_ids(&v, cx).contains(&awake::UNDO.to_string()), "opening an editor ends the Undo");
+    press(cx, "escape");
+    assert_eq!(acts(&f).len(), 5);
     // Esc with no editor open: back to the list, as before
     press(cx, "escape");
     assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.list"));
@@ -1429,32 +1514,44 @@ fn keep_awake_times_by_clicks_and_voiceover_switches_steppers_and_buttons(cx: &m
     for d in 1..=5 {
         assert!(ax(&v, cx, &format!("machines.edit.day.{d}"), A11yAction::Click, None));
     }
-    let save = ax_node(&v, cx, "machines.edit.save");
+    let save = button_node(&v, cx, "machines.edit.save");
     assert_eq!((save.role(), save.label(), save.is_disabled()), (Role::Button, Some("Save"), true));
+    // the row a group of its buttons, the picked one (Save) with the keys
+    let row = ax_node(&v, cx, awake::EDIT_BUTTONS);
+    assert_eq!((row.role(), row.label()), (Role::Group, Some("Cancel, Save")));
+    assert!(button_node(&v, cx, "machines.edit.save").is_selected() == Some(true));
     press(cx, "enter");
-    assert!(ax(&v, cx, "machines.edit.save", A11yAction::Click, None));
+    assert!(!ax_button(&v, cx, "machines.edit.save"), "a dimmed button can't be pressed");
     assert_eq!(acts(&f).len(), 1, "no days: nothing saved");
     // Wednesday back on by a click, then a click on Save
     assert!(ax(&v, cx, "machines.edit.day.3", A11yAction::Click, None));
-    assert!(!ax_node(&v, cx, "machines.edit.save").is_disabled());
-    assert!(ax(&v, cx, "machines.edit.save", A11yAction::Click, None));
+    assert!(!button_node(&v, cx, "machines.edit.save").is_disabled());
+    assert!(ax_button(&v, cx, "machines.edit.save"));
     assert_eq!(
         acts(&f)[1],
         r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{"windows":[{"days":["WEEKDAY_WED"],"from":"09:30","to":"24:00"}]}} version=v2"#
     );
     assert_eq!(times_of(&board, "jamess-macbook-air")[0].words(), "Wed 09:30 to 24:00");
-    // a click on the time opens it; Delete Time, a destructive button, removes it
+    // a click on the time opens it; Add a time… can't open another meanwhile; Delete Time removes it at once
     assert!(ax(&v, cx, "machines.time.0", A11yAction::Click, None));
-    let delete = ax_node(&v, cx, "machines.edit.delete");
+    let delete = button_node(&v, cx, "machines.edit.delete");
     assert_eq!((delete.role(), delete.label()), (Role::Button, Some("Delete Time")));
-    assert!(v.read_with(cx, |v, _| matches!(&v.rows()[stop_of(v, "machines.edit.delete")].kind, Kind::Button { role: rows::ButtonRole::Destructive, .. })));
-    assert!(ax(&v, cx, "machines.edit.delete", A11yAction::Click, None));
+    assert!(ax_node(&v, cx, "machines.time.add").is_disabled());
+    ax(&v, cx, "machines.time.add", A11yAction::Click, None);
+    assert!(time_ids(&v, cx).contains(&"machines.edit.day.1".to_string()), "its editor still open");
+    assert!(ax_button(&v, cx, "machines.edit.delete"));
     assert_eq!(acts(&f)[2], r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{}} version=v3"#);
-    assert_eq!(time_ids(&v, cx), ["machines.time.add"]);
+    assert_eq!(time_ids(&v, cx), [awake::UNDO, "machines.time.add"]);
+    // its Undo line, a button VoiceOver presses, puts it back
+    let undo = ax_node(&v, cx, awake::UNDO);
+    assert_eq!((undo.role(), undo.label()), (Role::Button, Some("Removed Wed 09:30 to 24:00")));
+    assert!(ax(&v, cx, awake::UNDO, A11yAction::Click, None));
+    assert_eq!(acts(&f)[3], acts(&f)[1].replace("version=v2", "version=v4"));
+    assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"]);
     // Cancel folds a new one away unsaved
     assert!(ax(&v, cx, "machines.time.add", A11yAction::Click, None));
-    assert!(ax(&v, cx, "machines.edit.cancel", A11yAction::Click, None));
-    assert_eq!((time_ids(&v, cx), acts(&f).len()), (vec!["machines.time.add".to_string()], 3));
+    assert!(ax_button(&v, cx, "machines.edit.cancel"));
+    assert_eq!((time_ids(&v, cx), acts(&f).len()), (vec!["machines.time.0".to_string(), "machines.time.add".to_string()], 4));
 }
 
 #[gpui::test]
@@ -1677,6 +1774,14 @@ fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx:
     };
     assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.edit.day.1"), "a new time's editor, the keys on Monday");
     monday_in_sight(&v, cx, "as it opens");
+    // Times at the list's very top, its header's space above it scrolled past: no empty band under the title (loupe)
+    v.read_with(cx, |v, _| {
+        let ix = v.rows().iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")).unwrap();
+        let rects = v.rects.borrow();
+        let (times, body) = (rects.get(&(A_ROW0 + ix as u64)).copied().unwrap(), rects.get(&A_BODY).copied().unwrap());
+        let above = body.origin.y - times.origin.y;
+        assert!((above - gpui::px(Space::XL + Space::XS)).abs() < gpui::px(1.), "Times' header row starts {above:?} above the list");
+    });
     go_to(&v, cx, "machines.edit.day.6");
     press(cx, "enter");
     v.read_with(cx, |v, _| {

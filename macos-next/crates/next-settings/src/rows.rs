@@ -212,6 +212,20 @@ pub enum Kind {
     Field { title: String, value: String, placeholder: String, mono: bool },
     /// a button: Add MCP Server…, a form's Save or Cancel; Return presses it
     Button { title: String, role: ButtonRole, enabled: bool },
+    /// VEL-105: buttons on one row (a keep-awake time's Cancel and Save, Delete Time at its far end; loupe): ←→ pick
+    /// one, Return presses the picked one, a click the one under it
+    Buttons { buttons: Vec<RowButton>, picked: usize },
+}
+
+/// One of a `Kind::Buttons` row's buttons: what pressing it does (its id, as a `Kind::Button` row's), its words, its
+/// look, whether it can be pressed, and whether it sits at the row's far end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowButton {
+    pub id: String,
+    pub title: String,
+    pub role: ButtonRole,
+    pub enabled: bool,
+    pub end: bool,
 }
 
 /// VEL-105 step 5: Settings › Advanced › Storage's Clear Images and Clear Everything, Downloads Too (lib.rs `clear_media`)
