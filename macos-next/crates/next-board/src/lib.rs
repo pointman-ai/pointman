@@ -1928,6 +1928,11 @@ pub trait Board {
     fn grant_extension(&mut self, _handle: &str, _id: &str, _add: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// Edit how it runs (UpdateAgent, the mask naming each change), owners and admins: its settings are core's answer.
+    /// A refusal comes as a line (`agent_profiles::NOTES_REFUSED`: …).
+    fn update_agent(&mut self, _handle: &str, _changes: &agent_profiles::AgentChanges) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
@@ -4151,6 +4156,9 @@ impl Board for FixtureBoard {
     }
     fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
         self.fixture_grant(handle, id, add)
+    }
+    fn update_agent(&mut self, handle: &str, changes: &agent_profiles::AgentChanges) -> Result<(), String> {
+        self.fixture_update_agent(handle, changes)
     }
 }
 
