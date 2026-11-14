@@ -553,7 +553,10 @@ mod tests {
         next_board::arranged::fixture_blocked_set(vec![]);
         let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
         let board: next_board::SharedBoard = fixture.clone();
-        let v = cx.update(|cx| crate::view_with(board, std::env::temp_dir().join("next-settings-agents.toml"), cx));
+        // its own folder: the view measures the settings file's folder (Storage), never the whole temp folder
+        let file = crate::scratch_file("agents");
+        crate::ensure(&file);
+        let v = cx.update(|cx| crate::view_with(board, file, cx));
         let handle = v.update(cx, |v, cx| {
             v.show(Page::Agents, cx);
             assert!(v.agents_activate(BLOCK, cx), "Not this agent…");
