@@ -76,6 +76,10 @@ pub mod approvals;
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
 pub mod security;
 // ---- end of step 3
+//
+// ---- VEL-105 step 7, dd-machines (dd/settings-machines): Machines' Fix
+pub mod health_fix;
+// ---- end of step 7
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
@@ -1879,6 +1883,32 @@ pub trait Board {
     /// Settings › Storage emptied the images' folder (and with `offline`, the downloads'): what this board knew of
     /// them goes too, so the next ask fetches again.
     fn forget_media(&mut self, _offline: bool) {}
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' Fix (health_fix.rs)
+    /// Fixes these parts (a row's Update, Sign in or Restart, or Fix all): one FixHealth for everything each needs, then
+    /// each job followed until it's done (GetJob every 2 s, up to 5 min). Each row says what it's doing at once
+    /// (`fix_progress`); a sign-in's page waits in `take_fix_link`. A part being fixed already isn't asked again, and
+    /// what core says no to shows on the rows. Err: nothing sent (writes held, or a board that fixes nothing).
+    fn fix_health(&mut self, _fixes: Vec<health_fix::Fix>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The fixes under way or over, by their row's key (`health_fix::key`): what each row says in place of its line
+    fn fix_progress(&self) -> std::collections::HashMap<String, health_fix::Progress> {
+        std::collections::HashMap::new()
+    }
+    /// A sign-in's page to open, once each
+    fn take_fix_link(&mut self) -> Option<String> {
+        None
+    }
+    /// Check now (CheckHealth): every machine looks at its parts again, and they're read again 8 s later
+    fn check_health(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Check now is under way
+    fn checking_health(&self) -> bool {
+        false
+    }
+    // ---- end of step 7
 }
 
 /// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
@@ -2052,6 +2082,10 @@ pub struct FixtureBoard {
     /// the Security page's machine keys and writes (security.rs)
     pub security: security::FixtureSecurity,
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' fixes and checks (health_fix.rs)
+    pub fixes: health_fix::FixtureFixes,
+    // ---- end of step 7
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2271,6 +2305,10 @@ impl FixtureBoard {
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
             security: Default::default(),
             // ---- end of step 3
+            //
+            // ---- VEL-105 step 7, dd-machines
+            fixes: Default::default(),
+            // ---- end of step 7
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -3199,7 +3237,8 @@ impl Board for FixtureBoard {
     }
 
     fn health(&self) -> Option<Vec<pb::Health>> {
-        self.machines.health.clone()
+        // VEL-105 step 7 (dd-machines): a part fixed, once its machine has reported again (health_fix.rs)
+        self.machines.health.clone().map(|h| self.fixes.applied(h))
     }
 
     fn permission_rules(&self, machine: &str) -> Option<machines::Rules> {
@@ -3398,7 +3437,8 @@ impl Board for FixtureBoard {
 
     /// moves only with what a test brings as the stream would (`set_status`, `arrive`, `edit`)
     fn version(&self) -> u64 {
-        self.changes
+        // VEL-105 step 7 (dd-machines): and as the fixture's fixes move on their own (health_fix.rs)
+        self.changes + self.fixes.moves()
     }
 
     fn loaded(&self) -> bool {
@@ -4069,6 +4109,28 @@ impl Board for FixtureBoard {
     fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         self.media_folders.clone()
     }
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' Fix (health_fix.rs): fake jobs, Updating… then Done; nixos's fail
+    fn fix_health(&mut self, fixes: Vec<health_fix::Fix>) -> Result<(), String> {
+        self.fixes.ask(fixes);
+        self.changes += 1;
+        Ok(())
+    }
+    fn fix_progress(&self) -> std::collections::HashMap<String, health_fix::Progress> {
+        self.fixes.progress()
+    }
+    fn take_fix_link(&mut self) -> Option<String> {
+        self.fixes.take_link()
+    }
+    fn check_health(&mut self) -> Result<(), String> {
+        self.fixes.check();
+        self.changes += 1;
+        Ok(())
+    }
+    fn checking_health(&self) -> bool {
+        self.fixes.checking()
+    }
+    // ---- end of step 7
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

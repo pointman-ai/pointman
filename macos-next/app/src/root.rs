@@ -665,6 +665,11 @@ impl Root {
         self.sync_banner(cx);
         // writes core turned down since the last poll, and Undo's time
         self.sync_writes(cx);
+        // VEL-105 step 7 (dd-machines): the page a Machines sign-in's fix answered with, in the browser (Swift's openURL)
+        let link = self.board.borrow_mut().take_fix_link();
+        if let Some(url) = link {
+            cx.open_url(&url);
+        }
         // Files' requests say when the Mac will see them, as the footer has it
         if let Some(f) = self.files.clone()
             && f.read(cx).mac_online() != self.footer.0

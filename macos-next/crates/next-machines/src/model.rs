@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use next_board::health_fix::{self, Fix};
 use next_board::machines::Rules;
 use next_board::{Machine, Node, pb};
 
@@ -441,13 +442,56 @@ impl Need {
     pub fn line(&self) -> String {
         format!("{} · {}", self.machine, part_line(&self.part, self.action()))
     }
-    /// what stands in for its fix while fixes wait for VEL-46: whose sign-in it is, or that it's failing with no fix
+    /// what stands in for its fix when it isn't yours to do (UpkeepRow): whose sign-in it is, or that it's failing with
+    /// no fix
     pub fn mark(&self) -> Option<String> {
         match (self.action(), &self.part.person.as_option()) {
             ("auth", Some(p)) => Some(format!("@{}'s", p.name)),
             _ if self.actions.is_empty() => Some("Failing".into()),
             _ => None,
         }
+    }
+
+    // VEL-105 step 7 (dd-machines): its fix, as UpkeepRow's
+
+    /// something a person fills in (an extension's [[credentials]]): its Add opens its form, not a job (PartNeed.isForm)
+    pub fn is_form(&self) -> bool {
+        self.part.kind == "credential"
+    }
+
+    /// its button's title: Add, Update, Sign in, Restart
+    pub fn verb(&self) -> String {
+        health_fix::verb(&self.part.kind, self.action())
+    }
+
+    /// whether you may fix it (UpkeepModel.canFix): `me` your handle, `owns` you're the workspace's owner or an admin
+    pub fn can_fix(&self, me: &str, owns: bool) -> bool {
+        health_fix::can_fix(&self.actions, self.part.person.as_option().map(|m| m.name.as_str()), me, owns)
+    }
+
+    /// what its fix asks core for
+    pub fn fix(&self) -> Fix {
+        Fix { machine: self.machine.clone(), part: self.part.id.clone(), actions: self.actions.iter().map(|a| a.to_string()).collect() }
+    }
+
+    /// its form's extension and form: `extension/rota/account` is rota's `account` (ExtensionForms.form(part:))
+    pub fn form_of(&self) -> Option<(&str, &str)> {
+        let bits: Vec<&str> = self.part.id.split('/').collect();
+        (bits.len() == 3 && bits[0] == "extension").then(|| (bits[1], bits[2]))
+    }
+}
+
+/// a part's SF Symbol by its kind (UpkeepModel.icon)
+pub fn part_icon(kind: &str) -> &'static str {
+    match kind {
+        "node" => "cpu",
+        "client" => "terminal",
+        "extension" => "puzzlepiece.extension",
+        "behavior" => "sparkles",
+        "profile" => "person.text.rectangle",
+        "credential" => "key",
+        "mcp" => "server.rack",
+        _ => "shippingbox",
     }
 }
 
