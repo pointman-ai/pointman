@@ -627,7 +627,10 @@ mod tests {
         let rows = page(&Data::of(&*fixture.borrow()));
         assert!(rows.iter().any(|r| r.id.as_deref() == Some(PHOTO) && matches!(&r.kind, Kind::Button { title, .. } if title == "Change Photo…")));
         let board: next_board::SharedBoard = fixture.clone();
-        let v = cx.update(|cx| crate::view_with(board, std::env::temp_dir().join("next-settings-photo.toml"), cx));
+        // its own folder: the view measures the settings file's folder (Storage), never the whole temp folder
+        let file = crate::scratch_file("account-photo");
+        crate::ensure(&file);
+        let v = cx.update(|cx| crate::view_with(board, file, cx));
         v.update(cx, |v, cx| {
             v.show(Page::Account, cx);
             assert!(v.account_activate(PHOTO_REMOVE, cx));
@@ -645,7 +648,9 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "night"));
         let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
         let board: next_board::SharedBoard = fixture.clone();
-        let v = cx.update(|cx| crate::view_with(board, std::env::temp_dir().join("next-settings-account.toml"), cx));
+        let file = crate::scratch_file("account-remove");
+        crate::ensure(&file);
+        let v = cx.update(|cx| crate::view_with(board, file, cx));
         v.update(cx, |v, cx| {
             v.show(Page::Account, cx);
             assert!(v.account_activate(&format!("{REMOVE}dev_13"), cx));
