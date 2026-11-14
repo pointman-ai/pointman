@@ -36,6 +36,9 @@ pub(crate) struct Layout {
     /// VEL-103: the windows this device last saved (`save`), until core's answer: its own `layout.updated` for them
     /// changes nothing here
     sent: Option<Value>,
+    /// VEL-103: the log's line for the last GetPaneLayout (`read_as`), so a launch says it once and again only when it
+    /// changes (sharing turned on or off)
+    said: Option<String>,
 }
 
 /// GetPaneLayout, with everything: the layout to follow from (and, read again after a break, what agents changed
@@ -43,11 +46,51 @@ pub(crate) struct Layout {
 pub(crate) fn read(shared: &Shared, client: &Client) -> Result<(), String> {
     match call_as::<Value>(client, "GetPaneLayout", json!({})) {
         Ok(got) => {
-            heard(shared, got.get("layout").cloned().unwrap_or_else(|| json!({})));
+            let layout = got.get("layout").cloned().unwrap_or_else(|| json!({}));
+            say(shared, read_as(Some(&layout)));
+            heard(shared, layout);
             Ok(())
         }
-        Err(pointman_client::Error::Withheld(_)) => Ok(()),
+        Err(pointman_client::Error::Withheld(_)) => {
+            say(shared, read_as(None));
+            Ok(())
+        }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// VEL-103: the log's line for what core read this app's layout as (`layout`, GetPaneLayout's; None: the read was held),
+/// whether saving to core is on or off, so the device a save would go to is known before one goes: this Mac's own
+/// device, the layout your devices that share use, or no device's (the shared one the CLI and nodes use, never saved
+/// over: `a_devices`).
+fn read_as(layout: Option<&Value>) -> String {
+    let Some(layout) = layout else {
+        return "core layout read: held (writes go to a thread or none), so no device is known and nothing is saved"
+            .into();
+    };
+    let Some(d) = layout.get("device").filter(|d| d.is_object()) else {
+        return format!(
+            "core layout read: no device (the shared layout the CLI and nodes use), version {}: nothing is saved over it",
+            arranged::version(layout)
+        );
+    };
+    let word = |k: &str| d.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("?");
+    let shares = d.get("shares").and_then(Value::as_bool).unwrap_or(false);
+    format!(
+        "core layout read: device {} \"{}\", shares {}, version {}",
+        word("id"),
+        word("name"),
+        if shares { "on (the layout your devices that share use)" } else { "off (its own layout)" },
+        arranged::version(layout)
+    )
+}
+
+/// The read's line in the log (`read_as`), unless it's the line said last.
+fn say(shared: &Shared, line: String) {
+    let mut st = shared.state.lock().unwrap();
+    if st.layout.said.as_ref() != Some(&line) {
+        eprintln!("pointman-next: {line}");
+        st.layout.said = Some(line);
     }
 }
 
@@ -453,5 +496,58 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(core.saves.lock().unwrap().len(), 1);
         assert_eq!(b.take_refused(), Vec::<String>::new());
+    }
+
+    /// VEL-103: the log says which device core read this app's layout as (id, name, shares), as no device's, or that the
+    /// read was held.
+    #[test]
+    fn the_layout_read_logs_the_device_core_named() {
+        let own = json!({"version": "12", "device": {"id": "dev_9", "name": "mac-m4"}});
+        assert_eq!(
+            super::read_as(Some(&own)),
+            "core layout read: device dev_9 \"mac-m4\", shares off (its own layout), version 12"
+        );
+        let shares = json!({"version": 4, "device": {"id": "dev_4", "name": "macbook-pro-3", "shares": true}});
+        assert_eq!(
+            super::read_as(Some(&shares)),
+            "core layout read: device dev_4 \"macbook-pro-3\", shares on (the layout your devices that share use), version 4"
+        );
+        assert_eq!(
+            super::read_as(Some(&json!({"version": 3}))),
+            "core layout read: no device (the shared layout the CLI and nodes use), version 3: nothing is saved over it"
+        );
+        assert_eq!(
+            super::read_as(Some(&json!({}))),
+            "core layout read: no device (the shared layout the CLI and nodes use), version 0: nothing is saved over it"
+        );
+        assert!(super::read_as(None).starts_with("core layout read: held"));
+    }
+
+    fn said(b: &LiveBoard) -> Option<String> {
+        b.shared.state.lock().unwrap().layout.said.clone()
+    }
+
+    /// VEL-103: a launch's first layout read says the device in the log before anything is saved, and sends nothing
+    /// itself (the app's switch, POINTMAN_NEXT_CORE_LAYOUT, isn't asked); a read that's held says that instead.
+    #[test]
+    fn a_launchs_layout_read_names_the_device_before_any_save() {
+        let mut own = layout(12, "mem_2", &[]);
+        own["device"] = json!({"id": "dev_9", "name": "mac-m4", "shares": false});
+        let (k, url, seen) = core(own);
+        let b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(12));
+        assert_eq!(
+            said(&b).as_deref(),
+            Some("core layout read: device dev_9 \"mac-m4\", shares off (its own layout), version 12")
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(k.saves.lock().unwrap().is_empty(), "the read saves nothing");
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "PATCH" && p.contains("/layout")));
+
+        let (k, url, _) = core(layout(3, "mem_2", &[]));
+        let b = board(&url, Writes::Thread("thr_43983".into()));
+        until("the held read said", || said(&b).is_some());
+        assert_eq!(said(&b), Some(super::read_as(None)));
+        assert!(!k.read.load(Ordering::SeqCst), "GetPaneLayout claims a layout: held, not asked");
     }
 }
