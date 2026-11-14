@@ -1468,6 +1468,19 @@ impl Root {
         if let Some(done) = self.side_run(id, window, cx) {
             return done;
         }
+        // a page panel with the keys while its page hasn't them (it couldn't open, it waits, nothing has come yet): ⌘R
+        // is its page's Reload, not the board's, as it is once the page has the keys (next-panes' key_goes)
+        if id == "view.refresh"
+            && let Some(panels::Panel::Page(v)) = self.panels.focused_panel()
+            && v.focus_handle(cx).contains_focused(window, cx)
+        {
+            let v = v.clone();
+            v.update(cx, |v, cx| {
+                v.reload();
+                cx.notify();
+            });
+            return true;
+        }
         // with Files' image, PDF or video open and the screen holding the keys, the zoom keys are its own (MediaZoom.swift)
         if matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size")
             && self.place == Place::Files
@@ -5564,6 +5577,27 @@ mod tests {
         assert_eq!(page, Some((url.to_string(), Some("thr_28818".to_string()))), "the focused panel is the page, from the open thread");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays open");
         assert_eq!(status(&root, vcx), "");
+    }
+
+    /// ⌘R while a page panel has the keys and its page hasn't (it couldn't open): its page's Reload, not the board's.
+    #[gpui::test]
+    fn cmd_r_with_a_page_panels_keys_reloads_its_page(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, "https://example.com/");
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let page = root
+            .read_with(vcx, |r, _| match r.panels.focused_panel() {
+                Some(panels::Panel::Page(v)) => Some(v.clone()),
+                _ => None,
+            })
+            .expect("the page panel");
+        page.update(vcx, |p, _| p.fail_for_test(next_panes::web::NOT_FOUND));
+        vcx.update(|window, cx| window.focus(&page.focus_handle(cx)));
+        let done = vcx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse("cmd-r").unwrap(), window, cx)));
+        assert!(done, "⌘R is taken");
+        assert_eq!(page.read_with(vcx, |p, _| p.failed()), None, "its page asked for again");
     }
 
     #[gpui::test]

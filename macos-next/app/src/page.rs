@@ -28,6 +28,8 @@ pub const A_PAGE_RELOAD: u64 = 146_002;
 pub const A_PAGE_BROWSER: u64 = 146_003;
 /// a held page's Load Page (`web::loads`)
 pub const A_PAGE_LOAD: u64 = 146_004;
+/// Reload under "Couldn't open …", when a page's first load failed (`web::failed_why`)
+pub const A_PAGE_RETRY: u64 = 146_005;
 pub const A_PAGE_END: u64 = 146_010;
 
 /// The bar's buttons, their names in the tree and their help: Back (⌘[), Reload (⌘R), Open in Browser.
@@ -40,6 +42,11 @@ pub const RELOAD_TIP: &str = "Reload (⌘R)";
 /// A held page's button, and why it waits (Swift's HeldPage).
 pub const LOAD: &str = "Load Page";
 pub const HELD_WHY: &str = "Not loaded yet: last time the app stopped responding while pages loaded.";
+
+/// What a page panel says when its page couldn't open: its host, else where it was asked to go.
+pub fn couldnt_open(url: &str) -> String {
+    format!("Couldn't open {}.", host(url).unwrap_or_else(|| url.to_string()))
+}
 
 /// What a page panel tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -282,7 +289,20 @@ impl PagePanel {
 
     /// The page again; a held one, loaded (Swift's bar: Reload is Load while the page waits).
     pub fn reload(&mut self) {
+        // asked again: "Opening…" until it paints, not "Couldn't open" (the page clears its own as the load starts)
+        self.shown.failed = None;
         self.page.reload();
+    }
+
+    /// why its first load failed (`web::failed_why`: "" when the panel says only that it couldn't open), while it says so
+    pub fn failed(&self) -> Option<&'static str> {
+        self.shown.failed
+    }
+
+    /// its first load failed, as WebKit would say (for the window's tests, which have no web view)
+    #[cfg(test)]
+    pub(crate) fn fail_for_test(&mut self, why: &'static str) {
+        self.shown.failed = Some(why);
     }
 
     /// waiting for Load (`web::loads`)
@@ -412,6 +432,40 @@ impl Render for PagePanel {
                         .child(LOAD)
                         .on_click(cx.listener(|v, _, _, cx| v.load_now(cx))),
                 )
+        } else if let Some(why) = self.shown.failed {
+            // it couldn't open: that, why in plain words when WebKit gave a reason worth saying, and Reload (⌘R too)
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(pt(Space::S))
+                .px(pt(Space::L))
+                .child(div().typed(TypeStyle::Headline, &p).text_center().child(couldnt_open(&self.page.asked())))
+                .children((!why.is_empty()).then(|| div().typed(TypeStyle::Callout, &p).text_color(p.dim).text_center().child(why)))
+                .child(
+                    div()
+                        .id("page-retry")
+                        .relative()
+                        .child(track(&self.rects, A_PAGE_RETRY))
+                        .px(pt(Space::M))
+                        .py(pt(Space::XS))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(p.top)
+                        .border_1()
+                        .border_color(p.edge)
+                        .typed(TypeStyle::Callout, &p)
+                        .text_color(p.text)
+                        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+                        .cursor_pointer()
+                        .child(RELOAD)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.reload();
+                            cx.notify();
+                        })),
+                )
         } else {
             div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())))
         };
@@ -506,11 +560,17 @@ impl Screen for PagePanel {
         let mut nodes: Vec<(NodeId, Node)> = vec![];
         let mut kids = vec![];
         let held = self.page.is_held();
-        let buttons: [(u64, &str, &str, bool); 4] = [
+        // under "Couldn't open …": its words, and why when there's a reason worth saying
+        let failed = self.shown.failed.map(|why| {
+            let line = couldnt_open(&self.page.asked());
+            if why.is_empty() { line } else { format!("{line} {why}") }
+        });
+        let buttons: [(u64, &str, &str, bool); 5] = [
             (A_PAGE_BACK, BACK, BACK_TIP, self.shown.back),
             (A_PAGE_RELOAD, if held { "Load" } else { RELOAD }, if held { "Load this page" } else { "Load this page again (⌘R)" }, true),
             (A_PAGE_BROWSER, BROWSER, "Open this page in your browser", true),
             (A_PAGE_LOAD, LOAD, HELD_WHY, held),
+            (A_PAGE_RETRY, RELOAD, failed.as_deref().unwrap_or_default(), failed.is_some()),
         ];
         for (id, name, help, shown) in buttons {
             let Some(b) = rects.get(&id).filter(|_| shown) else { continue };
@@ -542,6 +602,7 @@ impl Screen for PagePanel {
             A_PAGE_RELOAD => self.reload(),
             A_PAGE_BROWSER => self.open_in_browser(),
             A_PAGE_LOAD if self.page.is_held() => self.load_now(cx),
+            A_PAGE_RETRY if self.shown.failed.is_some() => self.reload(),
             _ => return false,
         }
         cx.notify();
@@ -629,6 +690,45 @@ mod tests {
         let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/c"}).as_object().unwrap()).unwrap();
         let n = cx.new(|cx| PagePanel::new(s, cx));
         assert!(!n.read_with(cx, |n, _| n.is_held()), "a test's pages never wait on the Mac's own mark");
+    }
+
+    /// A page whose first load failed says it couldn't open, why in plain words, and Reload, in the window's tree too;
+    /// Reload asks for it again and the line goes; with no reason worth saying, the line alone.
+    #[gpui::test]
+    fn a_page_that_couldnt_open_says_so_and_reloads(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/a"}).as_object().unwrap()).unwrap();
+        let (v, cx) = cx.add_window_view(|_, cx| PagePanel::new(s, cx));
+        cx.run_until_parked();
+        let node = |v: &gpui::Entity<PagePanel>, cx: &mut gpui::VisualTestContext, id: u64| {
+            let f = v.read_with(cx, |v, cx| v.fragment(cx));
+            f.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone())
+        };
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(node(&v, cx, A_PAGE_RETRY).is_none(), "loading: no Reload under the line");
+        v.update(cx, |v, cx| {
+            v.shown.failed = web::failed_why("NSURLErrorDomain", -1003);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let retry = node(&v, cx, A_PAGE_RETRY).expect("Reload under the line");
+        assert_eq!(retry.label(), Some(RELOAD));
+        assert_eq!(retry.description(), Some("Couldn't open example.com. The address wasn't found."));
+        assert!(retry.supports_action(A11yAction::Click));
+        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_RETRY), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(v.read_with(cx, |v, _| v.failed()), None, "asked again: Opening… until it paints");
+        assert!(node(&v, cx, A_PAGE_RETRY).is_none());
+        assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_RETRY), cx)), "no Reload there once it's asked again");
+        // a reason not worth saying: the line alone
+        v.update(cx, |v, cx| {
+            v.shown.failed = Some("");
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(node(&v, cx, A_PAGE_RETRY).and_then(|n| n.description().map(str::to_string)).as_deref(), Some("Couldn't open example.com."));
+        assert_eq!(couldnt_open("not a link"), "Couldn't open not a link.", "no host: where it was asked to go");
     }
 
     #[test]

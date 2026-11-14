@@ -286,6 +286,28 @@ pub mod loads {
     }
 }
 
+/// Why a page's first load failed, in plain words, from WebKit's error: its domain and code. None when it isn't a failure
+/// to show (it was stopped for another load, or a link went to another app); "" when WebKit's reason isn't worth
+/// showing (the panel says only that it couldn't open). Swift shows WebKit's blank page either way.
+pub fn failed_why(domain: &str, code: isize) -> Option<&'static str> {
+    match (domain, code) {
+        // NSURLErrorCancelled: stopped for the next load; WebKitErrorFrameLoadInterruptedByPolicyChange: sent elsewhere
+        ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102) => None,
+        // NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed
+        ("NSURLErrorDomain", -1009 | -1020) => Some(NO_CONNECTION),
+        // NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed
+        ("NSURLErrorDomain", -1003 | -1006) => Some(NOT_FOUND),
+        // NSURLErrorTimedOut
+        ("NSURLErrorDomain", -1001) => Some(TOO_LONG),
+        _ => Some(""),
+    }
+}
+
+/// The reasons a page couldn't open that are worth saying (`failed_why`).
+pub const NO_CONNECTION: &str = "This Mac isn't connected to the internet.";
+pub const NOT_FOUND: &str = "The address wasn't found.";
+pub const TOO_LONG: &str = "It took too long to answer.";
+
 /// What the page says of itself now: the bar shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -298,6 +320,8 @@ pub struct Shown {
     /// a page of it has come (its first load committed): until then its view stays hidden, so the panel shows its own
     /// background and what's loading, not WebKit's white before anything paints
     pub painted: bool,
+    /// its first load failed before anything came (`failed_why`): the panel says it couldn't open, and why
+    pub failed: Option<&'static str>,
 }
 
 #[cfg(target_os = "macos")]
@@ -322,7 +346,7 @@ mod mac {
     };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    use super::{KeyGoes, LinkGoes, PICK_HANDLER, PICK_SCRIPT, PICK_WORLD, Pick, Placed, Shown, key_goes, link_goes, loads, reference};
+    use super::{KeyGoes, LinkGoes, PICK_HANDLER, PICK_SCRIPT, PICK_WORLD, Pick, Placed, Shown, failed_why, key_goes, link_goes, loads, reference};
 
     thread_local! {
         /// every page made, for the frame's sweep and the key monitor
@@ -399,6 +423,14 @@ mod mac {
                 }
             }
 
+            /// A load starts (Reload, a link): a failure before it is no longer what the panel says.
+            #[unsafe(method(webView:didStartProvisionalNavigation:))]
+            fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if let Some(p) = page_of(web) {
+                    p.failed.set(None);
+                }
+            }
+
             /// The page's content has started to come: from now it draws the page, not a blank white view.
             #[unsafe(method(webView:didCommitNavigation:))]
             fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
@@ -418,7 +450,13 @@ mod mac {
             }
 
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-            fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
+            fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+                // before anything came: the panel would go on saying "Opening…", so it says it couldn't
+                if let Some(p) = page_of(web).filter(|p| !p.painted.get())
+                    && let Some(why) = failed_why(&error.domain().to_string(), error.code())
+                {
+                    p.failed.set(Some(why));
+                }
                 loaded(web, false);
             }
         }
@@ -624,6 +662,8 @@ mod mac {
         hidden_n: Cell<u32>,
         /// its first page has committed (`Shown::painted`): it shows only from then
         painted: Cell<bool>,
+        /// its first load failed before anything came (`Shown::failed`)
+        failed: Cell<Option<&'static str>>,
     }
 
     impl Page {
@@ -645,6 +685,7 @@ mod mac {
                 shown_n: Cell::new(0),
                 hidden_n: Cell::new(0),
                 painted: Cell::new(false),
+                failed: Cell::new(None),
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -756,9 +797,14 @@ mod mac {
                 self.load_now();
                 return;
             }
-            if let Some(w) = self.web() {
-                unsafe { w.reload() };
+            let Some(w) = self.web() else { return };
+            // a first load that failed left no page to load again: it's asked for afresh
+            if self.failed.take().is_some() {
+                let url = self.url.borrow().clone();
+                load(&w, &url);
+                return;
             }
+            unsafe { w.reload() };
         }
 
         pub fn back(&self) {
@@ -871,6 +917,7 @@ mod mac {
                     back: w.canGoBack(),
                     forward: w.canGoForward(),
                     painted: self.painted.get(),
+                    failed: self.failed.get(),
                 }
             }
         }
@@ -1384,6 +1431,21 @@ mod tests {
         assert_eq!(link_goes(false, true, true), LinkGoes::Here, "target=_blank: here, not WebKit's new window");
         assert_eq!(link_goes(false, true, false), LinkGoes::Here);
         assert_eq!(link_goes(false, false, true), LinkGoes::Page);
+    }
+
+    /// A first load that failed says why in plain words when WebKit's reason is one worth saying; one stopped for another
+    /// load, or sent to another app, isn't a failure at all.
+    #[test]
+    fn a_first_load_that_failed_says_why_in_plain_words() {
+        assert_eq!(failed_why("NSURLErrorDomain", -1009), Some(NO_CONNECTION));
+        assert_eq!(failed_why("NSURLErrorDomain", -1020), Some(NO_CONNECTION));
+        assert_eq!(failed_why("NSURLErrorDomain", -1003), Some(NOT_FOUND));
+        assert_eq!(failed_why("NSURLErrorDomain", -1006), Some(NOT_FOUND));
+        assert_eq!(failed_why("NSURLErrorDomain", -1001), Some(TOO_LONG));
+        assert_eq!(failed_why("NSURLErrorDomain", -999), None, "stopped for the next load (a link, navigate)");
+        assert_eq!(failed_why("WebKitErrorDomain", 102), None, "a link that went to another app");
+        assert_eq!(failed_why("NSURLErrorDomain", -1202), Some(""), "a bad certificate: the line alone");
+        assert_eq!(failed_why("NSPOSIXErrorDomain", -1003), Some(""), "the same number in another domain isn't that reason");
     }
 
     #[test]
