@@ -346,4 +346,29 @@ mod tests {
         assert_eq!(awake::session(&settings(settings_node(&b.nodes(), "air").unwrap())), Some(sleep), "core's older copy doesn't hide it");
         assert_eq!(b.awake_phase("air"), Phase::Queued);
     }
+
+    // ---- VEL-105 step 5a, dd-awake: schedule mode's times
+
+    fn times(b: &LiveBoard) -> Vec<awake::Window> {
+        awake::windows(&settings(settings_node(&b.nodes(), "air").unwrap()))
+    }
+
+    #[test]
+    fn the_times_go_whole_with_the_version_read_and_the_last_removed_takes_them_off() {
+        let (mut b, seen, _) = board();
+        let late = awake::Window { days: vec![6, 7], from: "22:00".into(), to: "02:00".into() };
+        b.keep_awake("air", Edit::Windows(vec![awake::Window::default(), late.clone()])).unwrap();
+        assert_eq!(times(&b).len(), 2, "at once");
+        until("the answer", || changes(&seen).len() == 1 && b.awake_phase("air") == Phase::Idle);
+        assert_eq!(changes(&seen)[0].1, json!({"machine": {"id": "machine_16530"}, "settings": {"keepAwake": {"windows": [
+            {"days": ["WEEKDAY_MON", "WEEKDAY_TUE", "WEEKDAY_WED", "WEEKDAY_THU", "WEEKDAY_FRI"], "from": "08:00", "to": "23:00"},
+            {"days": ["WEEKDAY_SAT", "WEEKDAY_SUN"], "from": "22:00", "to": "02:00"},
+        ]}}, "updateMask": "keepAwake.windows", "version": "v1"}));
+        assert_eq!(times(&b), [awake::Window::default(), late], "as core wrote it");
+        b.keep_awake("air", Edit::Windows(vec![])).unwrap();
+        until("the second", || changes(&seen).len() == 2 && b.awake_phase("air") == Phase::Idle);
+        let c = changes(&seen);
+        assert_eq!((&c[1].1["settings"], &c[1].1["updateMask"], &c[1].1["version"]), (&json!({"keepAwake": {}}), &json!("keepAwake.windows"), &json!("v2")));
+        assert!(times(&b).is_empty());
+    }
 }

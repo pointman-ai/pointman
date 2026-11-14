@@ -50,6 +50,120 @@ pub fn blurb(m: Mode, linger: i64, os: &str) -> String {
     }
 }
 
+/// A time schedule mode keeps the machine awake, in its own time (Swift's `AwakeWindow`): the days it starts on, 1
+/// (Monday) to 7 (Sunday) as the proto's Weekday, from and to as "08:00". One that ends before it starts goes on past
+/// midnight; "24:00" is midnight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub days: Vec<u8>,
+    pub from: String,
+    pub to: String,
+}
+
+const WEEKDAYS: [&str; 7] = ["WEEKDAY_MON", "WEEKDAY_TUE", "WEEKDAY_WED", "WEEKDAY_THU", "WEEKDAY_FRI", "WEEKDAY_SAT", "WEEKDAY_SUN"];
+/// The days as the time's editor says them, Monday first (Swift's day buttons' VoiceOver labels).
+pub const DAY_NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+impl Default for Window {
+    /// A new time as "Add a time…" starts it: Mon–Fri 08:00 to 23:00.
+    fn default() -> Window {
+        Window { days: vec![1, 2, 3, 4, 5], from: "08:00".into(), to: "23:00".into() }
+    }
+}
+
+impl Window {
+    /// Its days in order, each once, Monday to Sunday only.
+    fn days_sorted(&self) -> Vec<u8> {
+        let mut d: Vec<u8> = self.days.iter().copied().filter(|d| (1..=7).contains(d)).collect();
+        d.sort();
+        d.dedup();
+        d
+    }
+
+    /// "Mon–Fri", "Mon, Wed", "Every day": runs of three or more days are ranges (Swift's `daysWords`).
+    pub fn days_words(&self) -> String {
+        let short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+        let d = self.days_sorted();
+        if d.len() == 7 {
+            return "Every day".into();
+        }
+        if d.is_empty() {
+            return "No days".into();
+        }
+        let mut parts = vec![];
+        let mut i = 0;
+        while i < d.len() {
+            let mut j = i;
+            while j + 1 < d.len() && d[j + 1] == d[j] + 1 {
+                j += 1;
+            }
+            if j - i >= 2 {
+                parts.push(format!("{}–{}", short[d[i] as usize - 1], short[d[j] as usize - 1]));
+            } else {
+                parts.extend((i..=j).map(|k| short[d[k] as usize - 1].to_string()));
+            }
+            i = j + 1;
+        }
+        parts.join(", ")
+    }
+
+    /// "Mon–Fri 08:00 to 23:00" (Swift's `words`).
+    pub fn words(&self) -> String {
+        format!("{} {} to {}", self.days_words(), self.from, self.to)
+    }
+
+    /// A day turned on or off, the days kept in order (Swift's editor's `toggle`).
+    pub fn toggle(&mut self, day: u8) {
+        match self.days.iter().position(|d| *d == day) {
+            Some(i) => {
+                self.days.remove(i);
+            }
+            None => self.days.push(day),
+        }
+        self.days.sort();
+    }
+
+    /// As the API's JSON: `{"days": ["WEEKDAY_MON"], "from": "08:00", "to": "23:00"}`.
+    fn json(&self) -> Value {
+        let days: Vec<&str> = self.days_sorted().iter().map(|d| WEEKDAYS[*d as usize - 1]).collect();
+        json!({"days": days, "from": self.from, "to": self.to})
+    }
+}
+
+/// "08:00" as minutes into the day ("24:00" is 1440); None when it isn't a time.
+fn minutes(at: &str) -> Option<i32> {
+    let (h, m) = at.trim().split_once(':')?;
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    (((0..=23).contains(&h) && (0..=59).contains(&m)) || (h, m) == (24, 0)).then_some(h * 60 + m)
+}
+
+/// A time a quarter of an hour on (`by` 1) or back (-1), onto the quarter, round the clock: 08:00 → 08:15, 08:07 →
+/// 08:15 on or 08:00 back, 23:45 → 00:00. ←→ on the editor's From and To.
+pub fn step(at: &str, by: i32) -> String {
+    let m = minutes(at).unwrap_or(0);
+    let next = if by > 0 { (m / 15 + 1) * 15 } else if m % 15 == 0 { m - 15 } else { m / 15 * 15 };
+    let n = next.rem_euclid(1440);
+    format!("{:02}:{:02}", n / 60, n % 60)
+}
+
+/// A time as it was typed (VoiceOver's value): "8:30" or "08:30" as "08:30"; `to` takes "24:00" too. None: not one.
+pub fn typed_time(s: &str, to: bool) -> Option<String> {
+    let m = minutes(s)?;
+    (m < 1440 || to).then(|| format!("{:02}:{:02}", m / 60, m % 60))
+}
+
+/// Its times, as the node last reported them.
+pub fn windows(k: &pb::KeepAwake) -> Vec<Window> {
+    k.windows
+        .iter()
+        .map(|w| Window {
+            days: w.days.iter().filter_map(|d| d.as_known()).map(|d| d as i32).filter(|d| (1..=7).contains(d)).map(|d| d as u8).collect(),
+            from: w.from.clone(),
+            to: w.to.clone(),
+        })
+        .collect()
+}
+
 /// `[keep_awake.session]` as a change makes it: keep awake (or let it sleep) until a time, or until it's turned off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
@@ -71,6 +185,8 @@ pub enum Edit {
     Display(bool),
     /// None: the session ends
     Session(Option<Session>),
+    /// schedule mode's times, all of them: one added, changed or removed (Swift's `.windows`; none: taken off)
+    Windows(Vec<Window>),
 }
 
 impl Edit {
@@ -83,6 +199,7 @@ impl Edit {
             Edit::StopBelow(_) => "keep_awake.stop_below_percent",
             Edit::Display(_) => "keep_awake.display",
             Edit::Session(_) => "keep_awake.session",
+            Edit::Windows(_) => "keep_awake.windows",
         }
     }
 
@@ -110,6 +227,9 @@ impl Edit {
                 }
                 Some(o)
             }
+            // Swift sends none for an empty list: the mask names it, so core takes them all off
+            Edit::Windows(w) if w.is_empty() => None,
+            Edit::Windows(w) => Some(Value::Array(w.iter().map(Window::json).collect())),
         };
         (key, v)
     }
@@ -533,6 +653,58 @@ mod tests {
         assert_eq!(read_only_words(Some("james")), "Only @james, who approved this machine, and the workspace's owners can change this.");
         assert_eq!(read_only_words(None), "Only the workspace's owners can change this.");
     }
+
+    // ---- VEL-105 step 5a, dd-awake: schedule mode's times
+
+    #[test]
+    fn a_times_words_as_swifts() {
+        let w = |days: &[u8]| Window { days: days.to_vec(), from: "08:00".into(), to: "23:00".into() };
+        assert_eq!(Window::default().words(), "Mon–Fri 08:00 to 23:00", "Add a time…'s");
+        assert_eq!(w(&[1, 3]).days_words(), "Mon, Wed");
+        assert_eq!(w(&[6, 7, 1, 2]).days_words(), "Mon, Tue, Sat, Sun", "two in a row aren't a range");
+        assert_eq!(w(&[3, 4, 5, 7]).days_words(), "Wed–Fri, Sun");
+        assert_eq!(w(&[1, 2, 3, 4, 5, 6, 7]).days_words(), "Every day");
+        assert_eq!(w(&[]).days_words(), "No days");
+        let mut t = w(&[1, 5]);
+        t.toggle(3);
+        assert_eq!(t.days, [1, 3, 5], "in order");
+        t.toggle(1);
+        assert_eq!(t.days, [3, 5]);
+    }
+
+    #[test]
+    fn from_and_to_step_a_quarter_of_an_hour_round_the_clock() {
+        assert_eq!((step("08:00", 1), step("08:00", -1)), ("08:15".to_string(), "07:45".to_string()));
+        assert_eq!((step("08:07", 1), step("08:07", -1)), ("08:15".to_string(), "08:00".to_string()), "onto the quarter");
+        assert_eq!((step("23:45", 1), step("00:00", -1)), ("00:00".to_string(), "23:45".to_string()));
+        assert_eq!((step("24:00", 1), step("24:00", -1)), ("00:15".to_string(), "23:45".to_string()), "midnight as core writes it");
+        assert_eq!(typed_time("8:30", false).as_deref(), Some("08:30"));
+        assert_eq!(typed_time("24:00", true).as_deref(), Some("24:00"), "To may end at midnight");
+        assert_eq!(typed_time("24:00", false), None, "From may not");
+        assert_eq!(typed_time("25:00", true), None);
+        assert_eq!(typed_time("eight", false), None);
+    }
+
+    #[test]
+    fn the_times_go_whole_with_their_mask_and_none_takes_them_off() {
+        let one = Window { days: vec![5, 1, 2, 1], from: "08:00".into(), to: "23:00".into() };
+        let e = Edit::Windows(vec![one.clone(), Window { days: vec![6, 7], from: "22:00".into(), to: "02:00".into() }]);
+        assert_eq!((e.path(), e.mask()), ("keep_awake.windows", "keepAwake.windows".to_string()));
+        assert_eq!(e.settings(), json!({"keepAwake": {"windows": [
+            {"days": ["WEEKDAY_MON", "WEEKDAY_TUE", "WEEKDAY_FRI"], "from": "08:00", "to": "23:00"},
+            {"days": ["WEEKDAY_SAT", "WEEKDAY_SUN"], "from": "22:00", "to": "02:00"},
+        ]}}), "days in order, each once");
+        assert_eq!(Edit::Windows(vec![]).settings(), json!({"keepAwake": {}}), "the last one removed: named in the mask only");
+        // shown at once, read back as the node reports them
+        let n = node(json!({"id": "node_1", "name": "air", "settings": {"keepAwake": {"mode": "MODE_SCHEDULE"}}, "settingsVersion": "v1"}));
+        let made = e.applied(&n);
+        let back = windows(&settings(&made));
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0], Window { days: vec![1, 2, 5], ..one });
+        assert_eq!(back[1].words(), "Sat, Sun 22:00 to 02:00");
+        assert_eq!(shown_mode(&settings(&made)), Mode::MODE_SCHEDULE, "the rest kept");
+        assert!(windows(&settings(&Edit::Windows(vec![]).applied(&made))).is_empty());
+    }
 }
 
 // ---- the fixture's
@@ -688,5 +860,46 @@ mod fixture_tests {
         b.workspace.role = pb::member::Role::ROLE_ADMIN;
         assert_eq!(b.owner_of_workspace(), Some(false), "an admin isn't an owner here");
         assert_eq!(machines(&b.nodes()), ["jamess-macbook-air", "mac-m4", "nixos"], "online first, by name");
+    }
+
+    // ---- VEL-105 step 5a, dd-awake: schedule mode's times on the fixture
+
+    fn times_of(b: &FixtureBoard, machine: &str) -> Vec<Window> {
+        windows(&settings(settings_node(&b.nodes(), machine).unwrap()))
+    }
+
+    #[test]
+    fn a_time_added_changed_and_removed_each_goes_whole_with_the_version_read() {
+        let mut b = FixtureBoard::new();
+        let air = "jamess-macbook-air";
+        assert!(times_of(&b, air).is_empty());
+        b.keep_awake(air, Edit::Windows(vec![Window::default()])).unwrap();
+        assert_eq!(times_of(&b, air), [Window::default()], "at once");
+        let late = Window { days: vec![6, 7], from: "22:00".into(), to: "02:00".into() };
+        b.keep_awake(air, Edit::Windows(vec![Window { to: "18:00".into(), ..Window::default() }, late.clone()])).unwrap();
+        b.keep_awake(air, Edit::Windows(vec![late.clone()])).unwrap();
+        b.keep_awake(air, Edit::Windows(vec![])).unwrap();
+        assert_eq!(b.awake.acts, [
+            r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{"windows":[{"days":["WEEKDAY_MON","WEEKDAY_TUE","WEEKDAY_WED","WEEKDAY_THU","WEEKDAY_FRI"],"from":"08:00","to":"23:00"}]}} version=v1"#,
+            r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{"windows":[{"days":["WEEKDAY_MON","WEEKDAY_TUE","WEEKDAY_WED","WEEKDAY_THU","WEEKDAY_FRI"],"from":"08:00","to":"18:00"},{"days":["WEEKDAY_SAT","WEEKDAY_SUN"],"from":"22:00","to":"02:00"}]}} version=v2"#,
+            r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{"windows":[{"days":["WEEKDAY_SAT","WEEKDAY_SUN"],"from":"22:00","to":"02:00"}]}} version=v3"#,
+            r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{}} version=v4"#,
+        ]);
+        assert!(times_of(&b, air).is_empty(), "the last one removed");
+        assert_eq!(b.awake_phase(air), Phase::Idle);
+        assert!(times_of(&b, "mac-m4").is_empty(), "the other machines as they were");
+    }
+
+    #[test]
+    fn times_core_turns_down_are_put_back_with_the_pages_words() {
+        let mut b = FixtureBoard::new();
+        b.awake.answer = Some((422, "windows[0].days must have at least 1 item".into()));
+        b.keep_awake("mac-m4", Edit::Windows(vec![Window::default()])).unwrap();
+        assert_eq!(times_of(&b, "mac-m4"), [Window::default()], "at once");
+        b.take_refused();
+        assert!(times_of(&b, "mac-m4").is_empty(), "put back");
+        let Phase::Failed { path, message } = b.awake_phase("mac-m4") else { panic!("{:?}", b.awake_phase("mac-m4")) };
+        assert_eq!(path, "keep_awake.windows");
+        assert_eq!(failure_words(&path, &message), "Couldn't change that setting.", "Swift's words for a time: core's never shown");
     }
 }

@@ -480,6 +480,7 @@ impl SettingsView {
         if page != self.page {
             self.data.awake.open = None;
             self.data.awake.asking = false;
+            self.data.awake.editing = None;
             self.security_show(page);
             self.account_show(page);
             self.agents_show();
@@ -618,6 +619,7 @@ impl SettingsView {
             let Some(m) = m else { return false };
             self.data.awake.open = Some(m);
             self.data.awake.asking = false;
+            self.data.awake.editing = None;
             self.rebuild(false);
             self.stop = self.stops().first().copied();
             self.reveal();
@@ -638,10 +640,12 @@ impl SettingsView {
         let Some(machine) = awake::shown(&self.data) else { return false };
         let several = next_board::awake::machines(&self.data.nodes).len() > 1;
         match key {
+            // VEL-105 step 5a: Esc folds a time's editor away unsaved (Swift's Cancel)
+            "escape" if awake::editing(&self.data).is_some() => self.awake_act(awake::Act::Close, cx),
             "escape" if self.data.awake.asking => self.awake_act(awake::Act::Fold(false), cx),
             "escape" if several => {
                 // back to the list, the keys on the machine
-                self.data.awake = awake::Here { open: None, asking: false, ..self.data.awake.clone() };
+                self.data.awake = awake::Here { open: None, asking: false, editing: None, ..self.data.awake.clone() };
                 self.rebuild(false);
                 let all = next_board::awake::machines(&self.data.nodes);
                 let id = match all.iter().position(|m| *m == machine) {
@@ -652,7 +656,11 @@ impl SettingsView {
                 self.reveal();
                 cx.notify();
             }
-            "delete" if self.stop_id() == Some("machines.session") => self.awake_act(awake::Act::Save(next_board::awake::Edit::Session(None)), cx),
+            // ⌫ on a session ends it; on a time (VEL-105 step 5a) removes it
+            "delete" => match awake::delete(&self.data, self.stop_id().unwrap_or_default()) {
+                Some(act) => self.awake_act(act, cx),
+                None => return false,
+            },
             k => match awake::key(&self.data, k) {
                 Some(act) => self.awake_act(act, cx),
                 None => return false,
@@ -699,6 +707,23 @@ impl SettingsView {
                 self.data.awake.until = (self.data.awake.until + by as i64 * 900).max(self.data.awake.now);
                 self.rebuild(false);
             }
+            // VEL-105 step 5a: Times and the time's editor (awake.rs)
+            act => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                let (save, to) = awake::times_act(&mut self.data, act);
+                if let Some(edit) = save {
+                    let r = self.board.borrow_mut().keep_awake(&machine, edit);
+                    self.status = r.err();
+                    self.read_board();
+                }
+                self.rebuild(false);
+                if let Some(to) = to {
+                    self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to.as_str())).or(self.stop);
+                }
+                self.side = Side::Page;
+            }
         }
         self.reveal();
         cx.notify();
@@ -707,8 +732,8 @@ impl SettingsView {
     /// ← or → on the stop: the choice before or after. False: nothing here to change.
     pub fn change(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return false };
-        if row.id.as_deref() == Some("machines.untilrow") {
-            self.awake_act(awake::Act::Shift(by), cx);
+        if let Some(act) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|id| awake::shift(id, by)) {
+            self.awake_act(act, cx);
             return true;
         }
         match row.kind {
@@ -957,8 +982,8 @@ impl SettingsView {
 
     /// A switch's row (by its id) turned on or off.
     fn toggle(&mut self, id: Option<&str>, on: bool, cx: &mut Context<Self>) {
-        if let Some(edit) = id.and_then(|i| awake::toggle(i, on)) {
-            self.awake_act(awake::Act::Save(edit), cx);
+        if let Some(act) = id.and_then(|i| awake::toggle(i, on)) {
+            self.awake_act(act, cx);
             return;
         }
         match id {
@@ -1528,6 +1553,13 @@ impl SettingsView {
             return h;
         }
         if let Some(h) = self.security_hints() {
+            return h;
+        }
+        // VEL-105 step 5a: Times and the time's editor (awake.rs)
+        if self.side == Side::Page
+            && self.page == Page::Machines
+            && let Some(h) = awake::hints(&self.data, self.stop_id())
+        {
             return h;
         }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
@@ -2618,6 +2650,15 @@ impl Screen for SettingsView {
                     n
                 }
             };
+            // VEL-105 step 5a: a time's From and To, steppers VoiceOver adjusts (Swift's DatePicker)
+            if let Some((name, at, _)) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|i| awake::stepper(&self.data, i)) {
+                n.set_role(Role::SpinButton);
+                n.set_label(name);
+                n.set_value(at);
+                n.add_action(A11yAction::Increment);
+                n.add_action(A11yAction::Decrement);
+                n.add_action(A11yAction::SetValue);
+            }
             if row.id.is_some() {
                 n.set_selected(keyed);
             }
@@ -2821,6 +2862,18 @@ impl Screen for SettingsView {
                     (Kind::Action { .. }, A11yAction::Click) => {
                         self.select(ix, cx);
                         self.activate(None, cx);
+                    }
+                    // VEL-105 step 5a: a time's From or To adjusted, or set as typed ("8:30")
+                    (Kind::Action { .. }, A11yAction::Increment | A11yAction::Decrement | A11yAction::SetValue)
+                        if self.page == Page::Machines && row.id.as_deref().is_some_and(|i| awake::stepper(&self.data, i).is_some()) =>
+                    {
+                        self.select(ix, cx);
+                        let to = row.id.as_deref() == Some("machines.edit.to");
+                        match action {
+                            A11yAction::SetValue => self.awake_act(awake::Act::At { to, at: value.unwrap_or_default() }, cx),
+                            A11yAction::Increment => self.awake_act(awake::Act::Step { to, by: 1 }, cx),
+                            _ => self.awake_act(awake::Act::Step { to, by: -1 }, cx),
+                        }
                     }
                     // "opt+cmd+9, ctrl+w>h": its keys at once ("" for none, "default" for its own)
                     (Kind::Key { action, .. }, A11yAction::SetValue) => {

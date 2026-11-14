@@ -775,6 +775,10 @@ impl SettingsView {
         if self.account_activate(id, cx) || self.security_activate(id, cx) || self.agents_activate(id, cx) {
             return;
         }
+        // VEL-105 step 5a: "Add a time…" and the time's editor's buttons on Machines (awake.rs)
+        if self.page == crate::pages::Page::Machines && self.awake_activate(id, cx) {
+            return;
+        }
         match id {
             ADD if self.data.owns_workspace => self.open_form(None, cx),
             "mcp.edit.save" => self.save_form(cx),
