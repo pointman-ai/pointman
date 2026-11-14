@@ -186,8 +186,9 @@ mod tests {
     }
 
     /// A stand-in core on this Mac (never a real board): mac-m4's Claude Code wants an update; FixHealth makes job_7,
-    /// whose first GetJob is running with its own words and every one after is done; `refuse` turns FixHealth down.
-    fn core(refuse: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
+    /// whose first GetJob is running with its own words and every one after is done; `refuse` turns FixHealth down;
+    /// while `hold` is set, FixHealth's answer waits (up to 10 s), so a test sees the row before core has answered.
+    fn core(refuse: Arc<AtomicBool>, hold: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
         let asked = Arc::new(AtomicUsize::new(0));
         next_device::stand_in::core_parallel(move |method, path, _| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
@@ -199,8 +200,14 @@ mod tests {
                 ("POST", "/v1/workspaces/ws_1/health:fix") if refuse.load(Ordering::SeqCst) => {
                     (403, json!({"error": {"code": "forbidden_role", "message": "only owners and admins update machines"}}))
                 }
-                ("POST", "/v1/workspaces/ws_1/health:fix") => (200, json!({"jobs": [{"job": {"id": "job_7"},
-                    "machine": {"id": "machine_1", "name": "mac-m4"}, "part": "client/claude", "action": "ACTION_UPDATE"}]})),
+                ("POST", "/v1/workspaces/ws_1/health:fix") => {
+                    let end = Instant::now() + Duration::from_secs(10);
+                    while hold.load(Ordering::SeqCst) && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    (200, json!({"jobs": [{"job": {"id": "job_7"},
+                        "machine": {"id": "machine_1", "name": "mac-m4"}, "part": "client/claude", "action": "ACTION_UPDATE"}]}))
+                }
                 ("GET", "/v1/workspaces/ws_1/jobs/job_7") => {
                     let n = asked.fetch_add(1, Ordering::SeqCst);
                     let state = if n == 0 { json!({"id": "job_7", "state": "STATE_RUNNING", "message": "Installing 2.4.3"}) } else { json!({"id": "job_7", "state": "STATE_DONE"}) };
@@ -217,12 +224,15 @@ mod tests {
 
     #[test]
     fn a_fix_goes_as_fixhealth_and_its_job_is_followed_to_done() {
-        let (url, seen) = core(Arc::new(AtomicBool::new(false)));
+        let hold = Arc::new(AtomicBool::new(true));
+        let (url, seen) = core(Arc::new(AtomicBool::new(false)), hold.clone());
         let mut b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         until("the parts", || b.health().is_some_and(|h| h.len() == 1));
         b.fix_health(vec![claude()]).unwrap();
+        // (core's answer is held: else the job's own words can be in already)
         assert_eq!(b.fix_progress()["mac-m4/client/claude"].words, "Updating…", "at once");
+        hold.store(false, Ordering::SeqCst);
         until("FixHealth", || !writes(&seen).is_empty());
         let (m, path, body) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/health:fix"));
@@ -236,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_fix_core_turns_down_says_why_on_its_row_and_a_read_only_board_sends_none() {
-        let (url, seen) = core(Arc::new(AtomicBool::new(true)));
+        let (url, seen) = core(Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
         let mut b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         b.fix_health(vec![claude()]).unwrap();
@@ -244,6 +254,8 @@ mod tests {
         assert_eq!(b.fix_progress()["mac-m4/client/claude"].words, "only owners and admins update machines");
         let mut ro = LiveBoard::open(&url, "tok").with_writes(Writes::None);
         until("the first load", || ro.loaded());
+        // the parts are a read: they load with writes held (James's own board)
+        until("the parts on a read-only board", || ro.health().is_some_and(|h| h.len() == 1));
         let before = writes(&seen).len();
         assert_eq!(ro.fix_health(vec![claude()]), Err("Not sent: Next is read-only (fixing a machine's part)".into()));
         assert_eq!(ro.check_health(), Err("Not sent: Next is read-only (checking machines' parts)".into()));
