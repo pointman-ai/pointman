@@ -70,6 +70,8 @@ pub mod calls_fixture;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
 pub mod account;
 pub mod agents_writes;
+/// VEL-105 step 6b: an agent's settings, notes and extensions on its profile
+pub mod agent_profiles;
 pub mod approvals;
 // ---- end of step 1
 //
@@ -1905,6 +1907,27 @@ pub trait Board {
         vec![TerminalApp::Pointman]
     }
     // ---- end of step 5b
+    //
+    // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify, agent_profiles.rs)
+    /// Its settings (GetAgent), asked the first time; None until core answers. Missing: not in the registry (a 404),
+    /// so its profile shows no agent sections; a board without agents says so for everyone.
+    fn agent_settings(&self, _handle: &str) -> Option<agent_profiles::AgentRead> {
+        Some(agent_profiles::AgentRead::Missing)
+    }
+    /// Ask core for them again (Try Again).
+    fn reload_agent(&mut self, _handle: &str) {}
+    /// The workspace's notes for it (UpdateAgent {changes: {notes}, updateMask: "notes"}), owners and admins: trimmed,
+    /// empty clears them, more than 4000 characters refused here; its settings are core's answer. A refusal comes as a
+    /// line (`agent_profiles::NOTES_REFUSED`: …).
+    fn set_agent_notes(&mut self, _handle: &str, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Give it one of the workspace's extensions, or a claude.ai connector, or take one away (GrantAgentExtension,
+    /// RevokeAgentExtension), owners and admins; the extensions and its settings read again once core has it. A refusal
+    /// comes as a line (`agent_profiles::NOT_THROUGH`: …).
+    fn grant_extension(&mut self, _handle: &str, _id: &str, _add: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
@@ -2081,6 +2104,8 @@ pub struct FixtureBoard {
     //
     // ---- VEL-105 step 6: Profiles (dd-notify): Older posts' pages (profiles.rs)
     pub profiles: profiles::FixtureProfiles,
+    /// VEL-105 step 6b: the agents' settings and what the profile's writes did to them (agent_profiles.rs)
+    pub agent_profiles: agent_profiles::FixtureAgentProfiles,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2302,6 +2327,7 @@ impl FixtureBoard {
             // ---- end of step 3
             // ---- VEL-105 step 6: Profiles (dd-notify)
             profiles: Default::default(),
+            agent_profiles: Default::default(),
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -4115,6 +4141,17 @@ impl Board for FixtureBoard {
         vec![TerminalApp::Pointman, TerminalApp::Ghostty, TerminalApp::Terminal]
     }
     // ---- end of step 5b
+    //
+    // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify)
+    fn agent_settings(&self, handle: &str) -> Option<agent_profiles::AgentRead> {
+        Some(self.fixture_agent(handle))
+    }
+    fn set_agent_notes(&mut self, handle: &str, text: &str) -> Result<(), String> {
+        self.fixture_agent_notes(handle, text)
+    }
+    fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
+        self.fixture_grant(handle, id, add)
+    }
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

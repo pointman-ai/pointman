@@ -40,6 +40,62 @@ pub(crate) fn older_of(shared: &Shared, client: &Client, handle: &str) -> Result
     Ok(())
 }
 
+// ---- VEL-105 step 6b, dd-notify: an agent's settings, notes and extensions (AgentSettings.swift)
+
+/// GetAgent {agent}: its settings, kept by handle; a 404 is "not in the registry" (no agent sections), anything else a
+/// failure its profile says, with Try Again.
+pub(crate) fn agent_of(shared: &Shared, client: &Client, handle: &str) -> Result<(), String> {
+    use next_board::agent_profiles::AgentRead;
+    let read = match crate::call_as::<serde_json::Value>(client, "GetAgent", json!({"agent": {"name": handle}})) {
+        Ok(v) => match serde_json::from_value::<pb::Agent>(v["agent"].clone()) {
+            Ok(a) => AgentRead::Loaded(a),
+            Err(e) => AgentRead::Failed(e.to_string()),
+        },
+        Err(pointman_client::Error::Status { status: 404, .. }) => AgentRead::Missing,
+        Err(pointman_client::Error::Status { message, .. }) if !message.trim().is_empty() => AgentRead::Failed(message),
+        Err(e) => AgentRead::Failed(e.to_string()),
+    };
+    shared.state.lock().unwrap().agents_read.insert(handle.to_string(), read);
+    shared.changed();
+    Ok(())
+}
+
+/// Its notes (UpdateAgent naming `notes` alone): its settings are core's answer. A refusal comes as a line.
+pub(crate) fn set_agent_notes(shared: &Arc<Shared>, client: &Client, handle: &str, text: &str) {
+    use next_board::agent_profiles::{AgentRead, NOTES_REFUSED, notes_request};
+    let h = handle.to_string();
+    send(shared, client, Job {
+        method: "UpdateAgent",
+        req: notes_request(handle, text),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{NOTES_REFUSED}: {}", words(e)))),
+        took: Box::new(move |st, v| {
+            if let Ok(a) = serde_json::from_value::<pb::Agent>(v["agent"].clone()) {
+                st.agents_read.insert(h, AgentRead::Loaded(a));
+            }
+        }),
+    });
+}
+
+/// An extension given or taken away (GrantAgentExtension, RevokeAgentExtension): the extensions and its settings read
+/// again (a connector is in its own list); a refusal as a line.
+pub(crate) fn grant_extension(shared: &Arc<Shared>, client: &Client, handle: &str, id: &str, add: bool) {
+    use next_board::agent_profiles::{NOT_THROUGH, grant_request};
+    let (s2, h) = (shared.clone(), handle.to_string());
+    send(shared, client, Job {
+        method: if add { "GrantAgentExtension" } else { "RevokeAgentExtension" },
+        req: grant_request(handle, id),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{NOT_THROUGH}: {}", words(e)))),
+        took: Box::new(move |st, _| {
+            let again = Want::Agent(h);
+            st.asked.insert(again.clone());
+            s2.want(again);
+            s2.want(Want::Extensions);
+        }),
+    });
+}
+
 /// Your description (UpdateMe, the mask naming it alone): then your profile is read again, as Swift's save() loads it.
 /// A refusal comes as a line.
 pub(crate) fn set_description(shared: &Arc<Shared>, client: &Client, text: &str) {
@@ -156,5 +212,51 @@ mod tests {
         assert!(held.set_description("x").unwrap_err().starts_with("Not sent"));
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(sent(&seen).len(), 1, "held: nothing sent");
+    }
+
+    /// VEL-105 step 6b: an agent's settings are GetAgent's, read once; a 404 is "not in the registry"; another refusal
+    /// is its words. Notes go as UpdateAgent naming `notes` alone, trimmed, and its settings are core's answer; giving
+    /// an extension goes as GrantAgentExtension and reads its settings again. Held writes send neither.
+    #[test]
+    fn an_agents_settings_are_read_once_and_its_notes_and_extensions_written() {
+        use next_board::agent_profiles::AgentRead;
+        let (url, seen) = next_device::stand_in::core(|method, path, body| {
+            let route = path.split('?').next().unwrap_or(path);
+            let agent = |notes: &str| json!({"agent": {"id": "mem_5", "handle": "velocity", "machine": {"name": "mac-m4"}, "notes": notes, "source": "SOURCE_CORE"}});
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", r) if r.ends_with("/agents/velocity") => (200, agent("Leads the Next work.")),
+                ("GET", r) if r.ends_with("/agents/nobody") => (404, json!({"message": "no agent called nobody"})),
+                ("GET", r) if r.ends_with("/agents/locked") => (403, json!({"message": "owners and admins only"})),
+                (m, r) if m != "GET" && body["updateMask"] == json!("notes") && r.contains("velocity") => (200, agent("Reviews looks.")),
+                (m, _) if m != "GET" && (path.contains("linear") || body.to_string().contains("linear")) => (200, json!({})),
+                _ => (200, json!({})),
+            }
+        });
+        let mut b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        assert_eq!(b.agent_settings("velocity"), None, "asked, not here yet");
+        until("velocity's settings", || b.agent_settings("velocity").is_some());
+        assert!(matches!(b.agent_settings("velocity"), Some(AgentRead::Loaded(a)) if a.notes.as_deref() == Some("Leads the Next work.")));
+        b.agent_settings("nobody");
+        until("nobody's 404", || b.agent_settings("nobody") == Some(AgentRead::Missing));
+        b.agent_settings("locked");
+        until("locked's refusal", || b.agent_settings("locked") == Some(AgentRead::Failed("owners and admins only".into())));
+        let reads = |seen: &next_device::stand_in::Seen| seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("/agents/velocity")).count();
+        assert_eq!(reads(&seen), 1, "read once");
+
+        b.set_agent_notes("velocity", "  Reviews looks. ").unwrap();
+        until("core's answer", || matches!(b.agent_settings("velocity"), Some(AgentRead::Loaded(a)) if a.notes.as_deref() == Some("Reviews looks.")));
+        let notes = seen.lock().unwrap().iter().find(|(m, _, body)| m != "GET" && body["updateMask"] == json!("notes")).map(|(_, _, body)| body["changes"].clone());
+        assert_eq!(notes, Some(json!({"notes": "Reviews looks."})));
+
+        b.grant_extension("velocity", "linear", true).unwrap();
+        until("read again after the grant", || reads(&seen) == 2);
+        assert!(seen.lock().unwrap().iter().any(|(m, p, body)| m != "GET" && (p.contains("linear") || body.to_string().contains("linear"))));
+
+        let mut held = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        until("the first load", || held.loaded());
+        assert!(held.set_agent_notes("velocity", "x").unwrap_err().starts_with("Not sent"));
+        assert!(held.grant_extension("velocity", "linear", false).unwrap_err().starts_with("Not sent"));
     }
 }

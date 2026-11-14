@@ -170,6 +170,8 @@ enum Want {
     Suggest(String),
     /// VEL-105 step 6: their next page of posts on their profile, by handle (GetProfile {page: {after}}; profiles.rs)
     Older(String),
+    /// VEL-105 step 6b: an agent's settings, by handle (GetAgent; profiles.rs)
+    Agent(String),
     Stop,
 }
 
@@ -191,6 +193,8 @@ struct State {
     posts: HashMap<String, Arc<Vec<Post>>>,
     /// dd-tasks: profiles by handle, once read (profiles.rs)
     profiles: HashMap<String, pb::GetProfileResponse>,
+    /// VEL-105 step 6b: agents' settings by handle, once read (GetAgent; profiles.rs)
+    agents_read: HashMap<String, next_board::agent_profiles::AgentRead>,
     /// dd-tasks: the posts about a task elsewhere, by the task as asked, each with its thread's title (tasks.rs)
     task_posts: HashMap<String, Vec<(Post, String)>>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
@@ -955,6 +959,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::TaskPosts(t) => tasks::posts_about(shared, client, t),
         Want::Suggest(p) => post_tasks::suggest_of(shared, client, p),
         Want::Older(h) => profiles::older_of(shared, client, h),
+        Want::Agent(h) => profiles::agent_of(shared, client, h),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -2484,6 +2489,50 @@ impl Board for LiveBoard {
     // VEL-105 step 6: Older posts on a profile, a page at a time, one on its way at most (a read)
     fn older_posts(&mut self, handle: &str) -> Result<(), String> {
         self.shared.want_once(Want::Older(handle.trim_start_matches('@').to_string()));
+        Ok(())
+    }
+
+    // VEL-105 step 6b: an agent's settings, read the first time its profile shows (a read, so held writes don't stop it)
+    fn agent_settings(&self, handle: &str) -> Option<next_board::agent_profiles::AgentRead> {
+        let h = handle.trim_start_matches('@');
+        if let Some(r) = self.shared.state.lock().unwrap().agents_read.get(h) {
+            return Some(r.clone());
+        }
+        self.shared.want_once(Want::Agent(h.to_string()));
+        None
+    }
+
+    // VEL-105 step 6b: Try Again
+    fn reload_agent(&mut self, handle: &str) {
+        let h = handle.trim_start_matches('@').to_string();
+        {
+            let mut st = self.shared.state.lock().unwrap();
+            st.agents_read.remove(&h);
+            st.asked.remove(&Want::Agent(h.clone()));
+        }
+        self.shared.want_once(Want::Agent(h));
+        self.shared.changed();
+    }
+
+    // VEL-105 step 6b: an agent's notes (UpdateAgent), owners and admins
+    fn set_agent_notes(&mut self, handle: &str, text: &str) -> Result<(), String> {
+        use next_board::agent_profiles::{NOTES_LIMIT, NOTES_REFUSED, notes_fit};
+        if !notes_fit(text) {
+            return Err(format!("{NOTES_REFUSED}: notes are at most {NOTES_LIMIT} characters"));
+        }
+        if let Some(why) = self.withheld("changing an agent's notes", None) {
+            return Err(why);
+        }
+        profiles::set_agent_notes(&self.shared, &self.client, handle.trim_start_matches('@'), text);
+        Ok(())
+    }
+
+    // VEL-105 step 6b: an extension given to an agent or taken away (Grant/RevokeAgentExtension), owners and admins
+    fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if add { "giving an agent an extension" } else { "taking an extension from an agent" }, None) {
+            return Err(why);
+        }
+        profiles::grant_extension(&self.shared, &self.client, handle.trim_start_matches('@'), id, add);
         Ok(())
     }
 

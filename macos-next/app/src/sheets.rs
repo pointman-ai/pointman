@@ -1154,6 +1154,7 @@ impl Root {
             Kind::Secret => &["Value", "Who else may use it"],
             Kind::Credential if s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label()) => &["Label", "Value", "Who else may use it"],
             Kind::Credential => &["Value", "Who else may use it"],
+            Kind::Words if self.words_field() == "Notes" => &["Notes"],
             Kind::Words => &["Description"],
         };
         // what each field draws: a masked one's dots, never a secret's words (dd-files)

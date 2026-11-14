@@ -3,12 +3,16 @@
 //! and Save (⌘↩). Save waits for nothing on screen: the board sends it and reads your profile again, and a refusal
 //! comes as the window's line, as Rename's does. Esc or Cancel keeps nothing.
 //!
-//! A profile panel asks for it (`ProfileEvent::Describe`); the sheet opens in the next frame (`follow_words`, each frame
-//! from asset_links.rs), as a secret's form does.
+//! VEL-105 step 6b: an agent's Notes from your workspace the same way, as Swift's AgentNotesEditor ("Notes for
+//! @velocity", "… 120/4000", Save off while they're unchanged or too long; trimmed, empty clears them).
+//!
+//! A profile panel asks for it (`ProfileEvent::Describe`, `ProfileEvent::Notes`); the sheet opens in the next frame
+//! (`follow_words`, each frame from asset_links.rs), as a secret's form does.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use gpui::{Context, Window};
+use next_board::agent_profiles as ap;
 use next_board::profiles as pr;
 
 use super::Root;
@@ -19,6 +23,8 @@ use super::sheets::Kind;
 pub enum Words {
     /// your profile's About (UpdateMe's `description`)
     Description,
+    /// VEL-105 step 6b: an agent's notes from the workspace (UpdateAgent's `notes`), by its handle
+    Notes(String),
 }
 
 /// A words sheet asked for, with what's there now.
@@ -59,10 +65,19 @@ impl Root {
         self.sheet.as_ref().filter(|s| s.kind == Kind::Words).and_then(|s| s.words.as_ref())
     }
 
-    /// Its title: "Description".
+    /// Its title: "Description", "Notes for @velocity".
     pub(crate) fn words_title(&self) -> String {
         match self.words_now().map(|w| &w.words) {
+            Some(Words::Notes(h)) => ap::notes_title(h),
             Some(Words::Description) | None => pr::DESCRIPTION_TITLE.to_string(),
+        }
+    }
+
+    /// Its text's name for VoiceOver.
+    pub(crate) fn words_field(&self) -> &'static str {
+        match self.words_now().map(|w| &w.words) {
+            Some(Words::Notes(_)) => "Notes",
+            _ => "Description",
         }
     }
 
@@ -70,15 +85,17 @@ impl Root {
     pub(crate) fn words_footer(&self, cx: &gpui::App) -> (String, bool) {
         let typed = self.sheet_values(cx).into_iter().next().unwrap_or_default();
         match self.words_now().map(|w| &w.words) {
+            Some(Words::Notes(h)) => (ap::notes_footer(h, &typed), ap::notes_fit(&typed)),
             Some(Words::Description) | None => (pr::description_footer(&typed), pr::description_fits(&typed)),
         }
     }
 
-    /// Save will do: what's typed fits (Swift's `draft.count > 600` turns it off).
+    /// Save will do: what's typed fits (Swift's `draft.count > 600` turns it off); notes also have to have changed.
     pub(crate) fn words_ready(&self, v: &[String]) -> bool {
         let typed = v.first().map(String::as_str).unwrap_or_default();
-        match self.words_now().map(|w| &w.words) {
-            Some(Words::Description) => pr::description_fits(typed),
+        match self.words_now() {
+            Some(Wanted { words: Words::Description, .. }) => pr::description_fits(typed),
+            Some(Wanted { words: Words::Notes(_), original }) => ap::notes_fit(typed) && typed != original.as_str(),
             None => false,
         }
     }
@@ -87,8 +104,9 @@ impl Root {
     pub(crate) fn words_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.sheet_values(cx).into_iter().next().unwrap_or_default();
         let Some(w) = self.words_now().cloned() else { return };
-        let done = match w.words {
+        let done = match &w.words {
             Words::Description => self.board.borrow_mut().set_description(&typed),
+            Words::Notes(h) => self.board.borrow_mut().set_agent_notes(h, &typed),
         };
         match done {
             Ok(()) => self.close_sheet(window, cx),
@@ -153,6 +171,34 @@ mod tests {
             let me = r.board.borrow().me();
             let p = r.board.borrow().member_profile(&me).unwrap();
             assert_eq!(p.member.as_option().unwrap().description.as_deref(), Some("Leads the Next work."));
+        });
+    }
+
+    /// VEL-105 step 6b: an agent's notes, as AgentNotesEditor: "Notes for @velocity" holding what they say, Save off
+    /// until they change, and Save sends them, trimmed, to the board.
+    #[gpui::test]
+    fn the_notes_sheet_saves_an_agents_notes_once_changed(cx: &mut TestAppContext) {
+        let (root, cx) = window(cx);
+        root.update(cx, |r, cx| r.want_words(Words::Notes("velocity".into()), "Leads the Next work.".into(), cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.update_in(cx, |r, window, cx| r.follow_words(window, cx));
+        root.read_with(cx, |r, cx| {
+            assert_eq!(r.sheet_title(), "Notes for @velocity");
+            assert_eq!(r.words_field(), "Notes");
+            assert!(r.words_footer(cx).0.ends_with(" 20/4000"), "{}", r.words_footer(cx).0);
+            assert!(!r.sheet_can_go(cx), "unchanged: Save off");
+        });
+        root.update(cx, |r, cx| {
+            let f = r.sheet.as_ref().unwrap().fields[0].clone();
+            f.update(cx, |f, cx| f.set_text(" Reviews looks. ", cx));
+        });
+        root.update_in(cx, |r, window, cx| r.sheet_go(window, cx));
+        root.read_with(cx, |r, _| {
+            assert!(r.sheet.is_none(), "saved: put away");
+            match r.board.borrow().agent_settings("velocity") {
+                Some(next_board::agent_profiles::AgentRead::Loaded(a)) => assert_eq!(a.notes.as_deref(), Some("Reviews looks.")),
+                other => panic!("{other:?}"),
+            }
         });
     }
 }
