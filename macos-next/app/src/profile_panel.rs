@@ -323,7 +323,8 @@ impl Render for ProfileView {
 
 /// VEL-105 step 6: a button in a profile's list as the Mac's List draws one: its words in the accent, no box.
 fn text_button(id: impl Into<gpui::ElementId>, title: impl Into<gpui::SharedString>, p: &next_theme::Palette) -> gpui::Stateful<gpui::Div> {
-    div().id(id).relative().cursor_pointer().typed(TypeStyle::Body, p).text_color(p.accent).child(title.into())
+    let title: gpui::SharedString = title.into();
+    div().id(id).relative().cursor_pointer().typed(TypeStyle::Body, p).text_color(p.accent).child(title)
 }
 
 /// A section's heading, as About's.
