@@ -73,7 +73,7 @@ pub fn nodes() -> Vec<Node> {
             "settings": {"keepAwake": air_awake}, "settingsVersion": "v1",
             "extensions": [{"id": "desktop", "version": "0.9.1", "state": "running"}],
             "awake": {"holding": false, "mode": "MODE_OFF", "why": "Off: the Mac decides",
-                      "hint": "A closed lid on battery sleeps whatever this says"}})),
+                      "hint": "A closed lid on battery sleeps whatever this says."}})),
         from(json!({"id": "node_3", "name": "nixos", "machine": {"id": "machine_3", "name": "nixos"},
             "platform": "linux-x86_64", "version": "0.4.11", "online": false, "lastSeenAt": "2026-11-06T22:10:00Z",
             "diskFreeGb": 220.0, "via": "VIA_STREAM", "kinds": ["node_ping", "terminal.open"],

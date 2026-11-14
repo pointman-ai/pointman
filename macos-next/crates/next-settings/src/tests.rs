@@ -1802,7 +1802,9 @@ fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx:
         assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.6")].kind, Kind::Toggle { on: true, .. }), "Saturday on");
     });
     monday_in_sight(&v, cx, "after Saturday's turned on");
-    // the wheel up to the page's top takes the line away, and a little way down brings it back
+    // the wheel up to the page's top takes the line away, and a little way down brings it back. Rows above what's been
+    // drawn have no height yet (the page opened at Times), so one turn goes up only as far as the drawn rows reach,
+    // short of the top: turns of 400 px, each drawn, until it's there, the line staying till then
     let wheel = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, dy: f32| {
         cx.simulate_event(gpui::ScrollWheelEvent {
             position: at,
@@ -1810,12 +1812,66 @@ fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx:
             ..Default::default()
         });
     };
+    let at_top = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        v.read_with(cx, |v, _| {
+            let top = v.list.logical_scroll_top();
+            (top.item_ix == 0 && top.offset_in_item == gpui::px(0.), top)
+        })
+    };
     let middle = body.center();
-    wheel(cx, middle, 5000.);
-    let (edge, _) = title_edge(&v, cx);
-    assert_eq!(edge, None, "at the page's top: no line under the title");
-    v.read_with(cx, |v, _| assert_eq!(v.list.logical_scroll_top().item_ix, 0, "the wheel took the page to its top"));
+    for turn in 1.. {
+        wheel(cx, middle, 400.);
+        let (edge, _) = title_edge(&v, cx);
+        let (there, top) = at_top(&v, cx);
+        if there {
+            assert_eq!(edge, None, "at the page's top: no line under the title");
+            break;
+        }
+        assert!(edge.is_some(), "turn {turn}, at {top:?}, not yet the top: the line stays");
+        assert!(turn < 20, "20 turns of the wheel up and the page isn't at its top: {top:?}");
+    }
     wheel(cx, middle, -40.);
     let (edge, _) = title_edge(&v, cx);
     assert!(edge.is_some(), "40 px down from the top: the line is back");
+    // the keys up the page: ↑ onto a section's first row brings its header along, under the title
+    // with its own space above it scrolled past, not the row alone under the line; ↑ onto the page's first row, the
+    // page's top (the machine's name and status), and the line goes. From the editor's foot, so the list is well down.
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+    };
+    go_to(&v, cx, "machines.edit.day.7");
+    drawn(cx);
+    go_to(&v, cx, "machines.mode.working");
+    drawn(cx);
+    v.read_with(cx, |v, _| {
+        let keep = v.rows().iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Keep awake")).unwrap();
+        assert!(v.list.logical_scroll_top().item_ix > keep, "Keep awake's header scrolled out of sight above the list first");
+    });
+    press(cx, "up");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.mode.off"), "↑ from While agents work");
+    let (edge, body) = title_edge(&v, cx);
+    v.read_with(cx, |v, _| {
+        let keep = v.rows().iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Keep awake")).unwrap();
+        let header = v.rects.borrow().get(&(A_ROW0 + keep as u64)).copied();
+        let above = header.map(|h| body.origin.y - h.origin.y);
+        assert!(
+            above.is_some_and(|a| (a - gpui::px(Space::XL + Space::XS)).abs() < gpui::px(1.)),
+            "↑ onto Off: Keep awake's header is {header:?}, {above:?} above the list {body:?}, not just under the title"
+        );
+    });
+    assert!(edge.is_some(), "Off's header at the top, the page's head above it: still scrolled, the line stays");
+    let (first, second) = v.read_with(cx, |v, _| {
+        let stops = v.stops();
+        let id = |i: usize| v.rows()[stops[i]].id.clone().unwrap();
+        (id(0), id(1))
+    });
+    go_to(&v, cx, &second);
+    drawn(cx);
+    press(cx, "up");
+    assert_eq!(stop_now(&v, cx), Some(first.clone()), "↑ onto the page's first row, {first}");
+    let (edge, _) = title_edge(&v, cx);
+    let (there, top) = at_top(&v, cx);
+    assert!(there, "↑ onto the page's first row: the page's top, not {top:?}");
+    assert_eq!(edge, None, "↑ onto the page's first row: no line under the title");
 }

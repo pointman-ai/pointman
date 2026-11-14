@@ -650,10 +650,34 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The keys' row brought into sight. A row the list has to scroll up to goes to its top, so a section's first row
+    /// takes its header along (the header under the title, its own space above it scrolled past), and the page's
+    /// first row the page's top (a machine's name and status over For now), else ↑ alone never shows them.
     fn reveal(&mut self) {
-        if let Some(ix) = self.stop {
-            self.list.scroll_to_reveal_item(ix);
+        let Some(ix) = self.stop else { return };
+        // the rows that aren't stops right above this one: a section's header (and the note over it), or the page's head
+        let mut from = ix;
+        while from > 0 && self.rows.get(from - 1).is_some_and(|r| r.id.is_none()) {
+            from -= 1;
         }
+        let top = self.list.logical_scroll_top();
+        if from == 0 {
+            if top.item_ix > 0 || top.offset_in_item > px(0.) {
+                self.list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+            }
+        } else if let Some(h) = (from..ix).rev().find(|&i| matches!(self.rows[i].kind, Kind::Section(_))) {
+            let space = self.header_space();
+            if top.item_ix > h || (top.item_ix == h && top.offset_in_item > space) {
+                self.list.scroll_to(ListOffset { item_ix: h, offset_in_item: space });
+            }
+        }
+        self.list.scroll_to_reveal_item(ix);
+    }
+
+    /// The space over a section's header that isn't the page's first (row_el: XL + XS), in the list's pixels: a point
+    /// is the zoom's pixels (pt: a rem is 16 px at 100%, and the zoom is the rem size).
+    fn header_space(&self) -> gpui::Pixels {
+        px((Space::XL + Space::XS) * next_theme::zoom::snap(self.settings.zoom))
     }
 
     // ---- what a stop does
@@ -737,9 +761,7 @@ impl SettingsView {
         // Its header's own space above it is scrolled past too, so Times sits under the title as a page's first
         // section does (row_el: XL + XS above a header that isn't first; loupe saw an empty band)
         if let Some(ix) = self.rows.iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")) {
-            // a point is the zoom's pixels (pt: a rem is 16 px at 100%, and the zoom is the rem size)
-            let above = px((Space::XL + Space::XS) * next_theme::zoom::snap(self.settings.zoom));
-            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: above });
+            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: self.header_space() });
         }
         true
     }
@@ -1826,8 +1848,10 @@ impl SettingsView {
     /// scrolled up then goes under the title instead of looking cut off at it, mid-line.
     /// Decided as it's painted, over the list's top edge: the list settles its place (a reveal, a page's end) only as
     /// it's laid out, after this view is rendered.
+    /// In the text at 10%, as AppKit's separator: the edge colour is made over the theme's black, so on the window's
+    /// own grey at night (30) it's 31 and can't be seen; this is about 52 there, and 232 by day (the edge's 230).
     fn title_edge(&self, p: &Palette) -> AnyElement {
-        let (list, rects, edge) = (self.list.clone(), self.rects.clone(), p.edge);
+        let (list, rects, edge) = (self.list.clone(), self.rects.clone(), p.quaternary);
         gpui::canvas(
             |_, _, _| {},
             move |b, _, window, _| {
@@ -1850,6 +1874,7 @@ impl SettingsView {
     fn row_el(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
         let p = palette(cx).clone();
+        let undo = row.id.as_deref() == Some(awake::UNDO);
         let body: AnyElement = match row.kind {
             // a Section's header as written, over its group: as the Swift Settings stills draw it, 13 pt regular in the
             // text's colour, about 30 pt below what's above it and 10 pt above its group
@@ -2102,7 +2127,9 @@ impl SettingsView {
                         .child(title)
                         .children(detail.map(|d| div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(d))),
                 )
-                .children(shortcut.map(|k| div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(k)))
+                // a removed time's Undo is pressed, not a key's name: in the action blue, as the editor's Save (in grey
+                // it reads as a label)
+                .children(shortcut.map(|k| div().flex_none().mono(TypeStyle::Caption).text_color(if undo { p.accent } else { p.dim }).child(k)))
                 .on_click(cx.listener(move |v, _, window, cx| {
                     v.select(ix, cx);
                     v.activate(Some(window), cx);
