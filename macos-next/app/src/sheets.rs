@@ -42,8 +42,24 @@ use crate::sidebar::Place;
 
 /// the sheets' node ids: 68_000 to 68_999
 pub const A_SHEET: u64 = 68_000;
-/// its fields, in Tab's order: A_SHEET_FIELD0 + the field's place
+/// its fields, in Tab's order: A_SHEET_FIELD0 + the field's place for the first two, then A_SHEET_FIELD2 on (`field_node`)
 pub const A_SHEET_FIELD0: u64 = 68_001;
+/// VEL-105 step 6b: the third field on (Edit how it runs has nine), past the buttons' ids: 68_010 to 68_019
+pub const A_SHEET_FIELD2: u64 = 68_010;
+
+/// Field `i`'s node: the first two at A_SHEET_FIELD0, the rest from A_SHEET_FIELD2, so none takes a button's id.
+pub fn field_node(i: usize) -> u64 {
+    if i < 2 { A_SHEET_FIELD0 + i as u64 } else { A_SHEET_FIELD2 + (i - 2) as u64 }
+}
+
+/// The field a node is, if it's one.
+pub fn field_of(id: u64) -> Option<usize> {
+    match id {
+        _ if (A_SHEET_FIELD0..A_SHEET_FIELD0 + 2).contains(&id) => Some((id - A_SHEET_FIELD0) as usize),
+        _ if (A_SHEET_FIELD2..A_SHEET_FIELD2 + 10).contains(&id) => Some((id - A_SHEET_FIELD2) as usize + 2),
+        _ => None,
+    }
+}
 /// New Thread's "Post in #channel"
 pub const A_SHEET_WHERE: u64 = 68_003;
 /// New Thread's Attach Files… (Sign in's word under its field)
@@ -99,6 +115,9 @@ pub enum Kind {
     /// VEL-105 step 6: words a profile keeps (profile_sheets.rs), as ProfileView's Description editor: one text, its
     /// count under it, Save; what it changes in `Sheet::words`
     Words,
+    /// VEL-105 step 6b: an agent's Edit how it runs (profile_sheets.rs), as AgentSettingsEditor: its nine rows, the
+    /// choices turned with ←→ or Space; whose in `Sheet::agent_form`
+    Agent,
 }
 
 impl Kind {
@@ -122,6 +141,7 @@ impl Kind {
             Kind::Secret => "Add a secret",
             Kind::Credential => "Add a credential",
             Kind::Words => "Description",
+            Kind::Agent => "How it runs",
         }
     }
 }
@@ -182,6 +202,8 @@ pub struct Sheet {
     pub secret: Option<super::secret_form::Asked>,
     /// VEL-105 step 6: a words sheet: what it changes and what was there (profile_sheets.rs)
     pub words: Option<super::profile_sheets::Wanted>,
+    /// VEL-105 step 6b: Edit how it runs: whose, as it was, and its choices (profile_sheets.rs)
+    pub agent_form: Option<super::profile_sheets::AgentSheet>,
     /// a timer draws the chips again while one goes up
     pub watching: bool,
 }
@@ -255,6 +277,9 @@ impl Root {
             Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
             // VEL-105 step 6: Swift's TextEditor has no placeholder; what's there now is put in as it opens
             Kind::Words => vec![field(cx, "", 8)],
+            // VEL-105 step 6b: Machine, Folder, App, Model, Tools, Keep its session open and the three limits, filled as
+            // the sheet opens (profile_sheets.rs)
+            Kind::Agent => ["", "~/Documents/project", "", "its default", "", "", "0", "0", "0"].iter().map(|ph| field(cx, ph, 1)).collect(),
         };
         let channel = match kind {
             Kind::Thread => self.sheet_channel(),
@@ -288,7 +313,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None });
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -428,6 +453,7 @@ impl Root {
                     }
                     // VEL-105 step 6: what it changes (profile_sheets.rs)
                     (Kind::Words, _) => self.words_title(),
+                    (Kind::Agent, _) => self.agent_title(),
                     // VEL-103: the form it is (Swift's credential button: Add a Claude account)
                     (Kind::Credential, _) => match s.secret.as_ref().and_then(|a| a.form.as_ref()) {
                         Some(f) => format!("Add a {}", f.form.title),
@@ -534,6 +560,7 @@ impl Root {
             Kind::Secret => !v[0].is_empty() && !s.secret.as_ref().is_some_and(|a| a.busy),
             Kind::Credential => self.credential_ready(&v),
             Kind::Words => self.words_ready(&v),
+            Kind::Agent => self.agent_ready(&v),
         }
     }
 
@@ -586,6 +613,9 @@ impl Root {
         if kind == Kind::Words {
             return self.words_go(window, cx);
         }
+        if kind == Kind::Agent {
+            return self.agent_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -608,7 +638,7 @@ impl Root {
                 let made = self.board.borrow_mut().open_dm(&handle);
                 made.map(|c| (c.id, None))
             }
-            Kind::SignIn | Kind::Rename | Kind::Secret | Kind::Credential | Kind::Words => return,
+            Kind::SignIn | Kind::Rename | Kind::Secret | Kind::Credential | Kind::Words | Kind::Agent => return,
         };
         match made {
             Ok((channel, thread)) => {
@@ -673,6 +703,21 @@ impl Root {
         let plain = m.number_of_modifiers() == 0;
         let shift = m.shift && m.number_of_modifiers() == 1;
         let cmd = m.platform && m.number_of_modifiers() == 1;
+        // VEL-105 step 6b: How it runs' choices turn with ←→ and Space, and take nothing typed
+        if kind == Kind::Agent && next_board::agent_profiles::FORM_CHOICES.contains(&at) && !m.platform {
+            match ks.key.as_str() {
+                "left" if plain => {
+                    self.agent_cycle(at, -1, cx);
+                    return Some(true);
+                }
+                "right" | "space" if plain => {
+                    self.agent_cycle(at, 1, cx);
+                    return Some(true);
+                }
+                "tab" | "escape" | "enter" => {}
+                _ => return Some(true),
+            }
+        }
         match ks.key.as_str() {
             // Post in's list open: Esc closes it, as a pop-up button's menu
             "escape" if plain && picking => {
@@ -684,7 +729,7 @@ impl Root {
             "escape" if plain => self.close_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
-            "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words) => self.sheet_go(window, cx),
+            "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words | Kind::Agent) => self.sheet_go(window, cx),
             "enter" if plain => match (kind, at) {
                 (Kind::Thread, 0) => self.sheet_field(1, window, cx),
                 (Kind::Credential, 0) if label_first => self.sheet_field(1, window, cx),
@@ -733,6 +778,7 @@ impl Root {
             Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Adding\u{2026}"),
             Kind::Credential => Some("Add"),
             Kind::Words => Some("Save"),
+            Kind::Agent => Some("Save"),
             Kind::Dm => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
@@ -1006,6 +1052,52 @@ impl Root {
             Kind::Rename => {
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
             }
+            // VEL-105 step 6b: How it runs' rows in three groups, each with its footer; a choice's box turns it on a
+            // click (profile_sheets.rs)
+            Kind::Agent => {
+                use next_board::agent_profiles as ap;
+                let row = |i: usize, cx: &mut Context<Self>| {
+                    let choice = ap::FORM_CHOICES.contains(&i);
+                    let field = div().flex_1().min_w_0().child(boxed(field_node(i), &s.fields[i], s.at == i));
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(pt(Space::M))
+                        .child(div().w(pt(170.)).flex_shrink_0().child(ap::FORM_LABELS[i]))
+                        .child(if choice {
+                            div()
+                                .id(("agent-choice", i))
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(pt(6.))
+                                .cursor_pointer()
+                                .child(field)
+                                .child(next_reply::icons::symbol("chevron.up.chevron.down", TypeStyle::Caption.size(), p.dim))
+                                .on_click(cx.listener(move |r, _, _, cx| r.agent_cycle(i, 1, cx)))
+                                .into_any_element()
+                        } else {
+                            field.into_any_element()
+                        })
+                };
+                for i in 0..2 {
+                    body = body.child(row(i, cx));
+                }
+                body = body.child(caption(ap::FOLDER_FOOTER.into()));
+                for i in 2..6 {
+                    body = body.child(row(i, cx));
+                }
+                body = body.child(caption(ap::SESSION_FOOTER.into()));
+                body = body.child(div().font_weight(FontWeight::SEMIBOLD).child(ap::LIMITS_TITLE));
+                for i in 6..9 {
+                    body = body.child(row(i, cx));
+                }
+                body = body.child(caption(ap::LIMITS_FOOTER.into()));
+                if let Some(why) = self.agent_wrong(cx) {
+                    body = body.child(div().text_size(TypeStyle::Caption.rems()).text_color(p.alert).child(why));
+                }
+            }
             // VEL-105 step 6: the text, then what it's for with its count, in the alert colour once it's too long
             // (profile_sheets.rs)
             Kind::Words => {
@@ -1044,12 +1136,12 @@ impl Root {
                         body = body.child(div().text_size(TypeStyle::Callout.rems()).child(help));
                     }
                     if let Some(li) = label_ix {
-                        body = body.child(boxed(A_SHEET_FIELD0 + li as u64, &s.fields[li], s.at == li));
+                        body = body.child(boxed(field_node(li), &s.fields[li], s.at == li));
                         if !label.is_empty() && !f.form.label_ok(&label) {
                             body = body.child(warn(f.form.label_rule().to_string()));
                         }
                     }
-                    body = body.child(boxed(A_SHEET_FIELD0 + value_ix as u64, &s.fields[value_ix], s.at == value_ix));
+                    body = body.child(boxed(field_node(value_ix), &s.fields[value_ix], s.at == value_ix));
                     if let Some(why) = f.form.value_problem(&value) {
                         body = body.child(warn(why));
                     }
@@ -1058,7 +1150,7 @@ impl Root {
                     }
                     body = body
                         .child(caption(super::secret_form::credential_footnote(&f, &label)))
-                        .child(boxed(A_SHEET_FIELD0 + who_ix as u64, &s.fields[who_ix], s.at == who_ix))
+                        .child(boxed(field_node(who_ix), &s.fields[who_ix], s.at == who_ix))
                         .child(caption("Who else may use it".into()));
                 }
             }
@@ -1118,6 +1210,7 @@ impl Root {
                 Kind::Rename => pt(420.),
                 Kind::Secret | Kind::Credential => pt(460.),
                 Kind::Words => pt(460.),
+                Kind::Agent => pt(560.),
             })
             .child(track(&self.rects, A_SHEET))
             // New Thread takes files dropped anywhere on it, its edge the accent while they're over it (Swift's
@@ -1156,6 +1249,7 @@ impl Root {
             Kind::Credential => &["Value", "Who else may use it"],
             Kind::Words if self.words_field() == "Notes" => &["Notes"],
             Kind::Words => &["Description"],
+            Kind::Agent => &next_board::agent_profiles::FORM_LABELS,
         };
         // what each field draws: a masked one's dots, never a secret's words (dd-files)
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
@@ -1193,6 +1287,9 @@ impl Root {
             let masked = s.fields.get(i).is_some_and(|f| f.read(cx).is_masked());
             let mut n = Node::new(if (s.kind == Kind::Thread && i == 1) || s.kind == Kind::Words {
                 Role::MultilineTextInput
+            } else if s.kind == Kind::Agent && next_board::agent_profiles::FORM_CHOICES.contains(&i) {
+                // VEL-105 step 6b: a choice, its value what it shows; ←→ or Space turn it
+                Role::ComboBox
             } else if masked {
                 Role::PasswordInput
             } else {
@@ -1202,7 +1299,7 @@ impl Root {
             n.set_value(values.get(i).cloned().unwrap_or_default());
             n.add_action(A11yAction::SetValue);
             n.add_action(A11yAction::Focus);
-            add(A_SHEET_FIELD0 + i as u64, n, nodes);
+            add(field_node(i), n, nodes);
         }
         if s.kind == Kind::Thread {
             let mut n = Node::new(Role::Button);
@@ -1279,7 +1376,7 @@ impl Root {
         }
         dialog.set_children(kids);
         nodes.push((NodeId(A_SHEET), dialog));
-        Some((NodeId(A_SHEET), NodeId(A_SHEET_FIELD0 + s.at as u64)))
+        Some((NodeId(A_SHEET), NodeId(field_node(s.at))))
     }
 
     /// An action from the tree on the sheet's nodes: true if it was one. A field's value is set at once; what moves the
@@ -1290,7 +1387,7 @@ impl Root {
         if !(A_SHEET..A_SHEET_END).contains(&id) {
             return false;
         }
-        let field = (id >= A_SHEET_FIELD0).then(|| (id - A_SHEET_FIELD0) as usize).filter(|i| *i < s.fields.len());
+        let field = field_of(id).filter(|i| *i < s.fields.len());
         match (req.action, field) {
             (A11yAction::SetValue, Some(i)) => {
                 let Some(ActionData::Value(v)) = &req.data else { return false };

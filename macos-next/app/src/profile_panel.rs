@@ -42,6 +42,8 @@ pub const A_NOTES_TEXT: u64 = 70_042;
 pub const A_EXT: u64 = 70_043;
 /// Add Extension's list's Cancel
 pub const A_CANCEL_ADD: u64 = 70_044;
+/// Edit how it runs
+pub const A_EDIT: u64 = 70_045;
 /// Add Extension's list: A_OFFER0 + its place, up to 50
 pub const A_OFFER0: u64 = 70_050;
 pub const A_POST0: u64 = 70_100;
@@ -55,12 +57,15 @@ pub enum ProfileEvent {
     Describe(String),
     /// VEL-105 step 6b: an agent's notes' sheet: its handle and what they say now
     Notes(String, String),
+    /// VEL-105 step 6b: an agent's Edit how it runs sheet, by its handle
+    EditAgent(String),
 }
 
 /// VEL-105 step 6b: what a button in an agent's sections does (a click or VoiceOver's press).
 #[derive(Clone, Debug, PartialEq)]
 enum Act {
     TryAgain,
+    Edit,
     Notes(String),
     Adding(bool),
     Remove(String),
@@ -355,6 +360,7 @@ impl ProfileView {
         let handle = self.handle.clone();
         match act {
             Act::TryAgain => self.board.borrow_mut().reload_agent(&handle),
+            Act::Edit => cx.emit(ProfileEvent::EditAgent(handle)),
             Act::Notes(now) => cx.emit(ProfileEvent::Notes(handle, now)),
             Act::Adding(on) => self.adding = on,
             Act::Remove(id) => self.removing = Some(id),
@@ -375,7 +381,7 @@ impl ProfileView {
 
     /// How it runs, Notes from your workspace and Extensions, as AgentSettingsSection, its notes and
     /// AgentExtensionsSection draw them; None: not in the registry (Swift's `missing`). Owners and admins get the
-    /// buttons. Edit how it runs and Choose Voice… aren't here yet: the voice shows read-only.
+    /// buttons, Edit how it runs among them. Choose Voice… and Open session aren't here yet: the voice shows read-only.
     fn agent_sections(&mut self, p: &next_theme::Palette, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let read = self.board.borrow().agent_settings(&self.handle);
         let can_edit = self.board.borrow().owns_workspace() == Some(true);
@@ -407,6 +413,10 @@ impl ProfileView {
         for (name, value) in settings {
             said.push(format!("{name} {value}"));
             how = how.child(labeled(name, value, p));
+        }
+        // Edit how it runs, owners and admins (Swift's NavigationLink, in the tint)
+        if can_edit {
+            how = how.child(self.act_button(A_EDIT, ap::EDIT_HOW.into(), Act::Edit, p, cx));
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let source = ap::source(&a, now);
@@ -683,7 +693,7 @@ mod tests {
         view.read_with(cx, |v, cx| {
             let how = v.agent_spoken.iter().find(|(n, _)| *n == A_HOW).map(|(_, w)| w.clone()).expect("How it runs");
             assert!(how.contains("Machine mac-m4") && how.contains("Voice Heart \u{b7} 1\u{d7}") && how.contains("Edited by @james"), "{how}");
-            assert!(titles(v).contains(&"Edit notes".to_string()), "{:?}", titles(v));
+            assert!(titles(v).contains(&"Edit notes".to_string()) && titles(v).contains(&"Edit how it runs".to_string()), "{:?}", titles(v));
             let f = v.fragment(cx);
             assert!(f.nodes.iter().any(|(n, node)| n.0 == A_HOW && node.label().is_some_and(|l| l.starts_with("How it runs: "))));
             assert!(f.nodes.iter().any(|(n, node)| n.0 == A_NOTES && node.role() == Role::Button));

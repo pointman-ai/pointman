@@ -270,6 +270,190 @@ pub fn grant_request(handle: &str, id: &str) -> Value {
     json!({"agent": {"name": handle}, "name": id})
 }
 
+// ---- Edit how it runs (AgentSettingsEditor), owners and admins
+
+pub const EDIT_HOW: &str = "Edit how it runs";
+pub const FOLDER_FOOTER: &str = "The machine has to allow this folder; it refuses anything else and says why.";
+pub const SESSION_FOOTER: &str = "An open session answers later posts without starting again, and is put away after 30 minutes idle.";
+pub const LIMITS_TITLE: &str = "Limits";
+pub const LIMITS_FOOTER: &str = "0 means no limit.";
+/// the form's rows, in Tab's order
+pub const FORM_LABELS: [&str; 9] =
+    ["Machine", "Folder", "App", "Model", "Tools", "Keep its session open", "Stop a run after (min)", "Runs an hour", "Budget a run ($)"];
+/// the rows that are choices, not typed: Machine, App, Tools, and the switch
+pub const FORM_CHOICES: [usize; 4] = [0, 2, 4, 5];
+pub const FORM_SWITCH: usize = 5;
+pub const BOARD_TOOLS: &str = "The board's only (starts faster)";
+pub const ALL_TOOLS: &str = "Every connector";
+pub const ON: &str = "On";
+pub const OFF: &str = "Off";
+
+/// The editor's title: "How @velocity runs".
+pub fn edit_title(handle: &str) -> String {
+    format!("How @{handle} runs")
+}
+
+/// The machines it can be moved to: those the workspace has, and its own, each once, sorted (Swift's Picker).
+pub fn machine_choices(a: &pb::Agent, machines: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = machines.iter().cloned().chain(a.machine.as_option().map(|m| m.name.clone())).filter(|m| !m.is_empty()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The apps it can run in: the catalogue's clients, and its own even when the catalogue hasn't it, by name (Swift's
+/// AgentSettings.clients): (id, name).
+pub fn client_choices(a: &pb::Agent, catalogue: &[Extension]) -> Vec<(String, String)> {
+    let current = client_id(a);
+    let mut out: Vec<(String, String)> = catalogue.iter().filter(|e| is_client(e)).map(|e| (e.id.clone(), e.name.clone())).collect();
+    if !out.iter().any(|(id, _)| *id == current) {
+        let name = client(a, &[]);
+        out.push((current, name));
+    }
+    out.sort_by_key(|(id, name)| (name.to_lowercase(), id.clone()));
+    out
+}
+
+/// The form as it opens (Swift's `fill`): each row's text, in FORM_LABELS' order; a choice's is the words it shows.
+pub fn form_of(a: &pb::Agent, machines: &[String], catalogue: &[Extension]) -> Vec<String> {
+    let l = a.limits.as_option();
+    let machine = a.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()).or_else(|| machine_choices(a, machines).first().cloned());
+    let id = client_id(a);
+    let app = client_choices(a, catalogue).into_iter().find(|(i, _)| *i == id).map(|(_, n)| n).unwrap_or(id);
+    vec![
+        machine.unwrap_or_default(),
+        a.folder.clone().unwrap_or_default(),
+        app,
+        a.model.clone().unwrap_or_default(),
+        tools(a),
+        if a.resident == Some(true) { ON } else { OFF }.into(),
+        short_number(l.and_then(|l| l.max_duration.as_option()).map(|d| d.seconds as f64 / 60.0).unwrap_or(0.0)),
+        short_number(l.and_then(|l| l.max_runs_per_hour).unwrap_or(0) as f64),
+        short_number(l.and_then(|l| l.max_budget_usd).unwrap_or(0.0)),
+    ]
+}
+
+/// A choice row's next value, ← or → (`by` -1 or 1), going round: its machines, its apps by name, the two tool
+/// choices, On and Off.
+pub fn cycled(row: usize, now: &str, by: i32, machines: &[String], clients: &[(String, String)]) -> String {
+    let list: Vec<String> = match row {
+        0 => machines.to_vec(),
+        2 => clients.iter().map(|(_, n)| n.clone()).collect(),
+        4 => vec![BOARD_TOOLS.into(), ALL_TOOLS.into()],
+        FORM_SWITCH => vec![OFF.into(), ON.into()],
+        _ => return now.to_string(),
+    };
+    if list.is_empty() {
+        return now.to_string();
+    }
+    let at = list.iter().position(|v| v == now).map(|i| i as i32).unwrap_or(-1);
+    let n = list.len() as i32;
+    list[((at + by).rem_euclid(n)) as usize].clone()
+}
+
+/// What changed between the agent and the form (AgentSettings.changes), only those settings. None: nothing did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgentChanges {
+    pub machine: Option<String>,
+    pub folder: Option<String>,
+    /// its client's id
+    pub client: Option<String>,
+    /// "" clears it: its client's own default
+    pub model: Option<String>,
+    pub tools_all: Option<bool>,
+    pub resident: Option<bool>,
+    /// minutes, runs an hour, dollars a run; 0 is no limit
+    pub limits: Option<(f64, f64, f64)>,
+}
+
+/// The form's rows as changes, or why a number won't do ("Runs an hour isn't a number").
+pub fn changes_of(a: &pb::Agent, form: &[String], clients: &[(String, String)]) -> Result<Option<AgentChanges>, String> {
+    let row = |i: usize| form.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
+    let number = |i: usize| -> Result<f64, String> {
+        let t = row(i);
+        if t.is_empty() {
+            return Ok(0.0);
+        }
+        t.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).ok_or_else(|| format!("{} isn't a number", FORM_LABELS[i]))
+    };
+    let text = |new: String, old: Option<String>| (new != old.unwrap_or_default()).then_some(new);
+    let mut c = AgentChanges {
+        machine: text(row(0), a.machine.as_option().map(|m| m.name.clone())),
+        folder: text(row(1), a.folder.clone()),
+        model: text(row(3), a.model.clone()),
+        ..Default::default()
+    };
+    let app = row(2);
+    let id = clients.iter().find(|(_, n)| *n == app).map(|(i, _)| i.clone()).unwrap_or(app);
+    if id != client_id(a) {
+        c.client = Some(id);
+    }
+    let all = row(4) == ALL_TOOLS;
+    if all != (tools(a) == ALL_TOOLS) {
+        c.tools_all = Some(all);
+    }
+    let resident = row(FORM_SWITCH) == ON;
+    if resident != (a.resident == Some(true)) {
+        c.resident = Some(resident);
+    }
+    let (minutes, runs, budget) = (number(6)?, number(7)?, number(8)?);
+    let l = a.limits.as_option();
+    let old = (
+        l.and_then(|l| l.max_duration.as_option()).map(|d| d.seconds as f64 / 60.0).unwrap_or(0.0),
+        l.and_then(|l| l.max_runs_per_hour).unwrap_or(0) as f64,
+        l.and_then(|l| l.max_budget_usd).unwrap_or(0.0),
+    );
+    if (minutes, runs, budget) != old {
+        c.limits = Some((minutes, runs, budget));
+    }
+    Ok((c != AgentChanges::default()).then_some(c))
+}
+
+/// UpdateAgent's request: the changed settings, the mask naming each (a model or folder emptied is named but not
+/// given, which clears it).
+pub fn update_request(handle: &str, c: &AgentChanges) -> Value {
+    let mut changes = serde_json::Map::new();
+    let mut mask: Vec<&str> = vec![];
+    if let Some(m) = &c.machine {
+        mask.push("machine");
+        if !m.is_empty() {
+            changes.insert("machine".into(), json!({"name": m}));
+        }
+    }
+    if let Some(f) = &c.folder {
+        mask.push("folder");
+        if !f.is_empty() {
+            changes.insert("folder".into(), json!(f));
+        }
+    }
+    if let Some(id) = &c.client {
+        mask.push("clientExtension");
+        changes.insert("clientExtension".into(), json!({"id": id}));
+    }
+    if let Some(m) = &c.model {
+        mask.push("model");
+        if !m.is_empty() {
+            changes.insert("model".into(), json!(m));
+        }
+    }
+    if let Some(all) = c.tools_all {
+        mask.push("tools");
+        changes.insert("tools".into(), json!(if all { "TOOLS_ALL" } else { "TOOLS_BOARD" }));
+    }
+    if let Some(r) = c.resident {
+        mask.push("resident");
+        changes.insert("resident".into(), json!(r));
+    }
+    if let Some((minutes, runs, budget)) = c.limits {
+        mask.push("limits");
+        changes.insert(
+            "limits".into(),
+            json!({"maxDuration": format!("{}s", (minutes * 60.0).round() as i64), "maxRunsPerHour": runs.round() as i64, "maxBudgetUsd": budget}),
+        );
+    }
+    json!({"agent": {"name": handle}, "changes": changes, "updateMask": mask.join(",")})
+}
+
 // ---- the fixture
 
 /// The fixture's agents with settings, and what the profile's writes did to them.
@@ -316,6 +500,47 @@ impl FixtureBoard {
         let h = handle.trim_start_matches('@');
         let a = self.agent_profiles.agents.iter_mut().find(|a| a.handle.eq_ignore_ascii_case(h)).ok_or_else(|| format!("{NOTES_REFUSED}: @{h} isn't in the registry"))?;
         a.notes = Some(text.trim().to_string()).filter(|t| !t.is_empty());
+        self.changes += 1;
+        Ok(())
+    }
+
+    /// Edit how it runs: each change on the agent, as core's answer has it; its settings are now core's, edited by you.
+    pub(crate) fn fixture_update_agent(&mut self, handle: &str, c: &AgentChanges) -> Result<(), String> {
+        if let Some(why) = self.agent_profiles.refuse.clone() {
+            return Err(format!("{NOTES_REFUSED}: {why}"));
+        }
+        let me = crate::Board::me(self);
+        let h = handle.trim_start_matches('@');
+        let a = self.agent_profiles.agents.iter_mut().find(|a| a.handle.eq_ignore_ascii_case(h)).ok_or_else(|| format!("{NOTES_REFUSED}: @{h} isn't in the registry"))?;
+        let mut answer: pb::Agent = from(json!({}));
+        if let Some(changes) = update_request(h, c).get("changes").cloned() {
+            answer = from(changes);
+        }
+        if c.machine.is_some() {
+            a.machine = answer.machine.clone();
+        }
+        if c.folder.is_some() {
+            a.folder = answer.folder.clone();
+        }
+        if c.client.is_some() {
+            a.client_extension = answer.client_extension.clone();
+        }
+        if c.model.is_some() {
+            a.model = answer.model.clone();
+        }
+        if c.tools_all.is_some() {
+            a.tools = answer.tools;
+        }
+        if c.resident.is_some() {
+            a.resident = answer.resident;
+        }
+        if c.limits.is_some() {
+            a.limits = answer.limits.clone();
+        }
+        let edited: pb::Agent = from(json!({"source": "SOURCE_CORE", "updatedBy": {"name": me}, "updatedAt": crate::iso(crate::unix_now())}));
+        a.source = edited.source;
+        a.updated_by = edited.updated_by;
+        a.updated_at = edited.updated_at;
         self.changes += 1;
         Ok(())
     }
@@ -413,6 +638,50 @@ mod tests {
         assert!(notes_fit(&format!("  {}  ", "x".repeat(4000))) && !notes_fit(&"x".repeat(4001)));
         assert_eq!((notes_button(false), notes_button(true)), ("Add notes", "Edit notes"));
         assert_eq!(notes_request("velocity", " a "), json!({"agent": {"name": "velocity"}, "changes": {"notes": "a"}, "updateMask": "notes"}));
+    }
+
+    /// Edit how it runs, as AgentSettingsEditor: the form opens as the agent is; nothing changed is no changes; each
+    /// change is sent alone and named in the mask (an emptied model is named, not given, which clears it); a word
+    /// where a number goes says so; Save applies them on the fixture, as edited by you.
+    #[test]
+    fn edit_how_it_runs_sends_only_what_changed() {
+        let mut b = FixtureBoard::new();
+        let a = velocity(&b);
+        let machines = vec!["nixos".to_string(), "jamess-macbook-air".to_string()];
+        let clients = client_choices(&a, &b.extensions());
+        let form = form_of(&a, &machines, &b.extensions());
+        assert_eq!(form[0], "mac-m4");
+        assert_eq!((form[4].as_str(), form[5].as_str(), form[6].as_str(), form[7].as_str(), form[8].as_str()), (BOARD_TOOLS, ON, "90", "10", "0"));
+        assert_eq!(changes_of(&a, &form, &clients), Ok(None), "as it was: nothing to save");
+        assert_eq!(machine_choices(&a, &machines), ["jamess-macbook-air", "mac-m4", "nixos"]);
+        assert_eq!(cycled(0, "nixos", 1, &machine_choices(&a, &machines), &clients), "jamess-macbook-air", "goes round");
+        assert_eq!(cycled(FORM_SWITCH, ON, 1, &[], &clients), OFF);
+        assert_eq!(cycled(4, BOARD_TOOLS, -1, &[], &clients), ALL_TOOLS);
+
+        let mut edit = form.clone();
+        edit[0] = "nixos".into();
+        edit[3] = "".into();
+        edit[4] = ALL_TOOLS.into();
+        edit[7] = "12".into();
+        let c = changes_of(&a, &edit, &clients).unwrap().expect("changes");
+        assert_eq!(c, AgentChanges { machine: Some("nixos".into()), model: Some("".into()), tools_all: Some(true), limits: Some((90.0, 12.0, 0.0)), ..Default::default() });
+        assert_eq!(
+            update_request("velocity", &c),
+            json!({"agent": {"name": "velocity"}, "updateMask": "machine,model,tools,limits",
+                   "changes": {"machine": {"name": "nixos"}, "tools": "TOOLS_ALL", "limits": {"maxDuration": "5400s", "maxRunsPerHour": 12, "maxBudgetUsd": 0.0}}})
+        );
+        edit[8] = "five".into();
+        assert_eq!(changes_of(&a, &edit, &clients), Err("Budget a run ($) isn't a number".into()));
+
+        edit[8] = "0".into();
+        b.update_agent("velocity", &c).unwrap();
+        let after = velocity(&b);
+        assert_eq!(rows(&after, &b.extensions())[0].1, "nixos");
+        assert_eq!(after.model, None, "cleared");
+        assert_eq!(tools(&after), ALL_TOOLS);
+        assert_eq!(limits(after.limits.as_option()), "Stops after 90 min · 12 runs an hour");
+        assert_eq!(after.updated_by.as_option().map(|m| m.name.clone()).as_deref(), Some("james"));
+        assert_eq!(changes_of(&after, &edit, &clients), Ok(None), "the form now matches it");
     }
 
     /// Extensions: what it's been given (not its profile), MCP servers first; what it could be given (not in core, not a

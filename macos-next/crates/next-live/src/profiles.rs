@@ -77,6 +77,23 @@ pub(crate) fn set_agent_notes(shared: &Arc<Shared>, client: &Client, handle: &st
     });
 }
 
+/// Edit how it runs (UpdateAgent, the mask naming each change): its settings are core's answer. A refusal as a line.
+pub(crate) fn update_agent(shared: &Arc<Shared>, client: &Client, handle: &str, c: &next_board::agent_profiles::AgentChanges) {
+    use next_board::agent_profiles::{AgentRead, NOTES_REFUSED, update_request};
+    let h = handle.to_string();
+    send(shared, client, Job {
+        method: "UpdateAgent",
+        req: update_request(handle, c),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{NOTES_REFUSED}: {}", words(e)))),
+        took: Box::new(move |st, v| {
+            if let Ok(a) = serde_json::from_value::<pb::Agent>(v["agent"].clone()) {
+                st.agents_read.insert(h, AgentRead::Loaded(a));
+            }
+        }),
+    });
+}
+
 /// An extension given or taken away (GrantAgentExtension, RevokeAgentExtension): the extensions and its settings read
 /// again (a connector is in its own list); a refusal as a line.
 pub(crate) fn grant_extension(shared: &Arc<Shared>, client: &Client, handle: &str, id: &str, add: bool) {

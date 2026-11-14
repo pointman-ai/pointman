@@ -324,6 +324,7 @@ impl Root {
             ProfileEvent::Describe(now) => r.want_words(crate::root::profile_sheets::Words::Description, now.clone(), cx),
             // VEL-105 step 6b: an agent's Add notes / Edit notes
             ProfileEvent::Notes(handle, now) => r.want_words(crate::root::profile_sheets::Words::Notes(handle.clone()), now.clone(), cx),
+            ProfileEvent::EditAgent(handle) => r.want_words(crate::root::profile_sheets::Words::HowItRuns(handle.clone()), String::new(), cx),
         })
         .detach();
         v

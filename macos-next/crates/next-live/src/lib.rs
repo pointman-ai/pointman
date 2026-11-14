@@ -2527,6 +2527,15 @@ impl Board for LiveBoard {
         Ok(())
     }
 
+    // VEL-105 step 6b: Edit how it runs (UpdateAgent), owners and admins
+    fn update_agent(&mut self, handle: &str, changes: &next_board::agent_profiles::AgentChanges) -> Result<(), String> {
+        if let Some(why) = self.withheld("changing how an agent runs", None) {
+            return Err(why);
+        }
+        profiles::update_agent(&self.shared, &self.client, handle.trim_start_matches('@'), changes);
+        Ok(())
+    }
+
     // VEL-105 step 6b: an extension given to an agent or taken away (Grant/RevokeAgentExtension), owners and admins
     fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
         if let Some(why) = self.withheld(if add { "giving an agent an extension" } else { "taking an extension from an agent" }, None) {
