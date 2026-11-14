@@ -8,11 +8,18 @@
 //! until…" (↑↓ the rows, ←→ a quarter of an hour, Return starts it, Esc folds it away), Z lets it sleep for an hour, ⌫
 //! or Return on a session ends it, Esc goes back (to the list with several machines, else to the pages). A machine you
 //! didn't approve, unless you're the workspace's owner, reads the same and changes nothing.
+//!
+//! Times, in schedule mode (VEL-105 step 5a; Swift's `times` and `WindowEditor`): Return or a click on a time changes
+//! it, ⌫ removes it, "Add a time…" adds one. The time being changed shows as rows under its row, where Swift has a
+//! sheet: the seven days as switches, From and To (←→ a quarter of an hour, VoiceOver's adjust), then Delete Time,
+//! Cancel and Save. Return on From or To saves, as Swift's Return does anywhere in its sheet; Esc folds it away
+//! unsaved. While it's open the page's own keys (1–4, S, Z) rest, as Swift's sheet covers the page. The times go to
+//! the board whole, as Swift's `.windows` edit sends them.
 
 use next_board::Node;
-use next_board::awake::{self, Edit, Mode, Phase, Session};
+use next_board::awake::{self, Edit, Mode, Phase, Session, Window};
 
-use crate::rows::{Data, Kind, Row, Tone};
+use crate::rows::{ButtonRole, Data, Kind, Row, Tone};
 
 /// What the page has open, kept while the board is read again.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +33,16 @@ pub struct Here {
     /// now and this Mac's offset from UTC, as the page was read
     pub now: i64,
     pub offset: i64,
+    /// a time being added or changed (VEL-105 step 5a, dd-awake)
+    pub editing: Option<Draft>,
+}
+
+/// A time being added or changed, under its row (Swift's `WindowDraft`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    /// which of the times (None: a new one, under "Add a time…")
+    pub index: Option<usize>,
+    pub window: Window,
 }
 
 /// The machine whose page shows: the one opened, else the only one.
@@ -178,52 +195,215 @@ pub fn page(data: &Data, machine: &str, several: bool, out: &mut Vec<Row>) {
         Some(h) => format!("{h} {words}"),
         None => words,
     }));
-    // times
     if mode == Mode::MODE_SCHEDULE {
-        out.push(Row::section("Times"));
-        for (i, w) in k.windows.iter().enumerate() {
-            out.push(Row::info(Some(format!("machines.time.{i}")), &window_words(w), vec![], None));
-        }
-        if k.windows.is_empty() {
-            out.push(Row::info(Some("machines.time.0".into()), "No times yet", vec![], None));
-        }
-        out.push(Row::note(&format!(
-            "In {machine}'s own time. Outside these times it sleeps as usual. Adding and changing times: not in Pointman Next yet."
-        )));
+        times(data, machine, &k, change, out);
     }
     if !change {
         out.push(Row::note(&awake::read_only_words(awake::approver(&data.machine_keys, machine).as_deref())));
     }
 }
 
-/// "Mon–Fri 08:00 to 23:00" (Swift's `AwakeWindow.words`)
-pub fn window_words(w: &next_board::pb::keep_awake::Window) -> String {
-    let short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    let mut d: Vec<i32> = w.days.iter().filter_map(|d| d.as_known()).map(|d| d as i32).filter(|d| (1..=7).contains(d)).collect();
-    d.sort();
-    d.dedup();
-    let days = if d.len() == 7 {
-        "Every day".to_string()
-    } else if d.is_empty() {
-        "No days".to_string()
-    } else {
-        let mut parts = vec![];
-        let mut i = 0;
-        while i < d.len() {
-            let mut j = i;
-            while j + 1 < d.len() && d[j + 1] == d[j] + 1 {
-                j += 1;
-            }
-            if j - i >= 2 {
-                parts.push(format!("{}–{}", short[d[i] as usize - 1], short[d[j] as usize - 1]));
-            } else {
-                parts.extend((i..=j).map(|k| short[d[k] as usize - 1].to_string()));
-            }
-            i = j + 1;
+// ---- VEL-105 step 5a, dd-awake: schedule mode's times and the time's editor
+
+/// The time being changed, when its rows show: the page is in schedule mode and yours to change.
+pub fn editing(data: &Data) -> Option<&Draft> {
+    let machine = shown(data)?;
+    let node = awake::settings_node(&data.nodes, &machine)?;
+    let shows = awake::shown_mode(&awake::settings(node)) == Mode::MODE_SCHEDULE && can_change(data, &machine);
+    data.awake.editing.as_ref().filter(|_| shows)
+}
+
+/// The shown machine's times, as the board has them now.
+fn windows_now(data: &Data) -> Vec<Window> {
+    shown(data).and_then(|m| awake::settings_node(&data.nodes, &m).map(|n| awake::windows(&awake::settings(n)))).unwrap_or_default()
+}
+
+/// Times: each time (Return or a click changes it, ⌫ removes it), "Add a time…", the one being changed or added as rows
+/// under its row, a refusal's words, and the footer (Swift's `times`).
+fn times(data: &Data, machine: &str, k: &next_board::pb::KeepAwake, change: bool, out: &mut Vec<Row>) {
+    out.push(Row::section("Times"));
+    let all = awake::windows(k);
+    let draft = editing(data);
+    for (i, w) in all.iter().enumerate() {
+        out.push(button(&format!("machines.time.{i}"), w.words(), None, None, false));
+        if let Some(d) = draft.filter(|d| d.index == Some(i)) {
+            editor(d, out);
         }
-        parts.join(", ")
-    };
-    format!("{days} {} to {}", w.from, w.to)
+    }
+    out.push(Row::stop("machines.time.add", Kind::Button { title: "Add a time…".into(), role: ButtonRole::Plain, enabled: change }));
+    // a new one, or one gone from the list meanwhile (Swift's Save adds it then)
+    if let Some(d) = draft.filter(|d| d.index.is_none_or(|i| i >= all.len())) {
+        editor(d, out);
+    }
+    failure(data, machine, &["keep_awake.windows"], out);
+    out.push(Row::note(&format!("In {machine}'s own time. Outside these times it sleeps as usual.")));
+}
+
+/// The time's editor, as rows (Swift's `WindowEditor`): M T W T F S S, From, To, then Delete Time (a time that's
+/// there), Cancel and Save (not with no days).
+fn editor(d: &Draft, out: &mut Vec<Row>) {
+    for (i, name) in awake::DAY_NAMES.iter().enumerate() {
+        let day = i as u8 + 1;
+        out.push(Row::stop(format!("machines.edit.day.{day}"), Kind::Toggle { title: (*name).into(), on: d.window.days.contains(&day) }));
+    }
+    let hint = Some("←→ a quarter of an hour · Return saves · Esc".to_string());
+    out.push(button("machines.edit.from", format!("From {}", d.window.from), hint.clone(), None, false));
+    out.push(button("machines.edit.to", format!("To {}", d.window.to), hint, None, false));
+    if d.index.is_some() {
+        out.push(Row::stop("machines.edit.delete", Kind::Button { title: "Delete Time".into(), role: ButtonRole::Destructive, enabled: true }));
+    }
+    out.push(Row::stop("machines.edit.cancel", Kind::Button { title: "Cancel".into(), role: ButtonRole::Plain, enabled: true }));
+    out.push(Row::stop("machines.edit.save", Kind::Button { title: "Save".into(), role: ButtonRole::Default, enabled: !d.window.days.is_empty() }));
+}
+
+/// After a time goes, the keys go on to the row that took its place: the next time, else "Add a time…".
+fn in_its_place(i: usize, left: usize) -> String {
+    if i < left { format!("machines.time.{i}") } else { "machines.time.add".into() }
+}
+
+/// Return (or a click) on Times' rows and the editor's. None: nothing to do (Save with no days).
+fn times_activate(data: &Data, id: &str) -> Option<Act> {
+    if id == "machines.time.add" {
+        return Some(Act::Open(None));
+    }
+    if let Some(i) = id.strip_prefix("machines.time.").and_then(|i| i.parse().ok()) {
+        return Some(Act::Open(Some(i)));
+    }
+    let d = editing(data)?;
+    if let Some(day) = id.strip_prefix("machines.edit.day.").and_then(|d| d.parse::<u8>().ok()).filter(|d| (1..=7).contains(d)) {
+        return Some(Act::Day(day, !d.window.days.contains(&day)));
+    }
+    let mut all = windows_now(data);
+    match id {
+        // Swift's Save, and its Return from anywhere in the sheet
+        "machines.edit.save" | "machines.edit.from" | "machines.edit.to" => {
+            if d.window.days.is_empty() {
+                return None;
+            }
+            let at = match d.index {
+                Some(i) if i < all.len() => {
+                    all[i] = d.window.clone();
+                    i
+                }
+                _ => {
+                    all.push(d.window.clone());
+                    all.len() - 1
+                }
+            };
+            Some(Act::Times(all, format!("machines.time.{at}")))
+        }
+        "machines.edit.delete" => match d.index {
+            Some(i) if i < all.len() => {
+                all.remove(i);
+                let to = in_its_place(i, all.len());
+                Some(Act::Times(all, to))
+            }
+            _ => Some(Act::Close),
+        },
+        "machines.edit.cancel" => Some(Act::Close),
+        _ => None,
+    }
+}
+
+/// ⌫ on the page: a session ends, a time goes (Swift's stop's `delete`). None: not one of those.
+pub fn delete(data: &Data, id: &str) -> Option<Act> {
+    if id == "machines.session" {
+        return Some(Act::Save(Edit::Session(None)));
+    }
+    let i: usize = id.strip_prefix("machines.time.")?.parse().ok()?;
+    let mut all = windows_now(data);
+    (i < all.len() && editing(data).is_none()).then(|| {
+        all.remove(i);
+        let to = in_its_place(i, all.len());
+        Act::Times(all, to)
+    })
+}
+
+/// ←→ on the page's rows that step: the date row under "Keep awake until…", the editor's From and To.
+pub fn shift(id: &str, by: i32) -> Option<Act> {
+    match id {
+        "machines.untilrow" => Some(Act::Shift(by)),
+        "machines.edit.from" => Some(Act::Step { to: false, by }),
+        "machines.edit.to" => Some(Act::Step { to: true, by }),
+        _ => None,
+    }
+}
+
+/// From or To for VoiceOver, as a stepper: its name and time ("From", "08:00"), and whether it's To.
+pub fn stepper(data: &Data, id: &str) -> Option<(&'static str, String, bool)> {
+    let d = editing(data)?;
+    match id {
+        "machines.edit.from" => Some(("From", d.window.from.clone(), false)),
+        "machines.edit.to" => Some(("To", d.window.to.clone(), true)),
+        _ => None,
+    }
+}
+
+/// The editor's own changes and the times saved: what to send the board, if anything, and the row the keys go to.
+pub fn times_act(data: &mut Data, act: Act) -> (Option<Edit>, Option<String>) {
+    let back = |d: &Draft| d.index.map(|i| format!("machines.time.{i}")).unwrap_or_else(|| "machines.time.add".into());
+    match act {
+        Act::Open(index) => {
+            let window = match index {
+                Some(i) => match windows_now(data).get(i) {
+                    Some(w) => w.clone(),
+                    None => return (None, None),
+                },
+                None => Window::default(),
+            };
+            data.awake.editing = Some(Draft { index, window });
+            data.awake.asking = false;
+            (None, Some("machines.edit.day.1".into()))
+        }
+        Act::Day(day, on) => {
+            if let Some(d) = data.awake.editing.as_mut()
+                && d.window.days.contains(&day) != on
+            {
+                d.window.toggle(day);
+            }
+            (None, Some(format!("machines.edit.day.{day}")))
+        }
+        Act::Step { to, by } => {
+            if let Some(d) = data.awake.editing.as_mut() {
+                let at = if to { &mut d.window.to } else { &mut d.window.from };
+                *at = awake::step(at, by);
+            }
+            (None, Some(if to { "machines.edit.to" } else { "machines.edit.from" }.into()))
+        }
+        Act::At { to, at } => {
+            if let Some(d) = data.awake.editing.as_mut()
+                && let Some(t) = awake::typed_time(&at, to)
+            {
+                *(if to { &mut d.window.to } else { &mut d.window.from }) = t;
+            }
+            (None, Some(if to { "machines.edit.to" } else { "machines.edit.from" }.into()))
+        }
+        Act::Close => {
+            let to = data.awake.editing.take().as_ref().map(back);
+            (None, to)
+        }
+        Act::Times(all, to) => {
+            data.awake.editing = None;
+            (Some(Edit::Windows(all)), Some(to))
+        }
+        Act::Save(_) | Act::Fold(_) | Act::Shift(_) => (None, None),
+    }
+}
+
+/// The keys the hint bar shows on Times' rows and in the editor. None: the page's usual.
+pub fn hints(data: &Data, id: Option<&str>) -> Option<Vec<(&'static str, &'static str)>> {
+    let id = id?;
+    if editing(data).is_some() {
+        return Some(match id {
+            "machines.edit.from" | "machines.edit.to" => vec![("↑↓", "rows"), ("←→", "a quarter of an hour"), ("Return", "save"), ("Esc", "cancel")],
+            _ if id.starts_with("machines.edit.day.") => vec![("↑↓", "rows"), ("Return", "turn on or off"), ("Esc", "cancel")],
+            _ => vec![("↑↓", "rows"), ("Return", "do it"), ("Esc", "cancel")],
+        });
+    }
+    if id == "machines.time.add" {
+        return Some(vec![("↑↓", "rows"), ("Return", "add a time"), ("1–4", "mode"), ("Esc", "back")]);
+    }
+    id.strip_prefix("machines.time.").map(|_| vec![("↑↓", "rows"), ("Return", "change"), ("⌫", "remove"), ("1–4", "mode"), ("Esc", "back")])
 }
 
 /// The machines' list: each machine, what it does now; Return opens its page.
@@ -252,6 +432,19 @@ pub enum Act {
     Fold(bool),
     /// the date row's time a quarter of an hour on (1) or back (-1)
     Shift(i32),
+    // ---- VEL-105 step 5a, dd-awake: Times
+    /// a time's editor opened under its row: that time, or None for a new one under "Add a time…"
+    Open(Option<usize>),
+    /// the editor's day, 1 (Monday) to 7, turned on or off
+    Day(u8, bool),
+    /// the editor's From (or To) a quarter of an hour on (1) or back (-1)
+    Step { to: bool, by: i32 },
+    /// the editor's From (or To) as typed: VoiceOver's value
+    At { to: bool, at: String },
+    /// the editor folded away unsaved (Esc, Cancel)
+    Close,
+    /// the times saved as they are now (Save, Delete Time, ⌫ on a time), the editor folded, the keys on this row
+    Times(Vec<Window>, String),
 }
 
 /// A session from now for `hours`, by you.
@@ -261,6 +454,9 @@ fn session_for(data: &Data, hours: i64, awake: bool) -> Edit {
 
 /// Return (or a click) on a row of the page.
 pub fn activate(data: &Data, id: &str) -> Option<Act> {
+    if id.starts_with("machines.time.") || id.starts_with("machines.edit.") {
+        return times_activate(data, id);
+    }
     let by = Some(data.me.clone()).filter(|m| !m.is_empty());
     Some(match id {
         "machines.session" => Act::Save(Edit::Session(None)),
@@ -277,8 +473,11 @@ pub fn activate(data: &Data, id: &str) -> Option<Act> {
     })
 }
 
-/// A key of the page's own, from any row: 1–4, S, Z.
+/// A key of the page's own, from any row: 1–4, S, Z. They rest while a time's editor is open.
 pub fn key(data: &Data, key: &str) -> Option<Act> {
+    if editing(data).is_some() {
+        return None;
+    }
     Some(match key {
         "1" | "2" | "3" | "4" => Act::Save(Edit::Mode(awake::MODES[key.parse::<usize>().ok()? - 1])),
         "s" => Act::Fold(!data.awake.asking),
@@ -296,12 +495,12 @@ pub fn choose(id: &str, k: usize) -> Option<Edit> {
     }
 }
 
-/// A switch on the page turned.
-pub fn toggle(id: &str, on: bool) -> Option<Edit> {
+/// A switch on the page turned: a setting, or a day of the time's editor.
+pub fn toggle(id: &str, on: bool) -> Option<Act> {
     match id {
-        "machines.battery" => Some(Edit::OnBattery(on)),
-        "machines.display" => Some(Edit::Display(on)),
-        _ => None,
+        "machines.battery" => Some(Act::Save(Edit::OnBattery(on))),
+        "machines.display" => Some(Act::Save(Edit::Display(on))),
+        _ => id.strip_prefix("machines.edit.day.").and_then(|d| d.parse::<u8>().ok()).filter(|d| (1..=7).contains(d)).map(|d| Act::Day(d, on)),
     }
 }
 
