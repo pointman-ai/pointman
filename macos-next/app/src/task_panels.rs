@@ -320,6 +320,11 @@ impl Root {
             // dd-files: a file tile in their posts, in its panel (asset_links.rs)
             ProfileEvent::Post(next_posts::ctx::PostEvent::OpenFile { file, version }) => r.open_post_file(file, version.clone(), None, cx),
             ProfileEvent::Post(_) => {}
+            // VEL-105 step 6: your own profile's Add a description / Edit description (profile_sheets.rs)
+            ProfileEvent::Describe(now) => r.want_words(crate::root::profile_sheets::Words::Description, now.clone(), cx),
+            // VEL-105 step 6b: an agent's Add notes / Edit notes
+            ProfileEvent::Notes(handle, now) => r.want_words(crate::root::profile_sheets::Words::Notes(handle.clone()), now.clone(), cx),
+            ProfileEvent::EditAgent(handle) => r.want_words(crate::root::profile_sheets::Words::HowItRuns(handle.clone()), String::new(), cx),
         })
         .detach();
         v

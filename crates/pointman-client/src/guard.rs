@@ -38,9 +38,12 @@ pub enum Writes {
 /// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). ListAsked is the other half of ListNeedsYou's
 /// own query (server/v1/conversations.py's `waiting_items`), and ListNeedRecords only SELECTs (server/needs.py's
 /// `for_member`): the Inbox and Needs you item by item (VEL-82). GetProfile (VEL-86's audit of core's conversations.py
-/// `get_profile`: `member_row`, `member_posts` and `profile_stats`) only selects. Every call with a token also stamps its
-/// last use (core's sign-in check), whatever the method. Anything not here is a write.
+/// `get_profile`: `member_row`, `member_posts` and `profile_stats`) only selects. GetAgent (VEL-105's audit of core's
+/// typed/agents.py `GetAgent`: v1 agents.py's `agent_row` SELECT, `agent_pb` and `member_ids`, `linked`) only selects.
+/// Every call with a token also stamps its last use (core's sign-in check), whatever the method. Anything not here is a
+/// write.
 pub const READS: &[&str] = &[
+    "GetAgent",
     "GetConfig",
     "GetFile",
     "GetMe",

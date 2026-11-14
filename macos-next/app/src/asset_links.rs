@@ -47,6 +47,8 @@ impl Root {
         self.follow_artifacts(window, cx);
         // and a secret's store form: one an Add it asked for, and what a store came to (secret_form.rs)
         self.follow_secrets(window, cx);
+        // VEL-105 step 6: and a profile's Edit description (profile_sheets.rs)
+        self.follow_words(window, cx);
     }
 }
 

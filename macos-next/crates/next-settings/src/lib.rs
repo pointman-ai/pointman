@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
-    ListAlignment, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
-    list, prelude::*, px, rems,
+    ListAlignment, ListOffset, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
+    list, prelude::*, px, relative, rems,
 };
 use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
 use next_board::SharedBoard;
@@ -220,11 +220,13 @@ fn first_page(cx: &mut App) -> Page {
 }
 
 /// VEL-105: what the next Settings window opens over its page, for a still with no keys pressed (POINTMAN_NEXT_OPEN):
-/// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account). Used once.
+/// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account), or a keep-awake time's
+/// editor (on Machines: its first time's, else a new one's, when the machine is on a schedule). Used once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
     VaultItem,
     Pair,
+    AwakeTime,
 }
 struct OpensThen(Then);
 impl gpui::Global for OpensThen {}
@@ -388,6 +390,7 @@ impl SettingsView {
         let done = match then {
             Then::VaultItem => !self.data.secrets.is_empty() && self.security_activate("security.vault", cx),
             Then::Pair => self.account_activate(account::PAIR, cx),
+            Then::AwakeTime => self.awake_time_at_launch(cx),
         };
         if done {
             self.opens_then = None;
@@ -480,14 +483,22 @@ impl SettingsView {
     /// Builds the page's rows again from what it has; `fresh`: a new page, from its top.
     fn rebuild(&mut self, fresh: bool) {
         let stop_id = self.stop_id().map(str::to_string);
+        let head = self.rows.first().cloned();
         self.rows = self.mcp_rows().unwrap_or_else(|| rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text()));
         if fresh {
             self.list.reset(self.rows.len());
             self.stop = None;
             self.menu = None;
         } else {
+            // VEL-105: the same page drawn again keeps its place (a splice puts the list back at its top): a switch
+            // turned at the foot of a long page, Storage measured, a board change while you read. Another page in its
+            // place (a machine's, a vault item's, a form) starts at its top, as before.
+            let top = self.list.logical_scroll_top();
             let n = self.list.item_count();
             self.list.splice(0..n, self.rows.len());
+            if self.rows.first() == head.as_ref() && top.item_ix < self.rows.len() {
+                self.list.scroll_to(top);
+            }
             self.stop = stop_id.and_then(|id| self.rows.iter().position(|r| r.id.as_deref() == Some(&id)));
         }
     }
@@ -552,6 +563,7 @@ impl SettingsView {
         if page != self.page {
             self.data.awake.open = None;
             self.data.awake.asking = false;
+            self.data.awake.editing = None;
             self.security_show(page);
             self.account_show(page);
             self.agents_show();
@@ -683,6 +695,33 @@ impl SettingsView {
 
     /// Return on a row of Machines: a machine of the list opens its page; on a page, what the row does. False: not one
     /// of these.
+    /// VEL-105: the launch's keep-awake time (`Then::AwakeTime`), once the nodes are in: Machines on the machine kept awake
+    /// on a schedule (POINTMAN_NEXT_SCHEDULE=1 gives the fixture's Air one), else the list's first, and its first time's
+    /// editor open (else a new one's); a machine on no schedule has no times, and shows as it is. Tried once.
+    fn awake_time_at_launch(&mut self, cx: &mut Context<Self>) -> bool {
+        use next_board::awake::{Mode, settings, shown_mode};
+        if self.data.nodes.is_empty() {
+            return false;
+        }
+        if awake::shown(&self.data).is_none() {
+            let scheduled = self
+                .data
+                .nodes
+                .iter()
+                .find(|n| shown_mode(&settings(n)) == Mode::MODE_SCHEDULE)
+                .and_then(|n| n.machine.as_option().map(|m| m.name.clone()));
+            let id = scheduled.map(|m| format!("machines.machine.{m}")).unwrap_or_else(|| "machines.list".into());
+            self.awake_activate(&id, cx);
+        }
+        let _ = self.awake_activate("machines.time.0", cx) || self.awake_activate("machines.time.add", cx);
+        // the editor is under Times, below a window's fold: Times at the top, as if scrolled there. A reveal can't do
+        // it yet: rows a rebuild made have no height until they're drawn, so it leaves the page at its top.
+        if let Some(ix) = self.rows.iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")) {
+            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+        true
+    }
+
     fn awake_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if awake::shown(&self.data).is_none() {
             let all = next_board::awake::machines(&self.data.nodes);
@@ -690,6 +729,7 @@ impl SettingsView {
             let Some(m) = m else { return false };
             self.data.awake.open = Some(m);
             self.data.awake.asking = false;
+            self.data.awake.editing = None;
             self.rebuild(false);
             self.stop = self.stops().first().copied();
             self.reveal();
@@ -710,10 +750,12 @@ impl SettingsView {
         let Some(machine) = awake::shown(&self.data) else { return false };
         let several = next_board::awake::machines(&self.data.nodes).len() > 1;
         match key {
+            // VEL-105 step 5a: Esc folds a time's editor away unsaved (Swift's Cancel)
+            "escape" if awake::editing(&self.data).is_some() => self.awake_act(awake::Act::Close, cx),
             "escape" if self.data.awake.asking => self.awake_act(awake::Act::Fold(false), cx),
             "escape" if several => {
                 // back to the list, the keys on the machine
-                self.data.awake = awake::Here { open: None, asking: false, ..self.data.awake.clone() };
+                self.data.awake = awake::Here { open: None, asking: false, editing: None, ..self.data.awake.clone() };
                 self.rebuild(false);
                 let all = next_board::awake::machines(&self.data.nodes);
                 let id = match all.iter().position(|m| *m == machine) {
@@ -724,7 +766,11 @@ impl SettingsView {
                 self.reveal();
                 cx.notify();
             }
-            "delete" if self.stop_id() == Some("machines.session") => self.awake_act(awake::Act::Save(next_board::awake::Edit::Session(None)), cx),
+            // ⌫ on a session ends it; on a time (VEL-105 step 5a) removes it
+            "delete" => match awake::delete(&self.data, self.stop_id().unwrap_or_default()) {
+                Some(act) => self.awake_act(act, cx),
+                None => return false,
+            },
             k => match awake::key(&self.data, k) {
                 Some(act) => self.awake_act(act, cx),
                 None => return false,
@@ -771,6 +817,23 @@ impl SettingsView {
                 self.data.awake.until = (self.data.awake.until + by as i64 * 900).max(self.data.awake.now);
                 self.rebuild(false);
             }
+            // VEL-105 step 5a: Times and the time's editor (awake.rs)
+            act => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                let (save, to) = awake::times_act(&mut self.data, act);
+                if let Some(edit) = save {
+                    let r = self.board.borrow_mut().keep_awake(&machine, edit);
+                    self.status = r.err();
+                    self.read_board();
+                }
+                self.rebuild(false);
+                if let Some(to) = to {
+                    self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to.as_str())).or(self.stop);
+                }
+                self.side = Side::Page;
+            }
         }
         self.reveal();
         cx.notify();
@@ -779,8 +842,8 @@ impl SettingsView {
     /// ← or → on the stop: the choice before or after. False: nothing here to change.
     pub fn change(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return false };
-        if row.id.as_deref() == Some("machines.untilrow") {
-            self.awake_act(awake::Act::Shift(by), cx);
+        if let Some(act) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|id| awake::shift(id, by)) {
+            self.awake_act(act, cx);
             return true;
         }
         match row.kind {
@@ -844,6 +907,13 @@ impl SettingsView {
                 }
             }
             Some(id) if id.starts_with("mcp.edit.") => self.mcp_choose(id, k, cx),
+            // VEL-105 step 5b, dd-termapp
+            Some("terminals.app") => {
+                let (apps, now) = rows::terminal_app_choices(&self.data, &self.settings);
+                if let Some(app) = apps.get(k).filter(|_| k != now) {
+                    self.set_terminal_app(*app, cx);
+                }
+            }
             _ => self.set_zoom_step(k, cx),
         }
     }
@@ -1029,8 +1099,8 @@ impl SettingsView {
 
     /// A switch's row (by its id) turned on or off.
     fn toggle(&mut self, id: Option<&str>, on: bool, cx: &mut Context<Self>) {
-        if let Some(edit) = id.and_then(|i| awake::toggle(i, on)) {
-            self.awake_act(awake::Act::Save(edit), cx);
+        if let Some(act) = id.and_then(|i| awake::toggle(i, on)) {
+            self.awake_act(act, cx);
             return;
         }
         match id {
@@ -1066,6 +1136,13 @@ impl SettingsView {
     /// The reply box's vim keys (`[compose] vim`): the app's open box switches within a couple of seconds.
     pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
         let r = settings::edit(&self.file, |t| settings::with_table_field(t, "compose", "vim", if on { "true" } else { "false" }));
+        self.saved(r, cx);
+    }
+
+    /// VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in, this Mac's own (the Mac app keeps it in its
+    /// defaults): `[terminal] app` in the settings file, the rest of it kept. Terminals opened from here open there.
+    pub fn set_terminal_app(&mut self, app: next_board::TerminalApp, cx: &mut Context<Self>) {
+        let r = settings::edit(&self.file, |t| settings::with_table_field(t, "terminal", "app", &format!("{:?}", app.id())));
         self.saved(r, cx);
     }
 
@@ -1614,6 +1691,13 @@ impl SettingsView {
         if let Some(h) = self.security_hints() {
             return h;
         }
+        // VEL-105 step 5a: Times and the time's editor (awake.rs)
+        if self.side == Side::Page
+            && self.page == Page::Machines
+            && let Some(h) = awake::hints(&self.data, self.stop_id())
+        {
+            return h;
+        }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         match self.side {
             Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
@@ -1742,56 +1826,62 @@ impl SettingsView {
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
                 .into_any_element(),
             // LabeledContent (SettingsPageContent.swift:80-85): its name on the left, what it is on the right in the
-            // secondary
-            Kind::Info { title, lines, badge, mono } => self
-                .card(ix, &p)
-                .items_start()
-                .gap(pt(Space::M))
-                .child(div().flex_1().min_w_0().child(title))
-                .when(!lines.is_empty(), |d| {
-                    d.child(div().flex().flex_col().flex_shrink().min_w_0().items_end().gap(pt(2.)).children(lines.into_iter().map(
-                        |l| {
-                            let line = div().text_color(p.dim).text_right();
-                            if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)
-                        },
-                    )))
-                })
-                // a plain value is words in the secondary; a state (live, waiting, failed) has its dot in its colour
-                .children(badge.map(|(text, t)| {
-                    let c = tone(&p, t);
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(pt(6.))
-                        .text_color(if t == Tone::Plain { p.dim } else { c })
-                        .when(t != Tone::Plain, |d| d.child(div().size(pt(7.)).rounded_full().bg(c)))
-                        .child(text)
-                }))
-                // a row that opens something has its button: Today's sections' "Edit…" (TodaySectionsRow.swift:19-24)
-                .when(row.id.as_deref().is_some_and(rows::opens), |d| {
-                    d.child(
+            // secondary; an extension's row (rows::stacked) has its lines under its name instead, as ExtensionRow
+            Kind::Info { title, lines, badge, mono } => {
+                let (under, lines) = if row.id.as_deref().is_some_and(rows::stacked) { (lines, vec![]) } else { (vec![], lines) };
+                self.card(ix, &p)
+                    .items_start()
+                    .gap(pt(Space::M))
+                    .child(div().flex().flex_col().flex_1().min_w_0().gap(pt(2.)).child(title).children(
+                        under.into_iter().map(|l| div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(l)),
+                    ))
+                    // VEL-105: at most 60% of the row, wrapping, so a long line (a key's note, a vault item's last use)
+                    // leaves the name its width rather than squeezing it to a letter a line
+                    .when(!lines.is_empty(), |d| {
+                        d.child(div().flex().flex_col().flex_shrink().min_w_0().max_w(relative(0.6)).items_end().gap(pt(2.)).children(lines.into_iter().map(
+                            |l| {
+                                let line = div().text_color(p.dim).text_right();
+                                if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)
+                            },
+                        )))
+                    })
+                    // a plain value is words in the secondary; a state (live, waiting, failed) has its dot in its colour
+                    .children(badge.map(|(text, t)| {
+                        let c = tone(&p, t);
                         div()
+                            .flex()
                             .flex_none()
-                            .px(pt(Space::S))
-                            .py(pt(2.))
-                            .rounded(pt(Radius::CHIP))
-                            .bg(p.quaternary)
-                            .typed(TypeStyle::Callout, &p)
-                            .font_weight(FontWeight::NORMAL)
-                            .child("Edit…"),
-                    )
-                })
-                .when(row.id.is_some(), |d| {
-                    let opens = row.id.as_deref().is_some_and(|i| rows::opens(i) || security::opens(&self.data, i));
-                    d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {
-                        v.select(ix, cx);
-                        if opens {
-                            v.activate(Some(window), cx);
-                        }
+                            .items_center()
+                            .gap(pt(6.))
+                            .text_color(if t == Tone::Plain { p.dim } else { c })
+                            .when(t != Tone::Plain, |d| d.child(div().size(pt(7.)).rounded_full().bg(c)))
+                            .child(text)
                     }))
-                })
-                .into_any_element(),
+                    // a row that opens something has its button: Today's sections' "Edit…" (TodaySectionsRow.swift:19-24)
+                    .when(row.id.as_deref().is_some_and(rows::opens), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .px(pt(Space::S))
+                                .py(pt(2.))
+                                .rounded(pt(Radius::CHIP))
+                                .bg(p.quaternary)
+                                .typed(TypeStyle::Callout, &p)
+                                .font_weight(FontWeight::NORMAL)
+                                .child("Edit…"),
+                        )
+                    })
+                    .when(row.id.is_some(), |d| {
+                        let opens = row.id.as_deref().is_some_and(|i| rows::opens(i) || security::opens(&self.data, i));
+                        d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {
+                            v.select(ix, cx);
+                            if opens {
+                                v.activate(Some(window), cx);
+                            }
+                        }))
+                    })
+                    .into_any_element()
+            }
             // the system's switch in the accent (Looks.swift:292 AccentToggle), its knob white
             Kind::Toggle { title, on } => self
                 .card(ix, &p)
@@ -2702,6 +2792,15 @@ impl Screen for SettingsView {
                     n
                 }
             };
+            // VEL-105 step 5a: a time's From and To, steppers VoiceOver adjusts (Swift's DatePicker)
+            if let Some((name, at, _)) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|i| awake::stepper(&self.data, i)) {
+                n.set_role(Role::SpinButton);
+                n.set_label(name);
+                n.set_value(at);
+                n.add_action(A11yAction::Increment);
+                n.add_action(A11yAction::Decrement);
+                n.add_action(A11yAction::SetValue);
+            }
             if row.id.is_some() {
                 n.set_selected(keyed);
             }
@@ -2905,6 +3004,18 @@ impl Screen for SettingsView {
                     (Kind::Action { .. }, A11yAction::Click) => {
                         self.select(ix, cx);
                         self.activate(None, cx);
+                    }
+                    // VEL-105 step 5a: a time's From or To adjusted, or set as typed ("8:30")
+                    (Kind::Action { .. }, A11yAction::Increment | A11yAction::Decrement | A11yAction::SetValue)
+                        if self.page == Page::Machines && row.id.as_deref().is_some_and(|i| awake::stepper(&self.data, i).is_some()) =>
+                    {
+                        self.select(ix, cx);
+                        let to = row.id.as_deref() == Some("machines.edit.to");
+                        match action {
+                            A11yAction::SetValue => self.awake_act(awake::Act::At { to, at: value.unwrap_or_default() }, cx),
+                            A11yAction::Increment => self.awake_act(awake::Act::Step { to, by: 1 }, cx),
+                            _ => self.awake_act(awake::Act::Step { to, by: -1 }, cx),
+                        }
                     }
                     // "opt+cmd+9, ctrl+w>h": its keys at once ("" for none, "default" for its own)
                     (Kind::Key { action, .. }, A11yAction::SetValue) => {

@@ -70,12 +70,19 @@ pub mod calls_fixture;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
 pub mod account;
 pub mod agents_writes;
+/// VEL-105 step 6b: an agent's settings, notes and extensions on its profile
+pub mod agent_profiles;
 pub mod approvals;
 // ---- end of step 1
 //
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
 pub mod security;
 // ---- end of step 3
+//
+// ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in
+pub mod terminal_apps;
+pub use terminal_apps::TerminalApp;
+// ---- end of step 5b
 //
 // ---- VEL-105 step 7, dd-machines (dd/settings-machines): Machines' Fix
 pub mod health_fix;
@@ -1884,6 +1891,53 @@ pub trait Board {
     /// them goes too, so the next ask fetches again.
     fn forget_media(&mut self, _offline: bool) {}
     //
+    // ---- VEL-105 step 6: Profiles (dd-notify)
+    /// Your own description (UpdateMe {changes: {description}, updateMask: "description"}; ProfileView's editor): empty
+    /// clears it; more than 600 characters is refused here. Your profile is read again once core has it; a refusal
+    /// comes as a line (`profiles::DESCRIPTION_REFUSED`: …).
+    fn set_description(&mut self, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Their next page of posts under the ones shown (GetProfile {page: {after}}; ProfileView's Older posts): nothing
+    /// when core said there are no more, or a page is on its way.
+    fn older_posts(&mut self, _handle: &str) -> Result<(), String> {
+        Ok(())
+    }
+    //
+    // ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in (terminal_apps.rs)
+    /// Where terminals can open on this Mac: Pointman's own pane first, then each terminal app installed here, in the
+    /// Mac's order (TerminalApps.swift: the `allCases` that are installed). A board that can't ask macOS: the pane only.
+    fn terminal_apps(&self) -> Vec<TerminalApp> {
+        vec![TerminalApp::Pointman]
+    }
+    // ---- end of step 5b
+    //
+    // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify, agent_profiles.rs)
+    /// Its settings (GetAgent), asked the first time; None until core answers. Missing: not in the registry (a 404),
+    /// so its profile shows no agent sections; a board without agents says so for everyone.
+    fn agent_settings(&self, _handle: &str) -> Option<agent_profiles::AgentRead> {
+        Some(agent_profiles::AgentRead::Missing)
+    }
+    /// Ask core for them again (Try Again).
+    fn reload_agent(&mut self, _handle: &str) {}
+    /// The workspace's notes for it (UpdateAgent {changes: {notes}, updateMask: "notes"}), owners and admins: trimmed,
+    /// empty clears them, more than 4000 characters refused here; its settings are core's answer. A refusal comes as a
+    /// line (`agent_profiles::NOTES_REFUSED`: …).
+    fn set_agent_notes(&mut self, _handle: &str, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Give it one of the workspace's extensions, or a claude.ai connector, or take one away (GrantAgentExtension,
+    /// RevokeAgentExtension), owners and admins; the extensions and its settings read again once core has it. A refusal
+    /// comes as a line (`agent_profiles::NOT_THROUGH`: …).
+    fn grant_extension(&mut self, _handle: &str, _id: &str, _add: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Edit how it runs (UpdateAgent, the mask naming each change), owners and admins: its settings are core's answer.
+    /// A refusal comes as a line (`agent_profiles::NOTES_REFUSED`: …).
+    fn update_agent(&mut self, _handle: &str, _changes: &agent_profiles::AgentChanges) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    //
     // ---- VEL-105 step 7, dd-machines: Machines' Fix (health_fix.rs)
     /// Fixes these parts (a row's Update, Sign in or Restart, or Fix all): one FixHealth for everything each needs, then
     /// each job followed until it's done (GetJob every 2 s, up to 5 min). Each row says what it's doing at once
@@ -2082,6 +2136,11 @@ pub struct FixtureBoard {
     /// the Security page's machine keys and writes (security.rs)
     pub security: security::FixtureSecurity,
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify): Older posts' pages (profiles.rs)
+    pub profiles: profiles::FixtureProfiles,
+    /// VEL-105 step 6b: the agents' settings and what the profile's writes did to them (agent_profiles.rs)
+    pub agent_profiles: agent_profiles::FixtureAgentProfiles,
     //
     // ---- VEL-105 step 7, dd-machines: Machines' fixes and checks (health_fix.rs)
     pub fixes: health_fix::FixtureFixes,
@@ -2305,6 +2364,9 @@ impl FixtureBoard {
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
             security: Default::default(),
             // ---- end of step 3
+            // ---- VEL-105 step 6: Profiles (dd-notify)
+            profiles: Default::default(),
+            agent_profiles: Default::default(),
             //
             // ---- VEL-105 step 7, dd-machines
             fixes: Default::default(),
@@ -4108,6 +4170,35 @@ impl Board for FixtureBoard {
     }
     fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         self.media_folders.clone()
+    }
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify)
+    fn set_description(&mut self, text: &str) -> Result<(), String> {
+        self.fixture_describe(text)
+    }
+    fn older_posts(&mut self, handle: &str) -> Result<(), String> {
+        self.fixture_older(handle)
+    }
+    //
+    // ---- VEL-105 step 5b, dd-termapp
+    /// the fixture's Mac has Ghostty, and Terminal as every Mac has; never asked of macOS, so tests are the same anywhere
+    fn terminal_apps(&self) -> Vec<TerminalApp> {
+        vec![TerminalApp::Pointman, TerminalApp::Ghostty, TerminalApp::Terminal]
+    }
+    // ---- end of step 5b
+    //
+    // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify)
+    fn agent_settings(&self, handle: &str) -> Option<agent_profiles::AgentRead> {
+        Some(self.fixture_agent(handle))
+    }
+    fn set_agent_notes(&mut self, handle: &str, text: &str) -> Result<(), String> {
+        self.fixture_agent_notes(handle, text)
+    }
+    fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
+        self.fixture_grant(handle, id, add)
+    }
+    fn update_agent(&mut self, handle: &str, changes: &agent_profiles::AgentChanges) -> Result<(), String> {
+        self.fixture_update_agent(handle, changes)
     }
     //
     // ---- VEL-105 step 7, dd-machines: Machines' Fix (health_fix.rs): fake jobs, Updating… then Done; nixos's fail

@@ -31,6 +31,10 @@ pub struct Settings {
     /// "both" unless you say, as the SwiftUI app has it; "left" or "right" for one side, "none" to compose with both
     /// (Ghostty's macos-option-as-alt)
     pub terminal_option_as_meta: String,
+    /// `[terminal] app`: where terminals opened from this Mac open, "pointman" (its own pane) unless you pick one in
+    /// Settings › Terminals: "ghostty", "iterm2", "terminal", "wezterm", "kitty" (next_board::TerminalApp's words, the
+    /// Mac app's `terminalApp`). Kept as written: one not installed (any more) opens in the pane.
+    pub terminal_app: String,
     /// `[test_board] url`: the test board the app opens at launch in place of the real one ("https://…"); None: off,
     /// the app opens as it always has
     pub test_board: Option<String>,
@@ -49,6 +53,9 @@ pub const TERMINAL_FONT_SIZE: f32 = 13.0;
 /// ⌥ is Meta on both sides unless you say: the SwiftUI app's terminal
 pub const TERMINAL_OPTION_AS_META: &str = "both";
 
+/// terminals open in Pointman's own pane unless you pick an app: the SwiftUI app's
+pub const TERMINAL_APP: &str = "pointman";
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -60,6 +67,7 @@ impl Default for Settings {
             terminal_font: None,
             terminal_font_size: TERMINAL_FONT_SIZE,
             terminal_option_as_meta: TERMINAL_OPTION_AS_META.into(),
+            terminal_app: TERMINAL_APP.into(),
             test_board: None,
             board_url: None,
             board_writes: None,
@@ -100,6 +108,9 @@ impl Settings {
                 Some(toml::Value::Boolean(b)) => s.terminal_option_as_meta = if *b { "both" } else { "none" }.into(),
                 Some(toml::Value::String(m)) if ["none", "left", "right", "both"].contains(&m.as_str()) => s.terminal_option_as_meta = m.clone(),
                 _ => {}
+            }
+            if let Some(a) = t.get("app").and_then(|a| a.as_str()).map(str::trim).filter(|a| !a.is_empty()) {
+                s.terminal_app = a.to_string();
             }
         }
         s.workflows_graph = v.get("workflows").and_then(|w| w.get("make_shows")).and_then(|m| m.as_str()) != Some("steps");
@@ -293,6 +304,19 @@ mod tests {
         assert_eq!(Settings::parse("[terminal]\noption_as_meta = \"none\"").terminal_option_as_meta, "none", "composing is yours to ask for");
         assert_eq!(Settings::parse("[terminal]\noption_as_meta = false").terminal_option_as_meta, "none");
         assert_eq!(Settings::parse("[terminal]\noption_as_meta = \"sideways\"").terminal_option_as_meta, "both", "a value it doesn't know: the default");
+    }
+
+    #[test]
+    fn terminals_open_in_pointmans_own_pane_unless_you_pick_an_app() {
+        assert_eq!(Settings::parse("").terminal_app, "pointman");
+        assert_eq!(Settings::parse("[terminal]\napp = \"ghostty\"\n").terminal_app, "ghostty");
+        assert_eq!(Settings::parse("[terminal]\napp = \"  \"\n").terminal_app, "pointman", "blank: the pane");
+        assert_eq!(Settings::parse("[terminal]\napp = 3\n").terminal_app, "pointman", "not a word: the pane");
+        // set as Settings sets it, the rest of the file kept
+        let text = with_table_field("# yours\n[terminal]\nfont_size = 15\n", "terminal", "app", "\"kitty\"").unwrap();
+        let s = Settings::parse(&text);
+        assert_eq!((s.terminal_app.as_str(), s.terminal_font_size), ("kitty", 15.0));
+        assert!(text.starts_with("# yours"));
     }
 
     #[test]

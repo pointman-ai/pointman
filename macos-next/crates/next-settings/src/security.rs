@@ -210,7 +210,8 @@ pub fn rows(data: &Data, out: &mut Vec<Row>) -> bool {
     for (i, m) in data.machine_keys.iter().enumerate() {
         out.push(crate::rows::machine_key_row(m, key_row_id(i, m)));
         if sec::waits(m) {
-            out.push(Row::stop(format!("{APPROVE}{}", m.name), Kind::Button { title: "Approve…".into(), role: ButtonRole::Default, enabled: !h.busy }));
+            // the blue primary, as Account's Let in and the cards' Approve (velocity 59459)
+            out.push(Row::stop(format!("{APPROVE}{}", m.name), Kind::Button { title: "Approve…".into(), role: ButtonRole::Primary, enabled: !h.busy }));
             out.push(Row::stop(format!("{TURN_DOWN}{}", m.name), Kind::Button { title: sec::TURN_DOWN.into(), role: ButtonRole::Destructive, enabled: !h.busy }));
         }
     }
@@ -719,6 +720,38 @@ mod tests {
         put(&mut d, &b, h);
         let l = d.security.vault_line.clone().unwrap();
         assert_eq!((l.0.as_str(), l.1), ("Couldn't revoke YOUTUBE_OAUTH: whoever stored it, or a workspace's owner or admin, through an app", "Not done"));
+    }
+
+    /// VEL-105 (velocity's stills): beside a long line (a new key's note, a vault item's last use) a row's name keeps a
+    /// width of its own, so "nixos" and GRAFANA_API_KEY aren't drawn a letter a line in a narrow window; the long line
+    /// wraps under itself instead. Approve… is the blue primary.
+    #[gpui::test]
+    fn names_keep_their_width_beside_long_lines(cx: &mut TestAppContext) {
+        let (v, cx) = windowed(cx, "names", next_board::fixture());
+        cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(1000.)));
+        // by their names: a section's first row has the section's id (key_row_id, vault_row_id), not its own
+        let row_of = |v: &SettingsView, name: &str| v.rows().iter().position(|r| matches!(&r.kind, Kind::Info { title, .. } if title == name));
+        for name in ["nixos", "GRAFANA_API_KEY"] {
+            v.update(cx, |v, cx| {
+                if v.page() != Page::Security {
+                    v.show(Page::Security, cx);
+                }
+                let ix = row_of(v, name).unwrap_or_else(|| panic!("no {name} row"));
+                v.select(ix, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| {
+                let ix = row_of(v, name).unwrap();
+                let b = v.rects.borrow().get(&(crate::A_ROW0 + ix as u64)).copied().unwrap_or_else(|| panic!("{name}'s row isn't drawn"));
+                assert!(b.size.height < gpui::px(160.), "{name}'s row is {:?} high: its name is squeezed", b.size.height);
+            });
+        }
+        v.read_with(cx, |v, _| {
+            let approve = v.rows().iter().find(|r| r.id.as_deref().is_some_and(|i| i.starts_with(APPROVE))).map(|r| r.kind.clone());
+            assert!(matches!(approve, Some(Kind::Button { role: ButtonRole::Primary, .. })), "{approve:?}");
+        });
     }
 
     struct Host(Entity<SettingsView>);
