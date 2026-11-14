@@ -149,6 +149,19 @@ impl FixtureBoard {
         self.answer(format!("UpdateWorkspace traceDays={days}"), Some(Back::TraceDays { was, now: days }), TRACES_REFUSED);
         Ok(())
     }
+
+    /// VEL-105 step 5: Share panes with my other devices, as core's UpdateDevice: shown at once, put back at the app's
+    /// next look if core turns it down (unless it's been changed since). No device listed: nothing to change.
+    pub(crate) fn write_share_panes(&mut self, on: bool) -> Result<(), String> {
+        let Some(was) = self.shares_panes else { return Err("Core doesn't list this Mac's device yet.".into()) };
+        if was == on {
+            return Ok(());
+        }
+        self.shares_panes = Some(on);
+        self.changes += 1;
+        self.answer(format!("UpdateDevice shares={on}"), Some(Back::Shares { now: on }), crate::SHARE_PANES_REFUSED);
+        Ok(())
+    }
 }
 
 /// The vault, as ListSecrets has it: every field core sends filled (who may use each, its machines, versions and

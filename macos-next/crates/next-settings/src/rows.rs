@@ -756,11 +756,9 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             // only once core lists this Mac's device, as PaneSettings.swift's SharePanesSection
             if let Some(on) = data.shares_panes {
                 out.push(Row::section("Panes"));
-                let words = if on { "On" } else { "Off" };
-                out.push(Row::info(Some("general.share-panes".into()), "Share panes with my other devices", vec![], Some((words.into(), Tone::Plain))));
-                out.push(Row::note(
-                    "Each device has panes of its own, unless you share them: devices that share show the same ones. Panes agents open and close on this Mac show here. Changing it, and your own panes kept in step through core: not in Pointman Next yet.",
-                ));
+                // VEL-105 step 5: a switch, as Swift's (the board's `share_panes`; lib.rs `set_share_panes`)
+                out.push(Row::stop("general.share-panes", Kind::Toggle { title: "Share panes with my other devices".into(), on }));
+                out.push(Row::note("Each device has panes of its own, unless you share them: devices that share show the same ones."));
             }
             if let Some(u) = &data.updates {
                 out.push(Row::section("Updates"));

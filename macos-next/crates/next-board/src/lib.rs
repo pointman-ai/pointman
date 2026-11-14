@@ -1862,7 +1862,19 @@ pub trait Board {
     fn take_secret_stored_named(&mut self, _name: &str) -> Option<vault::SecretStored> {
         None
     }
+    //
+    // ---- VEL-105 step 5: Settings' odds and ends (dd-notify)
+    /// Whether this device shows the same panes as your other devices that share (`UpdateDevice {device, changes:
+    /// {shares}, updateMask: "shares"}`, Swift's `sharePanes`): shown at once, core told after, then this device's layout
+    /// read again (core moves it to the shared one, or its own). One core turns down is put back, its line
+    /// (`SHARE_PANES_REFUSED`: …) waiting in `take_refused`. Err: core doesn't list this device yet, or writes are held.
+    fn share_panes(&mut self, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
+
+/// VEL-105 step 5: what a Share panes change core turned down says first (Swift's notice)
+pub const SHARE_PANES_REFUSED: &str = "Couldn't change that";
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
 /// `project_boards` among Swift's), so the screens' tests find their rows.
@@ -4020,6 +4032,11 @@ impl Board for FixtureBoard {
     // ---- VEL-105 step 4: Settings' New Secret…
     fn take_secret_stored_named(&mut self, name: &str) -> Option<vault::SecretStored> {
         self.fixture_take_secret_named(name)
+    }
+    //
+    // ---- VEL-105 step 5: Settings' odds and ends (dd-notify)
+    fn share_panes(&mut self, on: bool) -> Result<(), String> {
+        self.write_share_panes(on)
     }
 }
 

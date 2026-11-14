@@ -548,12 +548,19 @@ fn todays_editor_follows_your_order_changed_elsewhere(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mut TestAppContext) {
+    let shared_on = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        v.read_with(cx, |v, _| match v.rows().iter().find(|r| r.id.as_deref() == Some("general.share-panes")).map(|r| r.kind.clone()) {
+            Some(Kind::Toggle { on, .. }) => Some(on),
+            _ => None,
+        })
+    };
     let (v, cx) = windowed(cx, "share-off", next_board::fixture());
     let (role, label) = row_node(&v, cx, Page::General, "general.share-panes");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "Share panes with my other devices, Off");
+    assert_eq!((role, label.as_str()), (Role::Switch, "Share panes with my other devices"), "a switch, as Swift's");
+    assert_eq!(shared_on(&v, cx), Some(false));
     let (v, cx) = windowed(cx, "share-on", next_board::fixture_with(|f| f.shares_panes = Some(true)));
-    assert_eq!(row_node(&v, cx, Page::General, "general.share-panes").1, "Share panes with my other devices, On");
+    row_node(&v, cx, Page::General, "general.share-panes");
+    assert_eq!(shared_on(&v, cx), Some(true));
     // core doesn't list this Mac's device yet: no row, as the Mac shows no Panes section without its device
     let (v, cx) = windowed(cx, "share-unknown", next_board::fixture_with(|f| f.shares_panes = None));
     v.update(cx, |v, cx| v.show(Page::General, cx));
@@ -562,6 +569,26 @@ fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mu
         assert!(v.rows().iter().all(|r| r.id.as_deref() != Some("general.share-panes")), "no Share panes row");
         assert!(v.rows().iter().any(|r| r.id.as_deref() == Some("general.today")), "the page is drawn");
     });
+}
+
+/// VEL-105 step 5: Return turns it on, to the board at once (core's UpdateDevice); one core turns down is put back
+/// and says so under the page.
+#[gpui::test]
+fn share_panes_changes_by_keys_and_a_refusal_puts_it_back(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "share-change", board.clone());
+    row_node(&v, cx, Page::General, "general.share-panes");
+    press(cx, "enter");
+    assert_eq!(board.borrow().shares_panes(), Some(true), "on at once");
+    assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("UpdateDevice shares=true"));
+    fixture.borrow_mut().refuse_writes(Some("not your device"));
+    press(cx, "enter");
+    assert_eq!(board.borrow().shares_panes(), Some(false), "off at once");
+    let lines = board.borrow_mut().take_refused();
+    assert_eq!(lines, ["Couldn't change that: not your device"]);
+    assert_eq!(board.borrow().shares_panes(), Some(true), "put back");
+    v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+    assert_eq!(status(&v, cx), Some(lines[0].clone()));
 }
 
 #[gpui::test]

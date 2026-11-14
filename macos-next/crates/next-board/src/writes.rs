@@ -71,6 +71,8 @@ pub(crate) enum Back {
     Request,
     /// your reaction as it was (`was`: on), unless it's been changed since (reactions.rs)
     Reaction { thread: String, post: String, emoji: String, was: bool },
+    /// VEL-105 step 5: Share panes as it was, unless it's been changed since (`now`: what the write made it)
+    Shares { now: bool },
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -282,6 +284,13 @@ impl FixtureBoard {
                 Back::TraceDays { was, now } => {
                     if self.workspace.trace_days == now {
                         self.workspace.trace_days = was;
+                        self.changes += 1;
+                        lines.push(line);
+                    }
+                }
+                Back::Shares { now } => {
+                    if self.shares_panes == Some(now) {
+                        self.shares_panes = Some(!now);
                         self.changes += 1;
                         lines.push(line);
                     }

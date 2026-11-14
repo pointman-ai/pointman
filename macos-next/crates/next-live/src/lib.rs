@@ -247,6 +247,8 @@ struct State {
     controlled: next_board::controlled::Controlled,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
+    /// VEL-105 step 5: this Mac's device's id in core (ListDevices, by its fingerprint), for Share panes
+    this_device: Option<String>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
     post_threads: HashMap<String, Option<String>>,
     /// post id -> the post whose side thread it's in, as GetPost said (only side threads' posts)
@@ -801,7 +803,11 @@ fn device_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let mine: Value = call(client, "ListDevices", json!({"page": {"limit": 200}}))?;
     let this = mine["devices"].as_array().into_iter().flatten().find(|d| d["fingerprint"].as_str().is_some_and(|f| next_device::trust::same(f, &fp)));
     // left out: false (BoardV1's sharePanes)
-    shared.state.lock().unwrap().shares_panes = this.map(|d| d["shares"].as_bool().unwrap_or(false));
+    {
+        let mut st = shared.state.lock().unwrap();
+        st.shares_panes = this.map(|d| d["shares"].as_bool().unwrap_or(false));
+        st.this_device = this.and_then(|d| d["id"].as_str()).map(str::to_string);
+    }
     let state = match this.and_then(|d| d["state"].as_str()) {
         Some("STATE_ROOT" | "STATE_JOINED") => DeviceState::In,
         Some(_) => DeviceState::Waiting,
@@ -2408,6 +2414,41 @@ impl Board for LiveBoard {
         let mut st = self.shared.state.lock().unwrap();
         let at = st.secrets_stored.iter().position(|s| s.name == name)?;
         Some(st.secrets_stored.remove(at))
+    }
+
+    // VEL-105 step 5: Share panes with my other devices (UpdateDevice shares, as Swift's sharePanes), shown at once;
+    // this device's layout read again once core has it (layout.rs), as Swift reads paneLayout again
+    fn share_panes(&mut self, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("sharing panes", None) {
+            return Err(why);
+        }
+        let id = {
+            let mut st = self.shared.state.lock().unwrap();
+            let id = st.this_device.clone().ok_or_else(|| "Core doesn't list this Mac's device yet.".to_string())?;
+            if st.shares_panes == Some(on) {
+                return Ok(());
+            }
+            st.shares_panes = Some(on);
+            id
+        };
+        self.shared.changed();
+        let req = json!({"device": {"id": id}, "changes": {"shares": on}, "updateMask": "shares"});
+        writes::send_work(&self.shared, &self.client, writes::Work::Run {
+            run: Box::new(move |s, c| {
+                let got: Value = call(c, "UpdateDevice", req)?;
+                let _ = layout::read(s, c);
+                Ok(got)
+            }),
+            back: Box::new(move |st, e| {
+                if st.shares_panes == Some(on) {
+                    st.shares_panes = Some(!on);
+                }
+                Some(format!("{}: {}", next_board::SHARE_PANES_REFUSED, writes::words(e)))
+            }),
+            // left out: false (BoardV1's sharePanes)
+            took: Box::new(|st, got| st.shares_panes = Some(got["device"]["shares"].as_bool().unwrap_or(false))),
+        });
+        Ok(())
     }
 
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {

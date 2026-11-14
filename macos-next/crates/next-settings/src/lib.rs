@@ -970,8 +970,20 @@ impl SettingsView {
             Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
             // dd-panes: every device's (app.toml), as Swift's AgentPanesSection saves it
             Some("agents.panes") => self.send_config(next_board::arranged::AGENTS_KEY, serde_json::json!(on), cx),
+            Some("general.share-panes") => self.set_share_panes(on, cx),
             _ => self.set_notifications(on, cx),
         }
+    }
+
+    /// VEL-105 step 5: Share panes with my other devices (Swift's SharePanesSection): the board's, shown at once, core
+    /// told after; why it couldn't be sent shows under the page as Swift's notice ("Couldn't change that: …"), and one
+    /// core turns down comes back the same way (`refused`).
+    pub fn set_share_panes(&mut self, on: bool, cx: &mut Context<Self>) {
+        let r = self.board.borrow_mut().share_panes(on);
+        self.status = r.err().map(|e| format!("{}: {e}", next_board::SHARE_PANES_REFUSED));
+        self.read_board();
+        self.rebuild(false);
+        cx.notify();
     }
 
     pub fn set_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
