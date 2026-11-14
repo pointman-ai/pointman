@@ -478,7 +478,7 @@ mod mac {
             /// The page's content has started to come: from now it draws the page, not a blank white view.
             #[unsafe(method(webView:didCommitNavigation:))]
             fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
-                note(|| "committed: it draws from now".into());
+                note(|| format!("committed: it draws from now ({})", window_words(web)));
                 if let Some(p) = page_of(web) {
                     p.painted.set(true);
                 }
@@ -561,6 +561,16 @@ mod mac {
         if tracing() {
             eprintln!("page: {}", line());
         }
+    }
+
+    /// For the trace: whether `web`'s window shows. GPUI draws no frames in a window that's covered (its display link
+    /// stops), so a page that commits there stays hidden behind "Opening…" until the window shows and draws again.
+    fn window_words(web: &WKWebView) -> &'static str {
+        let Some(w) = web.window() else { return "no window yet" };
+        // SAFETY: NSWindow's occlusionState (an NSUInteger of flags), on the main thread, as WebKit's delegate calls are
+        let state: usize = unsafe { msg_send![&*w, occlusionState] };
+        // NSWindowOcclusionStateVisible
+        if state & (1 << 1) != 0 { "its window shows" } else { "its window is covered: nothing draws until it shows" }
     }
 
     fn error_words(error: &NSError) -> String {
@@ -843,6 +853,9 @@ mod mac {
             v.web.setFrame(rect(now.page_frame(flipped)));
             round(&v.clip, now.corner());
             v.clip.setHidden(false);
+            if self.shown_n.get() == 0 {
+                note(|| "on screen".into());
+            }
             self.set.set(Some(now));
             self.hidden.set(false);
             self.shown_n.set(self.shown_n.get().wrapping_add(1));
