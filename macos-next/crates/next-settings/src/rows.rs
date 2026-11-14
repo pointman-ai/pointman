@@ -62,6 +62,10 @@ pub struct Data {
     pub updates: Option<Updates>,
     /// whether you're the workspace's owner: every machine's settings are yours to change (Keep awake)
     pub owner: bool,
+    /// VEL-105 step 7 (dd-machines): each machine's node update you may do from Keep awake (its fix and its line), and
+    /// what each fix says now (awake_update.rs)
+    pub node_updates: Vec<(next_board::health_fix::Fix, String)>,
+    pub fix_progress: HashMap<String, next_board::health_fix::Progress>,
     /// each machine's last keep-awake change, by its name, as the board has it
     pub awake_phases: HashMap<String, next_board::awake::Phase>,
     /// what Machines has open: kept while the board is read again (awake.rs)
@@ -144,6 +148,8 @@ impl Data {
             media: None,
             updates: None,
             owner: board.owner_of_workspace() == Some(true),
+            node_updates: crate::awake_update::of(board),
+            fix_progress: board.fix_progress(),
             awake_phases: next_board::awake::machines(&board.nodes()).into_iter().map(|m| {
                 let p = board.awake_phase(&m);
                 (m, p)

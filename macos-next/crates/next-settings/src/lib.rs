@@ -24,6 +24,8 @@ pub mod pages;
 pub mod rows;
 pub mod storage;
 pub mod today_edit;
+// VEL-105 step 7 (dd-machines): Keep awake's Update <machine>'s node
+pub mod awake_update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -734,6 +736,10 @@ impl SettingsView {
             self.stop = self.stops().first().copied();
             self.reveal();
             cx.notify();
+            return true;
+        }
+        // VEL-105 step 7 (dd-machines): Update <machine>'s node (awake_update.rs)
+        if self.update_node(id, cx) {
             return true;
         }
         match awake::activate(&self.data, id) {

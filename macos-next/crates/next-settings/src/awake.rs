@@ -127,8 +127,15 @@ pub fn page(data: &Data, machine: &str, several: bool, out: &mut Vec<Row>) {
     let status = if online { awake::status(node, now, offset) } else { format!("Offline · {}", awake::status(node, now, offset)) };
     out.push(Row::info(None, &status, awake::detail(node).into_iter().collect(), if online { mark(node) } else { None }));
     if !awake::supported(node, ph) {
-        let v = node.version.as_deref().map(|v| format!("It runs v{v}. Updating its node from here: not in Pointman Next yet."));
+        // VEL-105 step 7 (dd-machines): its node updated from here when that's yours to do (awake_update.rs), else the
+        // version it runs, as KeepAwakeViews.swift
+        let up = data.node_updates.iter().find(|(f, _)| f.machine == machine);
+        let v = node.version.as_deref().filter(|_| up.is_none()).map(next_board::health_fix::runs_version);
         out.push(Row::info(None, "Its node is too old to change this here.", v.into_iter().collect(), None));
+        if let Some((f, line)) = up {
+            let words = data.fix_progress.get(&f.key()).map_or_else(|| line.clone(), |p| p.words.clone());
+            out.push(button(crate::awake_update::UPDATE, next_board::health_fix::update_node_title(machine), Some(words), None, false));
+        }
         return;
     }
     // For now
