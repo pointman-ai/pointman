@@ -132,6 +132,8 @@ pub struct LetAgent {
     pub only: Option<DriverMode>,
     pub query: String,
     pub at: usize,
+    /// why the last pick didn't let its agent in (the control couldn't go yet), until the next key
+    pub note: Option<String>,
 }
 
 impl LetAgent {
@@ -487,7 +489,7 @@ impl TerminalPane {
         if !self.can_hand_over() || agents.is_empty() {
             return false;
         }
-        self.letting = Some(LetAgent { agents, only, query: String::new(), at: 0 });
+        self.letting = Some(LetAgent { agents, only, query: String::new(), at: 0, note: None });
         // its keys are GPUI's while it's up: the pane keeps the focus, the terminal gives AppKit's back (render)
         window.focus(&self.focus);
         cx.notify();
@@ -502,6 +504,7 @@ impl TerminalPane {
         if k.modifiers.platform || k.modifiers.alt || k.modifiers.function {
             return false;
         }
+        l.note = None;
         let ctrl = k.modifiers.control;
         let n = l.rows().len().max(1);
         let mut pick = None;
@@ -545,11 +548,17 @@ impl TerminalPane {
         true
     }
 
-    /// The picker's row `at`: that agent let in that way, and the picker gone. A row that isn't there does nothing.
+    /// The picker's row `at`: that agent let in that way, and the picker gone. A row that isn't there does nothing. A
+    /// control that couldn't go (the node hasn't opened the shell yet, or it's reattaching) leaves the picker up, saying
+    /// so, rather than shutting it on nothing.
     fn let_pick(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some((who, mode, _)) = self.letting.as_ref().and_then(|l| l.rows().into_iter().nth(at)) else { return };
-        self.letting = None;
-        self.hand_to(&who, mode, cx);
+        if self.hand_to(&who, mode, cx) {
+            self.letting = None;
+        } else if let Some(l) = self.letting.as_mut() {
+            l.note = Some(format!("@{} wasn't let in: the shell is still connecting. Try again in a moment.", who.trim_start_matches('@')));
+        }
+        cx.notify();
     }
 
     /// where one of its accessibility nodes was drawn last frame (window points)
@@ -1092,6 +1101,7 @@ impl TerminalPane {
                     .child(track(&self.rects, A_LET))
                     .child(div().typed(TypeStyle::Headline, &p).child(format!("Let an agent into {}", self.title())))
                     .child(field)
+                    .when_some(l.note.clone(), |d, note| d.child(div().text_color(p.alert).child(note)))
                     .child(div().id("let-agent-rows").flex_shrink().min_h_0().overflow_y_scroll().child(list)),
             )
             .into_any_element()
@@ -1303,6 +1313,9 @@ impl Screen for TerminalPane {
         if let Some(l) = self.letting.as_ref().filter(|_| self.phase == Phase::Live) {
             let mut dialog = Node::new(Role::Dialog);
             dialog.set_label(format!("Let an agent into {}", self.title()));
+            if let Some(note) = &l.note {
+                dialog.set_description(note.clone());
+            }
             add(A_LET, dialog, &mut nodes);
             let mut f = Node::new(Role::SearchInput);
             f.set_label("Find an agent");
@@ -1526,6 +1539,10 @@ mod tests {
         v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
         assert!(!v.update(cx, |p, cx| p.hand_to("velocity", DriverMode::Read, cx)));
         assert!(v.read_with(cx, |p, _| p.driver().is_none()));
+        // nor does a Take Back that couldn't go (mid-reattach): the strip keeps naming who's in (the app says why)
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        assert!(!v.update(cx, |p, cx| p.take_back(cx)));
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), Some(read.clone()));
 
         // ended: no strip, and it can't be handed over
         v.update(cx, |p, cx| {
@@ -1582,6 +1599,18 @@ mod tests {
         assert!(v.read_with(cx, |p, _| p.letting().is_none()), "then put it away");
         assert_eq!(sent.0.lock().unwrap().len(), 2, "nobody let in by Esc");
         assert!(!v.update_in(cx, |p, window, cx| p.ask_agent(vec![], None, window, cx)), "nobody to offer");
+
+        // a pick whose control can't go yet (not opened, or reattaching): the picker stays up and says why; the next key
+        // clears the note
+        v.update(cx, |p, _| p.driver = None);
+        v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
+        assert!(v.update_in(cx, |p, window, cx| p.ask_agent(agents.clone(), None, window, cx)));
+        cx.simulate_keystrokes("enter");
+        let note = v.read_with(cx, |p, _| p.letting().and_then(|l| l.note.clone())).expect("still up, saying why");
+        assert_eq!(note, "@velocity wasn't let in: the shell is still connecting. Try again in a moment.");
+        assert!(v.read_with(cx, |p, _| p.driver().is_none()), "no strip for a control that didn't go");
+        cx.simulate_keystrokes("down");
+        assert!(v.read_with(cx, |p, _| p.letting().is_some_and(|l| l.note.is_none() && l.at == 1)), "a key clears it");
     }
 
     /// The node's word comes in the stream with the bytes, in order, and before it closes.

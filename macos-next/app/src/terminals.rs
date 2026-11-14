@@ -16,6 +16,16 @@ pub use elsewhere::{PanelEvent, TerminalPanel, Terminals};
 
 use serde_json::{Map, Value};
 
+/// Take Back's status where there's nobody let into the terminal
+pub const NOBODY_IN: &str = "No agent is in the terminal to take it back from";
+/// Take Back's status where an agent is in but the control can't go now (the shell is reattaching)
+pub const STILL_CONNECTING: &str = "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.";
+
+/// Why Take Back didn't go: an agent still named in the strip means the control couldn't go yet, else nobody's in.
+pub fn take_back_why(someone_in: bool) -> &'static str {
+    if someone_in { STILL_CONNECTING } else { NOBODY_IN }
+}
+
 /// What Root knows that Show Terminal needs.
 pub struct Here<'a> {
     pub board: &'a SharedBoard,
@@ -186,9 +196,15 @@ mod mac {
             Ok(())
         }
 
-        /// Take Back the Terminal: from the agent let into that terminal. False: nobody's in it.
-        pub fn take_back(&self, panel: Option<&Entity<TerminalPanelView>>, on_screen: bool, other_view: bool, window: &mut Window, cx: &mut App) -> bool {
-            self.target(panel, on_screen, other_view, window, cx).is_some_and(|p| p.update(cx, |p, cx| p.take_back(cx)))
+        /// Take Back the Terminal: from the agent let into that terminal. Err: why not (nobody's in it, or the control
+        /// can't go yet).
+        pub fn take_back(&self, panel: Option<&Entity<TerminalPanelView>>, on_screen: bool, other_view: bool, window: &mut Window, cx: &mut App) -> Result<(), String> {
+            let pane = self.target(panel, on_screen, other_view, window, cx).ok_or(NOBODY_IN)?;
+            if pane.update(cx, |p, cx| p.take_back(cx)) {
+                return Ok(());
+            }
+            // an agent is in, but the control can't go now (the shell is reattaching): say that, not that nobody's in
+            Err(take_back_why(pane.read(cx).driver().is_some()).into())
         }
 
         /// A terminal panel shows this terminal now: the terminal beside the thread lets it go, if it's that one.
@@ -382,8 +398,8 @@ mod elsewhere {
         ) -> Result<(), String> {
             Err("Terminals are on the Mac".into())
         }
-        pub fn take_back(&self, _: Option<&Entity<TerminalPanel>>, _: bool, _: bool, _: &mut Window, _: &mut App) -> bool {
-            false
+        pub fn take_back(&self, _: Option<&Entity<TerminalPanel>>, _: bool, _: bool, _: &mut Window, _: &mut App) -> Result<(), String> {
+            Err(NOBODY_IN.into())
         }
         pub fn screen(&mut self, _: &SharedBoard, _: WindowId, cx: &mut App) -> (AnyView, FocusHandle) {
             use gpui::AppContext;
@@ -491,6 +507,12 @@ mod elsewhere {
 #[cfg(test)]
 mod hand_over_tests {
     use super::*;
+
+    #[test]
+    fn take_back_says_still_connecting_while_an_agent_is_in_and_nobody_in_otherwise() {
+        assert_eq!(take_back_why(true), "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.");
+        assert_eq!(take_back_why(false), "No agent is in the terminal to take it back from");
+    }
 
     #[test]
     fn the_threads_agents_come_first_the_latest_to_post_first_then_the_rest_by_handle() {
