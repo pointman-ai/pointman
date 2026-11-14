@@ -2398,6 +2398,13 @@ impl Board for LiveBoard {
         (!st.secrets_stored.is_empty()).then(|| st.secrets_stored.remove(0))
     }
 
+    // VEL-105 step 4: each window takes only its own store's answer (Settings' New Secret…, the window's secret form)
+    fn take_secret_stored_named(&mut self, name: &str) -> Option<next_board::vault::SecretStored> {
+        let mut st = self.shared.state.lock().unwrap();
+        let at = st.secrets_stored.iter().position(|s| s.name == name)?;
+        Some(st.secrets_stored.remove(at))
+    }
+
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         if let Some(why) = self.withheld("an extension's pane", None) {
             return Err(why);

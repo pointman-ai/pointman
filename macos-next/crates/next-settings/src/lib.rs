@@ -326,6 +326,8 @@ impl SettingsView {
                     }
                     // VEL-105 step 4: a sign-in's link opens once core has it (agents.rs)
                     v.agents_follow(cx);
+                    // and what New Secret…'s store came to (mcp_form.rs)
+                    v.follow_new_secret(cx);
                 });
                 if followed.is_err() {
                     return;
@@ -586,6 +588,11 @@ impl SettingsView {
         if self.page == Page::Security && row.id.as_deref().is_some_and(|id| self.security_activate(id, cx)) {
             return;
         }
+        // VEL-105 step 4: Return on a header's or variable's secret is New Secret… (Swift's stop's `activate`)
+        if let Some(i) = row.id.as_deref().filter(|_| self.mcp.form.is_some()).and_then(mcp_form::secret_value_ix) {
+            self.new_secret(i, cx);
+            return;
+        }
         match row.kind {
             Kind::Toggle { on, .. } => self.toggle(row.id.as_deref(), !on, cx),
             Kind::Key { action, .. } => self.record(action, false, window, cx),
@@ -706,7 +713,8 @@ impl SettingsView {
         }
         match row.kind {
             Kind::Choice { options, current, .. } => {
-                let n = options.len() as i32;
+                // ←→ go round the secrets, not New Secret… (Swift's `cycled`): Return or a click opens that
+                let n = options.iter().filter(|o| *o != mcp_form::NEW_OPTION).count().max(1) as i32;
                 let next = if row.id.as_deref().is_some_and(rows::wraps) { (current as i32 + by).rem_euclid(n) } else { (current as i32 + by).clamp(0, n - 1) };
                 self.choose(row.id.as_deref(), next as usize, cx);
                 true
@@ -2591,7 +2599,8 @@ impl Screen for SettingsView {
                     n
                 }
                 Kind::Field { title, value, .. } => {
-                    let mut n = Node::new(Role::TextInput);
+                    // New Secret…'s value is a password field, said as its dots (VEL-105 step 4)
+                    let mut n = Node::new(if row.id.as_deref() == Some(mcp_form::NEW_VALUE) { Role::PasswordInput } else { Role::TextInput });
                     n.set_label(title.clone());
                     n.set_value(value.clone());
                     n.add_action(A11yAction::Click);
@@ -2836,6 +2845,11 @@ impl Screen for SettingsView {
                     (Kind::Field { .. }, A11yAction::SetValue) => {
                         self.select(ix, cx);
                         let id = row.id.clone().unwrap_or_default();
+                        // New Secret…'s value: into its masked field, never the form
+                        if id == mcp_form::NEW_VALUE {
+                            self.set_new_value(&value.unwrap_or_default(), cx);
+                            return true;
+                        }
                         if let Some(f) = self.mcp.form.as_mut() {
                             f.set(&id, &value.unwrap_or_default());
                             f.problem = None;

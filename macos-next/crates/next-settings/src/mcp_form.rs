@@ -7,13 +7,20 @@
 //! Return on a server opens its form on Connects by; ⌫ on a server, or the form's Remove Server…, asks first.
 //!
 //! Saving and removing go to the board (`Board::save_mcp_server`, `remove_mcp_server`): shown at once, core told after;
-//! one core turns down comes back with its line under the page. Signing in (Sign In, a new vault secret) and the
-//! GitHub App's install stay lines that say they aren't in Pointman Next yet: no browser, no OAuth. Which agents get a
-//! server is shown, not changed (Swift grants and revokes each after a save).
+//! one core turns down comes back with its line under the page. The GitHub App's install stays a line that says it
+//! isn't in Pointman Next yet. Which agents get a server is shown, not changed (Swift grants and revokes each after a
+//! save).
+//!
+//! VEL-105 step 4: a header's or variable's secret has New Secret… last among its choices (Swift's picker), and Return
+//! on it opens the same: Swift's secret form in place under the row (SecretSheet's `secretFields`), its Name made for the
+//! server and the header (`suggestedSecret`), the value in a field that draws dots, who else may use it, then Cancel
+//! and Store. Store seals it on this Mac (the board's `store_secret`) and waits for core; once it's in, the form goes
+//! and the row's secret is the new one. The value is only ever in its masked field, never in the form's state.
 
 use gpui::{AnyElement, App, Context, Entity, Focusable, FontWeight, IntoElement, Subscription, Window, div, prelude::*, rems};
 use next_actions::Stroke;
 use next_board::mcp_writes::{self, Auth, McpDraft, McpSecret, Transport, is_server};
+use next_board::vault::{SecretDraft, handles};
 use next_board::{Extension, pb};
 use next_theme::Palette;
 use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
@@ -43,6 +50,16 @@ pub const A_REMOVE_YES: u64 = 150_064;
 /// + the sheet's line
 const A_SHEET_LINE0: u64 = 150_070;
 
+/// VEL-105 step 4: New Secret…'s choice, its form's stops, and its words (Swift's SecretSheet)
+pub const NEW_OPTION: &str = "New Secret\u{2026}";
+pub const NEW_NAME: &str = "mcp.edit.new.name";
+pub const NEW_VALUE: &str = "mcp.edit.new.value";
+pub const NEW_ACCESS: &str = "mcp.edit.new.access";
+pub const NEW_CANCEL: &str = "mcp.edit.new.cancel";
+pub const NEW_STORE: &str = "mcp.edit.new.store";
+pub const NEW_SEALED: &str = "Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.";
+pub const NEW_BY_NAME: &str = "Agents use it by name: save_secret or use_secret.";
+
 pub const REMOVE_WHY: &str =
     "It goes from every machine, and the agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.";
 
@@ -55,6 +72,10 @@ pub struct Mcp {
     pub(crate) field: Entity<TextInput>,
     /// the next render gives the field the keys
     pub(crate) focus_field: bool,
+    /// VEL-105 step 4: New Secret…'s value, a dot a character; its words are only ever here
+    pub(crate) value: Entity<TextInput>,
+    /// the secret New Secret… stored, by name, until core answers (the form may have gone by then)
+    pub(crate) storing: Option<String>,
 }
 
 impl Mcp {
@@ -68,11 +89,26 @@ impl Mcp {
                     MenuKey::Up => -1,
                     MenuKey::Cancel => 0,
                 };
+                // Esc in New Secret…'s Name or its who else: its form goes, as SecretSheet's `onExitCommand`
+                if by == 0 && v.typing_in().is_some_and(|id| id.starts_with("mcp.edit.new.")) {
+                    v.cancel_new_secret(cx);
+                    return;
+                }
                 v.leave_field(by, cx);
             }),
             cx.subscribe(&field, |v: &mut SettingsView, _, _: &Changed, cx| v.field_changed(cx)),
         ];
-        (Mcp { form: None, github: false, removing: None, field, focus_field: false }, subs)
+        // VEL-105 step 4: New Secret…'s value: Return stores it (SecretSheet's `onSubmit`), Esc cancels the secret's form
+        let value = cx.new(|cx| TextInput::new(cx, "Value").plain().masked());
+        let mut subs = subs;
+        subs.push(cx.subscribe(&value, |v: &mut SettingsView, _, k: &MenuKey, cx| match k {
+            MenuKey::Accept => v.value_return(cx),
+            MenuKey::Down => v.leave_field(1, cx),
+            MenuKey::Up => v.leave_field(-1, cx),
+            MenuKey::Cancel => v.cancel_new_secret(cx),
+        }));
+        subs.push(cx.subscribe(&value, |v: &mut SettingsView, _, _: &Changed, cx| v.value_changed(cx)));
+        (Mcp { form: None, github: false, removing: None, field, focus_field: false, value, storing: None }, subs)
     }
 }
 
@@ -85,6 +121,50 @@ pub struct McpForm {
     pub typing: Option<String>,
     /// what the board said about the last Save (Swift's `problem`), until the draft changes
     pub problem: Option<String>,
+    /// VEL-105 step 4: New Secret…'s form, under its row, while it's open
+    pub new_secret: Option<NewSecret>,
+}
+
+/// New Secret…'s form (Swift's SecretDraft and SecretSheet's state): the row it's for, the item's name, who else may use
+/// it as typed, how many characters the value has (it's drawn as dots; its words stay in the masked field), whether
+/// it's waiting for core, and core's words when it turned it down.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NewSecret {
+    pub row: usize,
+    pub name: String,
+    pub access: String,
+    pub typed: usize,
+    pub busy: bool,
+    pub problem: Option<String>,
+}
+
+impl NewSecret {
+    /// A value, and a name the vault takes (SecretSheet's `canStore`), not already on its way.
+    pub fn can_store(&self) -> bool {
+        !self.busy && self.typed > 0 && valid_secret_name(&self.name)
+    }
+}
+
+/// `[A-Za-z_][A-Za-z0-9_.\-]*`, as SecretSheet's `canStore` has it.
+pub fn valid_secret_name(name: &str) -> bool {
+    let mut cs = name.chars();
+    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// A new secret's name for a row (Swift's `McpServerDraft.suggestedSecret`): a variable's own (`LINEAR_API_KEY`), else
+/// the server's and the header's, `LINEAR_TOKEN` for an Authorization header, `LINEAR_X_API_KEY` for X-API-Key.
+pub fn suggested_secret(server: &str, key: &str, stdio: bool) -> String {
+    let upper = |s: &str| s.to_uppercase().chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>();
+    if stdio && !key.is_empty() {
+        return upper(key);
+    }
+    let base = if server.is_empty() { "MCP".to_string() } else { upper(server) };
+    if key.is_empty() || key.eq_ignore_ascii_case("authorization") { format!("{base}_TOKEN") } else { format!("{base}_{}", upper(key)) }
+}
+
+/// `mcp.edit.secret.2.value` → 2: a header's or variable's secret, whose Return is New Secret….
+pub fn secret_value_ix(id: &str) -> Option<usize> {
+    id.ends_with(".value").then(|| secret_ix(id)).flatten()
 }
 
 impl McpForm {
@@ -105,6 +185,8 @@ impl McpForm {
             "mcp.edit.url" => d.url.clone(),
             "mcp.edit.command" => d.command.clone(),
             "mcp.edit.args" => d.args.clone(),
+            NEW_NAME => self.new_secret.as_ref()?.name.clone(),
+            NEW_ACCESS => self.new_secret.as_ref()?.access.clone(),
             _ => d.secrets.get(secret_ix(id)?)?.key.clone(),
         })
     }
@@ -112,6 +194,11 @@ impl McpForm {
     /// Sets a text field's words: a name in lowercase, as Swift's field makes it.
     pub fn set(&mut self, id: &str, text: &str) {
         let text = text.replace('\n', " ");
+        if let Some(n) = self.new_secret.as_mut().filter(|_| matches!(id, NEW_NAME | NEW_ACCESS)) {
+            if id == NEW_NAME { n.name = text } else { n.access = text }
+            n.problem = None;
+            return;
+        }
         let d = &mut self.draft;
         match id {
             "mcp.edit.name" => d.name = text.to_lowercase(),
@@ -267,9 +354,14 @@ pub fn form_rows(form: &McpForm, data: &Data) -> Vec<Row> {
                 options.push(s.secret.clone());
             }
             options.extend(vault.iter().cloned());
+            // VEL-105 step 4: last, after the vault's (Swift's picker: a divider, then New Secret…)
+            options.push(NEW_OPTION.to_string());
             let current = options.iter().position(|o| *o == s.secret).unwrap_or(0);
             let from = if s.key.is_empty() { "From".to_string() } else { format!("{} from", s.key) };
             out.push(Row { id: Some(format!("mcp.edit.secret.{i}.value")), kind: Kind::Choice { title: from, options, current } });
+            if let Some(n) = form.new_secret.as_ref().filter(|n| n.row == i) {
+                new_secret_rows(out, n);
+            }
             if let Some(p) = d.key_problem(s) {
                 out.push(note(p));
             }
@@ -304,7 +396,7 @@ pub fn form_rows(form: &McpForm, data: &Data) -> Vec<Row> {
         }
         out.push(note(match d.auth {
             Auth::None => "For a server that needs no account.",
-            Auth::Header => "Each header's whole value comes from its secret, \"Bearer …\" included. Core seals it to the machines that run the server, whose nodes read it; agents never see it. A new secret: not in Pointman Next yet.",
+            Auth::Header => "Each header's whole value comes from its secret, \"Bearer …\" included. Core seals it to the machines that run the server, whose nodes read it; agents never see it.",
             Auth::Oauth if was_oauth => "You sign in once: core seals your token to every machine it's on, and your agents there use it.",
             Auth::Oauth => "Save it, then Sign In from the list, once: the server's page opens, and your agents use your sign-in on every machine it's on.",
         }));
@@ -350,6 +442,25 @@ pub fn form_rows(form: &McpForm, data: &Data) -> Vec<Row> {
         out.push(note(&p));
     }
     out
+}
+
+/// VEL-105 step 4: New Secret…'s form in place under its row (Swift's SecretSheet on the Mac): its title, Name and the
+/// value (as dots) with their footnote, who else may use it, then Cancel and Store, and core's words if it said no.
+fn new_secret_rows(out: &mut Vec<Row>, n: &NewSecret) {
+    out.push(section("Add a secret"));
+    out.push(field(NEW_NAME, "Name", &n.name, "LINEAR_TOKEN", true));
+    out.push(field(NEW_VALUE, "Value", &"\u{2022}".repeat(n.typed), "Value", false));
+    out.push(note(NEW_SEALED));
+    out.push(section("Who else may use it"));
+    out.push(field(NEW_ACCESS, "Handles", &n.access, "@handles, e.g. @boardsmith", false));
+    out.push(note(NEW_BY_NAME));
+    out.push(section(""));
+    out.push(button(NEW_CANCEL, "Cancel", ButtonRole::Plain, true));
+    out.push(button(NEW_STORE, if n.busy { "Storing\u{2026}" } else { "Store" }, ButtonRole::Default, n.can_store()));
+    if let Some(p) = &n.problem {
+        out.push(note(p));
+    }
+    out.push(section(""));
 }
 
 /// GitHub's sheet, as lines (Swift's GitHubSettingsView, read-only): its accounts, then the repos channels follow.
@@ -463,7 +574,7 @@ impl SettingsView {
         let adding = original.is_none();
         let draft = original.clone().unwrap_or_default();
         self.status = None;
-        self.mcp.form = Some(McpForm { original, draft, typing: None, problem: None });
+        self.mcp.form = Some(McpForm { original, draft, typing: None, problem: None, new_secret: None });
         self.rebuild(true);
         self.land(first_stop(adding), cx);
     }
@@ -477,6 +588,7 @@ impl SettingsView {
             });
             self.focus_pages = true;
         }
+        self.clear_value(cx);
         self.read_board();
         self.rebuild(true);
         let id = to.map(|n| self.server_stop(&n)).filter(|id| self.rows.iter().any(|r| r.id.as_deref() == Some(id))).unwrap_or_else(|| ADD.into());
@@ -544,6 +656,17 @@ impl SettingsView {
     /// Return on a text field: the keys type in it.
     pub fn start_typing(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(form) = self.mcp.form.as_mut() else { return };
+        // VEL-105 step 4: New Secret…'s value types in its masked field, what's typed there kept
+        if id == NEW_VALUE {
+            if form.new_secret.is_none() {
+                return;
+            }
+            form.typing = Some(id.to_string());
+            self.mcp.value.update(cx, |f, _| f.set_menu_open(true));
+            self.mcp.focus_field = true;
+            cx.notify();
+            return;
+        }
         let Some(value) = form.value(id) else { return };
         form.typing = Some(id.to_string());
         let placeholder = match self.rows.iter().find(|r| r.id.as_deref() == Some(id)).map(|r| &r.kind) {
@@ -576,11 +699,16 @@ impl SettingsView {
         let text = self.mcp.field.read(cx).value().to_string();
         let Some(form) = self.mcp.form.as_mut() else { return };
         let Some(id) = form.typing.take() else { return };
-        form.set(&id, &text);
-        self.mcp.field.update(cx, |f, cx| {
-            f.set_menu_open(false);
-            f.set_text("", cx);
-        });
+        if id == NEW_VALUE {
+            // New Secret…'s value stays in its field, for Store
+            self.mcp.value.update(cx, |f, _| f.set_menu_open(false));
+        } else {
+            form.set(&id, &text);
+            self.mcp.field.update(cx, |f, cx| {
+                f.set_menu_open(false);
+                f.set_text("", cx);
+            });
+        }
         self.focus_pages = true;
         self.rebuild(false);
         if by != 0 {
@@ -606,7 +734,13 @@ impl SettingsView {
                 }
             }
             _ => {
-                let Some(s) = secret_ix(id).and_then(|i| d.secrets.get_mut(i)) else { return };
+                let Some(i) = secret_ix(id) else { return };
+                // VEL-105 step 4: New Secret… opens its form, the secret as it was (Swift's `pick`)
+                if options.get(k).map(String::as_str) == Some(NEW_OPTION) {
+                    self.new_secret(i, cx);
+                    return;
+                }
+                let Some(s) = d.secrets.get_mut(i) else { return };
                 s.secret = if k == 0 { String::new() } else { options.get(k).cloned().unwrap_or_default() };
             }
         }
@@ -651,8 +785,142 @@ impl SettingsView {
                 }
             }
             "mcp.edit.secret.add" => self.add_secret(cx),
+            NEW_CANCEL => self.cancel_new_secret(cx),
+            NEW_STORE => self.store_new_secret(cx),
             _ => {}
         }
+    }
+
+    // ---- VEL-105 step 4: New Secret…
+
+    /// the masked field let go of, its words gone (the form went, or the secret's in)
+    fn clear_value(&mut self, cx: &mut Context<Self>) {
+        self.mcp.value.update(cx, |f, cx| {
+            f.set_menu_open(false);
+            f.set_text("", cx);
+        });
+    }
+
+    /// New Secret… for the `i`th header's or variable's row (Return on its secret, or the choice): its form under the
+    /// row, named for the server and the header, the keys typing its value (Swift's `newSecret(for:)`).
+    pub fn new_secret(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.typing_in().is_some() {
+            self.leave_field(0, cx);
+        }
+        let Some(form) = self.mcp.form.as_mut() else { return };
+        let Some(s) = form.draft.secrets.get(i) else { return };
+        if form.new_secret.as_ref().is_some_and(|n| n.busy) {
+            return;
+        }
+        let name = suggested_secret(&form.draft.name, &s.key, form.draft.transport == Transport::Stdio);
+        form.new_secret = Some(NewSecret { row: i, name, ..Default::default() });
+        self.clear_value(cx);
+        self.rebuild(false);
+        self.land(NEW_VALUE, cx);
+        self.start_typing(NEW_VALUE, cx);
+    }
+
+    /// Cancel, or Esc in its form: it goes, the value with it, the keys back on its row's secret.
+    pub fn cancel_new_secret(&mut self, cx: &mut Context<Self>) {
+        if self.typing_in().is_some() {
+            self.leave_field(0, cx);
+        }
+        let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.take()) else { return };
+        self.clear_value(cx);
+        self.focus_pages = true;
+        self.rebuild(false);
+        self.land(&format!("mcp.edit.secret.{}.value", n.row), cx);
+    }
+
+    /// The value as it's typed: only how long it is reaches the form (its dots).
+    fn value_changed(&mut self, cx: &mut Context<Self>) {
+        let typed = self.mcp.value.read(cx).value().chars().count();
+        let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) else { return };
+        n.typed = typed;
+        n.problem = None;
+        self.rebuild(false);
+        cx.notify();
+    }
+
+    /// VoiceOver's value for the field (SetValue): into the masked field, never the form.
+    pub(crate) fn set_new_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.mcp.value.update(cx, |f, cx| f.set_text(value, cx));
+        self.value_changed(cx);
+    }
+
+    /// Return in the value: Store, once it would be taken; else on to the next row.
+    fn value_return(&mut self, cx: &mut Context<Self>) {
+        if self.mcp.form.as_ref().and_then(|f| f.new_secret.as_ref()).is_some_and(NewSecret::can_store) {
+            self.leave_field(0, cx);
+            self.store_new_secret(cx);
+        } else {
+            self.leave_field(1, cx);
+        }
+    }
+
+    /// Store: sealed on this Mac and sent (the board's `store_secret`), the form waiting for core (`follow_new_secret`);
+    /// one that can't start says why under it.
+    pub fn store_new_secret(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = self.mcp.form.as_ref().and_then(|f| f.new_secret.clone()) else { return };
+        if !n.can_store() {
+            return;
+        }
+        if self.typing_in().is_some() {
+            self.leave_field(0, cx);
+        }
+        let value = self.mcp.value.read(cx).value().to_string();
+        let draft = SecretDraft { name: n.name.clone(), value, request: None, thread: None, access: handles(&n.access) };
+        let r = self.board.borrow_mut().store_secret(draft);
+        if r.is_ok() {
+            self.mcp.storing = Some(n.name.clone());
+        }
+        if let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) {
+            match r {
+                Ok(()) => {
+                    n.busy = true;
+                    n.problem = None;
+                }
+                Err(why) => n.problem = Some(why),
+            }
+        }
+        self.rebuild(false);
+        cx.notify();
+    }
+
+    /// Each half second (`follow`): what New Secret…'s store came to. In: the form goes, the value with it, and its row's
+    /// secret is the new one, the keys back on it (Swift's `stored(for:)`), the line under the page saying so. Turned
+    /// down: the form stays with core's words. The form gone by then: only the line.
+    pub(crate) fn follow_new_secret(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.mcp.storing.clone() else { return };
+        let Some(done) = self.board.borrow_mut().take_secret_stored_named(&name) else { return };
+        self.mcp.storing = None;
+        let open = self.mcp.form.as_ref().and_then(|f| f.new_secret.as_ref()).filter(|n| n.busy && n.name == name).map(|n| n.row);
+        match (done.result, open) {
+            (Ok(made), Some(row)) => {
+                self.clear_value(cx);
+                if let Some(form) = self.mcp.form.as_mut() {
+                    form.new_secret = None;
+                    form.problem = None;
+                    if let Some(s) = form.draft.secrets.get_mut(row) {
+                        s.secret = made.item.clone();
+                    }
+                }
+                self.status = Some(made.said());
+                self.read_board();
+                self.rebuild(false);
+                self.land(&format!("mcp.edit.secret.{row}.value"), cx);
+            }
+            (Ok(made), None) => self.status = Some(made.said()),
+            (Err(why), Some(_)) => {
+                if let Some(n) = self.mcp.form.as_mut().and_then(|f| f.new_secret.as_mut()) {
+                    n.busy = false;
+                    n.problem = Some(why);
+                }
+                self.rebuild(false);
+            }
+            (Err(why), None) => self.status = Some(format!("Couldn't store {name}: {why}")),
+        }
+        cx.notify();
     }
 
     /// Add Header (Add Variable): a row, its name typed in at once (a first header is already Authorization).
@@ -722,7 +990,8 @@ impl SettingsView {
             return None;
         };
         if form.typing.is_some() {
-            if self.mcp.field.focus_handle(cx).is_focused(window) {
+            let field = if form.typing.as_deref() == Some(NEW_VALUE) { &self.mcp.value } else { &self.mcp.field };
+            if field.focus_handle(cx).is_focused(window) {
                 if s.key == "enter" && s.mods == next_actions::CMD {
                     self.leave_field(0, cx);
                     self.save_form(cx);
@@ -733,7 +1002,10 @@ impl SettingsView {
             // the field let go of the keys some other way (a click): its words stay
             self.leave_field(0, cx);
         }
+        let new_open = self.mcp.form.as_ref().is_some_and(|f| f.new_secret.is_some());
         match s.key.as_str() {
+            // VEL-105 step 4: New Secret…'s form is in the way first
+            "escape" if plain && new_open => self.cancel_new_secret(cx),
             "escape" if plain => self.cancel_form(cx),
             "enter" if s.mods == next_actions::CMD => self.save_form(cx),
             "delete" if plain => {
@@ -753,12 +1025,17 @@ impl SettingsView {
             return Some(vec![("Return", "remove"), ("Esc", "cancel")]);
         }
         let form = self.mcp.form.as_ref().filter(|_| self.side == Side::Page)?;
-        if form.typing.is_some() {
-            return Some(vec![("Return", "next"), ("↑↓", "rows"), ("Esc", "done typing"), ("⌘Return", "save")]);
+        match form.typing.as_deref() {
+            Some(NEW_VALUE) => return Some(vec![("Return", "store"), ("↑↓", "rows"), ("Esc", "cancel")]),
+            Some(id) if id.starts_with("mcp.edit.new.") => return Some(vec![("Return", "next"), ("↑↓", "rows"), ("Esc", "cancel")]),
+            Some(_) => return Some(vec![("Return", "next"), ("↑↓", "rows"), ("Esc", "done typing"), ("⌘Return", "save")]),
+            None => {}
         }
+        let new_secret = self.stop_id().and_then(secret_value_ix).is_some();
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         let mut h = match here {
             Some(Kind::Field { .. }) => vec![("↑↓", "rows"), ("Return", "type")],
+            Some(Kind::Choice { .. }) if new_secret => vec![("↑↓", "rows"), ("←→", "change"), ("Return", "new secret")],
             Some(Kind::Choice { .. }) => vec![("↑↓", "rows"), ("←→", "change")],
             Some(Kind::Toggle { .. }) => vec![("↑↓", "rows"), ("Return", "turn on or off")],
             Some(Kind::Button { .. }) => vec![("↑↓", "rows"), ("Return", "press")],
@@ -776,7 +1053,7 @@ impl SettingsView {
         let id = self.rows.get(ix).and_then(|r| r.id.clone()).unwrap_or_default();
         let typing = self.typing_in() == Some(id.as_str());
         let words: AnyElement = if typing {
-            div().flex_1().min_w_0().child(self.mcp.field.clone()).into_any_element()
+            div().flex_1().min_w_0().child(if id == NEW_VALUE { self.mcp.value.clone() } else { self.mcp.field.clone() }).into_any_element()
         } else if value.is_empty() {
             div().flex_1().min_w_0().truncate().text_color(p.faint).child(placeholder).into_any_element()
         } else {
@@ -984,6 +1261,7 @@ impl SettingsView {
             });
             self.focus_pages = true;
         }
+        self.clear_value(cx);
         self.mcp.github = false;
         self.mcp.removing = None;
     }
@@ -992,7 +1270,8 @@ impl SettingsView {
     pub(crate) fn mcp_focus(&mut self, window: &mut Window, cx: &mut App) {
         if self.mcp.focus_field {
             self.mcp.focus_field = false;
-            window.focus(&self.mcp.field.focus_handle(cx));
+            let field = if self.typing_in() == Some(NEW_VALUE) { &self.mcp.value } else { &self.mcp.field };
+            window.focus(&field.focus_handle(cx));
         }
     }
 }
@@ -1246,10 +1525,123 @@ mod tests {
         assert!(acts(&f).is_empty());
     }
 
+    /// VEL-105 step 4: Swift's `suggestedSecret` and SecretSheet's name rule.
+    #[test]
+    fn a_new_secrets_name_is_swifts_and_the_vault_takes_it() {
+        assert_eq!(suggested_secret("linear", "Authorization", false), "LINEAR_TOKEN");
+        assert_eq!(suggested_secret("linear", "X-API-Key", false), "LINEAR_X_API_KEY");
+        assert_eq!(suggested_secret("", "", false), "MCP_TOKEN");
+        assert_eq!(suggested_secret("my-server", "", false), "MY_SERVER_TOKEN");
+        assert_eq!(suggested_secret("linear", "linear_api_key", true), "LINEAR_API_KEY", "a variable's own");
+        assert_eq!(suggested_secret("git", "", true), "GIT_TOKEN");
+        for ok in ["LINEAR_TOKEN", "_x", "linear.work", "a-b"] {
+            assert!(valid_secret_name(ok), "{ok}");
+        }
+        for no in ["", "1ABC", "A B", "-x", "A/B"] {
+            assert!(!valid_secret_name(no), "{no}");
+        }
+    }
+
+    /// linear's form, signed in with a header, the keys on its secret.
+    fn on_a_headers_secret<'a>(cx: &'a mut TestAppContext, name: &str) -> Opened<'a> {
+        let (f, v, cx) = open(cx, name, pb::member::Role::ROLE_OWNER);
+        press(cx, "down enter");
+        press(cx, "down down right");
+        press(cx, "down down");
+        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.0.value"));
+        (f, v, cx)
+    }
+
+    fn new_secret(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Option<NewSecret> {
+        v.read_with(cx, |v, _| v.mcp_form().and_then(|f| f.new_secret.clone()))
+    }
+
+    /// Return on a header's secret opens New Secret… under it, named for the server, the keys in its value; Return there
+    /// stores it (core never hears the value), and once core has it the row's secret is the new one.
+    #[gpui::test]
+    fn new_secret_stores_into_the_vault_and_picks_it_for_its_row(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret");
+        let value = v.read_with(cx, |v, _| v.rows().iter().find(|r| r.id.as_deref() == Some("mcp.edit.secret.0.value")).cloned()).unwrap();
+        let Kind::Choice { options, .. } = &value.kind else { panic!("{value:?}") };
+        assert_eq!(options.last().map(String::as_str), Some(NEW_OPTION), "last among its choices, as Swift's picker");
+        press(cx, "enter");
+        assert_eq!(new_secret(&v, cx).map(|n| (n.row, n.name)), Some((0, "LINEAR_TOKEN".into())), "named for the server and its header");
+        assert_eq!(v.read_with(cx, |v, _| v.typing_in().map(str::to_string)).as_deref(), Some(NEW_VALUE), "the keys in its value");
+        let ids: Vec<String> = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| r.id.clone()).collect());
+        let at0 = ids.iter().position(|i| i == "mcp.edit.secret.0.value").unwrap();
+        assert_eq!(&ids[at0 + 1..at0 + 6], [NEW_NAME, NEW_VALUE, NEW_ACCESS, NEW_CANCEL, NEW_STORE], "in place, under its row");
+        cx.simulate_input("lin_123");
+        cx.run_until_parked();
+        assert_eq!(new_secret(&v, cx).map(|n| n.typed), Some(7));
+        let shown = v.read_with(cx, |v, _| v.rows().iter().find(|r| r.id.as_deref() == Some(NEW_VALUE)).cloned()).unwrap();
+        assert!(matches!(&shown.kind, Kind::Field { value, .. } if value == "\u{2022}".repeat(7).as_str()), "dots, never its words: {shown:?}");
+        let tree = cx.update(|_, cx| v.read(cx).fragment(cx));
+        let said: Vec<String> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::PasswordInput).map(|(_, n)| n.value().unwrap_or_default().to_string()).collect();
+        assert_eq!(said, ["\u{2022}".repeat(7)], "a password field, said as dots");
+        assert!(!format!("{:?}", v.read_with(cx, |v, _| v.mcp_form().cloned())).contains("lin_123"), "the value isn't in the form");
+        press(cx, "enter");
+        let all = acts(&f);
+        assert_eq!(all.last().map(String::as_str), Some("StoreSecret LINEAR_TOKEN"));
+        assert!(!all.iter().any(|a| a.contains("lin_123")), "core never hears the value");
+        assert_eq!(new_secret(&v, cx).map(|n| n.busy), Some(true), "waiting for core");
+        v.update(cx, |v, cx| v.follow_new_secret(cx));
+        assert_eq!(new_secret(&v, cx), None, "in: the form goes");
+        assert_eq!(draft(&v, cx).secrets[0].secret, "LINEAR_TOKEN", "the row's secret is the new one");
+        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.0.value"), "the keys back on it");
+        assert_eq!(v.read_with(cx, |v, _| v.status().map(str::to_string)).as_deref(), Some("Stored LINEAR_TOKEN v1 in the vault"));
+        assert_eq!(v.read_with(cx, |v, cx| v.mcp.value.read(cx).value().to_string()), "", "the value went with it");
+        assert!(f.borrow_mut().take_secret_stored().is_none(), "its answer taken, once");
+    }
+
+    /// ←→ go round the vault's secrets, never onto New Secret…; Esc in its value closes it, the server's form stays.
+    #[gpui::test]
+    fn arrows_skip_new_secret_and_esc_cancels_it(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret-keys");
+        for _ in 0..12 {
+            press(cx, "right");
+        }
+        assert!(new_secret(&v, cx).is_none(), "→ never opens it");
+        assert_ne!(draft(&v, cx).secrets[0].secret, NEW_OPTION);
+        assert!(!draft(&v, cx).secrets[0].secret.is_empty(), "on the last of the vault's");
+        press(cx, "enter");
+        cx.simulate_input("abc");
+        press(cx, "escape");
+        assert_eq!(new_secret(&v, cx), None, "Esc in the value: its form goes");
+        assert_eq!((at(&v, cx).as_deref(), v.read_with(cx, |v, _| v.mcp_form().is_some())), (Some("mcp.edit.secret.0.value"), true), "on its row, the server's form still open");
+        assert_eq!(v.read_with(cx, |v, cx| v.mcp.value.read(cx).value().to_string()), "", "what was typed is gone");
+        // the menu's New Secret… opens it too
+        let k = v.read_with(cx, |v, _| match &v.rows().iter().find(|r| r.id.as_deref() == Some("mcp.edit.secret.0.value")).unwrap().kind {
+            Kind::Choice { options, .. } => options.len() - 1,
+            _ => unreachable!(),
+        });
+        v.update(cx, |v, cx| v.mcp_choose("mcp.edit.secret.0.value", k, cx));
+        assert!(new_secret(&v, cx).is_some(), "picked from the menu: open");
+        press(cx, "escape");
+        press(cx, "escape");
+        assert!(v.read_with(cx, |v, _| v.mcp_form().is_none()), "Esc again cancels the server's form");
+        assert!(!acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "nothing stored");
+    }
+
+    /// Core turning it down: the form stays with core's words, and Store can go again.
+    #[gpui::test]
+    fn a_refused_new_secret_stays_with_cores_words(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret-refused");
+        f.borrow_mut().refuse_writes(Some("No machine may open it"));
+        press(cx, "enter");
+        cx.simulate_input("lin_123");
+        press(cx, "enter");
+        v.update(cx, |v, cx| v.follow_new_secret(cx));
+        let n = new_secret(&v, cx).expect("the form stays");
+        assert_eq!((n.busy, n.problem.as_deref()), (false, Some("No machine may open it")));
+        assert!(n.can_store(), "Store can go again, the value still typed");
+        assert!(v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(t) if t == "No machine may open it"))), "said under it");
+        assert_eq!(draft(&v, cx).secrets[0].secret, "", "the row's secret as it was");
+    }
+
     #[test]
     fn the_forms_rows_are_swifts_stops_in_order() {
         let data = Data { secrets: next_board::fixture().borrow().secrets(), ..Default::default() };
-        let form = McpForm { original: None, draft: McpDraft::default(), typing: None, problem: None };
+        let form = McpForm { original: None, draft: McpDraft::default(), typing: None, problem: None, new_secret: None };
         let ids: Vec<String> = form_rows(&form, &data).into_iter().filter_map(|r| r.id).collect();
         assert_eq!(ids, ["mcp.edit.name", "mcp.edit.transport", "mcp.edit.url", "mcp.edit.auth", "mcp.edit.nodes.all", "mcp.edit.cancel", "mcp.edit.save"]);
         let mut edit = form.clone();

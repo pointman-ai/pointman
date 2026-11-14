@@ -179,6 +179,8 @@ pub struct Root {
     chart_windows: Vec<(String, AnyWindowHandle)>,
     /// dd-files: a secret ask's Add it, its form waiting for the frame (secret_form.rs)
     secret_wanted: Option<secret_form::Asked>,
+    /// VEL-105: the secrets this window's form is storing, by name: it takes only their answers (Settings takes its own)
+    secrets_storing: Vec<String>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
@@ -407,6 +409,7 @@ impl Root {
             settings_window: None,
             chart_windows: vec![],
             secret_wanted: None,
+            secrets_storing: vec![],
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,

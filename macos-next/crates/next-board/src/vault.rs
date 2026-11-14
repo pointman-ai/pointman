@@ -101,6 +101,12 @@ impl FixtureBoard {
         (!self.writes.secrets.is_empty()).then(|| self.writes.secrets.remove(0))
     }
 
+    /// VEL-105: the first answer for `name`, the others left for whoever stored them.
+    pub(crate) fn fixture_take_secret_named(&mut self, name: &str) -> Option<SecretStored> {
+        let at = self.writes.secrets.iter().position(|s| s.name == name)?;
+        Some(self.writes.secrets.remove(at))
+    }
+
     /// The secret ask on `post`, answered by you.
     fn answer_secret_ask(&mut self, post: &str) {
         let me = crate::Board::me(self);
@@ -154,5 +160,18 @@ mod tests {
         b.refuse_writes(Some("No machine may open it"));
         b.store_secret(SecretDraft { name: "X".into(), value: "y".into(), ..Default::default() }).unwrap();
         assert_eq!(b.take_secret_stored().map(|s| s.result), Some(Err("No machine may open it".into())));
+    }
+
+    /// VEL-105: a window takes only its own store's answer by name; another's stays for it.
+    #[test]
+    fn a_store_taken_by_name_leaves_the_others() {
+        let mut b = FixtureBoard::new();
+        for name in ["A", "B"] {
+            b.store_secret(SecretDraft { name: name.into(), value: "v".into(), ..Default::default() }).unwrap();
+        }
+        assert_eq!(b.take_secret_stored_named("B").map(|s| s.name).as_deref(), Some("B"));
+        assert_eq!(b.take_secret_stored_named("B"), None, "once");
+        assert_eq!(b.take_secret_stored_named("C"), None);
+        assert_eq!(b.take_secret_stored().map(|s| s.name).as_deref(), Some("A"), "A's still there");
     }
 }

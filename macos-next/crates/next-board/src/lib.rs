@@ -1842,6 +1842,13 @@ pub trait Board {
         false
     }
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 4: Settings' New Secret… (next-settings mcp_form.rs)
+    /// What the store of `name` came to, the first not yet taken, leaving every other name's: each window takes only
+    /// the stores it started (Settings' New Secret…, the main window's secret form), so neither takes the other's.
+    fn take_secret_stored_named(&mut self, _name: &str) -> Option<vault::SecretStored> {
+        None
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -3882,6 +3889,11 @@ impl Board for FixtureBoard {
         self.fixture_take_security_said()
     }
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 4: Settings' New Secret…
+    fn take_secret_stored_named(&mut self, name: &str) -> Option<vault::SecretStored> {
+        self.fixture_take_secret_named(name)
+    }
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

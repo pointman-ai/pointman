@@ -79,6 +79,7 @@ impl Root {
                         a.busy = true;
                     }
                     self.status = format!("Storing {} in the vault…", a.name);
+                    self.secrets_storing.push(a.name.clone());
                 }
                 Err(why) => s.error = Some(why),
             }
@@ -91,7 +92,15 @@ impl Root {
         if let Some(a) = self.secret_wanted.take() {
             self.open_secret_form(a, window, cx);
         }
-        let Some(done) = self.board.borrow_mut().take_secret_stored() else { return };
+        // VEL-105: only the answers to this window's own stores; Settings' New Secret… takes its own (mcp_form.rs)
+        let done = {
+            let mut b = self.board.borrow_mut();
+            self.secrets_storing.iter().find_map(|n| b.take_secret_stored_named(n))
+        };
+        let Some(done) = done else { return };
+        if let Some(at) = self.secrets_storing.iter().position(|n| *n == done.name) {
+            self.secrets_storing.remove(at);
+        }
         let ours = self.sheet.as_ref().is_some_and(|s| s.kind == Kind::Secret && s.secret.as_ref().is_some_and(|a| a.name == done.name && a.busy));
         match done.result {
             Ok(made) => {
