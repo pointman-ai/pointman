@@ -4,7 +4,8 @@
 //! `move_pane`, `close_pane` or `set_pane`, or another of your devices that shares it. What an agent changed
 //! (next_board::arranged) waits for the app (`take_arranged`), as your settings allow (`app.panes.agents`,
 //! `app.panes.blocked`). A pane the person closes here goes from core's layout too (UpdatePaneLayout at the version
-//! read; a 409 reads it again, up to 3 times), so `read_pane_layout` shows the agent what's on the screen.
+//! read; a 409 reads it again, up to 3 times), so `read_pane_layout` shows the agent what's on the screen; only from a
+//! device's layout, never the shared one a token with no device reads (VEL-139).
 //!
 //! GetPaneLayout isn't one of the client's reads: core gives the first device to read it the layout from before
 //! panes went per device (`claim`), so it's held as a write is (guard.rs). With writes held to a thread or none,
@@ -208,16 +209,20 @@ pub(crate) fn take(shared: &Shared) -> Vec<Arranged> {
 }
 
 /// The person closed a panel an agent opened (`spec`): this device's layout without it, saved on the writer in its
-/// turn, at the version read then. Not in the layout (gone already): nothing goes.
+/// turn, at the version read then. Not in the layout (gone already): nothing goes. VEL-139: as a save, only over a
+/// layout core read as a device's (`a_devices`); read as no device's, the shared one the CLI and nodes use stays as it
+/// is, and the pane closes on this Mac only.
 pub(crate) fn closed(shared: &Arc<Shared>, client: &Client, spec: &Map<String, Value>) {
-    if shared.state.lock().unwrap().layout.now.as_ref().and_then(|l| arranged::without(l, spec)).is_none() {
+    let ours = |l: &Value| a_devices(l) && arranged::without(l, spec).is_some();
+    if !shared.state.lock().unwrap().layout.now.as_ref().is_some_and(ours) {
         return;
     }
     let spec = spec.clone();
     send_work(shared, client, Work::Run {
         run: Box::new(move |shared, client| {
             for _ in 0..TRIES {
-                let Some(now) = shared.state.lock().unwrap().layout.now.clone() else { return Ok(Value::Null) };
+                let now = shared.state.lock().unwrap().layout.now.clone();
+                let Some(now) = now.filter(a_devices) else { return Ok(Value::Null) };
                 let Some(after) = arranged::without(&now, &spec) else { return Ok(Value::Null) };
                 let req = json!({"version": arranged::version(&now), "windows": arranged::windows(&after)});
                 match call::<Value>(client, "UpdatePaneLayout", req) {
@@ -272,6 +277,12 @@ mod tests {
             many => json!({"split": {"axis": "AXIS_H", "children": many.iter().map(|p| json!({"pane": p})).collect::<Vec<_>>()}}),
         };
         json!({"version": version, "updatedBy": {"id": by}, "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": root}]}]})
+    }
+
+    /// `l` as core reads it for a device of yours: this Mac's own, or (`shares`) the one your devices that share use
+    fn on_device(mut l: Value, shares: bool) -> Value {
+        l["device"] = json!({"id": "dev_9", "name": "James's Mac mini", "shares": shares});
+        l
     }
 
     struct Core {
@@ -398,7 +409,7 @@ mod tests {
     #[test]
     fn a_pane_closed_here_goes_from_cores_layout_at_its_version_and_again_after_a_409() {
         let (a, b_) = (page("https://a.test", "velocity"), page("https://b.test", "velocity"));
-        let (core, url, _) = core(layout(7, "mem_20805", &[a.clone(), b_.clone()]));
+        let (core, url, _) = core(on_device(layout(7, "mem_20805", &[a.clone(), b_.clone()]), false));
         core.conflicts.store(1, Ordering::SeqCst);
         let mut b = board(&url, Writes::All);
         until("the layout read", || held(&b) == Some(7));
@@ -414,6 +425,39 @@ mod tests {
         b.arranged_closed(a.as_object().unwrap());
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(core.saves.lock().unwrap().len(), 2);
+    }
+
+    /// VEL-139: read as no device's (the shared layout the CLI and nodes use), a pane closed here closes on this Mac
+    /// only: nothing is sent, and nothing says it failed.
+    #[test]
+    fn a_pane_closed_here_leaves_the_shared_layout_alone_when_core_names_no_device() {
+        let (a, b_) = (page("https://a.test", "velocity"), page("https://b.test", "velocity"));
+        let (core, url, seen) = core(layout(7, "mem_20805", &[a.clone(), b_.clone()]));
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(7));
+        b.arranged_closed(a.as_object().unwrap());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(core.saves.lock().unwrap().is_empty(), "nothing sent over the shared layout");
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "PATCH" && p.contains("/layout")));
+        assert_eq!(b.take_refused(), Vec::<String>::new());
+        assert_eq!(held(&b), Some(7), "core's layout as it was read");
+    }
+
+    /// VEL-139: read as the layout your devices that share use (this Mac is a device that shares), a pane closed here
+    /// goes from it, as a save does: it's this device's layout too.
+    #[test]
+    fn a_pane_closed_here_goes_from_the_layout_your_devices_share_when_this_mac_shares() {
+        let (a, b_) = (page("https://a.test", "velocity"), page("https://b.test", "velocity"));
+        let (core, url, _) = core(on_device(layout(3, "mem_20805", &[a.clone(), b_.clone()]), true));
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(3));
+        b.arranged_closed(a.as_object().unwrap());
+        until("the save", || core.saves.lock().unwrap().len() == 1);
+        let saves = core.saves.lock().unwrap().clone();
+        assert_eq!(saves[0]["version"], json!(3));
+        assert_eq!(saves[0]["windows"][0]["tabs"][0]["root"], json!({"pane": b_}));
+        until("the answer kept", || held(&b) == Some(4));
+        assert_eq!(b.take_refused(), Vec::<String>::new());
     }
 
     #[test]
