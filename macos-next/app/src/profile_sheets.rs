@@ -298,6 +298,21 @@ mod tests {
             assert_eq!(r.sheet.as_ref().map(|s| s.at), Some(1), "the keys in Folder");
             assert!(!r.sheet_can_go(cx), "nothing changed: Save off");
         });
+        // its nine fields, Cancel and Save each a node of its own in the tree (velocity, 59489)
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, cx| {
+            use super::super::sheets::{A_SHEET_CANCEL, A_SHEET_GO, field_node};
+            let mut nodes = vec![];
+            r.sheet_nodes(&mut nodes, cx);
+            let ids: Vec<u64> = nodes.iter().map(|(n, _)| n.0).collect();
+            let mut once = ids.clone();
+            once.sort();
+            once.dedup();
+            assert_eq!(once.len(), ids.len(), "no node twice: {ids:?}");
+            assert!((0..9).all(|i| ids.contains(&field_node(i))) && ids.contains(&A_SHEET_CANCEL) && ids.contains(&A_SHEET_GO), "{ids:?}");
+            let tools = nodes.iter().find(|(n, _)| n.0 == field_node(4)).map(|(_, n)| (n.role(), n.label().unwrap_or_default().to_string()));
+            assert_eq!(tools, Some((next_ui::accesskit::Role::ComboBox, "Tools".to_string())));
+        });
         root.update(cx, |r, cx| r.agent_cycle(4, 1, cx));
         root.update(cx, |r, cx| {
             let f = r.sheet.as_ref().unwrap().fields[7].clone();
