@@ -269,10 +269,18 @@ pub mod loads {
         });
     }
 
-    /// The app is answering (a page panel's poll): once it has for 15 s since the mark, the mark goes.
+    /// The app is answering (a page panel's poll, the window's frame): once it has for 15 s since the mark, the mark goes.
     pub fn tick(now: Instant) {
         let due = STATE.with(|s| s.borrow().since.is_some_and(|t| now.duration_since(t) >= ANSWERING));
         if due {
+            clear();
+        }
+    }
+
+    /// The app is quitting cleanly (⌘Q, Quit in the Dock): it was answering, so the mark this launch made goes, and the
+    /// next launch doesn't say it stopped responding. One a frozen launch left stays: this launch made none.
+    pub fn quitting() {
+        if STATE.with(|s| s.borrow().since.is_some()) {
             clear();
         }
     }
@@ -287,6 +295,9 @@ pub struct Shown {
     pub loading: bool,
     pub back: bool,
     pub forward: bool,
+    /// a page of it has come (its first load committed): until then its view stays hidden, so the panel shows its own
+    /// background and what's loading, not WebKit's white before anything paints
+    pub painted: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -385,6 +396,14 @@ mod mac {
                         unsafe { web.loadRequest(&request) };
                     }
                     LinkGoes::Page => handler.call((WKNavigationActionPolicy::Allow,)),
+                }
+            }
+
+            /// The page's content has started to come: from now it draws the page, not a blank white view.
+            #[unsafe(method(webView:didCommitNavigation:))]
+            fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if let Some(p) = page_of(web) {
+                    p.painted.set(true);
                 }
             }
 
@@ -603,6 +622,8 @@ mod mac {
         hid_by: Cell<&'static str>,
         shown_n: Cell<u32>,
         hidden_n: Cell<u32>,
+        /// its first page has committed (`Shown::painted`): it shows only from then
+        painted: Cell<bool>,
     }
 
     impl Page {
@@ -623,6 +644,7 @@ mod mac {
                 hid_by: Cell::new("never shown"),
                 shown_n: Cell::new(0),
                 hidden_n: Cell::new(0),
+                painted: Cell::new(false),
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -686,6 +708,11 @@ mod mac {
             let Some(now) = self.placed.get() else { return };
             if !now.shows() || self.covered.get() {
                 self.hid_by.set(if self.covered.get() { "covered" } else { "none of it shows" });
+                self.hide();
+                return;
+            }
+            if !self.painted.get() {
+                self.hid_by.set("nothing painted yet");
                 self.hide();
                 return;
             }
@@ -843,6 +870,7 @@ mod mac {
                     loading: w.isLoading(),
                     back: w.canGoBack(),
                     forward: w.canGoForward(),
+                    painted: self.painted.get(),
                 }
             }
         }
@@ -949,6 +977,8 @@ mod mac {
 
     /// Ends a frame of the window GPUI's view `gpui` is in: a page there this frame didn't draw is hidden.
     pub fn sweep_view(gpui: &NSView) {
+        // the app is answering: the pages-loading mark's 15 s run on, with no page panel left open too (Swift's timer)
+        loads::tick(std::time::Instant::now());
         let frame = FRAME.with(|f| f.get());
         for p in live() {
             if p.is_on(gpui) && p.drawn.get() != frame {
@@ -1380,6 +1410,21 @@ mod tests {
         assert!(!mark.exists());
         loads::starting(t + loads::ANSWERING * 2);
         assert!(!mark.exists(), "once a launch, as Swift's");
+        // ⌘Q inside the 15 s: the app was answering, so the next launch loads its pages by itself
+        loads::use_path(Some(mark.clone()));
+        loads::starting(t);
+        loads::tick(t + loads::ANSWERING / 2);
+        assert!(mark.exists());
+        loads::quitting();
+        assert!(!mark.exists(), "a clean quit takes this launch's mark");
+        loads::use_path(Some(mark.clone()));
+        assert!(loads::automatic(), "the launch after a clean quit loads its pages");
+        // a frozen launch's mark stays through a launch that quits without loading a page
+        loads::starting(t);
+        loads::use_path(Some(mark.clone()));
+        assert!(!loads::automatic());
+        loads::quitting();
+        assert!(mark.exists(), "this launch marked nothing: the frozen one's mark stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
