@@ -45,7 +45,7 @@ use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, R
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use pages::{Item, Page};
-use rows::{Data, Kind, Row, Tone};
+use rows::{Data, Kind, Row, RowButton, Tone};
 
 // this screen's node ids: 150,000-159,999
 const A_ROOT: u64 = 150_000;
@@ -74,6 +74,8 @@ const A_THEME0: u64 = 150_500;
 const A_OPTION0: u64 = 151_000;
 /// + the row's place on the page
 const A_ROW0: u64 = 152_000;
+/// VEL-105: the buttons of the page's rows of buttons (`Kind::Buttons`), in the page's order, past the rows' own ids
+const A_BTN0: u64 = 159_000;
 const A_END: u64 = 160_000;
 
 /// How often it looks at the board's version.
@@ -566,6 +568,7 @@ impl SettingsView {
             self.data.awake.open = None;
             self.data.awake.asking = false;
             self.data.awake.editing = None;
+            self.data.awake.removed = None;
             self.security_show(page);
             self.account_show(page);
             self.agents_show();
@@ -685,6 +688,12 @@ impl SettingsView {
             // the MCP server form's and the Extensions page's (mcp_form.rs)
             Kind::Field { .. } => self.start_typing(row.id.as_deref().unwrap_or_default(), cx),
             Kind::Button { .. } => self.press_button(row.id.as_deref().unwrap_or_default(), cx),
+            // VEL-105: a row of buttons presses its picked one
+            Kind::Buttons { buttons, picked } => {
+                if let Some(b) = buttons.get(picked).filter(|b| b.enabled) {
+                    self.press_button(&b.id, cx);
+                }
+            }
             Kind::Info { .. } if row.id.as_deref().is_some_and(rows::opens) => self.open_today(cx),
             Kind::Info { .. } => {
                 self.open_row(row.id.as_deref().unwrap_or_default(), cx);
@@ -723,8 +732,12 @@ impl SettingsView {
         }
         // the editor is under Times, below a window's fold: Times at the top, as if scrolled there. A reveal can't do
         // it yet: rows a rebuild made have no height until they're drawn, so it leaves the page at its top.
+        // Its header's own space above it is scrolled past too, so Times sits under the title as a page's first
+        // section does (row_el: XL + XS above a header that isn't first; loupe saw an empty band)
         if let Some(ix) = self.rows.iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")) {
-            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+            // a point is the zoom's pixels (pt: a rem is 16 px at 100%, and the zoom is the rem size)
+            let above = px((Space::XL + Space::XS) * next_theme::zoom::snap(self.settings.zoom));
+            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: above });
         }
         true
     }
@@ -737,6 +750,7 @@ impl SettingsView {
             self.data.awake.open = Some(m);
             self.data.awake.asking = false;
             self.data.awake.editing = None;
+            self.data.awake.removed = None;
             self.rebuild(false);
             self.stop = self.stops().first().copied();
             self.reveal();
@@ -766,7 +780,7 @@ impl SettingsView {
             "escape" if self.data.awake.asking => self.awake_act(awake::Act::Fold(false), cx),
             "escape" if several => {
                 // back to the list, the keys on the machine
-                self.data.awake = awake::Here { open: None, asking: false, editing: None, ..self.data.awake.clone() };
+                self.data.awake = awake::Here { open: None, asking: false, editing: None, removed: None, ..self.data.awake.clone() };
                 self.rebuild(false);
                 let all = next_board::awake::machines(&self.data.nodes);
                 let id = match all.iter().position(|m| *m == machine) {
@@ -801,6 +815,8 @@ impl SettingsView {
                 let ended = matches!(edit, next_board::awake::Edit::Session(None)) && self.stop_id() == Some("machines.session");
                 let from_row = matches!(edit, next_board::awake::Edit::Session(Some(_))) && self.stop_id() == Some("machines.untilrow");
                 self.data.awake.asking &= !from_row;
+                // another change: a removed time's Undo line goes
+                self.data.awake.removed = None;
                 let r = self.board.borrow_mut().keep_awake(&machine, edit);
                 self.status = r.err();
                 self.read_board();
@@ -1740,6 +1756,26 @@ impl SettingsView {
         }
     }
 
+    /// VEL-105: where a row of buttons' node ids start: each button of the page's rows of buttons has one, in order.
+    pub(crate) fn button_base(&self, ix: usize) -> u64 {
+        let before = &self.rows[..ix.min(self.rows.len())];
+        A_BTN0 + before.iter().map(|r| if let Kind::Buttons { buttons, .. } = &r.kind { buttons.len() as u64 } else { 0 }).sum::<u64>()
+    }
+
+    /// The row and button the `k`th of the page's rows' buttons is.
+    fn button_at(&self, k: u64) -> Option<(usize, RowButton)> {
+        let mut base = 0;
+        for (ix, r) in self.rows.iter().enumerate() {
+            if let Kind::Buttons { buttons, .. } = &r.kind {
+                if k < base + buttons.len() as u64 {
+                    return buttons.get((k - base) as usize).map(|b| (ix, b.clone()));
+                }
+                base += buttons.len() as u64;
+            }
+        }
+        None
+    }
+
     /// Where a choice's options' node ids start: each choice on the page has a hundred of its own, in the page's order.
     fn option_base(&self, ix: usize) -> u64 {
         A_OPTION0 + 100 * self.rows[..ix.min(self.rows.len())].iter().filter(|r| matches!(r.kind, Kind::Choice { .. })).count() as u64
@@ -2156,6 +2192,7 @@ impl SettingsView {
             }
             field @ Kind::Field { .. } => self.field_el(ix, field, &p, cx),
             Kind::Button { title, role, enabled } => self.button_el(ix, title, role, enabled, &p, cx),
+            Kind::Buttons { buttons, picked } => self.buttons_el(ix, buttons, picked, &p, cx),
         };
         // the page's sides as the title's (SettingsView.swift:284); a section's rows touch, as one group
         div().px(pt(Space::XL)).child(body).into_any_element()
@@ -2657,7 +2694,7 @@ impl Screen for SettingsView {
         body.set_label(format!("{} settings", self.page.title()));
         let mut drawn: Vec<usize> = rects
             .keys()
-            .filter(|k| (A_ROW0..A_END).contains(*k))
+            .filter(|k| (A_ROW0..A_BTN0).contains(*k))
             .map(|k| (*k - A_ROW0) as usize)
             .filter(|i| *i < self.rows.len())
             .collect();
@@ -2667,6 +2704,8 @@ impl Screen for SettingsView {
             let row = &self.rows[ix];
             let id = A_ROW0 + ix as u64;
             let keyed = self.stop == Some(ix) && self.side == Side::Page;
+            // a row of buttons' picked one, which has the keys in its place
+            let mut picked_node = None;
             let mut n = match &row.kind {
                 Kind::Section(t) => {
                     let mut n = Node::new(Role::Heading);
@@ -2806,6 +2845,32 @@ impl Screen for SettingsView {
                     }
                     n
                 }
+                // VEL-105: a group of its buttons, each a button of its own VoiceOver presses
+                Kind::Buttons { buttons, picked } => {
+                    let base = self.button_base(ix);
+                    let mut inside = vec![];
+                    for (j, b) in buttons.iter().enumerate() {
+                        let bid = base + j as u64;
+                        let mut c = Node::new(Role::Button);
+                        c.set_label(b.title.clone());
+                        if b.enabled {
+                            c.add_action(A11yAction::Click);
+                        } else {
+                            c.set_disabled();
+                        }
+                        c.set_selected(keyed && j == *picked);
+                        bounds(&mut c, &rects, bid);
+                        nodes.push((NodeId(bid), c));
+                        inside.push(NodeId(bid));
+                        if keyed && j == *picked {
+                            picked_node = Some(NodeId(bid));
+                        }
+                    }
+                    let mut n = Node::new(Role::Group);
+                    n.set_label(buttons.iter().map(|b| b.title.as_str()).collect::<Vec<_>>().join(", "));
+                    n.set_children(inside);
+                    n
+                }
             };
             // VEL-105 step 5a: a time's From and To, steppers VoiceOver adjusts (Swift's DatePicker)
             if let Some((name, at, _)) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|i| awake::stepper(&self.data, i)) {
@@ -2824,6 +2889,9 @@ impl Screen for SettingsView {
             ids.push(NodeId(id));
             if keyed {
                 focus = Some(NodeId(id));
+            }
+            if picked_node.is_some() {
+                focus = picked_node;
             }
         }
         body.set_children(ids);
@@ -2982,6 +3050,15 @@ impl Screen for SettingsView {
                 self.select(ix, cx);
                 let id = self.rows[ix].id.clone();
                 self.choose(id.as_deref(), k, cx);
+            }
+            // VEL-105: a button of a row of buttons
+            (i, A11yAction::Click) if (A_BTN0..A_END).contains(&i) => {
+                let Some((ix, b)) = self.button_at(i - A_BTN0) else { return false };
+                if !b.enabled {
+                    return false;
+                }
+                self.select(ix, cx);
+                self.press_button(&b.id, cx);
             }
             (i, action) if i >= A_ROW0 => {
                 let ix = (i - A_ROW0) as usize;

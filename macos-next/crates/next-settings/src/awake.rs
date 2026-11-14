@@ -11,15 +11,24 @@
 //!
 //! Times, in schedule mode (VEL-105 step 5a; Swift's `times` and `WindowEditor`): Return or a click on a time changes
 //! it, ⌫ removes it, "Add a time…" adds one. The time being changed shows as rows under its row, where Swift has a
-//! sheet: the seven days as switches, From and To (←→ a quarter of an hour, VoiceOver's adjust), then Delete Time,
-//! Cancel and Save. Return on From or To saves, as Swift's Return does anywhere in its sheet; Esc folds it away
-//! unsaved. While it's open the page's own keys (1–4, S, Z) rest, as Swift's sheet covers the page. The times go to
-//! the board whole, as Swift's `.windows` edit sends them.
+//! sheet: the seven days as switches, From and To (←→ a quarter of an hour, VoiceOver's adjust), then one row of
+//! Cancel and Save with Delete Time at its far end (←→ pick one; Save in the accent, as Let in and Approve). Return on
+//! From or To saves, as Swift's Return does anywhere in its sheet; Esc folds it away unsaved. While it's open the
+//! page's own keys (1–4, S, Z) rest, as Swift's sheet covers the page, and "Add a time…" is dimmed. A time removed
+//! (Delete Time, ⌫) goes at once, as Swift's, and leaves a line in its place that puts it back (loupe: an Undo, not a
+//! confirm). The times go to the board whole, as Swift's `.windows` edit sends them.
 
 use next_board::Node;
 use next_board::awake::{self, Edit, Mode, Phase, Session, Window};
 
-use crate::rows::{ButtonRole, Data, Kind, Row, Tone};
+use crate::rows::{ButtonRole, Data, Kind, Row, RowButton, Tone};
+
+/// The time's editor's buttons, on one row: Cancel and Save, Delete Time at its far end (loupe).
+pub const EDIT_BUTTONS: &str = "machines.edit.buttons";
+/// The line in a removed time's place: Return or a click puts it back.
+pub const UNDO: &str = "machines.time.undo";
+/// Where the editor's buttons' pick starts: Save, Return's in Swift's sheet.
+const SAVE_AT: usize = 1;
 
 /// What the page has open, kept while the board is read again.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -35,6 +44,8 @@ pub struct Here {
     pub offset: i64,
     /// a time being added or changed (VEL-105 step 5a, dd-awake)
     pub editing: Option<Draft>,
+    /// the time just removed and where it was, while its Undo line shows
+    pub removed: Option<(usize, Window)>,
 }
 
 /// A time being added or changed, under its row (Swift's `WindowDraft`).
@@ -43,6 +54,8 @@ pub struct Draft {
     /// which of the times (None: a new one, under "Add a time…")
     pub index: Option<usize>,
     pub window: Window,
+    /// which of its buttons Return presses (`editor_buttons`)
+    pub pick: usize,
 }
 
 /// The machine whose page shows: the one opened, else the only one.
@@ -231,13 +244,21 @@ fn times(data: &Data, machine: &str, k: &next_board::pb::KeepAwake, change: bool
     out.push(Row::section("Times"));
     let all = awake::windows(k);
     let draft = editing(data);
+    let removed = data.awake.removed.as_ref().filter(|_| change);
     for (i, w) in all.iter().enumerate() {
+        if let Some((_, gone)) = removed.filter(|(at, _)| *at == i) {
+            undo_line(gone, out);
+        }
         out.push(button(&format!("machines.time.{i}"), w.words(), None, None, false));
         if let Some(d) = draft.filter(|d| d.index == Some(i)) {
             editor(d, out);
         }
     }
-    out.push(Row::stop("machines.time.add", Kind::Button { title: "Add a time…".into(), role: ButtonRole::Plain, enabled: change }));
+    if let Some((_, gone)) = removed.filter(|(at, _)| *at >= all.len()) {
+        undo_line(gone, out);
+    }
+    // dimmed while a time's editor is open, so it doesn't read as one of the editor's (loupe)
+    out.push(Row::stop("machines.time.add", Kind::Button { title: "Add a time…".into(), role: ButtonRole::Plain, enabled: change && draft.is_none() }));
     // a new one, or one gone from the list meanwhile (Swift's Save adds it then)
     if let Some(d) = draft.filter(|d| d.index.is_none_or(|i| i >= all.len())) {
         editor(d, out);
@@ -246,8 +267,26 @@ fn times(data: &Data, machine: &str, k: &next_board::pb::KeepAwake, change: bool
     out.push(Row::note(&format!("In {machine}'s own time. Outside these times it sleeps as usual.")));
 }
 
-/// The time's editor, as rows (Swift's `WindowEditor`): M T W T F S S, From, To, then Delete Time (a time that's
-/// there), Cancel and Save (not with no days).
+/// A removed time's line, in its place: Return or a click puts it back.
+fn undo_line(gone: &Window, out: &mut Vec<Row>) {
+    out.push(button(UNDO, format!("Removed {}", gone.words()), None, Some("Undo"), false));
+}
+
+/// The editor's buttons, in their row's order: Cancel, Save (not with no days), and Delete Time at the far end (a
+/// time that's there). Swift's sheet: Delete Time, a space, Cancel, Save.
+pub fn editor_buttons(d: &Draft) -> Vec<RowButton> {
+    let b = |id: &str, title: &str, role: ButtonRole, enabled: bool, end: bool| RowButton { id: id.into(), title: title.into(), role, enabled, end };
+    let mut all = vec![
+        b("machines.edit.cancel", "Cancel", ButtonRole::Plain, true, false),
+        b("machines.edit.save", "Save", ButtonRole::Primary, !d.window.days.is_empty(), false),
+    ];
+    if d.index.is_some() {
+        all.push(b("machines.edit.delete", "Delete Time", ButtonRole::Destructive, true, true));
+    }
+    all
+}
+
+/// The time's editor, as rows (Swift's `WindowEditor`): M T W T F S S, From, To, then its buttons on one row.
 fn editor(d: &Draft, out: &mut Vec<Row>) {
     for (i, name) in awake::DAY_NAMES.iter().enumerate() {
         let day = i as u8 + 1;
@@ -256,27 +295,29 @@ fn editor(d: &Draft, out: &mut Vec<Row>) {
     let hint = Some("←→ a quarter of an hour · Return saves · Esc".to_string());
     out.push(button("machines.edit.from", format!("From {}", d.window.from), hint.clone(), None, false));
     out.push(button("machines.edit.to", format!("To {}", d.window.to), hint, None, false));
-    if d.index.is_some() {
-        out.push(Row::stop("machines.edit.delete", Kind::Button { title: "Delete Time".into(), role: ButtonRole::Destructive, enabled: true }));
-    }
-    out.push(Row::stop("machines.edit.cancel", Kind::Button { title: "Cancel".into(), role: ButtonRole::Plain, enabled: true }));
-    out.push(Row::stop("machines.edit.save", Kind::Button { title: "Save".into(), role: ButtonRole::Default, enabled: !d.window.days.is_empty() }));
-}
-
-/// After a time goes, the keys go on to the row that took its place: the next time, else "Add a time…".
-fn in_its_place(i: usize, left: usize) -> String {
-    if i < left { format!("machines.time.{i}") } else { "machines.time.add".into() }
+    let buttons = editor_buttons(d);
+    let picked = d.pick.min(buttons.len() - 1);
+    out.push(Row::stop(EDIT_BUTTONS, Kind::Buttons { buttons, picked }));
 }
 
 /// Return (or a click) on Times' rows and the editor's. None: nothing to do (Save with no days).
 fn times_activate(data: &Data, id: &str) -> Option<Act> {
+    if id == UNDO {
+        return data.awake.removed.as_ref().map(|_| Act::Undo);
+    }
     if id == "machines.time.add" {
-        return Some(Act::Open(None));
+        // dimmed while a time's editor is open: it opens nothing then
+        return editing(data).is_none().then_some(Act::Open(None));
     }
     if let Some(i) = id.strip_prefix("machines.time.").and_then(|i| i.parse().ok()) {
         return Some(Act::Open(Some(i)));
     }
     let d = editing(data)?;
+    // Return on the buttons' row presses the picked one
+    if id == EDIT_BUTTONS {
+        let b = editor_buttons(d).into_iter().nth(d.pick)?;
+        return if b.enabled { times_activate(data, &b.id) } else { None };
+    }
     if let Some(day) = id.strip_prefix("machines.edit.day.").and_then(|d| d.parse::<u8>().ok()).filter(|d| (1..=7).contains(d)) {
         return Some(Act::Day(day, !d.window.days.contains(&day)));
     }
@@ -300,11 +341,7 @@ fn times_activate(data: &Data, id: &str) -> Option<Act> {
             Some(Act::Times(all, format!("machines.time.{at}")))
         }
         "machines.edit.delete" => match d.index {
-            Some(i) if i < all.len() => {
-                all.remove(i);
-                let to = in_its_place(i, all.len());
-                Some(Act::Times(all, to))
-            }
+            Some(i) if i < all.len() => Some(Act::Remove(i)),
             _ => Some(Act::Close),
         },
         "machines.edit.cancel" => Some(Act::Close),
@@ -318,12 +355,7 @@ pub fn delete(data: &Data, id: &str) -> Option<Act> {
         return Some(Act::Save(Edit::Session(None)));
     }
     let i: usize = id.strip_prefix("machines.time.")?.parse().ok()?;
-    let mut all = windows_now(data);
-    (i < all.len() && editing(data).is_none()).then(|| {
-        all.remove(i);
-        let to = in_its_place(i, all.len());
-        Act::Times(all, to)
-    })
+    (i < windows_now(data).len() && editing(data).is_none()).then_some(Act::Remove(i))
 }
 
 /// ←→ on the page's rows that step: the date row under "Keep awake until…", the editor's From and To.
@@ -332,6 +364,7 @@ pub fn shift(id: &str, by: i32) -> Option<Act> {
         "machines.untilrow" => Some(Act::Shift(by)),
         "machines.edit.from" => Some(Act::Step { to: false, by }),
         "machines.edit.to" => Some(Act::Step { to: true, by }),
+        EDIT_BUTTONS => Some(Act::Pick(by)),
         _ => None,
     }
 }
@@ -358,8 +391,9 @@ pub fn times_act(data: &mut Data, act: Act) -> (Option<Edit>, Option<String>) {
                 },
                 None => Window::default(),
             };
-            data.awake.editing = Some(Draft { index, window });
+            data.awake.editing = Some(Draft { index, window, pick: SAVE_AT });
             data.awake.asking = false;
+            data.awake.removed = None;
             (None, Some("machines.edit.day.1".into()))
         }
         Act::Day(day, on) => {
@@ -385,13 +419,51 @@ pub fn times_act(data: &mut Data, act: Act) -> (Option<Edit>, Option<String>) {
             }
             (None, Some(if to { "machines.edit.to" } else { "machines.edit.from" }.into()))
         }
+        Act::Pick(by) => {
+            if let Some(d) = data.awake.editing.as_mut() {
+                // the next one that can be pressed that way, else it stays
+                let all = editor_buttons(d);
+                let step = if by < 0 { -1 } else { 1 };
+                let mut at = d.pick.min(all.len() - 1) as i32 + step;
+                while (0..all.len() as i32).contains(&at) && !all[at as usize].enabled {
+                    at += step;
+                }
+                if (0..all.len() as i32).contains(&at) {
+                    d.pick = at as usize;
+                }
+            }
+            (None, Some(EDIT_BUTTONS.into()))
+        }
         Act::Close => {
             let to = data.awake.editing.take().as_ref().map(back);
             (None, to)
         }
         Act::Times(all, to) => {
             data.awake.editing = None;
+            data.awake.removed = None;
             (Some(Edit::Windows(all)), Some(to))
+        }
+        Act::Remove(i) => {
+            let mut all = windows_now(data);
+            if i >= all.len() {
+                return (None, None);
+            }
+            let gone = all.remove(i);
+            data.awake.editing = None;
+            data.awake.removed = Some((i, gone));
+            // the keys on its Undo line, in its place
+            (Some(Edit::Windows(all)), Some(UNDO.into()))
+        }
+        Act::Undo => {
+            let Some((i, w)) = data.awake.removed.take() else { return (None, None) };
+            let mut all = windows_now(data);
+            // back already (its removal wasn't saved): nothing to send
+            if all.get(i) == Some(&w) {
+                return (None, Some(format!("machines.time.{i}")));
+            }
+            let at = i.min(all.len());
+            all.insert(at, w);
+            (Some(Edit::Windows(all)), Some(format!("machines.time.{at}")))
         }
         Act::Save(_) | Act::Fold(_) | Act::Shift(_) => (None, None),
     }
@@ -403,12 +475,16 @@ pub fn hints(data: &Data, id: Option<&str>) -> Option<Vec<(&'static str, &'stati
     if editing(data).is_some() {
         return Some(match id {
             "machines.edit.from" | "machines.edit.to" => vec![("↑↓", "rows"), ("←→", "a quarter of an hour"), ("Return", "save"), ("Esc", "cancel")],
+            EDIT_BUTTONS => vec![("↑↓", "rows"), ("←→", "pick a button"), ("Return", "press"), ("Esc", "cancel")],
             _ if id.starts_with("machines.edit.day.") => vec![("↑↓", "rows"), ("Return", "turn on or off"), ("Esc", "cancel")],
             _ => vec![("↑↓", "rows"), ("Return", "do it"), ("Esc", "cancel")],
         });
     }
     if id == "machines.time.add" {
         return Some(vec![("↑↓", "rows"), ("Return", "add a time"), ("1–4", "mode"), ("Esc", "back")]);
+    }
+    if id == UNDO {
+        return Some(vec![("↑↓", "rows"), ("Return", "undo"), ("1–4", "mode"), ("Esc", "back")]);
     }
     id.strip_prefix("machines.time.").map(|_| vec![("↑↓", "rows"), ("Return", "change"), ("⌫", "remove"), ("1–4", "mode"), ("Esc", "back")])
 }
@@ -450,8 +526,14 @@ pub enum Act {
     At { to: bool, at: String },
     /// the editor folded away unsaved (Esc, Cancel)
     Close,
-    /// the times saved as they are now (Save, Delete Time, ⌫ on a time), the editor folded, the keys on this row
+    /// the times saved as they are now (Save), the editor folded, the keys on this row
     Times(Vec<Window>, String),
+    /// the editor's buttons' pick one on (1) or back (-1), past the ones that can't be pressed
+    Pick(i32),
+    /// the nth time removed at once (Delete Time, ⌫ on it), its Undo line in its place
+    Remove(usize),
+    /// the time just removed put back where it was
+    Undo,
 }
 
 /// A session from now for `hours`, by you.
