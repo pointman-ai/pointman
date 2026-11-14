@@ -246,8 +246,9 @@ mod tests {
             match method {
                 "GET" if route == "/v1/me" => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 "GET" if about("velocity") => (200, agent("Leads the Next work.")),
-                "GET" if about("nobody") => (404, json!({"message": "no agent called nobody"})),
-                "GET" if about("locked") => (403, json!({"message": "owners and admins only"})),
+                // refusals in core's /v1 shape, `{"error": {"code", "message"}}`: the message is what the profile says
+                "GET" if about("nobody") => (404, json!({"error": {"code": "not_found", "message": "no agent called nobody"}})),
+                "GET" if about("locked") => (403, json!({"error": {"code": "permission_denied", "message": "owners and admins only"}})),
                 m if m != "GET" && body["updateMask"] == json!("notes") => (200, agent("Reviews looks.")),
                 m if m != "GET" && (path.contains("linear") || body.to_string().contains("linear")) => (200, json!({})),
                 _ => (200, json!({})),
@@ -266,10 +267,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         };
         assert_eq!(a.notes.as_deref(), Some("Leads the Next work."));
-        b.agent_settings("nobody");
-        until("nobody's 404", || b.agent_settings("nobody") == Some(AgentRead::Missing));
-        b.agent_settings("locked");
-        until("locked's refusal", || b.agent_settings("locked") == Some(AgentRead::Failed("owners and admins only".into())));
+        // what came for `who` once it's what's wanted, else the test says what came instead
+        let read = |b: &LiveBoard, who: &str, want: &AgentRead| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let got = b.agent_settings(who);
+                if got.as_ref() == Some(want) {
+                    return;
+                }
+                assert!(Instant::now() < end, "{who}'s settings: {got:?}, not {want:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        read(&b, "nobody", &AgentRead::Missing);
+        read(&b, "locked", &AgentRead::Failed("owners and admins only".into()));
         let reads = |seen: &next_device::stand_in::Seen| {
             seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("agents") && p.contains("velocity")).count()
         };

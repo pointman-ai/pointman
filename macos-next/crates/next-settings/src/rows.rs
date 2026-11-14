@@ -358,6 +358,13 @@ pub fn opens(id: &str) -> bool {
     id == "general.today"
 }
 
+/// An Info row drawn as Swift's ExtensionRow and McpServerRow (Extensions.swift, McpServerForm.swift): its lines under
+/// its name in the secondary caption, its state at the end. Every other Info row is LabeledContent, its lines on the
+/// right. Agents & Extensions' extensions and agent profiles (VEL-105).
+pub fn stacked(id: &str) -> bool {
+    id == "agents.extensions" || id == "agents.profiles" || id.starts_with(crate::agents::EXTENSION)
+}
+
 /// The group heading of an action's keys (Keys.swift's groupName).
 pub fn group_name(group: &str) -> String {
     match group {
@@ -1163,6 +1170,24 @@ mod tests {
         });
         assert_eq!(inbox, Some((vec!["⌥⌘9".to_string()], false)));
         assert!(rows.iter().any(|r| matches!(&r.kind, Kind::Section(t) if t == "Keys: In the Sidebar")));
+    }
+
+    /// VEL-105 (velocity's stills): an extension's lines go under its name, as Swift's ExtensionRow and McpServerRow,
+    /// not on the right as a key's note does; a line never ends in a dot (an MCP server with no URL yet).
+    #[test]
+    fn extensions_have_their_lines_under_their_names() {
+        let names: Vec<String> = data().extensions.iter().map(|e| e.name.clone()).collect();
+        let rows = all(Page::Agents, &Settings::default());
+        let ext: Vec<&Row> = rows.iter().filter(|r| matches!(&r.kind, Kind::Info { title, .. } if names.contains(title))).collect();
+        assert!(ext.len() >= 5, "{ext:?}");
+        for r in &ext {
+            assert!(r.id.as_deref().is_some_and(stacked), "{r:?}");
+            let Kind::Info { lines, .. } = &r.kind else { unreachable!() };
+            assert!(lines.iter().all(|l| !l.trim_end().ends_with('·')), "{lines:?}");
+        }
+        for r in all(Page::Security, &Settings::default()) {
+            assert!(!r.id.as_deref().is_some_and(stacked), "{r:?}: Privacy & Security keeps LabeledContent's");
+        }
     }
 
     #[test]

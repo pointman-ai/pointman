@@ -291,7 +291,10 @@ pub fn who_words(d: &McpDraft) -> String {
 /// gets it; red when it needs you.
 pub fn server_row(e: &Extension, id: Option<String>, data: &Data) -> Row {
     let d = McpDraft::of(e).unwrap_or_default();
-    let lines = vec![format!("MCP server · {}", target(e)), auth_words(e, &machines(data)), who_words(&d)];
+    // a server with no URL or command yet is "MCP server" alone, not with a dot after it
+    let to = target(e);
+    let head = if to.trim().is_empty() { "MCP server".to_string() } else { format!("MCP server · {to}") };
+    let lines = vec![head, auth_words(e, &machines(data)), who_words(&d)];
     let badge = crate::rows::problem(e).map(|p| (p, Tone::Alert));
     Row { id: id.or_else(|| Some(format!("agents.extension.{}", e.id))), kind: Kind::Info { title: e.name.clone(), lines, badge, mono: false } }
 }
