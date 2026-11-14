@@ -672,11 +672,11 @@ fn each_part_you_may_fix_has_its_button_and_fix_all_does_the_rest(cx: &mut TestA
     // the jobs end; the machines haven't reported again yet
     fb.borrow_mut().fixes.takes = std::time::Duration::ZERO;
     reload(&v, cx);
-    assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: Finish signing in, in the page that opened"));
+    // the fixture opens no page (a stills run would pop a browser): its row says which it would
+    assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: Would open https://example.com/pointman-fixture/sign-in (the fixture opens nothing)"));
     assert_eq!(label(&v, cx, A_NEED0 + 2).as_deref(), Some("Claude Code: Done"));
     assert_eq!(label(&v, cx, A_NEED0 + 4).as_deref(), Some("Node: It didn't work"));
-    assert_eq!(fb.borrow_mut().take_fix_link().as_deref(), Some(next_board::health_fix::FIXTURE_SIGN_IN));
-    assert_eq!(fb.borrow_mut().take_fix_link(), None, "it opens once");
+    assert_eq!(fb.borrow_mut().take_fix_link(), None, "nothing to open");
     // they've reported: what was fixed has gone; nixos's still needs its update, and can be tried again
     fb.borrow_mut().fixes.reports = std::time::Duration::ZERO;
     reload(&v, cx);

@@ -4210,9 +4210,7 @@ impl Board for FixtureBoard {
     fn fix_progress(&self) -> std::collections::HashMap<String, health_fix::Progress> {
         self.fixes.progress()
     }
-    fn take_fix_link(&mut self) -> Option<String> {
-        self.fixes.take_link()
-    }
+    // (no take_fix_link: the fixture's sign-in says on its row the page it would open, so a stills run opens nothing)
     fn check_health(&mut self) -> Result<(), String> {
         self.fixes.check();
         self.changes += 1;

@@ -97,6 +97,11 @@ impl Fix {
         key(&self.machine, &self.part)
     }
 
+    /// whether it asks core for anything FixHealth takes (a part that only needs a check doesn't: that's Check now's)
+    pub fn fixable(&self) -> bool {
+        fixable(&self.actions)
+    }
+
     /// the action that names it
     pub fn action(&self) -> &str {
         lead(&self.actions)
@@ -118,10 +123,16 @@ pub fn lead<S: AsRef<str>>(actions: &[S]) -> &str {
     actions.first().map(|a| a.as_ref()).unwrap_or("")
 }
 
-/// Whether you may fix it (UpkeepModel.canFix): something failing with nothing to do has no fix; a sign-in that's
-/// someone's (`person`, a handle) is theirs alone; the rest is the workspace's owners' and admins' (`owns`).
+/// Whether any of these is something FixHealth takes (update, auth, restart).
+pub fn fixable<S: AsRef<str>>(actions: &[S]) -> bool {
+    actions.iter().any(|a| FIXABLE.contains(&a.as_ref()))
+}
+
+/// Whether you may fix it (UpkeepModel.canFix): something failing with nothing to do has no fix, nor has a part that
+/// only needs a check (core's FixHealth takes no check, and Swift's button for one gets core's refusal); a sign-in
+/// that's someone's (`person`, a handle) is theirs alone; the rest is the workspace's owners' and admins' (`owns`).
 pub fn can_fix<S: AsRef<str>>(actions: &[S], person: Option<&str>, me: &str, owns: bool) -> bool {
-    if actions.is_empty() {
+    if !fixable(actions) {
         return false;
     }
     if lead(actions) == "auth"
@@ -285,11 +296,12 @@ pub struct Fixes {
 }
 
 impl Fixes {
-    /// The fixes asked for that aren't under way already, each saying what it's doing at once (UpkeepModel.start).
+    /// The fixes asked for that aren't under way already, each saying what it's doing at once (UpkeepModel.start). One
+    /// with nothing FixHealth takes isn't started: core would turn the lot down.
     pub fn start(&mut self, fixes: Vec<Fix>) -> Vec<Fix> {
         let mut todo: Vec<Fix> = vec![];
         for f in fixes {
-            if self.progress.get(&f.key()).is_some_and(|p| p.running) || todo.iter().any(|t| t.key() == f.key()) {
+            if !f.fixable() || self.progress.get(&f.key()).is_some_and(|p| p.running) || todo.iter().any(|t| t.key() == f.key()) {
                 continue;
             }
             self.progress.insert(f.key(), Progress::doing(f.action()));
@@ -351,16 +363,22 @@ impl Fixes {
 
 // ---------------------------------------------------------------- the fixture's
 
-/// A sign-in's page in the fixture (Linear's, on mac-m4): nowhere real
+/// A sign-in's page in the fixture (Linear's, on mac-m4): nowhere real, and never opened (a stills run would pop a
+/// browser): its row says it instead (`fixture_would_open`)
 pub const FIXTURE_SIGN_IN: &str = "https://example.com/pointman-fixture/sign-in";
+
+/// What a fixture sign-in's row says once its job's done, in place of opening its page.
+pub fn fixture_would_open(url: &str) -> String {
+    format!("Would open {url} (the fixture opens nothing)")
+}
 /// The fixture's machine whose fixes fail: nixos (offline, so its node never answers)
 pub const FIXTURE_FAILS_ON: &str = "nixos";
 
 /// The fixture board's fixes (FixtureBoard's `fixes`): a fix's job takes `takes`, then it's done, except nixos's,
-/// which fail with no words of their own (so the row says Swift's "It didn't work"), and a sign-in's, which answers
-/// with a page to open. `reports` after a job's done, its machine reports its parts again with the part fixed (the
-/// row goes). Check now takes `takes` too. Tests set the times (zero, or an hour); the app's fixture moves on its own,
-/// and `moves` says how far, for the board's `version()`.
+/// which fail with no words of their own (so the row says Swift's "It didn't work"), and a sign-in's, which says the
+/// page it would open rather than handing one over (`take_fix_link` stays empty). `reports` after a job's done, its
+/// machine reports its parts again with the part fixed (the row goes). Check now takes `takes` too. Tests set the times
+/// (zero, or an hour); the app's fixture moves on its own, and `moves` says how far, for the board's `version()`.
 #[derive(Debug)]
 pub struct FixtureFixes {
     pub takes: Duration,
@@ -372,9 +390,8 @@ pub struct FixtureFixes {
     /// how many times Check now was asked
     pub checks: usize,
     jobs: Vec<(Fix, Instant)>,
-    /// the rows core turned down, and the jobs' sign-in pages taken so far
+    /// the rows core turned down
     kept: Fixes,
-    links_taken: usize,
     checked: Option<Instant>,
 }
 
@@ -388,7 +405,6 @@ impl Default for FixtureFixes {
             checks: 0,
             jobs: vec![],
             kept: Fixes::default(),
-            links_taken: 0,
             checked: None,
         }
     }
@@ -396,12 +412,12 @@ impl Default for FixtureFixes {
 
 impl FixtureFixes {
     /// FixHealth on the fixture: the fixes not under way already, each a job from now (or, `refuse` set, each turned
-    /// down with its words).
+    /// down with its words). One with nothing FixHealth takes isn't asked, as the live board's.
     pub fn ask(&mut self, fixes: Vec<Fix>) {
         let running: Vec<String> = self.progress().into_iter().filter(|(_, p)| p.running).map(|(k, _)| k).collect();
         let mut todo: Vec<Fix> = vec![];
         for f in fixes {
-            if !running.contains(&f.key()) && !todo.iter().any(|t| t.key() == f.key()) {
+            if f.fixable() && !running.contains(&f.key()) && !todo.iter().any(|t| t.key() == f.key()) {
                 todo.push(f);
             }
         }
@@ -426,7 +442,7 @@ impl FixtureFixes {
         } else if f.machine == FIXTURE_FAILS_ON {
             JobNow::Failed(None)
         } else if f.action() == "auth" {
-            JobNow::Done { words: None, link: Some(FIXTURE_SIGN_IN.into()) }
+            JobNow::Done { words: Some(fixture_would_open(FIXTURE_SIGN_IN)), link: None }
         } else {
             JobNow::Done { words: None, link: None }
         }
@@ -440,21 +456,6 @@ impl FixtureFixes {
             out.insert(f.key(), p);
         }
         out
-    }
-
-    /// The next sign-in page a done job answered with.
-    pub fn take_link(&mut self) -> Option<String> {
-        let links: Vec<String> = self
-            .jobs
-            .iter()
-            .filter_map(|(f, at)| match self.job_now(f, *at) {
-                JobNow::Done { link, .. } => link,
-                _ => None,
-            })
-            .collect();
-        let l = links.get(self.links_taken).cloned()?;
-        self.links_taken += 1;
-        Some(l)
     }
 
     /// Check now on the fixture: under way for `takes`.
@@ -526,6 +527,8 @@ mod tests {
         assert!(!can_fix(&["update"], None, "james", false));
         assert!(can_fix(&["update", "restart"], None, "james", true));
         assert!(!can_fix::<&str>(&[], None, "james", true), "failing with nothing to do: no fix");
+        assert!(!can_fix(&["check"], None, "james", true), "only a check: FixHealth takes none, so no button and not in Fix all");
+        assert!(can_fix(&["update", "check"], None, "james", true), "an update beside a check: the update's fix");
     }
 
     #[test]
@@ -579,6 +582,8 @@ mod tests {
         assert_eq!(f.start(asked.clone()).len(), 2);
         assert_eq!(f.progress["nixos/node"], Progress::doing("update"));
         assert!(f.start(asked.clone()).is_empty(), "both under way");
+        assert!(f.start(vec![fix("mac-m4", "extension/rota", &["check"])]).is_empty(), "only a check: nothing core takes");
+        assert!(!f.progress.contains_key("mac-m4/extension/rota"), "and its row says nothing");
         let followed = f.made(&asked, &[HealthJob { job: "job_9".into(), machine: "mac-m4".into(), part: Some("client/claude".into()) }]);
         assert_eq!(followed, [("job_9".to_string(), "mac-m4/client/claude".to_string())]);
         assert_eq!(f.progress["nixos/node"], Progress::failed(NO_JOB));
@@ -617,12 +622,15 @@ mod tests {
     }
 
     #[test]
-    fn the_fixtures_sign_in_answers_with_its_page_once_and_core_can_turn_fixes_down() {
+    fn the_fixtures_sign_in_says_the_page_it_would_open_and_core_can_turn_fixes_down() {
         let mut fx = FixtureFixes { takes: Duration::ZERO, ..Default::default() };
-        fx.ask(vec![fix("mac-m4", "mcp/linear", &["auth"])]);
-        assert_eq!(fx.progress()["mac-m4/mcp/linear"].words, SIGN_IN_OPENED);
-        assert_eq!(fx.take_link().as_deref(), Some(FIXTURE_SIGN_IN));
-        assert_eq!(fx.take_link(), None);
+        fx.ask(vec![fix("mac-m4", "mcp/linear", &["auth"]), fix("mac-m4", "extension/rota", &["check"])]);
+        assert_eq!(
+            fx.progress()["mac-m4/mcp/linear"],
+            Progress { words: "Would open https://example.com/pointman-fixture/sign-in (the fixture opens nothing)".into(), running: false, failed: false }
+        );
+        assert_eq!(fx.asked, [("mac-m4".to_string(), "mcp/linear".to_string(), "auth".to_string())], "only a check: not asked");
+        assert!(!fx.progress().contains_key("mac-m4/extension/rota"));
         fx.refuse = Some("Not yours to fix".into());
         fx.ask(vec![fix("mac-m4", "client/claude", &["update"])]);
         assert_eq!(fx.progress()["mac-m4/client/claude"], Progress::failed("Not yours to fix"));
