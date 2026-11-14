@@ -1782,10 +1782,40 @@ fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx:
         let above = body.origin.y - times.origin.y;
         assert!((above - gpui::px(Space::XL + Space::XS)).abs() < gpui::px(1.), "Times' header row starts {above:?} above the list");
     });
+    // scrolled from its top, so a line under the title: what has scrolled up goes under it, not cut off at it
+    let title_edge = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |v, _| {
+            let rects = v.rects.borrow();
+            (rects.get(&A_TITLE_EDGE).copied(), rects.get(&A_BODY).copied().unwrap())
+        })
+    };
+    let (edge, body) = title_edge(&v, cx);
+    assert!(
+        edge.is_some_and(|e| e.origin == body.origin && e.size.width == body.size.width && e.size.height == gpui::px(1.)),
+        "as it opens, scrolled to Times: the line under the title is {edge:?}, the list {body:?}"
+    );
     go_to(&v, cx, "machines.edit.day.6");
     press(cx, "enter");
     v.read_with(cx, |v, _| {
         assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.6")].kind, Kind::Toggle { on: true, .. }), "Saturday on");
     });
     monday_in_sight(&v, cx, "after Saturday's turned on");
+    // the wheel up to the page's top takes the line away, and a little way down brings it back
+    let wheel = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, dy: f32| {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+            ..Default::default()
+        });
+    };
+    let middle = body.center();
+    wheel(cx, middle, 5000.);
+    let (edge, _) = title_edge(&v, cx);
+    assert_eq!(edge, None, "at the page's top: no line under the title");
+    v.read_with(cx, |v, _| assert_eq!(v.list.logical_scroll_top().item_ix, 0, "the wheel took the page to its top"));
+    wheel(cx, middle, -40.);
+    let (edge, _) = title_edge(&v, cx);
+    assert!(edge.is_some(), "40 px down from the top: the line is back");
 }

@@ -66,6 +66,8 @@ pub const A_EDIT_SAVE: u64 = 150_052;
 pub const A_EDIT_ROW0: u64 = 150_060;
 /// + the page's place in `Page::ALL`
 const A_PAGE0: u64 = 150_010;
+/// the line under the page's title, while the page is scrolled from its top: not a node, only where it was drawn
+const A_TITLE_EDGE: u64 = 150_040;
 /// + a search result's place
 const A_RESULT0: u64 = 150_100;
 /// + a theme's place among the swatches
@@ -1820,6 +1822,31 @@ impl SettingsView {
             .child(track(&self.rects, A_ROW0 + ix as u64))
     }
 
+    /// A line under the page's title while the page is scrolled from its top, as the line over the keys: what has
+    /// scrolled up then goes under the title instead of looking cut off at it, mid-line.
+    /// Decided as it's painted, over the list's top edge: the list settles its place (a reveal, a page's end) only as
+    /// it's laid out, after this view is rendered.
+    fn title_edge(&self, p: &Palette) -> AnyElement {
+        let (list, rects, edge) = (self.list.clone(), self.rects.clone(), p.edge);
+        gpui::canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let top = list.logical_scroll_top();
+                if top.item_ix > 0 || top.offset_in_item > px(0.) {
+                    let line = gpui::Bounds::new(b.origin, gpui::size(b.size.width, px(1.)));
+                    window.paint_quad(gpui::fill(line, edge));
+                    rects.borrow_mut().insert(A_TITLE_EDGE, line);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(1.))
+        .into_any_element()
+    }
+
     fn row_el(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
         let p = palette(cx).clone();
@@ -2369,11 +2396,18 @@ impl Render for SettingsView {
                             .child(self.page.title()),
                     )
                     .child(
-                        div().relative().flex_1().w_full().min_h_0().child(track(&self.rects, A_BODY)).child(
-                            list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row_el(ix, cx)))
-                                .size_full()
-                                .pb(pt(Space::XL)),
-                        ),
+                        div()
+                            .relative()
+                            .flex_1()
+                            .w_full()
+                            .min_h_0()
+                            .child(track(&self.rects, A_BODY))
+                            .child(
+                                list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row_el(ix, cx)))
+                                    .size_full()
+                                    .pb(pt(Space::XL)),
+                            )
+                            .child(self.title_edge(&p)),
                     )
                     .children(status.map(|s| {
                         div().px(pt(Space::XL)).py(pt(Space::XS)).typed(TypeStyle::Callout, &p).text_color(p.alert).child(s)
