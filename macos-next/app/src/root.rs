@@ -402,6 +402,8 @@ impl Root {
         // yours from core, as the Swift app's (VEL-108); none until GetConfig answers, then the board's change takes them
         keys.adopt(&board.borrow().your_keys());
         Terminals::set_settings(&settings, cx);
+        // VEL-105 step 5b: where terminals opened from here open (Settings › Terminals › Open terminals in)
+        board.borrow_mut().set_terminal_app(&settings.terminal_app);
         let terminal_config = board.borrow().terminal_config();
         Terminals::set_terminal_config(&terminal_config, cx);
         let zoom = settings.zoom;
@@ -671,6 +673,11 @@ impl Root {
         self.sync_banner(cx);
         // writes core turned down since the last poll, and Undo's time
         self.sync_writes(cx);
+        // VEL-105 step 7 (dd-machines): the page a Machines sign-in's fix answered with, in the browser (Swift's openURL)
+        let link = self.board.borrow_mut().take_fix_link();
+        if let Some(url) = link {
+            cx.open_url(&url);
+        }
         // Files' requests say when the Mac will see them, as the footer has it
         if let Some(f) = self.files.clone()
             && f.read(cx).mac_online() != self.footer.0
@@ -1183,6 +1190,9 @@ impl Root {
             self.set_zoom(s.zoom, window, false);
         }
         Terminals::set_settings(&s, cx);
+        if s.terminal_app != self.settings.terminal_app {
+            self.board.borrow_mut().set_terminal_app(&s.terminal_app);
+        }
         self.settings = s;
         cx.notify();
     }

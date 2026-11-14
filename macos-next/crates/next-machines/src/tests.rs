@@ -178,13 +178,15 @@ fn updates_and_sign_ins_sign_ins_first_then_by_machine() {
     assert_eq!(
         seen,
         [
+            // VEL-105 step 7: the fixture's credential its node still needs: a sign-in, by part id before Linear's
+            ("rota: Claude account".into(), "mac-m4 · No Claude account yet: /rota add in any thread".into(), None),
             ("Linear".into(), "mac-m4 · Needs @james to sign in".into(), Some("@james's".into())),
             ("Claude Code".into(), "mac-m4 · 2.4.1 → 2.4.3".into(), None),
             ("resolve".into(), "mac-m4 · DaVinci Resolve isn't running".into(), Some("Failing".into())),
             ("Node".into(), "nixos · 0.4.11 → 0.4.12, then a restart".into(), None),
         ]
     );
-    assert_eq!(needs[3].action(), "update", "the update names it; its restart comes with it");
+    assert_eq!(needs[4].action(), "update", "the update names it; its restart comes with it");
     assert!(upkeep(&MachinesFixture::quiet().health.unwrap()).is_empty());
 }
 
@@ -203,6 +205,7 @@ fn what_a_machine_runs_by_kind_with_each_parts_status() {
             ("extension/resolve".into(), false, "Failing".into()),
             ("extension/rota".into(), false, "OK".into()),
             ("extension/rota/work".into(), true, "OK".into()),
+            ("extension/rota/account".into(), true, "Sign in".into()),
         ],
         "a credential under its extension"
     );
@@ -309,7 +312,8 @@ fn the_fixtures_machines_drawn_with_their_nodes(cx: &mut TestAppContext) {
     assert_eq!(label(&v, cx, A_PROBLEM0).as_deref(), Some("nixos is offline"));
     assert_eq!(label(&v, cx, A_PROBLEM0 + 2).as_deref(), Some("2 machines are waiting for approval"));
     assert_eq!(label(&v, cx, A_UPKEEP).as_deref(), Some("Updates and sign-ins"));
-    assert_eq!(label(&v, cx, A_NEED0).as_deref(), Some("Linear: mac-m4 · Needs @james to sign in"));
+    assert_eq!(label(&v, cx, A_NEED0).as_deref(), Some("rota: Claude account: mac-m4 · No Claude account yet: /rota add in any thread"));
+    assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: mac-m4 · Needs @james to sign in"));
     assert_eq!(label(&v, cx, machine_node(0, M_ROW)).as_deref(), Some("mac-m4, online"));
     assert_eq!(a11y(&v, cx, machine_node(0, M_ROW)).unwrap().description(), Some("kept awake: 2 agent runs"));
     assert_eq!(label(&v, cx, machine_node(2, M_ROW)).as_deref(), Some("nixos, offline"));
@@ -370,16 +374,17 @@ fn open_terminal_only_where_a_node_takes_terminals(cx: &mut TestAppContext) {
     cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
     let stops = v.read_with(cx, |v, _| v.stops());
     let to = |s: Stop| stops.iter().position(|x| *x == s).unwrap();
-    // mac-m4: Machine, Show all, Open terminal, What it runs, Permissions; then the air's, then nixos's
-    assert_eq!(to(Stop::Terminal("mac-m4".into())), 5);
-    for _ in 0..5 {
+    // the problems (3), Fix all and the four fixes (VEL-105 step 7); then mac-m4: Machine, Show all, Open terminal,
+    // What it runs, Permissions; then the air's, then nixos's
+    assert_eq!(to(Stop::Terminal("mac-m4".into())), 10);
+    for _ in 0..10 {
         cx.simulate_keystrokes("down");
     }
     assert_eq!(at(&v, cx), Some(Stop::Terminal("mac-m4".into())));
     cx.simulate_keystrokes("enter");
     assert_eq!(*events.borrow(), [MachinesEvent::OpenTerminal { machine: "mac-m4".into() }]);
     let nixos = to(Stop::Terminal("nixos".into()));
-    for _ in 5..nixos {
+    for _ in 10..nixos {
         cx.simulate_keystrokes("down");
     }
     assert_eq!(at(&v, cx), Some(Stop::Terminal("nixos".into())));
@@ -607,4 +612,165 @@ fn the_row_with_the_keys_scrolls_into_view(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     assert_eq!(v.read_with(cx, |v, _| v.scroll.offset().y), px(0.), "back at the top");
+}
+
+// ---- VEL-105 step 7 (dd-machines): fixes, Fix all, Check now (on the fixture board only)
+
+/// The fixture board, its fixes' jobs taking `takes` and its machines reporting again `reports` after.
+fn fixing(takes: std::time::Duration, reports: std::time::Duration) -> (Rc<RefCell<FixtureBoard>>, SharedBoard) {
+    let fb = Rc::new(RefCell::new(FixtureBoard::new()));
+    fb.borrow_mut().fixes.takes = takes;
+    fb.borrow_mut().fixes.reports = reports;
+    let board: SharedBoard = fb.clone();
+    (fb, board)
+}
+
+const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+fn reload(v: &Entity<MachinesView>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| v.update(cx, |v, cx| v.reload(cx)));
+    cx.run_until_parked();
+}
+
+/// UpkeepRow's buttons on the fixture (you're its owner): Add on the credential, Sign in on your own sign-in, Update
+/// on the two updates; none on what's failing with nothing to do. Fix all 3 does every one that isn't a form, and each
+/// row says Swift's words: Updating…, then Done, or It didn't work on nixos; the sign-in's page opens once.
+#[gpui::test]
+fn each_part_you_may_fix_has_its_button_and_fix_all_does_the_rest(cx: &mut TestAppContext) {
+    let (fb, board) = fixing(HOUR, HOUR);
+    let (v, events, cx) = shown(cx, board);
+    let fix_all = a11y(&v, cx, A_FIX_ALL).unwrap();
+    assert_eq!((fix_all.label(), fix_all.author_id()), (Some("Fix all 3"), Some("upkeep-fix-all")));
+    let verbs: Vec<Option<String>> = (0..5).map(|i| label(&v, cx, A_FIX0 + i)).collect();
+    assert_eq!(verbs, [Some("Add".into()), Some("Sign in".into()), Some("Update".into()), None, Some("Update".into())], "resolve is failing with no fix");
+    assert_eq!(a11y(&v, cx, A_FIX0 + 2).unwrap().author_id(), Some("upkeep-update-client/claude"));
+    assert_eq!(a11y(&v, cx, A_NEED0 + 3).unwrap().description(), Some("Failing"));
+    // Fix all, from the keys
+    cx.update(|window, cx| v.update(cx, |v, cx| {
+        v.take_keys(window, cx);
+        v.at = Some(Stop::FixAll);
+    }));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let asked = fb.borrow().fixes.asked.clone();
+    let want = |m: &str, p: &str, a: &str| (m.to_string(), p.to_string(), a.to_string());
+    assert_eq!(
+        asked,
+        [
+            want("mac-m4", "mcp/linear", "auth"),
+            want("mac-m4", "client/claude", "update"),
+            want("nixos", "node", "update"),
+            want("nixos", "node", "restart"),
+        ],
+        "every one but the form, an update with its restart"
+    );
+    assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: Getting the sign-in page…"));
+    assert_eq!(label(&v, cx, A_NEED0 + 2).as_deref(), Some("Claude Code: Updating…"));
+    assert!(a11y(&v, cx, A_FIX0 + 2).unwrap().is_disabled(), "running: no button to press again");
+    assert!(a11y(&v, cx, A_FIX_ALL).is_none(), "nothing left for Fix all");
+    assert!(events.borrow().is_empty());
+    // the jobs end; the machines haven't reported again yet
+    fb.borrow_mut().fixes.takes = std::time::Duration::ZERO;
+    reload(&v, cx);
+    // the fixture opens no page (a stills run would pop a browser): its row says which it would
+    assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: Would open https://example.com/pointman-fixture/sign-in (the fixture opens nothing)"));
+    assert_eq!(label(&v, cx, A_NEED0 + 2).as_deref(), Some("Claude Code: Done"));
+    assert_eq!(label(&v, cx, A_NEED0 + 4).as_deref(), Some("Node: It didn't work"));
+    assert_eq!(fb.borrow_mut().take_fix_link(), None, "nothing to open");
+    // they've reported: what was fixed has gone; nixos's still needs its update, and can be tried again
+    fb.borrow_mut().fixes.reports = std::time::Duration::ZERO;
+    reload(&v, cx);
+    let rows: Vec<String> = v.read_with(cx, |v, _| v.shown.upkeep.iter().map(|n| n.title()).collect());
+    assert_eq!(rows, ["rota: Claude account", "resolve", "Node"]);
+    assert_eq!(label(&v, cx, A_FIX0 + 2).as_deref(), Some("Update"), "failed: its button is back");
+}
+
+/// A credential's Add opens its extension's form (dd-panes' store sheet), never a job.
+#[gpui::test]
+fn a_credentials_add_opens_its_form(cx: &mut TestAppContext) {
+    let (fb, board) = fixing(HOUR, HOUR);
+    let (v, events, cx) = shown(cx, board);
+    let req = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_FIX0), data: None };
+    assert!(cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx))));
+    let form = next_board::ext_forms::fixture().remove(0);
+    assert_eq!((form.ext.as_str(), form.form.id.as_str(), form.machine.as_str()), ("rota", "account", "mac-m4"));
+    assert_eq!(*events.borrow(), [MachinesEvent::AddCredential { form }]);
+    assert!(fb.borrow().fixes.asked.is_empty());
+    // a machine that hasn't said what its form is yet
+    fb.borrow_mut().extension_forms.clear();
+    assert!(cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx))));
+    assert_eq!(
+        events.borrow().last(),
+        Some(&MachinesEvent::Notice { words: "mac-m4 hasn't said what rota: Claude account needs yet: try again in a minute".into() })
+    );
+}
+
+/// A member: their own sign-in is theirs to do, the updates aren't (no buttons, no Fix all), and the credential isn't.
+#[gpui::test]
+fn a_member_signs_in_but_doesnt_update(cx: &mut TestAppContext) {
+    let (fb, board) = fixing(HOUR, HOUR);
+    fb.borrow_mut().workspace.role = pb::member::Role::ROLE_MEMBER;
+    let (v, _, cx) = shown(cx, board);
+    let verbs: Vec<Option<String>> = (0..5).map(|i| label(&v, cx, A_FIX0 + i)).collect();
+    assert_eq!(verbs, [None, Some("Sign in".into()), None, None, None]);
+    assert!(a11y(&v, cx, A_FIX_ALL).is_none(), "one fix is no Fix all");
+    let stops = v.read_with(cx, |v, _| v.stops());
+    assert!(stops.contains(&Stop::Fix("mac-m4/mcp/linear".into())) && !stops.contains(&Stop::Fix("mac-m4/client/claude".into())));
+}
+
+/// With nothing to fix: Check now beside "Everything's up to date", which asks every machine to look again.
+#[gpui::test]
+fn check_now_when_everythings_up_to_date(cx: &mut TestAppContext) {
+    let (fb, board) = fixing(HOUR, HOUR);
+    fb.borrow_mut().machines = MachinesFixture::quiet();
+    let (v, _, cx) = shown(cx, board);
+    let check = a11y(&v, cx, A_CHECK).unwrap();
+    assert_eq!((check.label(), check.is_disabled()), (Some("Check now"), false));
+    cx.update(|window, cx| v.update(cx, |v, cx| {
+        v.take_keys(window, cx);
+        v.at = Some(Stop::CheckNow);
+    }));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(fb.borrow().fixes.checks, 1);
+    assert!(a11y(&v, cx, A_CHECK).unwrap().is_disabled(), "under way");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(fb.borrow().fixes.checks, 1, "not asked twice while it runs");
+}
+
+/// The rows' menus, as Swift's: the failed runs' problem has its run and its agent, a machine Keep Awake Settings…; a
+/// problem that names nothing else has none. Show Menu from VoiceOver opens one with its first item focused; Esc closes it.
+#[gpui::test]
+fn a_failed_runs_menu_opens_its_run_and_agent_and_a_machines_its_keep_awake(cx: &mut TestAppContext) {
+    let (v, events, cx) = shown(cx, fixture_board());
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    let act = |v: &Entity<MachinesView>, cx: &mut VisualTestContext, action: A11yAction, id: u64| -> bool {
+        let req = accesskit::ActionRequest { action, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        let done = cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx)));
+        cx.run_until_parked();
+        done
+    };
+    assert_eq!(label(&v, cx, A_PROBLEM0 + 1).as_deref(), Some("2 agent runs failed today"));
+    assert!(!act(&v, cx, A11yAction::ShowContextMenu, A_PROBLEM0), "nixos offline names nothing else: no menu");
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, A_PROBLEM0 + 1));
+    let items: Vec<Option<String>> = (1..4).map(|i| label(&v, cx, menu::A_MENU + i)).collect();
+    assert_eq!(items, [Some("Open vel29-trace's run · failed".into()), Some("Open @vel29-trace".into()), None]);
+    let focus = v.read_with(cx, |v, cx| v.fragment(cx).focus);
+    assert_eq!(focus, Some(NodeId(menu::A_MENU + 1)), "its first item has the focus");
+    assert!(act(&v, cx, A11yAction::Click, menu::A_MENU + 1));
+    assert_eq!(*events.borrow(), [MachinesEvent::OpenLink { link: "pointman://run/run_9309".into() }]);
+    assert!(v.read_with(cx, |v, _| v.menu.is_none()), "an item closes it");
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, A_PROBLEM0 + 1));
+    assert!(act(&v, cx, A11yAction::Click, menu::A_MENU + 2));
+    assert_eq!(events.borrow().last(), Some(&MachinesEvent::OpenLink { link: "pointman://member/vel29-trace".into() }));
+    // a machine's: Keep Awake Settings…
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, machine_node(0, M_ROW)));
+    assert_eq!(label(&v, cx, menu::A_MENU + 1).as_deref(), Some("Keep Awake Settings…"));
+    assert_eq!(at(&v, cx), Some(Stop::Machine("mac-m4".into())), "its row is picked");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(a11y(&v, cx, menu::A_MENU).is_none(), "Esc closes it");
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, machine_node(0, M_ROW)));
+    assert!(act(&v, cx, A11yAction::Click, menu::A_MENU + 1));
+    assert_eq!(events.borrow().last(), Some(&MachinesEvent::OpenSettings { item: "machines.list".into() }));
 }

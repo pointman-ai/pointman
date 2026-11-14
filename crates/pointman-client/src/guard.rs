@@ -107,6 +107,17 @@ pub const READS: &[&str] = &[
     // `ListMachines`, server/v1/people.py `list_machines`: SELECTs of the keys and the devices nodes pinned)
     "GetSecret",
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 7, dd-machines (dd/settings-machines): Machines' parts and their fixes' jobs
+    // Settings › Machines (VEL-105 step 7): core's typed/nodes.py `ListHealth` calls server/v1/health.py `health`,
+    // whose node_health.py `nodes` only SELECTs (node_health joined to machines), with what's latest from
+    // extension_releases.py's `catalogue` and `versions` and upgrades.py's `pending` (SELECTs, and catalogue's
+    // in-process cache of manifests); `health_pb` and `linked` SELECT the people named. A fix's job (VEL-105 step 7):
+    // typed/jobs.py `GetJob` calls server/v1/jobs.py `get_job`, whose `job_row` only SELECTs, and `job_pb` SELECTs who
+    // asked and which node took it. FixHealth and CheckHealth make jobs: writes.
+    "ListHealth",
+    "GetJob",
+    // ---- end of step 7
 ];
 
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
@@ -285,7 +296,9 @@ mod tests {
             // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
             "ClearNeedsYou", "AcknowledgeNeedRecord", "DismissNeedRecord", "UpdateInboxReadState",
             // a post's task given or taken off (VEL-101)
-            "LinkPost", "UnlinkPost"] {
+            "LinkPost", "UnlinkPost",
+            // a machine's part fixed, or every machine asked to check its parts (VEL-105 step 7): each makes jobs
+            "FixHealth", "CheckHealth"] {
             assert!(!READS.contains(&w), "{w} writes");
         }
     }

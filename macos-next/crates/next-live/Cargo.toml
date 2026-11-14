@@ -54,6 +54,9 @@ objc2-screen-capture-kit = "0.3"
 objc2-core-video = "0.3"
 objc2-app-kit = "0.3"
 dispatch2 = "0.3"
+# a terminal in your own terminal app (outside.rs): who connected to attach's socket (getpeereid, LOCAL_PEERPID) and
+# their parents (proc_pidinfo); already built for the rest
+libc = "0.2"
 
 [dev-dependencies]
 next-device = { workspace = true, features = ["stand-in"] }

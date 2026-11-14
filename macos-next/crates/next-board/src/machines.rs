@@ -1,8 +1,7 @@
 //! Machines (next-machines): what the Machines panel reads beside `nodes()` and `machine_keys()`, in core's shapes, and
 //! the fixture's. Core's status (its time), agents' recent runs (those that failed today are a problem), every machine's
 //! parts (`ListHealth`: what it runs, and what needs an update or a sign-in), a machine's permission rules and the agents
-//! that arrived lately (`ListTelemetryEvents {events: "agents"}`). Read-only: fixes, checks and approvals are writes
-//! (VEL-46).
+//! that arrived lately (`ListTelemetryEvents {events: "agents"}`). Fixes and checks: health_fix.rs (VEL-105 step 7).
 //!
 //! Swift: ios/MessageBoard/Support/MachineHealth.swift, MachineParts.swift, PermissionLists.swift, Charts/TelemetryView.swift.
 
@@ -139,6 +138,10 @@ fn health() -> Vec<pb::Health> {
                  "why": "DaVinci Resolve isn't running"},
                 {"id": "extension/rota", "kind": "extension", "name": "rota", "version": "0.3.0", "want": "rota==0.3.0", "state": "STATE_OK"},
                 {"id": "extension/rota/work", "kind": "credential", "parent": "extension/rota", "name": "rota.work", "state": "STATE_OK"},
+                // VEL-105 step 7 (dd-machines): a credential its node still needs, as a node reports one
+                // (node/src/extensions/mod.rs's credentials): its Add opens ext_forms' rota form
+                {"id": "extension/rota/account", "kind": "credential", "parent": "extension/rota", "name": "rota: Claude account",
+                 "state": "STATE_STOPPED", "needs": ["ACTION_AUTH"], "why": "No Claude account yet: /rota add in any thread"},
                 {"id": "behavior/cve", "kind": "behavior", "name": "CVE findings", "version": "0.14.1", "state": "STATE_OK"},
                 {"id": "profile/reviewer", "kind": "profile", "name": "Reviewer", "version": "1.2.0", "pending": "1.3.0", "state": "STATE_OK"},
                 {"id": "mcp/linear", "kind": "mcp", "name": "Linear", "state": "STATE_OK", "needs": ["ACTION_AUTH"],

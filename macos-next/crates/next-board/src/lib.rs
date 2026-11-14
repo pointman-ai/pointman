@@ -83,6 +83,10 @@ pub mod security;
 pub mod terminal_apps;
 pub use terminal_apps::TerminalApp;
 // ---- end of step 5b
+//
+// ---- VEL-105 step 7, dd-machines (dd/settings-machines): Machines' Fix
+pub mod health_fix;
+// ---- end of step 7
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
@@ -1906,6 +1910,18 @@ pub trait Board {
     fn terminal_apps(&self) -> Vec<TerminalApp> {
         vec![TerminalApp::Pointman]
     }
+    /// Where terminals opened from here open: Settings' pick, the settings file's `[terminal] app` word, which the app
+    /// hands the board at launch and whenever it changes. One not installed (any more) opens in the pane.
+    fn set_terminal_app(&mut self, _picked: &str) {}
+    /// A terminal opened from here in your own terminal app (`pointman attach` there): which app, and whether attach has
+    /// connected. None: in Pointman's own pane, or not opened here.
+    fn terminal_outside(&self, _id: &str) -> Option<terminal_apps::Outside> {
+        None
+    }
+    /// Brings that app's window forward (its pane's "In Ghostty ↗").
+    fn bring_outside_forward(&self, _id: &str) {}
+    /// Closes it there and at its node: closing either closes both (its pane's Close).
+    fn close_outside(&self, _id: &str) {}
     // ---- end of step 5b
     //
     // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify, agent_profiles.rs)
@@ -1933,6 +1949,32 @@ pub trait Board {
     fn update_agent(&mut self, _handle: &str, _changes: &agent_profiles::AgentChanges) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' Fix (health_fix.rs)
+    /// Fixes these parts (a row's Update, Sign in or Restart, or Fix all): one FixHealth for everything each needs, then
+    /// each job followed until it's done (GetJob every 2 s, up to 5 min). Each row says what it's doing at once
+    /// (`fix_progress`); a sign-in's page waits in `take_fix_link`. A part being fixed already isn't asked again, and
+    /// what core says no to shows on the rows. Err: nothing sent (writes held, or a board that fixes nothing).
+    fn fix_health(&mut self, _fixes: Vec<health_fix::Fix>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The fixes under way or over, by their row's key (`health_fix::key`): what each row says in place of its line
+    fn fix_progress(&self) -> std::collections::HashMap<String, health_fix::Progress> {
+        std::collections::HashMap::new()
+    }
+    /// A sign-in's page to open, once each
+    fn take_fix_link(&mut self) -> Option<String> {
+        None
+    }
+    /// Check now (CheckHealth): every machine looks at its parts again, and they're read again 8 s later
+    fn check_health(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Check now is under way
+    fn checking_health(&self) -> bool {
+        false
+    }
+    // ---- end of step 7
 }
 
 /// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
@@ -2107,10 +2149,18 @@ pub struct FixtureBoard {
     pub security: security::FixtureSecurity,
     // ---- end of step 3
     //
+    // ---- VEL-105 step 5b, dd-termapp
+    /// what the app last handed the board for Settings › Terminals › Open terminals in ("" until it has)
+    pub terminal_app_picked: String,
+    // ---- end of step 5b
     // ---- VEL-105 step 6: Profiles (dd-notify): Older posts' pages (profiles.rs)
     pub profiles: profiles::FixtureProfiles,
     /// VEL-105 step 6b: the agents' settings and what the profile's writes did to them (agent_profiles.rs)
     pub agent_profiles: agent_profiles::FixtureAgentProfiles,
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' fixes and checks (health_fix.rs)
+    pub fixes: health_fix::FixtureFixes,
+    // ---- end of step 7
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2330,9 +2380,14 @@ impl FixtureBoard {
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
             security: Default::default(),
             // ---- end of step 3
+            terminal_app_picked: String::new(),
             // ---- VEL-105 step 6: Profiles (dd-notify)
             profiles: Default::default(),
             agent_profiles: Default::default(),
+            //
+            // ---- VEL-105 step 7, dd-machines
+            fixes: Default::default(),
+            // ---- end of step 7
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -3271,7 +3326,8 @@ impl Board for FixtureBoard {
     }
 
     fn health(&self) -> Option<Vec<pb::Health>> {
-        self.machines.health.clone()
+        // VEL-105 step 7 (dd-machines): a part fixed, once its machine has reported again (health_fix.rs)
+        self.machines.health.clone().map(|h| self.fixes.applied(h))
     }
 
     fn permission_rules(&self, machine: &str) -> Option<machines::Rules> {
@@ -3470,7 +3526,8 @@ impl Board for FixtureBoard {
 
     /// moves only with what a test brings as the stream would (`set_status`, `arrive`, `edit`)
     fn version(&self) -> u64 {
-        self.changes
+        // VEL-105 step 7 (dd-machines): and as the fixture's fixes move on their own (health_fix.rs)
+        self.changes + self.fixes.moves()
     }
 
     fn loaded(&self) -> bool {
@@ -4155,6 +4212,10 @@ impl Board for FixtureBoard {
     fn terminal_apps(&self) -> Vec<TerminalApp> {
         vec![TerminalApp::Pointman, TerminalApp::Ghostty, TerminalApp::Terminal]
     }
+    /// kept for tests to read (`terminal_app_picked`); the fixture opens no terminals, here or outside
+    fn set_terminal_app(&mut self, picked: &str) {
+        self.terminal_app_picked = picked.to_string();
+    }
     // ---- end of step 5b
     //
     // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify)
@@ -4170,6 +4231,26 @@ impl Board for FixtureBoard {
     fn update_agent(&mut self, handle: &str, changes: &agent_profiles::AgentChanges) -> Result<(), String> {
         self.fixture_update_agent(handle, changes)
     }
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' Fix (health_fix.rs): fake jobs, Updating… then Done; nixos's fail
+    fn fix_health(&mut self, fixes: Vec<health_fix::Fix>) -> Result<(), String> {
+        self.fixes.ask(fixes);
+        self.changes += 1;
+        Ok(())
+    }
+    fn fix_progress(&self) -> std::collections::HashMap<String, health_fix::Progress> {
+        self.fixes.progress()
+    }
+    // (no take_fix_link: the fixture's sign-in says on its row the page it would open, so a stills run opens nothing)
+    fn check_health(&mut self) -> Result<(), String> {
+        self.fixes.check();
+        self.changes += 1;
+        Ok(())
+    }
+    fn checking_health(&self) -> bool {
+        self.fixes.checking()
+    }
+    // ---- end of step 7
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

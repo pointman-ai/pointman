@@ -1,25 +1,30 @@
 //! Machines (VEL-47 round 14): what's wrong with the machines first, then each machine with its nodes, what its agents
 //! use, Open terminal, what it runs and its permission rules, then the agents that arrived in the last three days. As
-//! the Mac app's Machines panel (macos/MessageBoardMac/Views/ThreadListView.swift's MachinesListView), read-only: fixing
-//! a part, Check now, keep awake and approving keys are writes, which wait for VEL-46. Open terminal, a problem's
-//! thread and Settings are events the app acts on.
+//! the Mac app's Machines panel (macos/MessageBoardMac/Views/ThreadListView.swift's MachinesListView). Open terminal, a
+//! problem's thread and Settings are events the app acts on.
+//!
+//! VEL-105 step 7 (dd-machines): Updates and sign-ins fixes, as MachineParts.swift's UpkeepSection and UpkeepRow: each
+//! part you may fix has its button (Update, Sign in, Restart; Add for a credential, which opens its form), Fix all N
+//! over them does every one that isn't a form, and with nothing to fix, Check now. What each row says while its fix
+//! runs is the board's (`Board::fix_progress`), so it outlives a reload. Keep awake and approving keys are Settings'.
 //!
 //! Swift: ios/MessageBoard/Support/MachineHealth.swift, Nodes.swift, MachineParts.swift, PermissionLists.swift,
 //! Terminals.swift's OpenTerminalRow, Charts/TelemetryView.swift's NewAgentsSection. Node ids 230_000 to 239_999.
 //!
-//! Keys: ↑↓ (k j) through the rows that do something (each problem, each machine's row, Show all, Open terminal, What
-//! it runs, Permissions, each new agent); ↩ or Space does it; → (l) opens What it runs or Permissions, ← (h) closes
+//! Keys: ↑↓ (k j) through the rows that do something (each problem, Fix all, each part you may fix, Check now, each
+//! machine's row, Show all, Open terminal, What it runs, Permissions, each new agent); ↩ or Space does it; → (l) opens What it runs or Permissions, ← (h) closes
 //! it, else goes back to the sidebar. Not here yet: the folder field beside Open terminal, the rows' right-click menus
 //! and references (⌥⌘L), a machine's Claude accounts (rota's pane), the stale-status banner.
 
 pub mod model;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, Rgba,
     ScrollHandle, SharedString, Stateful, Div, Window, div, point, prelude::*, px, rems,
 };
+use next_board::health_fix::{self, Progress};
 use next_board::machines::Rules;
 use next_board::{Board, SharedBoard, pb};
 use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
@@ -44,6 +49,12 @@ pub const A_MACHINES: u64 = 230_006;
 pub const A_NO_MACHINES: u64 = 230_007;
 pub const A_NEW_AGENTS: u64 = 230_008;
 pub const A_NEW_FOOT: u64 = 230_009;
+/// VEL-105 step 7: Fix all N, over Updates and sign-ins
+pub const A_FIX_ALL: u64 = 230_010;
+/// Check now, beside "Everything's up to date"
+pub const A_CHECK: u64 = 230_011;
+/// a part's fix button (or, while it runs, its progress): + its place among the parts that need something (up to 100)
+pub const A_FIX0: u64 = 230_400;
 /// a problem: + its place (up to 100)
 pub const A_PROBLEM0: u64 = 230_100;
 /// a part that needs something: + its place (up to 100)
@@ -95,6 +106,12 @@ pub enum MachinesEvent {
     OpenTerminal { machine: String },
     /// a Settings item: machines' keys (Privacy & Security), or keep awake (Machines)
     OpenSettings { item: String },
+    /// VEL-105 step 7: a credential's Add: the store sheet on its extension's form (`Root::want_credential_form`)
+    AddCredential { form: next_board::ext_forms::ExtensionForm },
+    /// something to say in the window's status line: a form its machine hasn't described yet, a fix that couldn't start
+    Notice { words: String },
+    /// a row menu's link: a failed run, its agent (menu.rs)
+    OpenLink { link: String },
     /// ← (h) on a row: the keys go back to the sidebar
     Left,
 }
@@ -118,6 +135,10 @@ pub enum Stop {
     Fold(String, Fold),
     /// by its place in New agents
     Agent(usize),
+    /// VEL-105 step 7: Fix all N; a part's fix, by its row's key ("mac-m4/client/claude"); Check now
+    FixAll,
+    Fix(String),
+    CheckNow,
 }
 
 /// What the screen shows, read from the board (`reload`).
@@ -135,6 +156,23 @@ pub struct Shown {
     pub arrivals: Vec<pb::TelemetryEvent>,
     /// you own the workspace: Open terminal is yours
     pub owner: bool,
+    /// VEL-105 step 7: who you are, and whether you're the workspace's owner or an admin (updates and restarts are
+    /// theirs); each fix's words by its row's key; Check now under way
+    pub me: String,
+    pub owns: bool,
+    pub progress: HashMap<String, Progress>,
+    pub checking: bool,
+}
+
+impl Shown {
+    /// What Fix all does: each part you may fix that isn't a form (someone fills that in) and isn't being fixed now
+    /// (UpkeepSection.mine).
+    pub fn mine(&self) -> Vec<&Need> {
+        self.upkeep
+            .iter()
+            .filter(|n| !n.is_form() && n.can_fix(&self.me, self.owns) && !self.progress.get(&n.id()).is_some_and(|p| p.running))
+            .collect()
+    }
 }
 
 fn now_of(b: &dyn Board) -> i64 {
@@ -159,6 +197,10 @@ pub fn read(b: &dyn Board) -> Shown {
         health,
         arrivals: b.telemetry_events("agents", NEW_AGENT_DAYS).map(|e| arrivals(&e)).unwrap_or_default(),
         owner: b.profile().is_some_and(|m| m.role == pb::member::Role::ROLE_OWNER),
+        me: b.me(),
+        owns: b.owns_workspace() == Some(true),
+        progress: b.fix_progress(),
+        checking: b.checking_health(),
     }
 }
 
@@ -186,6 +228,8 @@ pub struct MachinesView {
     scroll: ScrollHandle,
     /// the row with the keys moved: the next render scrolls it into view
     reveal: bool,
+    /// VEL-105 step 7: a row's menu, open where it was right-clicked, from the panel's corner (menu.rs)
+    pub menu: Option<(Stop, gpui::Point<gpui::Pixels>)>,
 }
 
 /// The screen, on the board's machines.
@@ -208,6 +252,7 @@ impl MachinesView {
             rects: Rects::default(),
             scroll: ScrollHandle::new(),
             reveal: false,
+            menu: None,
         }
     }
 
@@ -219,6 +264,10 @@ impl MachinesView {
         {
             self.at = self.stops().into_iter().next();
         }
+        // a menu whose row went closes
+        if self.menu.as_ref().is_some_and(|(s, _)| !self.stops().contains(s)) {
+            self.menu = None;
+        }
         cx.notify();
     }
 
@@ -226,6 +275,14 @@ impl MachinesView {
     pub fn stops(&self) -> Vec<Stop> {
         let s = &self.shown;
         let mut out: Vec<Stop> = s.problems.iter().take(100).map(|p| Stop::Problem(p.id.clone())).collect();
+        // VEL-105 step 7: Fix all, each fix you may do, or Check now
+        if s.mine().len() > 1 {
+            out.push(Stop::FixAll);
+        }
+        out.extend(s.upkeep.iter().take(100).filter(|n| n.can_fix(&s.me, s.owns)).map(|n| Stop::Fix(n.id())));
+        if s.upkeep.is_empty() && s.health.is_some() {
+            out.push(Stop::CheckNow);
+        }
         for m in s.machines.iter().take(MACHINES_MAX) {
             let name = &m.machine;
             out.push(Stop::Machine(name.clone()));
@@ -256,6 +313,9 @@ impl MachinesView {
             Stop::Fold(m, Fold::Runs) => machine_node(self.place(m)?, M_RUNS),
             Stop::Fold(m, Fold::Rules) => machine_node(self.place(m)?, M_RULES),
             Stop::Agent(i) => A_AGENT0 + *i as u64,
+            Stop::FixAll => A_FIX_ALL,
+            Stop::Fix(key) => A_FIX0 + self.shown.upkeep.iter().take(100).position(|n| &n.id() == key)? as u64,
+            Stop::CheckNow => A_CHECK,
         })
     }
 
@@ -305,8 +365,53 @@ impl MachinesView {
                     cx.emit(MachinesEvent::OpenThread { thread: t.id.clone() });
                 }
             }
+            Stop::FixAll => {
+                let fixes: Vec<health_fix::Fix> = self.shown.mine().into_iter().map(Need::fix).collect();
+                self.fix(fixes, cx);
+            }
+            Stop::Fix(key) => self.fix_one(key, cx),
+            Stop::CheckNow => {
+                if !self.shown.checking {
+                    let done = self.board.borrow_mut().check_health();
+                    if let Err(words) = done {
+                        cx.emit(MachinesEvent::Notice { words });
+                    }
+                    self.reload(cx);
+                }
+            }
         }
         cx.notify();
+    }
+
+    /// VEL-105 step 7: a part's button (UpkeepRow.fix): a credential opens its form, or says its machine hasn't said
+    /// what it is yet; the rest starts its fix, unless it's running.
+    fn fix_one(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(n) = self.shown.upkeep.iter().find(|n| n.id() == key).cloned() else { return };
+        if !n.can_fix(&self.shown.me, self.shown.owns) || self.shown.progress.get(key).is_some_and(|p| p.running) {
+            return;
+        }
+        if n.is_form() {
+            let forms = self.board.borrow().extension_forms();
+            let form = n.form_of().and_then(|(ext, id)| next_board::ext_forms::find(&forms, ext, id, Some(n.machine.as_str())).cloned());
+            match form {
+                Some(form) => cx.emit(MachinesEvent::AddCredential { form }),
+                None => cx.emit(MachinesEvent::Notice { words: health_fix::form_not_said(&n.machine, &n.title()) }),
+            }
+            return;
+        }
+        self.fix(vec![n.fix()], cx);
+    }
+
+    /// Starts these fixes on the board (UpkeepModel.start): their rows say what they're doing at once.
+    fn fix(&mut self, fixes: Vec<health_fix::Fix>, cx: &mut Context<Self>) {
+        if fixes.is_empty() {
+            return;
+        }
+        let done = self.board.borrow_mut().fix_health(fixes);
+        if let Err(words) = done {
+            cx.emit(MachinesEvent::Notice { words });
+        }
+        self.reload(cx);
     }
 
     /// The keys on a machine's row, scrolled into view (a reference to it: Open a Reference… on a post). False: no
@@ -367,6 +472,13 @@ impl MachinesView {
 
     fn on_key(&mut self, e: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        // Esc closes a row's menu first (menu.rs)
+        if self.menu.is_some() && k.key == "escape" {
+            self.menu = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if k.modifiers.number_of_modifiers() != 0 {
             return;
         }
@@ -474,6 +586,9 @@ fn rule(p: &Palette) -> Div {
 /// a separator's strength over the text's colour (list_panels.rs's SEPARATOR)
 const SEPARATOR: f32 = 0.1;
 
+/// what stands where a fix's button was while it runs: Swift's MarkLoader (Next has no loader yet), still
+const RUNNING: &str = "arrow.triangle.2.circlepath";
+
 /// A section's rows: on the list itself, no card behind them (`.listStyle(.inset)`).
 fn card(_p: &Palette) -> Div {
     div().flex().flex_col()
@@ -514,11 +629,19 @@ impl MachinesView {
             .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
             .child(track(&self.rects, node));
         if let Some(s) = stop {
-            d = d.cursor_pointer().on_click(cx.listener(move |v, _, window, cx| {
-                v.at = Some(s.clone());
-                window.focus(&v.focus);
-                v.press(&s, cx);
-            }));
+            // VEL-105 step 7: its menu where it's right-clicked, when it has one (menu.rs)
+            let m = s.clone();
+            d = d
+                .cursor_pointer()
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    v.at = Some(s.clone());
+                    window.focus(&v.focus);
+                    v.press(&s, cx);
+                }))
+                .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |v, e: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&v.focus);
+                    v.open_menu(m.clone(), e.position, cx);
+                }));
         }
         d
     }
@@ -562,8 +685,11 @@ impl MachinesView {
         heading(p, &self.rects, A_STATUS, title).when(show_card, |d| d.child(c)).into_any_element()
     }
 
-    fn upkeep_el(&self, p: &Palette) -> AnyElement {
+    /// Updates and sign-ins (UpkeepSection): Fix all N in its header when more than one is yours; each part that needs
+    /// something with its fix, its words while that runs, or whose it is; with nothing to do, how they are and Check now.
+    fn upkeep_el(&self, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.shown;
+        let picked = |stop: Stop| keys_here && self.at.as_ref() == Some(&stop);
         let mut c = card(p);
         if s.upkeep.is_empty() {
             let (words, color) = match &s.health {
@@ -571,14 +697,78 @@ impl MachinesView {
                 Some(h) if h.is_empty() => ("No machine has reported its parts yet", p.dim),
                 Some(_) => ("Everything's up to date", p.done),
             };
-            c = c.child(line(&self.rects, A_UPKEEP_STATE, 0.).py(pt(Space::XS)).typed(TypeStyle::Body, p).text_color(color).child(words));
+            let mut row = line(&self.rects, A_UPKEEP_STATE, 0.).py(pt(Space::XS)).items_center().typed(TypeStyle::Body, p).text_color(color).child(div().flex_1().child(words));
+            // Check now: a bare text action, blue (MB-803); while it runs, the mark in its place
+            if s.health.is_some() {
+                let on = picked(Stop::CheckNow);
+                row = row.child(
+                    div()
+                        .id("upkeep-check")
+                        .relative()
+                        .flex_none()
+                        .child(track(&self.rects, A_CHECK))
+                        .px(pt(Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                        .when(s.checking, |d| d.child(icon(RUNNING).size(TypeStyle::Caption.size()).color(p.dim)))
+                        .when(!s.checking, |d| {
+                            d.cursor_pointer().text_color(p.accent).child(health_fix::CHECK_NOW).on_click(cx.listener(|v, _, window, cx| {
+                                v.at = Some(Stop::CheckNow);
+                                window.focus(&v.focus);
+                                v.press(&Stop::CheckNow, cx);
+                            }))
+                        }),
+                );
+            }
+            c = c.child(row);
             c = c.child(rule(p));
         }
         for (i, n) in s.upkeep.iter().enumerate().take(100) {
-            let mark = n.mark();
+            let key = n.id();
+            let progress = s.progress.get(&key);
+            let running = progress.is_some_and(|x| x.running);
+            let may = n.can_fix(&s.me, s.owns);
+            let stop = Stop::Fix(key.clone());
+            let on = may && picked(stop.clone());
+            // its line, or what its fix says now: in red once it's failed
+            let words = progress.map(|x| x.words.clone()).unwrap_or_else(|| n.line());
+            let words_color = if progress.is_some_and(|x| x.failed) { p.alert } else { p.dim };
+            let right: Option<AnyElement> = if may {
+                let b = div().id(("upkeep-fix", i)).relative().flex_none().child(track(&self.rects, A_FIX0 + i as u64));
+                Some(if running {
+                    b.child(icon(RUNNING).size(TypeStyle::Caption.size()).color(p.dim)).into_any_element()
+                } else {
+                    // a bordered small button (`.buttonStyle(.bordered).controlSize(.small)`)
+                    b.px(rems(0.6))
+                        .py(rems(0.15))
+                        .rounded(rems(0.4))
+                        .border_1()
+                        .border_color(p.edge)
+                        .cursor_pointer()
+                        .typed(TypeStyle::Callout, p)
+                        .text_color(p.text)
+                        .child(n.verb())
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            v.at = Some(stop.clone());
+                            window.focus(&v.focus);
+                            v.press(&stop, cx);
+                        }))
+                        .into_any_element()
+                })
+            } else {
+                n.mark().map(|m| {
+                    let color = if m == "Failing" { p.alert } else { p.accent };
+                    div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(color).child(m).into_any_element()
+                })
+            };
             c = c.child(
                 line(&self.rects, A_NEED0 + i as u64, 0.)
                     .py(pt(Space::XS))
+                    .items_center()
+                    .rounded(pt(Radius::CONTROL))
+                    .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                    // its kind's symbol, 28 wide, in the secondary colour
+                    .child(div().flex_none().w(pt(28.)).flex().justify_center().child(icon(part_icon(&n.part.kind)).color(p.dim)))
                     .child(
                         div()
                             .flex_1()
@@ -586,16 +776,51 @@ impl MachinesView {
                             .flex_col()
                             .gap(rems(0.1))
                             .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(n.title()))
-                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(n.line())),
+                            .child(div().typed(TypeStyle::Subheadline, p).text_color(words_color).line_clamp(2).child(words)),
                     )
-                    .children(mark.map(|m| {
-                        let color = if m == "Failing" { p.alert } else { p.accent };
-                        div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(color).child(m)
-                    })),
+                    .children(right),
             );
             c = c.child(rule(p));
         }
-        heading(p, &self.rects, A_UPKEEP, "Updates and sign-ins").child(c).into_any_element()
+        // the header: its title, and Fix all N on the right (a text action, blue)
+        let mine = s.mine().len();
+        let fix_all = (mine > 1).then(|| {
+            div()
+                .id("upkeep-fix-all")
+                .relative()
+                .flex_none()
+                .child(track(&self.rects, A_FIX_ALL))
+                .px(pt(Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .when(picked(Stop::FixAll), |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .cursor_pointer()
+                .typed(TypeStyle::Subheadline, p)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.accent)
+                .child(health_fix::fix_all(mine))
+                .on_click(cx.listener(|v, _, window, cx| {
+                    v.at = Some(Stop::FixAll);
+                    window.focus(&v.focus);
+                    v.press(&Stop::FixAll, cx);
+                }))
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::XS))
+            .child(track(&self.rects, A_UPKEEP))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(pt(Shell::ROW_INSET))
+                    .child(div().flex_1().typed(TypeStyle::Caption, p).font_weight(FontWeight::BOLD).text_color(p.dim).child("Updates and sign-ins"))
+                    .children(fix_all),
+            )
+            .child(rule(p))
+            .child(c)
+            .into_any_element()
     }
 
     fn machine_el(&self, place: usize, m: &MachineNodes, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -853,7 +1078,7 @@ impl Render for MachinesView {
         // the inset list across the panel, its sections one under another; its title is the panel's (ThreadListView.swift:787)
         let mut col = div().flex().flex_col().gap(pt(Space::L)).w_full().px(pt(Shell::ROW_INSET)).py(pt(Space::S));
         col = col.child(self.status_el(keys_here, &p, cx));
-        col = col.child(self.upkeep_el(&p));
+        col = col.child(self.upkeep_el(keys_here, &p, cx));
         let mut ms = heading(&p, &self.rects, A_MACHINES, "Machines");
         if self.shown.machines.is_empty() && self.shown.loaded {
             ms = ms.child(card(&p).child(line(&self.rects, A_NO_MACHINES, 0.).py(pt(Space::XS)).typed(TypeStyle::Body, &p).text_color(p.dim).child("No machine has checked in yet.")));
@@ -872,6 +1097,7 @@ impl Render for MachinesView {
             .on_key_down(cx.listener(Self::on_key))
             .child(track(&self.rects, A_ROOT))
             .child(div().id("machines-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().items_center().child(col))
+            .children(self.menu_el(cx))
     }
 }
 
@@ -924,6 +1150,9 @@ impl Screen for MachinesView {
         for (i, pr) in s.problems.iter().enumerate().take(100) {
             let mut b = button(pr.title.clone(), picked(Stop::Problem(pr.id.clone())));
             b.set_description(pr.detail.clone());
+            if !pr.refs.is_empty() {
+                b.add_action(A11yAction::ShowContextMenu);
+            }
             b.set_author_id(format!("machine-problem-{}", pr.id));
             sk.extend(put(&mut nodes, A_PROBLEM0 + i as u64, b));
         }
@@ -931,8 +1160,14 @@ impl Screen for MachinesView {
         g.set_children(sk);
         kids.extend(put(&mut nodes, A_STATUS, g));
 
-        // Updates and sign-ins
+        // Updates and sign-ins: Fix all, each part with its fix (Swift's identifiers: upkeep-fix-all, upkeep-<action>-<part>)
         let mut uk = vec![];
+        let mine = s.mine().len();
+        if mine > 1 {
+            let mut b = button(health_fix::fix_all(mine), picked(Stop::FixAll));
+            b.set_author_id("upkeep-fix-all");
+            uk.extend(put(&mut nodes, A_FIX_ALL, b));
+        }
         if s.upkeep.is_empty() {
             let words = match &s.health {
                 None => "Loading…",
@@ -940,14 +1175,36 @@ impl Screen for MachinesView {
                 Some(_) => "Everything's up to date",
             };
             uk.extend(put(&mut nodes, A_UPKEEP_STATE, label(Role::Label, words.into())));
+            if s.health.is_some() {
+                let mut b = button(health_fix::CHECK_NOW.into(), picked(Stop::CheckNow));
+                if s.checking {
+                    b.set_disabled();
+                }
+                b.set_author_id("upkeep-check");
+                uk.extend(put(&mut nodes, A_CHECK, b));
+            }
         }
         for (i, n) in s.upkeep.iter().enumerate().take(100) {
-            let mut l = label(Role::Label, format!("{}: {}", n.title(), n.line()));
-            if let Some(m) = n.mark() {
+            let progress = s.progress.get(&n.id());
+            let words = progress.map(|x| x.words.clone()).unwrap_or_else(|| n.line());
+            let mut l = label(Role::Label, format!("{}: {}", n.title(), words));
+            let may = n.can_fix(&s.me, s.owns);
+            if !may && let Some(m) = n.mark() {
                 l.set_description(m);
             }
-            l.set_author_id(format!("upkeep-{}-{}", n.action(), n.part.id));
+            l.set_author_id(format!("upkeep-row-{}", n.id()));
             uk.extend(put(&mut nodes, A_NEED0 + i as u64, l));
+            if may {
+                // its button, or while it runs its words, as MarkLoader's label
+                let running = progress.is_some_and(|x| x.running);
+                let mut b = button(if running { words.clone() } else { n.verb() }, picked(Stop::Fix(n.id())));
+                if running {
+                    b.set_disabled();
+                }
+                b.set_description(n.title());
+                b.set_author_id(format!("upkeep-{}-{}", n.action(), n.part.id));
+                uk.extend(put(&mut nodes, A_FIX0 + i as u64, b));
+            }
         }
         let mut g = label(Role::Group, "Updates and sign-ins".into());
         g.set_children(uk);
@@ -972,6 +1229,7 @@ impl Screen for MachinesView {
                 row.set_description(about.join(" · "));
             }
             row.set_author_id(format!("machine-{name}"));
+            row.add_action(A11yAction::ShowContextMenu);
             ck.extend(put(&mut nodes, n(M_ROW), row));
             if m.shows_nodes() {
                 for (i, node) in m.nodes.iter().enumerate().take(10) {
@@ -1074,19 +1332,28 @@ impl Screen for MachinesView {
             kids.extend(put(&mut nodes, A_NEW_AGENTS, g));
         }
 
+        // VEL-105 step 7: a row's menu, its first item with the focus (menu.rs)
+        let focus = self.menu_nodes(&mut nodes, &mut kids);
         let mut root = label(Role::Group, "Machines".into());
         root.set_children(kids);
         if let Some(b) = rects.get(&A_ROOT) {
             root.set_bounds(arect(*b));
         }
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
         if !(A_ROOT..A_END).contains(&id) {
             return false;
+        }
+        // VEL-105 step 7: a menu's item, or Show Menu on a row (menu.rs)
+        if menu::owns(id) {
+            return req.action == A11yAction::Click && self.menu_press(id, cx);
+        }
+        if req.action == A11yAction::ShowContextMenu {
+            return self.show_menu(id, cx);
         }
         if req.action != A11yAction::Click {
             return id == A_ROOT;
@@ -1097,6 +1364,10 @@ impl Screen for MachinesView {
         true
     }
 }
+
+// VEL-105 step 7: the rows' menus
+mod menu;
+pub use menu::Item as MenuItem;
 
 #[cfg(test)]
 mod tests;

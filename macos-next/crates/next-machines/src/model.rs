@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use next_board::health_fix::{self, Fix};
 use next_board::machines::Rules;
 use next_board::{Machine, Node, pb};
 
@@ -50,6 +51,9 @@ pub struct Problem {
     /// when it happened, for "new since you last looked" (failed runs)
     pub at: Option<i64>,
     pub route: Option<Route>,
+    /// VEL-105 step 7: what else it names, for its menu (MachineProblem.refs, MB-660): (its words, its link), the failed
+    /// run and its agent
+    pub refs: Vec<(String, String)>,
 }
 
 impl Problem {
@@ -217,6 +221,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                 detail: format!("Last seen {}. Its agents won't wake, and its files won't publish, until it's back.", ago(secs(a.last_seen_at.as_option()), now)),
                 at: None,
                 route: Some(Route::Machine(name.clone())),
+                refs: vec![],
             });
         }
         if let Some(p) = a.publishing.as_option() {
@@ -232,6 +237,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                     detail,
                     at: None,
                     route: Some(Route::Machine(name.clone())),
+                    refs: vec![],
                 });
             }
         }
@@ -243,6 +249,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                 detail: "Publishing stops when the disk fills up.".into(),
                 at: None,
                 route: Some(Route::Machine(name.clone())),
+                refs: vec![],
             });
         }
     }
@@ -257,6 +264,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
             detail: format!("{when} Its agents won't wake until it's back."),
             at: None,
             route: Some(Route::Machine(m.machine.clone())),
+            refs: vec![],
         });
     }
     let end = |r: &pb::Run| secs(r.finished_at.as_option()).or(secs(r.started_at.as_option())).unwrap_or(0);
@@ -276,6 +284,11 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
             ),
             at: Some(end(last)),
             route: last.thread.as_option().map(|t| Route::Thread(t.id.clone())),
+            // its run (failed), then its agent (RefMenuItems: "Open …")
+            refs: vec![
+                (format!("Open {who}'s run · failed"), format!("pointman://run/{}", last.id)),
+                (format!("Open @{who}"), format!("pointman://member/{}", who.to_lowercase())),
+            ],
         });
     }
     let waiting: Vec<&Machine> = keys.iter().filter(|k| k.state != pb::machine::State::STATE_APPROVED).collect();
@@ -291,6 +304,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
             detail: "Approve in Settings › Privacy & Security once the fingerprint matches what the machine shows.".into(),
             at: None,
             route: Some(Route::Settings(KEYS_ITEM.into())),
+            refs: vec![],
         });
     }
     out.sort_by_key(|p| p.kind);
@@ -441,13 +455,56 @@ impl Need {
     pub fn line(&self) -> String {
         format!("{} · {}", self.machine, part_line(&self.part, self.action()))
     }
-    /// what stands in for its fix while fixes wait for VEL-46: whose sign-in it is, or that it's failing with no fix
+    /// what stands in for its fix when it isn't yours to do (UpkeepRow): whose sign-in it is, or that it's failing with
+    /// no fix
     pub fn mark(&self) -> Option<String> {
         match (self.action(), &self.part.person.as_option()) {
             ("auth", Some(p)) => Some(format!("@{}'s", p.name)),
             _ if self.actions.is_empty() => Some("Failing".into()),
             _ => None,
         }
+    }
+
+    // VEL-105 step 7 (dd-machines): its fix, as UpkeepRow's
+
+    /// something a person fills in (an extension's [[credentials]]): its Add opens its form, not a job (PartNeed.isForm)
+    pub fn is_form(&self) -> bool {
+        self.part.kind == "credential"
+    }
+
+    /// its button's title: Add, Update, Sign in, Restart
+    pub fn verb(&self) -> String {
+        health_fix::verb(&self.part.kind, self.action())
+    }
+
+    /// whether you may fix it (UpkeepModel.canFix): `me` your handle, `owns` you're the workspace's owner or an admin
+    pub fn can_fix(&self, me: &str, owns: bool) -> bool {
+        health_fix::can_fix(&self.actions, self.part.person.as_option().map(|m| m.name.as_str()), me, owns)
+    }
+
+    /// what its fix asks core for
+    pub fn fix(&self) -> Fix {
+        Fix { machine: self.machine.clone(), part: self.part.id.clone(), actions: self.actions.iter().map(|a| a.to_string()).collect() }
+    }
+
+    /// its form's extension and form: `extension/rota/account` is rota's `account` (ExtensionForms.form(part:))
+    pub fn form_of(&self) -> Option<(&str, &str)> {
+        let bits: Vec<&str> = self.part.id.split('/').collect();
+        (bits.len() == 3 && bits[0] == "extension").then(|| (bits[1], bits[2]))
+    }
+}
+
+/// a part's SF Symbol by its kind (UpkeepModel.icon)
+pub fn part_icon(kind: &str) -> &'static str {
+    match kind {
+        "node" => "cpu",
+        "client" => "terminal",
+        "extension" => "puzzlepiece.extension",
+        "behavior" => "sparkles",
+        "profile" => "person.text.rectangle",
+        "credential" => "key",
+        "mcp" => "server.rack",
+        _ => "shippingbox",
     }
 }
 

@@ -24,6 +24,8 @@ pub mod pages;
 pub mod rows;
 pub mod storage;
 pub mod today_edit;
+// VEL-105 step 7 (dd-machines): Keep awake's Update <machine>'s node
+pub mod awake_update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -713,7 +715,12 @@ impl SettingsView {
             let id = scheduled.map(|m| format!("machines.machine.{m}")).unwrap_or_else(|| "machines.list".into());
             self.awake_activate(&id, cx);
         }
-        let _ = self.awake_activate("machines.time.0", cx) || self.awake_activate("machines.time.add", cx);
+        // its first time's editor, else a new one's, each only if its row's there: "machines.time.0" with no time 0
+        // opens nothing yet counts as done, and Add a time… on no schedule would leave an unseen draft
+        let first = ["machines.time.0", "machines.time.add"].into_iter().find(|id| self.rows.iter().any(|r| r.id.as_deref() == Some(*id)));
+        if let Some(first) = first {
+            self.awake_activate(first, cx);
+        }
         // the editor is under Times, below a window's fold: Times at the top, as if scrolled there. A reveal can't do
         // it yet: rows a rebuild made have no height until they're drawn, so it leaves the page at its top.
         if let Some(ix) = self.rows.iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")) {
@@ -734,6 +741,10 @@ impl SettingsView {
             self.stop = self.stops().first().copied();
             self.reveal();
             cx.notify();
+            return true;
+        }
+        // VEL-105 step 7 (dd-machines): Update <machine>'s node (awake_update.rs)
+        if self.update_node(id, cx) {
             return true;
         }
         match awake::activate(&self.data, id) {
@@ -1143,6 +1154,10 @@ impl SettingsView {
     /// defaults): `[terminal] app` in the settings file, the rest of it kept. Terminals opened from here open there.
     pub fn set_terminal_app(&mut self, app: next_board::TerminalApp, cx: &mut Context<Self>) {
         let r = settings::edit(&self.file, |t| settings::with_table_field(t, "terminal", "app", &format!("{:?}", app.id())));
+        if r.is_ok() {
+            // the main window takes it from the file too, within its 2 s look; the board has it at once
+            self.board.borrow_mut().set_terminal_app(app.id());
+        }
         self.saved(r, cx);
     }
 

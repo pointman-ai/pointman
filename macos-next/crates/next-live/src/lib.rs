@@ -77,7 +77,12 @@ mod security;
 //
 // ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in
 mod terminal_apps;
+mod outside;
 // ---- end of step 5b
+//
+// ---- VEL-105 step 7, dd-machines (dd/settings-machines): Machines' parts and fixes
+mod health_fix;
+// ---- end of step 7
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -172,6 +177,8 @@ enum Want {
     Older(String),
     /// VEL-105 step 6b: an agent's settings, by handle (GetAgent; profiles.rs)
     Agent(String),
+    /// VEL-105 step 7 (dd-machines): every machine's parts (ListHealth {all}; health_fix.rs)
+    Health,
     Stop,
 }
 
@@ -308,6 +315,10 @@ struct State {
     /// the Security page's machine keys, items' pages and writes (security.rs)
     security: security::Security,
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 7, dd-machines: the machines' parts and their fixes (health_fix.rs)
+    health: health_fix::Health,
+    // ---- end of step 7
 }
 
 struct Shared {
@@ -361,6 +372,8 @@ struct Shared {
     calls: calls::Calls,
     /// dd-chips (VEL-102): secrets' chips in posts, their values in memory while shown (secret_reveal.rs)
     reveals: next_board::secrets::Reveals,
+    /// VEL-105 step 5b, dd-termapp: Settings' Open terminals in, and how a terminal app is started (outside.rs)
+    outside: outside::Here,
 }
 
 impl Shared {
@@ -369,10 +382,12 @@ impl Shared {
     }
 }
 
-/// A terminal opened from here: its frames go to its hub, which reads them for whichever view shows it.
+/// A terminal opened from here: its frames go to its hub, which reads them for whichever view shows it; or, opened in
+/// your own terminal app, to the relay that passes them to `pointman attach` there (VEL-105 step 5b, outside.rs).
 struct Live {
     incoming: Sender<Value>,
-    hub: terminal::Hub,
+    hub: Option<terminal::Hub>,
+    outside: Option<Arc<outside::Link>>,
 }
 
 /// What's kept of the frames for terminals not known here yet (one just opened, its answer still on the way).
@@ -485,6 +500,8 @@ impl LiveBoard {
             videos: Mutex::default(),
             calls: Default::default(),
             reveals: Default::default(),
+            // ---- VEL-105 step 5b, dd-termapp
+            outside: Default::default(),
             #[cfg(test)]
             panic_once: AtomicBool::new(false),
         });
@@ -694,7 +711,33 @@ fn keep_opened(shared: &Shared, id: &str, key: Zeroizing<[u8; 32]>) {
         up.send(&f);
     });
     let hub = terminal::Hub::new(id, &key, 0, true, rx, send);
-    shared.opened.lock().unwrap().insert(id.to_string(), Live { incoming, hub });
+    shared.opened.lock().unwrap().insert(id.to_string(), Live { incoming, hub: Some(hub), outside: None });
+}
+
+/// VEL-105 step 5b: a terminal just opened from here for your own terminal app: its relay, fed the frames that came for
+/// it before its answer did, the app started on a socket in the temporary folder (outside.rs). Its pane draws again as
+/// it opens there, links, ends or can't open (the version goes up).
+fn keep_outside(shared: &Arc<Shared>, id: &str, key: Zeroizing<[u8; 32]>, app: next_board::TerminalApp, titled: outside::Titled) {
+    let (incoming, rx) = channel();
+    for f in shared.early.lock().unwrap().remove(id).unwrap_or_default() {
+        let _ = incoming.send(f);
+    }
+    let up = shared.up.clone();
+    let send: terminal::Send = Arc::new(move |f: Value| {
+        up.send(&f);
+    });
+    let launcher = shared.outside.launcher();
+    // weak: the relay is kept in `shared` itself
+    let board = Arc::downgrade(shared);
+    let changed: outside::Changed = Arc::new(move || {
+        if let Some(s) = board.upgrade() {
+            s.changed();
+        }
+    });
+    let link = outside::Link::start(id, key, true, app, titled, rx, send, changed, launcher, std::env::temp_dir());
+    shared.opened.lock().unwrap().insert(id.to_string(), Live { incoming, hub: None, outside: Some(link) });
+    // "Opening Ghostty…"
+    shared.changed();
 }
 
 /// The person compares `fingerprint` with what `machine` shows (`key_check()`), while the open waits; no answer in 10
@@ -707,6 +750,16 @@ fn ask(shared: &Shared, machine: &str, fingerprint: &str) -> bool {
     *shared.key_check.lock().unwrap() = None;
     shared.changed();
     yes
+}
+
+/// VEL-105 step 5b: what `pointman attach` titles its window with, for a terminal opened like `t` (outside.rs).
+fn titled_like(t: &Terminal) -> outside::Titled {
+    let session = t.kind == pb::terminal::Kind::KIND_SESSION;
+    outside::Titled {
+        kind: if session { "session" } else { "shell" },
+        machine: if t.machine.name.is_empty() { t.machine.id.clone() } else { t.machine.name.clone() },
+        handle: t.agent.as_option().map(|a| a.name.clone()).filter(|n| !n.is_empty()),
+    }
 }
 
 /// What opening one like `t` opens: the same machine, kind, agent and folder (never its command: one line a shell
@@ -965,6 +1018,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
             Ok(())
         }
+        Want::Health => health_fix::health_of(shared, client),
         Want::Stop => Ok(()),
     }
 }
@@ -1658,7 +1712,13 @@ impl Board for LiveBoard {
     /// terminal, its screen drawn again by the node (terminal::Hub). None for one opened elsewhere, whose key this Mac
     /// doesn't hold.
     fn terminal_stream(&self, id: &str) -> Option<TerminalStream> {
-        self.shared.opened.lock().unwrap().get(id).map(|live| live.hub.view())
+        let opened = self.shared.opened.lock().unwrap();
+        let live = opened.get(id)?;
+        match (&live.hub, &live.outside) {
+            (Some(hub), _) => Some(hub.view()),
+            (None, Some(link)) => Some(link.view()),
+            (None, None) => None,
+        }
     }
 
     fn terminals(&self) -> Vec<Terminal> {
@@ -1701,6 +1761,7 @@ impl Board for LiveBoard {
         }
         let key = self.shared.key.lock().unwrap().clone().ok_or(next_board::APPROVE)?;
         let target = target_like(like);
+        let titled = titled_like(like);
         *self.shared.open_problem.lock().unwrap() = None;
         let (shared, client) = (self.shared.clone(), self.client.clone());
         std::thread::Builder::new()
@@ -1713,8 +1774,12 @@ impl Board for LiveBoard {
                     open::open(&client, ws, &key, &trust, &mut |m, f| ask(&shared, m, f), &target, 100, 30)
                 })();
                 match opened {
+                    // VEL-105 step 5b: in your own terminal app when Settings picked one that's installed (outside.rs)
                     Ok(o) => {
-                        keep_opened(&shared, &o.id, o.key);
+                        match shared.outside.app() {
+                            next_board::TerminalApp::Pointman => keep_opened(&shared, &o.id, o.key),
+                            app => keep_outside(&shared, &o.id, o.key, app, titled),
+                        }
                         shared.want(Want::Terminals);
                     }
                     Err(why) => *shared.open_problem.lock().unwrap() = Some(why),
@@ -3201,7 +3266,54 @@ impl Board for LiveBoard {
     fn terminal_apps(&self) -> Vec<next_board::TerminalApp> {
         terminal_apps::here()
     }
+    fn set_terminal_app(&mut self, picked: &str) {
+        *self.shared.outside.picked.lock().unwrap() = picked.to_string();
+    }
+    fn terminal_outside(&self, id: &str) -> Option<next_board::terminal_apps::Outside> {
+        self.shared.opened.lock().unwrap().get(id)?.outside.as_ref().map(|l| l.outside())
+    }
+    fn bring_outside_forward(&self, id: &str) {
+        let link = self.shared.opened.lock().unwrap().get(id).and_then(|l| l.outside.clone());
+        if let Some(l) = link {
+            l.bring_forward();
+        }
+    }
+    fn close_outside(&self, id: &str) {
+        let link = self.shared.opened.lock().unwrap().get(id).and_then(|l| l.outside.clone());
+        if let Some(l) = link {
+            l.close();
+        }
+    }
     // ---- end of step 5b
+    //
+    // ---- VEL-105 step 7, dd-machines: Machines' parts and fixes (health_fix.rs)
+    fn health(&self) -> Option<Vec<next_board::pb::Health>> {
+        health_fix::parts(&self.shared)
+    }
+    fn fix_health(&mut self, fixes: Vec<next_board::health_fix::Fix>) -> Result<(), String> {
+        if let Some(why) = self.withheld("fixing a machine's part", None) {
+            return Err(why);
+        }
+        health_fix::fix(&self.shared, &self.client, fixes);
+        Ok(())
+    }
+    fn fix_progress(&self) -> HashMap<String, next_board::health_fix::Progress> {
+        self.shared.state.lock().unwrap().health.fixes.progress.clone()
+    }
+    fn take_fix_link(&mut self) -> Option<String> {
+        self.shared.state.lock().unwrap().health.fixes.take_link()
+    }
+    fn check_health(&mut self) -> Result<(), String> {
+        if let Some(why) = self.withheld("checking machines' parts", None) {
+            return Err(why);
+        }
+        health_fix::check(&self.shared, &self.client);
+        Ok(())
+    }
+    fn checking_health(&self) -> bool {
+        self.shared.state.lock().unwrap().health.fixes.checking
+    }
+    // ---- end of step 7
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.
@@ -3354,6 +3466,66 @@ mod tests {
         assert!(screen.starts_with("\x1b[2J\x1b[H\x1b[1m> \x1b[0mVEL-47\r\n") && screen.ends_with("\x1b[0m Done\r\n"), "{screen:?}");
         assert_eq!(screen.matches("Read(lib.rs)").count(), 1, "the frame sent twice shows once");
         assert_eq!(code, Some(0));
+    }
+
+    /// VEL-105 step 5b, dd-termapp: one opened for your own terminal app goes to its relay, the frames before its answer
+    /// too; its pane sees where it is and ends with it, and Close closes both. A stand-in starts no app: this process
+    /// connects as attach would (outside.rs has the relay's own tests).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_terminal_opened_in_your_own_app_is_relayed_and_its_pane_says_where() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+        let b = board();
+        // where one opens: the pick, while it's installed
+        let mut b2 = board();
+        *b2.shared.outside.installed.lock().unwrap() = Some(vec![next_board::TerminalApp::Pointman, next_board::TerminalApp::Ghostty]);
+        assert_eq!(b2.shared.outside.app(), next_board::TerminalApp::Pointman, "none picked");
+        b2.set_terminal_app("ghostty");
+        assert_eq!(b2.shared.outside.app(), next_board::TerminalApp::Ghostty);
+        b2.set_terminal_app("kitty");
+        assert_eq!(b2.shared.outside.app(), next_board::TerminalApp::Pointman, "not installed");
+
+        let (tx, rx) = channel();
+        let tx = std::sync::Mutex::new(tx);
+        let launcher: outside::Launcher = Arc::new(move |_: next_board::TerminalApp, socket: &std::path::Path| -> Result<i32, String> {
+            let mut s = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+            s.write_all(format!("{{\"v\": 2, \"pid\": {}}}\n", std::process::id()).as_bytes()).unwrap();
+            tx.lock().unwrap().send(s).unwrap();
+            Ok(std::process::id() as i32)
+        });
+        *b.shared.outside.launcher.lock().unwrap() = Some(launcher);
+        route(&b.shared, json!({"termCtl": {"terminal": {"id": "term_7"}, "opened": {}}}));
+        let titled = outside::Titled { kind: "session", machine: "mac-m4".into(), handle: Some("velocity".into()) };
+        keep_outside(&b.shared, "term_7", Zeroizing::new([9; 32]), next_board::TerminalApp::Ghostty, titled);
+        assert!(b.holds_terminal("term_7"));
+        let s: UnixStream = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // a read that never comes fails the test rather than hanging it (the clone is the same socket)
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut line = || {
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            l
+        };
+        let first: Value = serde_json::from_str(&line()).unwrap();
+        assert_eq!((first["kind"].as_str(), first["handle"].as_str(), first["signed"].as_bool()), (Some("session"), Some("velocity"), Some(true)));
+        let early: Value = serde_json::from_str(&line()).unwrap();
+        assert!(early["termCtl"]["opened"].is_object(), "the frame that beat its answer: {early}");
+        let start = std::time::Instant::now();
+        while b.terminal_outside("term_7").is_none_or(|o| !o.linked) {
+            assert!(start.elapsed() < Duration::from_secs(5), "linked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(b.terminal_outside("term_7"), Some(next_board::terminal_apps::Outside { app: next_board::TerminalApp::Ghostty, linked: true, failed: None }));
+        assert_eq!(b.terminal_outside("term_8"), None);
+        let view = b.terminal_stream("term_7").expect("its pane's");
+        let v = b.version();
+        b.close_outside("term_7");
+        assert!(b.version() > v, "its pane draws again");
+        assert_eq!(line(), "", "attach's socket ends");
+        assert_eq!(view.frames.recv_timeout(Duration::from_secs(5)).unwrap(), TermFrame::Closed(0));
+        assert!(!b.terminal_outside("term_7").unwrap().linked);
     }
 
     #[test]
