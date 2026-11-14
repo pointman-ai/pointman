@@ -2473,15 +2473,15 @@ mod tests {
         assert_eq!(v.read_with(cx, |v, _| v.tiles.count()), 2, "beside the first");
         let base = A_TILE0 + place(screen) * 10;
         for (width, in_strip) in [(1200., true), (400., false), (1200., true)] {
-            let at = |cx: &mut gpui::VisualTestContext| {
-                let v = v.clone();
-                cx.draw(point(px(0.), px(0.)), size(px(width), px(800.)), move |_, _| div().size_full().child(v));
-            };
-            at(cx);
+            // the window itself at that width: after cx.draw a test window draws again at its own size (the test
+            // display's 1920 × 1080), so a draw of the view at another width is gone before its rects are read
+            cx.simulate_resize(size(px(width), px(800.)));
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.run_until_parked();
-            at(cx);
-            at(cx); // become narrow, or no longer: its strip draws again
+            for _ in 0..2 {
+                // become narrow, or no longer: its strip draws again on the next frame
+                cx.update(|window, cx| window.draw(cx).clear());
+            }
             let (tile, switch) = v.read_with(cx, |v, _| {
                 let r = v.rects.borrow();
                 (r.get(&(base + T_TILE)).copied().expect("the tile drawn"), r.get(&(base + T_CONTROL)).copied().expect("its switch drawn"))
