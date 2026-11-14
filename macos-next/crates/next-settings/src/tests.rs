@@ -915,27 +915,33 @@ fn on_a_board_that_signs_a_terminals_row_says_here_elsewhere_or_approve(cx: &mut
 }
 
 #[gpui::test]
-fn the_vault_lists_names_with_their_kind_and_expiry_and_nothing_else(cx: &mut TestAppContext) {
+fn the_vault_lists_names_kinds_who_can_use_them_last_use_and_expiry_in_this_macs_time(cx: &mut TestAppContext) {
     let (v, cx) = windowed(cx, "vault", next_board::fixture());
     let (role, first) = row_node(&v, cx, Page::Security, "security.vault");
-    assert_eq!(role, Role::Label, "read-only: nothing to open or reveal");
+    // dd-security (VEL-105 step 3): Return opens the item's own page (VaultItemSheet), its value never shown
+    assert_eq!(role, Role::Button, "opens its page: nothing to reveal");
     let labels = [
         first,
         row_node(&v, cx, Page::Security, "security.vault.rota.work").1,
         row_node(&v, cx, Page::Security, "security.vault.YOUTUBE_OAUTH").1,
         row_node(&v, cx, Page::Security, "security.vault.NEW_TOKEN").1,
     ];
+    // times are this Mac's own (its zone where the test runs): 2026-11-07 07:55 UTC, 2026-10-20 12:00, 2026-12-31
+    // 23:59 and 2026-11-01 00:00, as the window writes them
+    let offset = v.read_with(cx, |v, _| v.data.awake.offset);
+    let [used, saved, expires, expired] = [1_794_038_100, 1_792_497_600, 1_798_761_540, 1_793_491_200].map(|t: i64| next_board::when(t + offset));
+    // Vault.swift's rows: who can use it and its latest use under the name (VEL-130: "name, who can use it, last used")
     assert_eq!(labels, [
-        "GRAFANA_API_KEY, A value",
-        "rota.work, An .env, Expires 2026-12-31 23:59",
-        "YOUTUBE_OAUTH, A file, Expired 2026-11-01 00:00, Expired",
-        "NEW_TOKEN, No version ready yet",
+        format!("GRAFANA_API_KEY, A value, @velocity, @vel29-trace · @velocity ran a command with v3 on mac-m4 · {used}"),
+        format!("rota.work, An .env, @airlane · @airlane saved v1 on jamess-macbook-air · {saved}, Expires {expires}"),
+        format!("YOUTUBE_OAUTH, A file, @james, Expired {expired}, Expired"),
+        "NEW_TOKEN, No version ready yet, @james".to_string(),
     ]);
-    // what the fixture's items also carry (who may use them, their machines, an .env's variables, versions, uses)
-    // never reaches the tree
+    // what the fixture's items also carry (their machines, an .env's variables, versions, notes, what a use ran) never
+    // reaches the tree
     for l in &labels {
-        for never in ["ROTA_USER", "ROTA_PASSWORD", "velocity", "vel29-trace", "airlane", "mac-m4", "nixos", "jamess-macbook-air",
-            "sec_903", "sec_990", "secret_41", "curl", "~/rota/.env", "grafana.example", "v3", "@", "Grafana Cloud", "sign-in"] {
+        for never in ["ROTA_USER", "ROTA_PASSWORD", "nixos", "sec_903", "sec_990", "secret_41", "curl", "~/rota/.env", "grafana.example",
+            "Grafana Cloud", "sign-in"] {
             assert!(!l.contains(never), "{l:?} has {never:?}");
         }
     }

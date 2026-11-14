@@ -65,6 +65,14 @@ pub use uploads::UploadState;
 pub mod call_room;
 pub mod calls;
 pub mod calls_fixture;
+// ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+pub mod account;
+pub mod approvals;
+// ---- end of step 1
+//
+// ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+pub mod security;
+// ---- end of step 3
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
@@ -1703,6 +1711,119 @@ pub trait Board {
     }
     /// Your pins read again (Pinned's Retry)
     fn reload_pins(&mut self) {}
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    /// Approvals waiting on you, and those this device decided until they're dismissed, newest first (ListApprovals,
+    /// approval.created and approval.updated; Swift's shownApprovals): Needs you's cards. A member who isn't an owner
+    /// has none
+    fn approvals(&self) -> Vec<approvals::Approval> {
+        vec![]
+    }
+    /// How many of them are open, for the badge (approvalsWaiting)
+    fn approvals_waiting(&self) -> usize {
+        0
+    }
+    /// One card as it is here (a banner's, its sheet's), read again from core when it isn't (GetApproval)
+    fn approval(&self, id: &str) -> Option<approvals::Approval> {
+        self.approvals().into_iter().find(|a| a.id == id)
+    }
+    /// Approve: refused in words when it can't be (`Approval::refusal`), else the owner's check (Touch ID or the
+    /// password), then signed by this Mac's device (ApproveApproval). Shown decided once core says so; a refusal comes
+    /// back as a line (`take_refused`)
+    fn approve_approval(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Deny, unsigned and unasked (DenyApproval)
+    fn deny_approval(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A decided card off the list here, once read
+    fn dismiss_approval(&mut self, _id: &str) {}
+    /// Let a waiting device in: the owner's check, then `device.join` signed by this Mac (JoinDevice)
+    fn let_in_device(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Not mine: the owner's check, then a waiting device off your list, unsigned (DeleteDevice), and its own sign-in
+    /// ended when it has one (DeleteApp), as Swift's remove
+    fn not_my_device(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your devices read again (the let-in sheet asks as it opens)
+    fn reload_devices(&mut self) {}
+    /// Whether your devices have been read since the sheet asked (LetInSheet's `loaded`)
+    fn devices_loaded(&self) -> bool {
+        true
+    }
+    /// VEL-105 step 2: Pair a Device's code made (CreatePairing); it comes as `pairing`, a refusal there too
+    fn make_pairing(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The code made last: None until one's asked for and core has answered; Err: core's words
+    fn pairing(&self) -> Option<Result<account::Pairing, String>> {
+        None
+    }
+    /// Remove a device: the owner's check, then LeaveDevice signed by this Mac for one that's in or DeleteDevice for
+    /// one that isn't, and its own sign-in ended (DeleteApp) when it has one; a refusal comes back as a line
+    fn remove_device(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Sign Out on another app (DeleteApp), at once; a refusal comes back as a line
+    fn sign_out_app(&mut self, _id: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Sign Out of this Mac: Next forgets its token and signs out of the board (`signed_out`); its device key stays
+    fn sign_out_here(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your profile picture from the image file at `path`, as an upright JPEG no bigger than 1024 px (UpdateAvatar;
+    /// ProfilePicture.jpeg); core keeps it as a 512 px square. A file that isn't a picture says so, at once
+    fn set_avatar(&mut self, _path: &std::path::Path) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your profile picture taken off (DeleteAvatar): your initials again
+    fn remove_avatar(&mut self) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    /// Approves a machine's key by the fingerprint the person compared with what the machine shows (`ApproveMachine
+    /// {machine, fingerprint}`, Swift's MachinesSection.approve), `machine` its id or name. Once core says yes, this Mac
+    /// trusts the key to seal terminals to only if the key core answers with has that fingerprint; what it came to waits
+    /// in `take_security_said`. An Err: not known here, nothing sent.
+    fn approve_machine_key(&mut self, _machine: &str, _fingerprint: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Turns a machine's key down (`RejectMachine {machine}`): nothing is sealed to it.
+    fn turn_down_machine_key(&mut self, _machine: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// The machines' keys read again (Swift reads them each time the page shows)
+    fn reload_machine_keys(&mut self) {}
+    /// A vault item's own page (`GetSecret`, its log 200 long): who can use it, the machines that can open it, its
+    /// versions and log, never a value. None until it's read (the first ask reads it); Err: core's words.
+    fn vault_item(&self, _name: &str) -> Option<Result<pb::Secret, String>> {
+        None
+    }
+    /// An item's page read again
+    fn reload_vault_item(&mut self, _name: &str) {}
+    /// Takes one member's access to an item away (`UpdateSecret {secret, accessRemove: [handle]}`); the page is read
+    /// again once core says yes.
+    fn remove_vault_access(&mut self, _name: &str, _handle: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Revokes an item for everyone (`RevokeSecret {secret}`): its answer says which files it's still in.
+    fn revoke_secret(&mut self, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// What the page's last write came to, once each (security.rs `Said`)
+    fn take_security_said(&mut self) -> Option<security::Said> {
+        None
+    }
+    /// one of the page's writes is on its way
+    fn security_busy(&self) -> bool {
+        false
+    }
+    // ---- end of step 3
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1835,6 +1956,18 @@ pub struct FixtureBoard {
     pub reveals_wait: bool,
     /// VEL-130: the vault `secrets` gives (settings_fixture.rs: its four; `vault(40)` for `/secrets list`'s rows)
     pub vault: Vec<pb::Secret>,
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    /// the approvals and what was done to them and to waiting devices (approvals.rs); none unless asked for
+    /// (`with_approvals`, or POINTMAN_NEXT_APPROVALS=1 for stills), so other tests' counts stay as they are
+    pub approvals: approvals::FixtureApprovals,
+    /// VEL-105 step 2: Account's writes (account.rs)
+    pub account: account::FixtureAccount,
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    /// the Security page's machine keys and writes (security.rs)
+    pub security: security::FixtureSecurity,
+    // ---- end of step 3
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2044,7 +2177,16 @@ impl FixtureBoard {
             lists: Default::default(), sidebar: Default::default(),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
-            reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets() }
+            reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
+            // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+            approvals: approvals_from_env(),
+            account: Default::default(),
+            // ---- end of step 1
+            //
+            // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+            security: Default::default(),
+            // ---- end of step 3
+            }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
     }
@@ -2267,6 +2409,23 @@ pub fn iso(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// POINTMAN_NEXT_APPROVALS=1: the fixture has its three approvals waiting (approvals.rs), to see Needs you's cards
+/// without a board; none otherwise.
+fn approvals_from_env() -> approvals::FixtureApprovals {
+    match std::env::var("POINTMAN_NEXT_APPROVALS").as_deref() {
+        Ok("1") => approvals::FixtureApprovals::new(unix_now()),
+        _ => Default::default(),
+    }
+}
+
+impl FixtureBoard {
+    /// VEL-105: the fixture with its three approvals waiting, made now (approvals.rs).
+    pub fn with_approvals(mut self) -> Self {
+        self.approvals = approvals::FixtureApprovals::new(unix_now());
+        self
+    }
 }
 
 /// POINTMAN_NEXT_CONTROLLED=<machine>: the fixture has James controlling that machine's screen pane from his iPad for an
@@ -2824,7 +2983,8 @@ impl Board for FixtureBoard {
     }
 
     fn profile(&self) -> Option<Member> {
-        Some(self.workspace.me(settings_fixture::profile()))
+        // VEL-105: with the picture set or taken off here (account.rs)
+        Some(self.account.profile(self.workspace.me(settings_fixture::profile())))
     }
 
     fn connection(&self) -> Connection {
@@ -2832,11 +2992,11 @@ impl Board for FixtureBoard {
     }
 
     fn devices(&self) -> Vec<Device> {
-        settings_fixture::devices()
+        self.approvals.devices(settings_fixture::devices())
     }
 
     fn apps(&self) -> Vec<pb::App> {
-        settings_fixture::apps()
+        self.account.apps(settings_fixture::apps())
     }
 
     fn nodes(&self) -> Vec<Node> {
@@ -2844,7 +3004,8 @@ impl Board for FixtureBoard {
     }
 
     fn machine_keys(&self) -> Vec<Machine> {
-        settings_fixture::machine_keys()
+        // dd-security (VEL-105 step 3): as the Security page's writes left them (security.rs)
+        self.fixture_machine_keys()
     }
 
     fn workspace_status(&self) -> Option<pb::WorkspaceStatus> {
@@ -3572,6 +3733,114 @@ impl Board for FixtureBoard {
     fn unlink_post(&mut self, post: &str, task: &str) -> Result<(), String> {
         self.fixture_link(post, task, false)
     }
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    fn approvals(&self) -> Vec<approvals::Approval> {
+        self.approvals.kept.shown(unix_now() as f64)
+    }
+
+    fn approvals_waiting(&self) -> usize {
+        self.approvals.kept.waiting(unix_now() as f64)
+    }
+
+    fn approve_approval(&mut self, id: &str) -> Result<(), String> {
+        self.approvals.approve(id, unix_now() as f64)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn deny_approval(&mut self, id: &str) -> Result<(), String> {
+        self.approvals.deny(id, unix_now() as f64)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn dismiss_approval(&mut self, id: &str) {
+        self.approvals.kept.dismiss(id);
+        self.changes += 1;
+    }
+
+    fn let_in_device(&mut self, id: &str) -> Result<(), String> {
+        let devices = self.devices();
+        self.approvals.let_in(&devices, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn not_my_device(&mut self, id: &str) -> Result<(), String> {
+        let devices = self.devices();
+        self.approvals.not_mine(&devices, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn make_pairing(&mut self) -> Result<(), String> {
+        let done = self.account.make_pairing(unix_now() as f64);
+        self.changes += 1;
+        done
+    }
+
+    fn pairing(&self) -> Option<Result<account::Pairing, String>> {
+        self.account.pairing.clone()
+    }
+
+    fn remove_device(&mut self, id: &str) -> Result<(), String> {
+        let devices = self.devices();
+        self.approvals.remove(&devices, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn sign_out_app(&mut self, id: &str) -> Result<(), String> {
+        let apps = self.apps();
+        self.account.sign_out_app(&apps, id)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn sign_out_here(&mut self) -> Result<(), String> {
+        self.account.signed_out_here = true;
+        self.changes += 1;
+        Ok(())
+    }
+
+    // signed out of this Mac (Sign Out of This Mac…): the app asks to sign in again, as after core refused the token
+    fn signed_out(&self) -> bool {
+        self.account.signed_out_here
+    }
+
+    fn set_avatar(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.account.set_avatar(path)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn remove_avatar(&mut self) -> Result<(), String> {
+        self.account.avatar = Some(None);
+        self.changes += 1;
+        Ok(())
+    }
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    fn approve_machine_key(&mut self, machine: &str, fingerprint: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::Approve { machine: machine.into(), fingerprint: fingerprint.into() })
+    }
+    fn turn_down_machine_key(&mut self, machine: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::TurnDown { machine: machine.into() })
+    }
+    fn vault_item(&self, name: &str) -> Option<Result<pb::Secret, String>> {
+        self.fixture_vault_item(name)
+    }
+    fn remove_vault_access(&mut self, name: &str, handle: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::RemoveAccess { name: name.into(), handle: handle.into() })
+    }
+    fn revoke_secret(&mut self, name: &str) -> Result<(), String> {
+        self.fixture_security(security::Write::Revoke { name: name.into() })
+    }
+    fn take_security_said(&mut self) -> Option<security::Said> {
+        self.fixture_take_security_said()
+    }
+    // ---- end of step 3
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

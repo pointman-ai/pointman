@@ -44,6 +44,8 @@ pub enum Clicked {
     Open(Open),
     /// its post off Needs you, complete or dismissed, nothing opened
     Clear { post: String, dismissed: bool },
+    /// VEL-105: Needs you with this row picked: an approval (`apr_12`) or a waiting device (`device:dev_13`)
+    Pick(String),
 }
 /// where a launch with no settings file of its own keeps what it announced (the app's UserDefaults)
 const DEFAULTS_KEY: &str = "notify.notified.v1";
@@ -355,11 +357,12 @@ pub fn item_rows(b: &dyn next_board::Board, which: Which) -> Option<Vec<PanelRow
 
 /// The sidebar's Needs you count (AppModel.countNeedsYou, AppModel.swift:1425): a row's worth each, its posts and its
 /// records, as the panel shows them (a post marked complete or dismissed here is off both). A board from before core's
-/// items counts its threads. Approvals wait for signing here, so they aren't in it.
+/// items counts its threads. The approvals waiting on you count too, as Swift's `approvalsWaiting` (VEL-105).
 pub fn needs_badge(b: &dyn next_board::Board) -> u32 {
+    let approvals = b.approvals_waiting() as u32;
     match b.inbox_items() {
-        Some(_) => (b.needs_items().len() + b.need_records().map_or(0, |r| r.len())) as u32,
-        None => b.counts().needs_you,
+        Some(_) => (b.needs_items().len() + b.need_records().map_or(0, |r| r.len())) as u32 + approvals,
+        None => b.counts().needs_you + approvals,
     }
 }
 
@@ -432,6 +435,8 @@ impl Root {
         let board = b.connection().board;
         let needs: HashSet<String> = b.needs_items().into_iter().map(|i| i.post).collect();
         let me = b.me();
+        // VEL-105: the approvals and waiting devices, each announced once (approval_cards.rs)
+        let asks = super::approval_cards::banners(&*b);
         drop(b);
         let open = self.current_thread();
         let looking = Looking {
@@ -450,6 +455,7 @@ impl Root {
         let before = notified.clone();
         let mut banners = notified.posts(&inbox, &needs, looking);
         banners.extend(notified.records(&records, looking.enabled));
+        banners.extend(notified.asks(&asks, looking.enabled));
         let after = notified.clone();
         if after != before && !board.is_empty()
             && let Some(store) = &s.store
@@ -480,6 +486,14 @@ impl Root {
             Clicked::Clear { post, dismissed } => {
                 if let Err(why) = self.board.borrow_mut().clear_needs_you(&post, dismissed) {
                     self.status = why;
+                }
+                cx.notify();
+            }
+            // Needs you in front, its card picked, where ↩ and ⌫ go (Swift opens it in a sheet)
+            Clicked::Pick(row) => {
+                self.open_banner(Open::NeedsYou, window, cx);
+                if let Some(k) = self.panels.focused_key() {
+                    self.list_panels.entry(k).or_default().picked = Some(row);
                 }
                 cx.notify();
             }
@@ -539,6 +553,13 @@ pub fn clicked(id: &str, group: &str, action: &str) -> Option<Clicked> {
     }
     if id.starts_with("need-") {
         return Some(Clicked::Open(mac::link_of(id).map_or(Open::NeedsYou, Open::Link)));
+    }
+    // VEL-105: an approval's or a waiting device's (approval_cards.rs)
+    if let Some(a) = id.strip_prefix("approval-").filter(|a| a.starts_with("apr_")) {
+        return Some(Clicked::Pick(a.to_string()));
+    }
+    if let Some(d) = id.strip_prefix("device-").filter(|d| d.starts_with("dev_")) {
+        return Some(Clicked::Pick(format!("{}{d}", super::approval_cards::DEVICE)));
     }
     None
 }

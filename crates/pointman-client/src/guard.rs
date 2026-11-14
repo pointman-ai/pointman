@@ -85,6 +85,25 @@ pub const READS: &[&str] = &[
     // Link to Task…'s suggestions (VEL-101): core's typed/posts.py `SuggestTasks` and server/post_tasks.py `suggest`
     // only SELECT (the post, its thread, the tasks near it) and ask the search service for meaning
     "SuggestTasks",
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    // Needs you's approvals (VEL-105): core's typed/approvals.py `ListApprovals` and `GetApproval` call
+    // server/v1/approvals.py `list_approvals` and `get_approval`, which SELECT the person's own cards. Each card goes
+    // through approvals.current as it's read, which ends one past its time (pending to expired, approved past its two
+    // minutes to done): what its time already says, as GetTrace keeps its cache. No one's choice is made by reading.
+    "ListApprovals",
+    "GetApproval",
+    // Settings › Account's apps signed in as you (VEL-105): typed/you.py `ListApps` calls server/v1/people.py
+    // `list_apps`, which only SELECTs the person's own app tokens
+    "ListApps",
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // a vault item's page (VEL-105 step 3): core's typed/secrets.py `GetSecret` and server/v1/secrets.py `get_secret`
+    // only SELECT (`item_row`, then vault.py's `items_out`, through the same `secrets_pb` as ListSecrets): names, who
+    // can use it, machines and its log, never a value. Security's machine keys are ListMachines above (typed/nodes.py
+    // `ListMachines`, server/v1/people.py `list_machines`: SELECTs of the keys and the devices nodes pinned)
+    "GetSecret",
+    // ---- end of step 3
 ];
 
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their

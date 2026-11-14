@@ -59,7 +59,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 13x | main.swift:5416 | clicks |  | sidebar look; a new panel where there's room; zoomed clicks | `s13x_clicks_at_150` | pass |
 | | | | | | `s13x_sidebar_look_behind_other_windows` | ignored: a window behind others, its look read from a frame |
 | | | | | | `s13x_a_new_panel_where_theres_room` | pass |
-| 14 | main.swift:5556 | `j`, `enter`, `delete`, `e` | Needs you | ↩ approves after the owner's check; ⌫ denies; e dismisses | `s14_approvals_by_keys` | ignored: approvals in Needs you |
+| 14 | main.swift:5556 | `j`, `enter`, `delete`, `e` | Needs you | ↩ approves after the owner's check; ⌫ denies; e dismisses | `s14_approvals_by_keys` | new (VEL-105), not run yet |
 | newest | main.swift:270 | none | thread panel | a long thread opens at its newest post and stays there | `g_newest_post_in_sight` | pass: read from the tree, through resizes and a new post |
 | drop | main.swift:649 | `cmd+d`, `cmd+w` | thread + page panel | Rota dropped on a page panel's halves | `g_drop_on_a_page_panel` | ignored: the page panel (a native web view in a panel) and dropping on it |
 | media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll, double-click | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | pass: a wheel zooms at the pointer at 100%, 150%, 75%, the page still; a double-click fits; ⌘= ⌘0 the image's, the app at 100%; at fit the page scrolls; a thread's inline image scrolls the thread |
@@ -97,7 +97,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_jumps_side_threads` | pass: a link to a post in a side thread opens the side thread inside the thread's panel at that post, named for its post; ⌥⌘U selects that post in the thread, the keys there |
 | pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: terminals as panels of their own and the Terminal picker (machines) |
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
-| read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
+| read | ReadCards.swift:34 | `enter`, `delete` | read card | ↩ approves after its 12 h check; Approve off on a kind Next can't sign; ⌫ denies (no sheet in Next, so no Esc) | `g_read_approval_card` | new (VEL-105), not run yet |
 | clicks | CardClicks.swift:374 | clicks | lists and cards | a click on a card's words opens it | `g_clicks_on_a_thread_rows_words` | pass |
 | | | | | | `g_clicks_on_inbox_rows` | pass |
 | | | | | | `g_clicks_on_todays_cards` | pass: a Waiting on you card and Done today's linked line open their thread on a click on their words and on their padding, Today staying |
@@ -185,7 +185,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
-| Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
+| Needs you, Today | 5 | Needs you's records, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_tasks_and_author`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
 | Sidebar and thread rows | 2 | sidebar editing, archived threads | `g_sidebar_editing`, `g_threadarchive_archived_threads` |

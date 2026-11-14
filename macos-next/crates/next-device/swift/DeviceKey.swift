@@ -9,6 +9,7 @@
 
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 import SystemConfiguration
 
@@ -168,4 +169,32 @@ public func nextDeviceComputerName(_ out: UnsafeMutablePointer<UInt8>, _ cap: In
     guard bytes.count <= cap else { return -1 }
     out.update(from: bytes, count: bytes.count)
     return bytes.count
+}
+
+/// The device owner's check (LocalAuthentication's device-owner policy: Touch ID, or the login password), as the
+/// SwiftUI app's OwnerCheck asks before Approve, Let in and Remove (TrustedDevices.swift), with `reason` saying what
+/// for ("let mac-m4 run pm post as you"). Blocks the calling thread until it's answered, so never call it on the main
+/// thread. 0: it's you; 4: cancelled; 5: no password set to check; 6: the check didn't pass; 7: it can't be asked here.
+@_cdecl("next_device_owner_check")
+public func nextDeviceOwnerCheck(_ reason: UnsafePointer<CChar>) -> Int32 {
+    let context = LAContext()
+    var why: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else {
+        return why?.code == LAError.passcodeNotSet.rawValue ? 5 : 7
+    }
+    final class Answer: @unchecked Sendable { var code: Int32 = 6 }
+    let answer = Answer()
+    let done = DispatchSemaphore(value: 0)
+    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(cString: reason)) { ok, error in
+        if ok {
+            answer.code = 0
+        } else if let e = error as? LAError, [.userCancel, .systemCancel, .appCancel].contains(e.code) {
+            answer.code = 4
+        } else {
+            answer.code = 6
+        }
+        done.signal()
+    }
+    done.wait()
+    return answer.code
 }

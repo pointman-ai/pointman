@@ -104,6 +104,9 @@ pub mod search;
 /// dd-calls (VEL-109): into a call from the window: ⇧⌘H, ⌥⌘3, the Call button, Start a Call…'s picker, a row's call items
 #[path = "calls.rs"]
 pub mod calls;
+// VEL-105: Needs you's approvals and waiting devices
+#[path = "approval_cards.rs"]
+pub mod approval_cards;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -354,6 +357,12 @@ pub struct Root {
     call_seen: u64,
     /// dd-calls: while you're in a call, the bar's clock once a second
     call_tick: Option<gpui::Task<()>>,
+    /// VEL-105: Needs you's approval cards' clocks, once a second while one is shown (approval_cards.rs)
+    cards_tick: Option<gpui::Task<()>>,
+    /// VEL-105: each card's slot for VoiceOver's nodes, (its panel's key, its row's key); and Not mine… pressed by
+    /// VoiceOver, asked on the next frame (approval_cards.rs)
+    card_slots: Vec<(String, String)>,
+    card_deferred: Option<String>,
     /// dd-calls-start: what of the call's pill the list's toolbar has room for, from last frame's sizes (calls.rs)
     pill_fit: calls::PillFit,
     call_thread: Option<String>,
@@ -495,6 +504,9 @@ impl Root {
             call_close_wanted: None,
             call_seen: 0,
             call_tick: None,
+            cards_tick: None,
+            card_slots: vec![],
+            card_deferred: None,
             pill_fit: calls::PillFit::default(),
             call_thread: None,
         };
@@ -2604,6 +2616,8 @@ impl Render for Root {
         if let Some(run) = self.thread_menu_deferred.take() {
             self.run(run, window, cx);
         }
+        // VEL-105: Not mine… pressed by VoiceOver (approval_cards.rs)
+        self.card_frame_deferred(window, cx);
         self.post_menu_frame(window, cx);
         self.row_menu_frame(window, cx);
         // dd-calls (VEL-109): a call to bring forward, the picker, the Thread menu's item (calls.rs)
@@ -3674,6 +3688,8 @@ impl Screen for Root {
             kids.extend(after);
         }
         kids.extend(panels);
+        // VEL-105: Needs you's and the Inbox's cards, each with its buttons (approval_cards.rs)
+        self.card_nodes(&mut nodes, &mut kids);
         if more {
             kids.push(NodeId(A_THREAD_MORE));
         }
@@ -3768,6 +3784,8 @@ impl Screen for Root {
             // dd-calls (VEL-109): Start a Call…'s rows, Start Call and Just Me; the call bar's buttons (calls.rs)
             (A11yAction::Click, i) if self.is_call_start_node(i) => self.call_start_press(i, cx),
             (A11yAction::Click, i) if next_call::bar::press(i).is_some() => self.call_bar_press(i, cx),
+            // VEL-105: an approval's or a waiting device's button (approval_cards.rs)
+            (A11yAction::Click, i) if self.is_card_node(i) => self.card_node_press(i),
             // a thread row's menu: Show Menu on a row opens it; its item runs on the next draw (thread_writes.rs)
             (A11yAction::Click, i) if self.is_lists_press(i) => self.lists_press(i, cx),
             (A11yAction::ShowContextMenu, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => self.show_row_menu((i - A_THREAD_ROW) as usize, cx),

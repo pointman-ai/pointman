@@ -67,6 +67,13 @@ mod call_feed;
 mod call_path;
 mod call_share;
 mod call_sound;
+// ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+mod approvals;
+// ---- end of step 1
+//
+// ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+mod security;
+// ---- end of step 3
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -280,6 +287,15 @@ struct State {
     runs_asked: HashMap<String, Result<next_board::pb::Run, String>>,
     /// dd-tasks (VEL-104): how the last ListPostPins went, for Pinned's stale banner (pins.rs)
     pins_load: Option<ListLoad>,
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    /// approvals and the let-in sheet's devices (approvals.rs)
+    approvals: approvals::Approvals,
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    /// the Security page's machine keys, items' pages and writes (security.rs)
+    security: security::Security,
+    // ---- end of step 3
 }
 
 struct Shared {
@@ -1161,6 +1177,8 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     drop(st);
     // item by item, with Asked of you and the records (notify.rs)
     notify::keep(shared, &inbox, &needs, more);
+    // VEL-105: the cards asking to act as you, Needs you's too (approvals.rs)
+    approvals::load(shared, client);
     Ok(())
 }
 
@@ -1261,7 +1279,13 @@ fn apply(shared: &Shared, event: pb::Event) {
     let channel = event.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
     match event.payload {
         // one of your devices changed: this Mac's may have been let in
-        Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
+        Some(P::DeviceUpdated(_)) => {
+            shared.want(Want::Device);
+            approvals::devices_changed(shared); // VEL-105: the let-in sheet's list again (approvals.rs)
+        }
+        // VEL-105: a card asking to act as you, new or decided (approvals.rs)
+        Some(P::ApprovalCreated(a)) => approvals::heard(shared, a.approval.as_option()),
+        Some(P::ApprovalUpdated(a)) => approvals::heard(shared, a.approval.as_option()),
         // your settings changed elsewhere: where web links open, as this device has it now
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // Today changed (a todo, what's waiting on you, a result): read it again
@@ -2090,7 +2114,8 @@ impl Board for LiveBoard {
 
     /// Core refused its token and the Keychain had no other (pointman-client's auth.rs, VEL-87).
     fn signed_out(&self) -> bool {
-        self.client.signed_out()
+        // VEL-105: or signed out of this Mac in Settings › Account (approvals.rs)
+        self.client.signed_out() || self.shared.state.lock().unwrap().approvals.signed_out_here
     }
 
     /// The Keychain read again after a pairing: a new token goes on at once (the stream connects, everything reloads).
@@ -2832,6 +2857,172 @@ impl Board for LiveBoard {
     fn share_camera(&mut self) -> Result<(), String> {
         call_share::camera(&self.shared, &self.client)
     }
+    // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
+    fn approvals(&self) -> Vec<next_board::approvals::Approval> {
+        self.shared.state.lock().unwrap().approvals.kept.shown(approvals::now())
+    }
+
+    fn approvals_waiting(&self) -> usize {
+        self.shared.state.lock().unwrap().approvals.kept.waiting(approvals::now())
+    }
+
+    fn approve_approval(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("approving it", None) {
+            return Err(why);
+        }
+        approvals::approve(&self.shared, &self.client, id)
+    }
+
+    fn deny_approval(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("denying it", None) {
+            return Err(why);
+        }
+        approvals::deny(&self.shared, &self.client, id)
+    }
+
+    fn dismiss_approval(&mut self, id: &str) {
+        self.shared.state.lock().unwrap().approvals.kept.dismiss(id);
+        self.shared.changed();
+    }
+
+    fn let_in_device(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("letting a device in", None) {
+            return Err(why);
+        }
+        approvals::let_in(&self.shared, &self.client, id)
+    }
+
+    fn not_my_device(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking a device off your list", None) {
+            return Err(why);
+        }
+        approvals::not_mine(&self.shared, &self.client, id)
+    }
+
+    fn reload_devices(&mut self) {
+        approvals::reload_devices(&self.shared, &self.client)
+    }
+
+    fn devices_loaded(&self) -> bool {
+        self.shared.state.lock().unwrap().approvals.devices.is_some()
+    }
+
+    fn make_pairing(&mut self) -> Result<(), String> {
+        if let Some(why) = self.withheld("making a pairing code", None) {
+            return Err(why);
+        }
+        approvals::make_pairing(&self.shared, &self.client);
+        Ok(())
+    }
+
+    fn pairing(&self) -> Option<Result<next_board::account::Pairing, String>> {
+        self.shared.state.lock().unwrap().approvals.pairing.clone()
+    }
+
+    fn remove_device(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("removing a device", None) {
+            return Err(why);
+        }
+        approvals::remove_device(&self.shared, &self.client, id)
+    }
+
+    fn sign_out_app(&mut self, id: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("signing an app out", None) {
+            return Err(why);
+        }
+        approvals::sign_out_app(&self.shared, &self.client, id)
+    }
+
+    fn sign_out_here(&mut self) -> Result<(), String> {
+        approvals::sign_out_here(&self.shared, &self.client, &self.address)
+    }
+
+    fn set_avatar(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(why) = self.withheld("changing your photo", None) {
+            return Err(why);
+        }
+        approvals::set_avatar(&self.shared, &self.client, path)
+    }
+
+    fn remove_avatar(&mut self) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking your photo off", None) {
+            return Err(why);
+        }
+        approvals::remove_avatar(&self.shared, &self.client);
+        Ok(())
+    }
+
+    // you as GetMe last had you (Settings › Account's card), read with your devices
+    fn profile(&self) -> Option<next_board::Member> {
+        self.shared.state.lock().unwrap().approvals.profile.clone()
+    }
+
+    // the apps signed in as you, read with your devices (Settings › Account)
+    fn apps(&self) -> Vec<next_board::pb::App> {
+        self.shared.state.lock().unwrap().approvals.apps.clone().unwrap_or_default()
+    }
+
+    // your devices as the let-in sheet last read them; read again when one changed since
+    fn devices(&self) -> Vec<next_board::Device> {
+        let (list, stale) = {
+            let mut st = self.shared.state.lock().unwrap();
+            // the first ask reads them (Needs you's waiting devices and Account's list want them from the start)
+            let first = !std::mem::replace(&mut st.approvals.devices_asked, true);
+            let stale = std::mem::take(&mut st.approvals.devices_stale) || first;
+            (st.approvals.devices.clone().unwrap_or_default(), stale)
+        };
+        if stale {
+            approvals::reload_devices(&self.shared, &self.client);
+        }
+        list
+    }
+    // ---- end of step 1
+    //
+    // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
+    // the machines' keys: LiveBoard read none before (Security said "None yet" on every board)
+    fn machine_keys(&self) -> Vec<next_board::Machine> {
+        security::machine_keys(&self.shared, &self.client)
+    }
+    fn reload_machine_keys(&mut self) {
+        security::read_keys(&self.shared, &self.client)
+    }
+    fn approve_machine_key(&mut self, machine: &str, fingerprint: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("a machine's key", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::Approve { machine: machine.into(), fingerprint: fingerprint.into() })
+    }
+    fn turn_down_machine_key(&mut self, machine: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("a machine's key", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::TurnDown { machine: machine.into() })
+    }
+    fn vault_item(&self, name: &str) -> Option<Result<pb::Secret, String>> {
+        security::vault_item(&self.shared, &self.client, name)
+    }
+    fn reload_vault_item(&mut self, name: &str) {
+        security::read_item(&self.shared, &self.client, name)
+    }
+    fn remove_vault_access(&mut self, name: &str, handle: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("who can use a secret", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::RemoveAccess { name: name.into(), handle: handle.into() })
+    }
+    fn revoke_secret(&mut self, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("revoking a secret", None) {
+            return Err(why);
+        }
+        security::write(&self.shared, &self.client, next_board::security::Write::Revoke { name: name.into() })
+    }
+    fn take_security_said(&mut self) -> Option<next_board::security::Said> {
+        security::take_said(&self.shared)
+    }
+    fn security_busy(&self) -> bool {
+        security::busy(&self.shared)
+    }
+    // ---- end of step 3
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.

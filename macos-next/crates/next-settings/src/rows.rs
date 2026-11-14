@@ -40,7 +40,8 @@ pub struct Data {
     pub mac_updates: bool,
     /// whether agents may arrange your panes (`app.panes.agents`; dd-panes)
     pub panes_agents: bool,
-    /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
+    /// the vault's items: their names, kinds, who can use them, last use and expiry are shown (a note is the item's
+    /// page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
     pub terminals: Vec<Terminal>,
@@ -60,6 +61,10 @@ pub struct Data {
     pub awake: crate::awake::Here,
     /// the test board as the app opened it at launch; None: none is set
     pub test_board: Option<TestBoard>,
+    /// dd-security (VEL-105 step 3): what Privacy & Security has open, kept while the board is read again (security.rs)
+    pub security: crate::security::Here,
+    /// dd-notify (VEL-105 step 2): what Account has up, kept while the board is read again (account.rs)
+    pub account: crate::account::Here,
 }
 
 /// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
@@ -126,6 +131,8 @@ impl Data {
             }).collect(),
             awake: crate::awake::Here { now: next_board::unix_now(), ..Default::default() },
             test_board: None,
+            security: Default::default(),
+            account: Default::default(),
         }
     }
 
@@ -520,7 +527,7 @@ fn device_state(d: &Device) -> (String, Tone) {
     }
 }
 
-fn machine_key_row(m: &Machine, id: String) -> Row {
+pub(crate) fn machine_key_row(m: &Machine, id: String) -> Row {
     use pb::machine::State::*;
     let mut lines = vec![m.fingerprint.clone()];
     if let (true, Some(old)) = (m.state == STATE_CHANGED, &m.approved_fingerprint) {
@@ -594,13 +601,15 @@ fn secret_kind(s: &pb::Secret) -> &'static str {
     }
 }
 
-/// A vault item's row: its name, kind and expiry, and nothing else of it. Its note is on the item's own page, as the
-/// Mac's row (Vault.swift) doesn't show it either; who may use it, its machines, versions and log stay out, and a value
-/// is never there to show.
-fn secret_row(s: &pb::Secret, id: String) -> Row {
+/// A vault item's row: its name and kind, who can use it and its last use (Vault.swift's summary line), and its expiry,
+/// times in this Mac's time zone (`offset` seconds east of UTC). Its note is on the item's own page, as the Mac's row
+/// doesn't show it either; its machines, versions and the rest of its log stay out, and a value is never there to show.
+pub(crate) fn secret_row(s: &pb::Secret, id: String, offset: i64) -> Row {
+    let local = |t: i64| next_board::when(t + offset);
     let mut lines = vec![secret_kind(s).to_string()];
-    if let Some(t) = at(s.expires_at.as_option().map(|t| t.seconds)) {
-        lines.push(format!("{} {t}", if s.expired { "Expired" } else { "Expires" }));
+    lines.extend(Some(next_board::security::summary(s, local)).filter(|l| !l.is_empty()));
+    if let Some(t) = s.expires_at.as_option() {
+        lines.push(format!("{} {}", if s.expired { "Expired" } else { "Expires" }, local(t.seconds)));
     }
     let badge = s.expired.then(|| ("Expired".to_string(), Tone::Warm));
     Row::info(Some(id), &s.name, lines, badge)
@@ -653,6 +662,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 None => (data.me.clone(), data.me.clone(), format!("@{}", data.me)),
             };
             out.push(Row::stop("account.profile", Kind::Card { initials: initials(if name.is_empty() { &handle } else { &name }), title: name, sub }));
+            // VEL-105 step 2: Choose Photo… or Change Photo…, and Remove with one (account.rs)
+            crate::account::photo_buttons(data, &mut out);
             let c = &data.connection;
             let board = if c.board.is_empty() { "Not connected".to_string() } else { host(&c.board) };
             out.push(Row::info(
@@ -661,6 +672,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 vec![board],
                 Some(if c.live { ("Live".into(), Tone::Good) } else { ("Polling".into(), Tone::Warm) }),
             ));
+            // VEL-105 step 2: Pair a Device…, its sheet over the page (account.rs)
+            out.push(Row::stop(crate::account::PAIR, Kind::Button { title: "Pair a Device…".into(), role: ButtonRole::Plain, enabled: true }));
             out.push(Row::section("This device"));
             match data.devices.iter().find(|d| d.current) {
                 Some(d) => out.push(Row {
@@ -682,8 +695,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                     lines.push(format!("Let in by {by}"));
                 }
                 out.push(Row { id: Some(id), kind: Kind::Info { title: d.label.clone(), lines, badge: Some(device_state(d)), mono: false } });
+                // VEL-105 step 2: Let in, Remove… (account.rs)
+                crate::account::device_buttons(d, &data.devices, &mut out);
             }
-            out.push(Row::note("Letting a device in and removing one are signed by this device: not in Pointman Next yet."));
+            out.push(Row::note(&crate::account::devices_footer(&data.devices)));
             out.push(Row::section("Apps signed in as you"));
             for (i, a) in data.apps.iter().enumerate() {
                 let id = if i == 0 { "account.sign-ins".to_string() } else { format!("account.app.{}", a.id) };
@@ -696,10 +711,14 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 }
                 let badge = a.current.then(|| ("This app".to_string(), Tone::Plain));
                 out.push(Row::info(Some(id), &a.name, lines, badge));
+                // VEL-105 step 2: Sign Out, for each but this app (account.rs)
+                crate::account::app_button(a, &mut out);
             }
             if data.apps.is_empty() {
                 out.push(Row::info(Some("account.sign-ins".into()), "None", vec![], None));
             }
+            // VEL-105 step 2: a write's line, then Sign Out of This Mac… (account.rs)
+            crate::account::foot(data, &mut out);
         }
         Page::General => {
             // the Mac's first section has no header: where links open, Today's sections and the zoom, one footer under
@@ -896,22 +915,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             }
         },
         Page::Security => {
-            out.push(Row::section("Machine keys"));
-            for (i, m) in data.machine_keys.iter().enumerate() {
-                out.push(machine_key_row(m, if i == 0 { "security.machines".to_string() } else { format!("security.machine.{}", m.name) }));
+            // dd-security (VEL-105 step 3): Machine keys and Vault, or a vault item's own page in the page's place
+            if crate::security::rows(data, &mut out) {
+                return out;
             }
-            if data.machine_keys.is_empty() {
-                out.push(Row::info(Some("security.machines".into()), "None yet", vec![], None));
-            }
-            out.push(Row::note("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: `pointman machine fingerprint` on it. Approving: not in Pointman Next yet."));
-            out.push(Row::section("Vault"));
-            for (i, s) in data.secrets.iter().enumerate() {
-                out.push(secret_row(s, if i == 0 { "security.vault".to_string() } else { format!("security.vault.{}", s.name) })); // (Vault.swift's stops)
-            }
-            if data.secrets.is_empty() {
-                out.push(Row::info(Some("security.vault".into()), "Nothing stored yet", vec![], None));
-            }
-            out.push(Row::note("Secrets agents keep by name. They use them without seeing them, on machines you've approved; values never show here. Who can use each, its log and revoking: not in Pointman Next yet."));
             out.push(Row::section("Workspace"));
             // the workspace's owners and admins pick it (←→), as Swift's picker; everyone else reads it
             match data.trace_days {
@@ -1142,13 +1149,13 @@ mod tests {
     }
 
     #[test]
-    fn vault_rows_carry_only_names_kinds_and_expiry() {
+    fn vault_rows_carry_names_kinds_who_last_use_and_expiry_in_this_macs_time() {
         // an item with every field core can send set, each to words of its own
         let full: pb::Secret = serde_json::from_value(serde_json::json!({
             "name": "NAME_ONE", "id": "secret_7", "note": "the note", "kind": "KIND_ENV", "keys": ["KEY_WORD"],
             "createdBy": {"id": "mem_7", "name": "creator-word"}, "createdAt": "2026-10-01T00:00:00Z", "version": 9,
             "expiresAt": "2026-12-01T10:00:00Z", "expired": false,
-            "access": [{"id": "mem_8", "name": "access-word"}], "machines": [{"id": "machine_8", "name": "machine-word"}],
+            "access": [{"id": "mem_8", "name": "access-word"}], "machines": [{"id": "machine_8", "name": "sealed-word"}],
             "versions": [{"id": "sec_77", "secret": {"name": "NAME_ONE"}, "version": 9, "storedBy": {"id": "mem_9", "name": "stored-word"},
                           "machine": {"id": "machine_9", "name": "version-machine-word"}, "at": "2026-10-01T00:00:00Z",
                           "expiresAt": "2026-12-01T10:00:00Z", "status": "STATUS_READY"}],
@@ -1157,7 +1164,9 @@ mod tests {
         }))
         .unwrap();
         let bare: pb::Secret = serde_json::from_value(serde_json::json!({"name": "NAME_TWO", "kind": "KIND_VALUE"})).unwrap();
-        let data = Data { secrets: vec![full, bare], ..Data::default() };
+        // a Mac 8 hours east of UTC: the times are its own (loupe: a time reads as local to whoever sees it)
+        let awake = crate::awake::Here { offset: 8 * 3600, ..Default::default() };
+        let data = Data { secrets: vec![full, bare], awake, ..Data::default() };
         let rows = rows(Page::Security, &data, &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
         let vault: Vec<&Row> = rows.iter().filter(|r| r.id.as_deref().is_some_and(|i| i == "security.vault" || i.starts_with("security.vault."))).collect();
         assert_eq!(vault.len(), 2);
@@ -1173,10 +1182,21 @@ mod tests {
             }
             k => panic!("a vault row is something to read, not {k:?}"),
         };
-        assert_eq!(said(vault[0]), ["NAME_ONE", "An .env", "Expires 2026-12-01 10:00"], "no note: the Mac's row has none");
-        assert_eq!(said(vault[1]), ["NAME_TWO", "A value"]);
+        // Vault.swift's summary under the name: who can use it, then the latest use and when, 00:00 UTC as 08:00 here;
+        // and the expiry, 10:00 UTC as 18:00
+        assert_eq!(
+            said(vault[0]),
+            [
+                "NAME_ONE",
+                "An .env",
+                "@access-word · @user-word ran a command with v9 on use-machine-word · 2026-11-01 08:00",
+                "Expires 2026-12-01 18:00"
+            ],
+            "no note: the Mac's row has none"
+        );
+        assert_eq!(said(vault[1]), ["NAME_TWO", "A value"], "nobody listed and never used: no summary line");
         let words = format!("{:?}", vault);
-        for never in ["the note", "KEY_WORD", "creator", "access-word", "machine-word", "sec_77", "stored-word", "user-word", "detail-word", "secret_7", "9"] {
+        for never in ["the note", "KEY_WORD", "creator", "sealed-word", "version-machine", "sec_77", "stored-word", "detail-word", "secret_7", "10:00"] {
             assert!(!words.contains(never), "{never} in {words}");
         }
         // none stored: says so, and is still the stop a search lands on
