@@ -39,6 +39,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::StreamExt;
 use gpui::{
@@ -67,12 +68,20 @@ pub const A_CLOSED_BUTTON0: u64 = 140_110;
 /// the strip while an agent is let in, and its Take back
 pub const A_DRIVER: u64 = 140_200;
 pub const A_TAKE_BACK: u64 = 140_201;
+/// why Take back didn't go, under the strip while it says so
+pub const A_STRIP_NOTE: u64 = 140_202;
 /// Let an agent in's picker: the dialog, its field, its rows (up to 40)
 pub const A_LET: u64 = 140_300;
 pub const A_LET_FIELD: u64 = 140_301;
 pub const A_LET_ROW0: u64 = 140_310;
 const LET_ROWS: usize = 40;
 pub const A_END: u64 = 150_000;
+
+/// Take Back's word where an agent is in but the control can't go now (the shell is reattaching): the strip says it
+/// under itself, and the app's status for the menu's and ⌃⌘'s Take Back
+pub const STILL_CONNECTING: &str = "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.";
+/// how long the strip says why Take back didn't go, unless a key or the node's word clears it first
+pub const STRIP_NOTE_FOR: Duration = Duration::from_secs(5);
 
 /// The header's buttons, in order: (action id, label).
 fn buttons(kind: Kind, keys_on: bool) -> Vec<(&'static str, &'static str)> {
@@ -288,6 +297,10 @@ pub struct TerminalPane {
     driver: Option<TermDriver>,
     /// Let an agent in's picker, while it's up over the terminal
     letting: Option<LetAgent>,
+    /// why the strip's Take back didn't go, under the strip until the next key, the node's word or STRIP_NOTE_FOR
+    strip_note: Option<&'static str>,
+    /// notes said on the strip so far: a note's timer clears only its own
+    strip_notes: u64,
     pub stats: Stats,
 }
 
@@ -407,6 +420,8 @@ impl TerminalPane {
             input: None,
             driver: None,
             letting: None,
+            strip_note: None,
+            strip_notes: 0,
             stats: Stats::default(),
         }
     }
@@ -447,6 +462,11 @@ impl TerminalPane {
         self.letting.as_ref()
     }
 
+    /// why the strip's Take back didn't go, while the strip says it
+    pub fn strip_note(&self) -> Option<&'static str> {
+        self.strip_note
+    }
+
     /// Whether it can be handed to an agent (Swift's canHandOver): a live shell on the board's stream that this Mac
     /// opened, so signed, since the grant is a sealed control core can't make.
     pub fn can_hand_over(&self) -> bool {
@@ -465,12 +485,14 @@ impl TerminalPane {
         let went = self.input.as_ref().is_some_and(|i| i.driver(Some(&d)));
         if went {
             self.driver = Some(d);
+            self.strip_note = None;
             cx.notify();
         }
         went
     }
 
-    /// Take back: the agent stops reading or typing here at once (Swift's takeBack).
+    /// Take back: the agent stops reading or typing here at once (Swift's takeBack). One that can't go now, with the
+    /// agent still in (the shell is reattaching), says so under the strip, whichever way it was asked for.
     pub fn take_back(&mut self, cx: &mut Context<Self>) -> bool {
         if self.driver.is_none() || self.phase != Phase::Live {
             return false;
@@ -478,9 +500,28 @@ impl TerminalPane {
         let went = self.input.as_ref().is_some_and(|i| i.driver(None));
         if went {
             self.driver = None;
-            cx.notify();
+            self.strip_note = None;
+        } else {
+            self.say_on_strip(STILL_CONNECTING, cx);
         }
+        cx.notify();
         went
+    }
+
+    /// `note` under the strip, for STRIP_NOTE_FOR (a later note keeps its own time)
+    fn say_on_strip(&mut self, note: &'static str, cx: &mut Context<Self>) {
+        self.strip_note = Some(note);
+        self.strip_notes += 1;
+        let n = self.strip_notes;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STRIP_NOTE_FOR).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.strip_notes == n && p.strip_note.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Let an agent in's picker over the terminal (⌃⌘A), offering `agents` in that order; `only` one way in. False where
@@ -621,6 +662,7 @@ impl TerminalPane {
         }
         self.phase = Phase::Closed(code);
         self.driver = None;
+        self.strip_note = None;
         self.letting = None;
         cx.notify();
     }
@@ -686,6 +728,7 @@ impl TerminalPane {
         self.phase = Phase::Live;
         self.title = None;
         self.driver = None;
+        self.strip_note = None;
         self.letting = None;
         self.input = None;
         self.generation += 1;
@@ -788,7 +831,13 @@ impl TerminalPane {
                     self.letting = None;
                 }
             }
-            Event::Driver(d) => self.driver = d,
+            Event::Driver(d) => {
+                // the node says someone else, or nobody: the note was about the one before
+                if d.as_ref().map(|d| &d.handle) != self.driver.as_ref().map(|d| &d.handle) {
+                    self.strip_note = None;
+                }
+                self.driver = d;
+            }
             Event::Title(t) => self.title = Some(t),
             Event::Pwd(p) => self.pwd = Some(p.strip_prefix("file://").map(|s| s.to_string()).unwrap_or(p)),
             Event::Cell(w, h) => self.stats.cell = (w, h),
@@ -967,10 +1016,8 @@ impl TerminalPane {
         let p = palette(cx).clone();
         let Some(d) = &self.driver else { return div().into_any_element() };
         let symbol = if d.mode == DriverMode::Type { "keyboard" } else { "eye" };
-        div()
-            .absolute()
-            .top(pt(Space::S))
-            .right(pt(Space::S))
+        let strip = div()
+            .relative()
             .flex()
             .flex_row()
             .items_center()
@@ -1003,7 +1050,32 @@ impl TerminalPane {
                     .on_click(cx.listener(|v, _, window, cx| {
                         v.run("terminal.take_back", window, cx);
                     })),
-            )
+            );
+        // why Take back didn't go, under the strip, in its look
+        let note = self.strip_note.map(|note| {
+            div()
+                .relative()
+                .max_w(pt(320.))
+                .px(pt(Space::M))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .bg(gpui::rgba(0x000000b8))
+                .text_color(gpui::rgb(0xffffff))
+                .typed(TypeStyle::Callout, &p)
+                .child(cover())
+                .child(track(&self.rects, A_STRIP_NOTE))
+                .child(note)
+        });
+        div()
+            .absolute()
+            .top(pt(Space::S))
+            .right(pt(Space::S))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(pt(Space::XS))
+            .child(strip)
+            .children(note)
             .into_any_element()
     }
 
@@ -1221,6 +1293,10 @@ impl Render for TerminalPane {
             .when(self.phase == Phase::Live && self.driver.is_some(), |d| d.child(self.driver_strip(cx)))
             .when(self.phase == Phase::Live && self.letting.is_some(), |d| d.child(self.let_agent_picker(cx)))
             .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| {
+                // the next key puts the strip's note away (the key goes on as it would)
+                if v.strip_note.take().is_some() {
+                    cx.notify();
+                }
                 if v.letting.is_some() && v.let_key(&e.keystroke, cx) {
                     cx.stop_propagation();
                 }
@@ -1307,7 +1383,15 @@ impl Screen for TerminalPane {
             let mut b = Node::new(Role::Button);
             b.set_label("Take back");
             b.add_action(A11yAction::Click);
+            if let Some(note) = self.strip_note {
+                b.set_description(note);
+            }
             add(A_TAKE_BACK, b, &mut nodes);
+            if let Some(note) = self.strip_note {
+                let mut t = Node::new(Role::Label);
+                t.set_label(note);
+                add(A_STRIP_NOTE, t, &mut nodes);
+            }
         }
         // Let an agent in, while it's up: its field and its rows
         if let Some(l) = self.letting.as_ref().filter(|_| self.phase == Phase::Live) {
@@ -1539,7 +1623,7 @@ mod tests {
         v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
         assert!(!v.update(cx, |p, cx| p.hand_to("velocity", DriverMode::Read, cx)));
         assert!(v.read_with(cx, |p, _| p.driver().is_none()));
-        // nor does a Take Back that couldn't go (mid-reattach): the strip keeps naming who's in (the app says why)
+        // nor does a Take Back that couldn't go (mid-reattach): the strip keeps naming who's in, and says why under it
         v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
         assert!(!v.update(cx, |p, cx| p.take_back(cx)));
         assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), Some(read.clone()));
@@ -1550,6 +1634,63 @@ mod tests {
             p.ended(0, cx);
         });
         v.read_with(cx, |p, _| assert!(p.driver().is_none() && !p.can_hand_over()));
+    }
+
+    #[gpui::test]
+    fn a_take_back_that_cant_go_says_why_under_the_strip_until_a_key_or_a_while(cx: &mut gpui::TestAppContext) {
+        let (v, cx, sent) = shell(cx);
+        let read = TermDriver { handle: "velocity".into(), until: next_board::unix_now() + 600, mode: DriverMode::Read };
+        let note = |v: &Entity<TerminalPane>, cx: &mut gpui::VisualTestContext| v.read_with(cx, |p, _| p.strip_note());
+        // an agent's in, and the shell is reattaching: the control can't go
+        v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        assert_eq!(note(&v, cx), None);
+
+        // the strip's chip (its click runs this): it says why, under the strip, and the strip keeps naming who's in
+        assert!(!v.update_in(cx, |p, window, cx| p.run("terminal.take_back", window, cx)));
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING));
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), Some(read.clone()));
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |p, _| assert!(p.tracked(A_STRIP_NOTE).is_some(), "drawn under the strip"));
+        let f = v.read_with(cx, |p, cx| p.fragment(cx));
+        let node = |id: u64| f.nodes.iter().find(|(n, _)| *n == NodeId(id)).map(|(_, n)| n.clone()).expect("in the tree");
+        assert_eq!(node(A_STRIP_NOTE).label(), Some(STILL_CONNECTING));
+        assert_eq!(node(A_TAKE_BACK).description(), Some(STILL_CONNECTING), "VoiceOver hears it on Take back");
+        // the next key puts it away
+        v.update_in(cx, |p, window, _| window.focus(&p.focus));
+        cx.simulate_keystrokes("x");
+        assert_eq!(note(&v, cx), None, "a key clears it");
+
+        // its VoiceOver press says it too; a later frame puts it away
+        let press = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_TAKE_BACK), data: None };
+        assert!(!v.update(cx, |p, cx| p.act(&press, cx)));
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING));
+        cx.executor().advance_clock(STRIP_NOTE_FOR / 2);
+        cx.run_until_parked();
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING), "still saying it");
+        // a second try keeps its own time: the first's timer doesn't clear it
+        assert!(!v.update(cx, |p, cx| p.take_back(cx)));
+        cx.executor().advance_clock(STRIP_NOTE_FOR / 2);
+        cx.run_until_parked();
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING), "the first's time is up, not the second's");
+        cx.executor().advance_clock(STRIP_NOTE_FOR / 2);
+        cx.run_until_parked();
+        assert_eq!(note(&v, cx), None, "gone after a while");
+
+        // the node's word: the same agent renewed keeps it; nobody puts it away
+        assert!(!v.update(cx, |p, cx| p.take_back(cx)));
+        let renewed = TermDriver { until: read.until + 600, ..read.clone() };
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(renewed)), window, cx));
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING));
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(None), window, cx));
+        assert_eq!(note(&v, cx), None, "nobody's in now");
+
+        // once the control can go, Take back goes and nothing's said
+        v.update(cx, |p, _| p.input = Some(sent.clone() as Arc<dyn TermInput>));
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        v.update(cx, |p, _| p.strip_note = Some(STILL_CONNECTING));
+        assert!(v.update_in(cx, |p, window, cx| p.run("terminal.take_back", window, cx)));
+        assert_eq!((note(&v, cx), v.read_with(cx, |p, _| p.driver().cloned())), (None, None));
     }
 
     #[gpui::test]
