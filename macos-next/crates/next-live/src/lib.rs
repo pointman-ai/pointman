@@ -2451,6 +2451,17 @@ impl Board for LiveBoard {
         Ok(())
     }
 
+    // VEL-105 step 5: Settings › Storage measures and clears the images' copies (copies.rs) and the downloads (media.rs)
+    fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        Some((self.shared.media.copies.dir(), self.shared.media.dir()))
+    }
+
+    fn forget_media(&mut self, _offline: bool) {
+        // the downloads are looked for on disk at each ask; only the copies are counted here
+        self.shared.media.copies.forget();
+        self.shared.changed();
+    }
+
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         if let Some(why) = self.withheld("an extension's pane", None) {
             return Err(why);

@@ -787,6 +787,9 @@ impl SettingsView {
             "mcp.edit.secret.add" => self.add_secret(cx),
             NEW_CANCEL => self.cancel_new_secret(cx),
             NEW_STORE => self.store_new_secret(cx),
+            // VEL-105 step 5: Settings › Advanced › Storage (lib.rs)
+            crate::rows::CLEAR_IMAGES => self.clear_media(false, cx),
+            crate::rows::CLEAR_ALL => self.clear_media(true, cx),
             _ => {}
         }
     }

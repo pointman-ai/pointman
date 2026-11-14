@@ -1,6 +1,6 @@
-//! Settings › Advanced › Storage: what Pointman Next keeps on this Mac, measured. Its own folder (the settings file's,
-//! where layouts.json and drafts.json sit beside it) is all it keeps today: no images or downloaded files yet. The view
-//! measures it on the background executor, never on the main thread.
+//! Settings › Advanced › Storage: what Pointman Next keeps on this Mac, measured: its own folder (the settings file's,
+//! where layouts.json, drafts.json and the downloads sit), and the images' copies and downloaded files the board keeps
+//! (`Board::media_folders`, VEL-105). The view measures them on the background executor, never on the main thread.
 
 use std::path::{Path, PathBuf};
 

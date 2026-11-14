@@ -54,6 +54,10 @@ pub struct Data {
     pub device_state: Option<DeviceState>,
     /// Pointman Next's own folder, measured off the main thread; None until it has been
     pub storage: Option<Storage>,
+    /// VEL-105 step 5: this board keeps images' copies and downloaded files (`Board::media_folders`), and each folder
+    /// measured off the main thread (None until it has been)
+    pub keeps_media: bool,
+    pub media: Option<(Storage, Storage)>,
     /// how Pointman Next checks for a newer build, as the app's updater has it now; None: the app hasn't said
     pub updates: Option<Updates>,
     /// whether you're the workspace's owner: every machine's settings are yours to change (Keep awake)
@@ -134,6 +138,8 @@ impl Data {
             terminals,
             device_state: board.device_state(),
             storage: None,
+            keeps_media: board.media_folders().is_some(),
+            media: None,
             updates: None,
             owner: board.owner_of_workspace() == Some(true),
             awake_phases: next_board::awake::machines(&board.nodes()).into_iter().map(|m| {
@@ -198,6 +204,10 @@ pub enum Kind {
     /// a button: Add MCP Server…, a form's Save or Cancel; Return presses it
     Button { title: String, role: ButtonRole, enabled: bool },
 }
+
+/// VEL-105 step 5: Settings › Advanced › Storage's Clear Images and Clear Everything, Downloads Too (lib.rs `clear_media`)
+pub const CLEAR_IMAGES: &str = "advanced.storage.images";
+pub const CLEAR_ALL: &str = "advanced.storage.all";
 
 /// How a button looks: the form's default (Add, Save), one that takes something away, or the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -970,7 +980,16 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let size = data.storage.as_ref().map_or_else(|| "Measuring…".to_string(), Storage::words);
             let folder = file.rsplit_once('/').map_or(file, |(d, _)| d).to_string();
             out.push(Row { id: Some("advanced.storage".into()), kind: Kind::Info { title: "Pointman Next's own".into(), lines: vec![size, folder], badge: None, mono: false } });
-            out.push(Row::note("Its settings, pane layouts and reply drafts. Images and downloaded files aren't kept on this Mac yet. Clearing: not in Pointman Next yet."));
+            // VEL-105 step 5: images' copies and downloaded files, and clearing them, as Swift's StorageSection
+            if let Some((images, downloads)) = &data.media {
+                out.push(Row::info(None, "Images", vec![], Some((crate::storage::size_words(images.bytes), Tone::Plain))));
+                out.push(Row::info(None, "Downloaded files", vec![], Some((crate::storage::size_words(downloads.bytes), Tone::Plain))));
+            }
+            if data.keeps_media {
+                out.push(Row::stop(CLEAR_IMAGES, Kind::Button { title: "Clear Images".into(), role: ButtonRole::Plain, enabled: true }));
+                out.push(Row::stop(CLEAR_ALL, Kind::Button { title: "Clear Everything, Downloads Too".into(), role: ButtonRole::Destructive, enabled: true }));
+            }
+            out.push(Row::note("Its own folder holds its settings, pane layouts, reply drafts and downloaded files. Images come back as you scroll to them. Downloaded files are kept to open offline."));
             out.push(Row::section("Settings file"));
             out.push(Row { id: Some("advanced.files".into()), kind: Kind::Info { title: "This Mac's".into(), lines: vec![file.to_string()], badge: None, mono: true } });
             out.push(Row::note("Theme, zoom, notifications and vim keys. The app takes a change made by hand within a couple of seconds."));

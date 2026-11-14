@@ -1871,6 +1871,32 @@ pub trait Board {
     fn share_panes(&mut self, _on: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// Where this Mac keeps images' copies and downloaded files (Swift's MediaCache: Caches' `images`, Application
+    /// Support's `offline`), for Settings › Advanced › Storage to measure and clear; None: this board keeps neither.
+    fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        None
+    }
+    /// Settings › Storage emptied the images' folder (and with `offline`, the downloads'): what this board knew of
+    /// them goes too, so the next ask fetches again.
+    fn forget_media(&mut self, _offline: bool) {}
+}
+
+/// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
+/// and not one being written aside (`.<name>.part-…`); a folder that isn't there is empty already. The first file that
+/// won't go says why.
+pub fn clear_folder(dir: &std::path::Path) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
+    let mut first: Option<String> = None;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        if let Err(err) = std::fs::remove_file(e.path()) {
+            first.get_or_insert(format!("{name}: {err}"));
+        }
+    }
+    first.map_or(Ok(()), Err)
 }
 
 /// VEL-105 step 5: what a Share panes change core turned down says first (Swift's notice)
@@ -1912,6 +1938,8 @@ pub struct FixtureBoard {
     pub today: today::TodayFixture,
     /// this device's `shares` (None: core doesn't list it)
     pub shares_panes: Option<bool>,
+    /// VEL-105 step 5: the images' and downloads' folders Settings › Storage measures and clears (tests); None: none
+    pub media_folders: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// your `app.panes.terminal.*`
     pub terminal_config: TerminalConfig,
     /// your `app.panes.bar`, `app.panes.opacity` and `app.vignette`: the bar always shows here, as every panel test before
@@ -2225,7 +2253,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -4037,6 +4065,9 @@ impl Board for FixtureBoard {
     // ---- VEL-105 step 5: Settings' odds and ends (dd-notify)
     fn share_panes(&mut self, on: bool) -> Result<(), String> {
         self.write_share_panes(on)
+    }
+    fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        self.media_folders.clone()
     }
 }
 

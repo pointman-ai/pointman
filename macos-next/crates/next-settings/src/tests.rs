@@ -591,6 +591,51 @@ fn share_panes_changes_by_keys_and_a_refusal_puts_it_back(cx: &mut TestAppContex
     assert_eq!(status(&v, cx), Some(lines[0].clone()));
 }
 
+/// VEL-105 step 5: Storage measures the images' copies and the downloads, and its Clear buttons empty them, a file being
+/// written aside staying: Clear Images only the copies, Clear Everything, Downloads Too the downloads as well.
+#[gpui::test]
+fn storage_clears_images_then_everything(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("pointman-next-settings-media-{}", std::process::id()));
+    let (images, downloads) = (root.join("images"), root.join("offline"));
+    for d in [&images, &downloads] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(images.join("abc-160"), [0u8; 1000]).unwrap();
+    std::fs::write(images.join(".abc-320.part-1-0"), [0u8; 10]).unwrap();
+    std::fs::write(downloads.join("abc.png"), [0u8; 2000]).unwrap();
+    let mut f = FixtureBoard::new();
+    f.media_folders = Some((images.clone(), downloads.clone()));
+    let (_, board) = shared(f);
+    let (v, cx) = windowed(cx, "storage-clear", board);
+    let said = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, which: &str| {
+        v.read_with(cx, |v, _| {
+            v.rows().iter().find_map(|r| match &r.kind {
+                Kind::Info { title, badge: Some((b, _)), .. } if title == which => Some(b.clone()),
+                _ => None,
+            })
+        })
+    };
+    row_node(&v, cx, Page::Advanced, rows::CLEAR_IMAGES);
+    assert_eq!((said(&v, cx, "Images").as_deref(), said(&v, cx, "Downloaded files").as_deref()), (Some("1 KB"), Some("2 KB")), "measured");
+    press(cx, "enter");
+    cx.run_until_parked();
+    let names = |d: &std::path::Path| {
+        let mut n: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&images), [".abc-320.part-1-0"], "the copies gone, the one being written kept");
+    assert_eq!(names(&downloads), ["abc.png"], "Clear Images leaves the downloads");
+    assert_eq!(said(&v, cx, "Images").as_deref(), Some("10 bytes"), "measured again");
+    row_node(&v, cx, Page::Advanced, rows::CLEAR_ALL);
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert!(names(&downloads).is_empty(), "Clear Everything takes the downloads too");
+    assert_eq!(said(&v, cx, "Downloaded files").as_deref(), Some("Zero KB"));
+    assert_eq!(status(&v, cx), None, "nothing failed");
+    std::fs::remove_dir_all(&root).ok();
+}
+
 #[gpui::test]
 fn traces_kept_for_is_the_workspaces(cx: &mut TestAppContext) {
     // a member's row: read only

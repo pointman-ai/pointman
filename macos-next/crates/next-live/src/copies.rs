@@ -82,6 +82,18 @@ impl Copies {
         (k.cap, k.recent) = (cap, recent);
     }
 
+    /// VEL-105 step 5: the folder they're kept in (Settings › Storage measures and clears it)
+    pub(crate) fn dir(&self) -> PathBuf {
+        self.state.lock().unwrap().dir.clone()
+    }
+
+    /// Settings › Storage emptied the folder: nothing's known here any more, and it's read again with the next copy.
+    pub(crate) fn forget(&self) {
+        let mut k = self.state.lock().unwrap();
+        k.known.clear();
+        (k.bytes, k.scanned) = (0, false);
+    }
+
     /// Where a copy goes.
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.state.lock().unwrap().dir.join(name)

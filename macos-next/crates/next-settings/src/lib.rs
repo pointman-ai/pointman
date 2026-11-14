@@ -358,6 +358,29 @@ impl SettingsView {
         .detach();
     }
 
+    /// VEL-105 step 5: Clear Images, or Clear Everything, Downloads Too (Swift's StorageSection): the folders emptied off
+    /// the main thread (a file being written stays), the board told after, then all of it measured again; a file that
+    /// wouldn't go says why under the page.
+    pub fn clear_media(&mut self, offline: bool, cx: &mut Context<Self>) {
+        let Some((images, downloads)) = self.board.borrow().media_folders() else { return };
+        let task = cx.background_spawn(async move {
+            let a = next_board::clear_folder(&images);
+            let b = if offline { next_board::clear_folder(&downloads) } else { Ok(()) };
+            a.and(b)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.board.borrow_mut().forget_media(offline);
+                v.status = r.err().map(|e| format!("Couldn't clear all of it: {e}"));
+                v.measure(cx);
+                v.rebuild(false);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// VEL-105: what the launch asked to open over the page (`open_then`), once it can: the vault's first item once
     /// the vault's listed, Pair a Device's sheet at once (on the fixture: a live board makes a real code).
     fn then_at_launch(&mut self, cx: &mut Context<Self>) {
@@ -374,6 +397,19 @@ impl SettingsView {
     /// Measures Pointman Next's own folder (the settings file's) on the background executor; Storage's row shows it
     /// once it's in.
     fn measure(&mut self, cx: &mut Context<Self>) {
+        // VEL-105 step 5: and the images' copies and the downloads, where this board keeps them
+        if let Some((images, downloads)) = self.board.borrow().media_folders() {
+            let task = cx.background_spawn(async move { (storage::measure(&images), storage::measure(&downloads)) });
+            cx.spawn(async move |this, cx| {
+                let measured = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    v.data.media = Some(measured);
+                    v.rebuild(false);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let Some(folder) = self.file.parent().map(Path::to_path_buf) else { return };
         let task = cx.background_spawn(async move { storage::measure(&folder) });
         cx.spawn(async move |this, cx| {
@@ -468,6 +504,7 @@ impl SettingsView {
     /// What the board has now, keeping what was measured here.
     fn read_board(&mut self) {
         let (storage, updates, test_board) = (self.data.storage.take(), self.data.updates.take(), self.data.test_board.take());
+        let media = self.data.media.take();
         let here = std::mem::take(&mut self.data.awake);
         // VEL-105 step 2: Account's question or sheet stays up while the board's read again (account.rs)
         let account = std::mem::take(&mut self.data.account);
@@ -482,6 +519,7 @@ impl SettingsView {
         // your keys as core has them now (VEL-108)
         self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
+        self.data.media = media;
         self.data.updates = updates;
         self.data.test_board = test_board;
         let now = self.data.awake.now;
