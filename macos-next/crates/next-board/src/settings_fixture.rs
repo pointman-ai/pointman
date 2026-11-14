@@ -42,6 +42,12 @@ pub fn apps() -> Vec<pb::App> {
 }
 
 pub fn nodes() -> Vec<Node> {
+    // VEL-105: POINTMAN_NEXT_SCHEDULE=1 (stills): the Air keeps awake on a schedule, weekdays 08:00 to 23:00, so Settings ›
+    // Machines shows its Times; off otherwise, as every test has it
+    let air_awake = match std::env::var("POINTMAN_NEXT_SCHEDULE").as_deref() {
+        Ok("1") => json!({"mode": "MODE_SCHEDULE", "windows": [{"days": ["WEEKDAY_MON", "WEEKDAY_TUE", "WEEKDAY_WED", "WEEKDAY_THU", "WEEKDAY_FRI"], "from": "08:00", "to": "23:00"}]}),
+        _ => json!({"mode": "MODE_OFF"}),
+    };
     vec![
         from(json!({"id": "node_1", "name": "mac-m4", "machine": {"id": "machine_1", "name": "mac-m4"},
             "platform": "macos-arm64", "version": "0.4.12", "online": true, "lastSeenAt": "2026-11-07T08:10:00Z",
@@ -64,7 +70,7 @@ pub fn nodes() -> Vec<Node> {
             "machine": {"id": "machine_16530", "name": "jamess-macbook-air"},
             "platform": "macos-arm64", "version": "0.4.12", "online": true, "lastSeenAt": "2026-11-07T08:09:00Z",
             "diskFreeGb": 41.0, "via": "VIA_STREAM", "kinds": ["node_ping", "terminal.open", "node.settings.update"],
-            "settings": {"keepAwake": {"mode": "MODE_OFF"}}, "settingsVersion": "v1",
+            "settings": {"keepAwake": air_awake}, "settingsVersion": "v1",
             "extensions": [{"id": "desktop", "version": "0.9.1", "state": "running"}],
             "awake": {"holding": false, "mode": "MODE_OFF", "why": "Off: the Mac decides",
                       "hint": "A closed lid on battery sleeps whatever this says"}})),
@@ -147,6 +153,19 @@ impl FixtureBoard {
         self.workspace.trace_days = days;
         self.changes += 1;
         self.answer(format!("UpdateWorkspace traceDays={days}"), Some(Back::TraceDays { was, now: days }), TRACES_REFUSED);
+        Ok(())
+    }
+
+    /// VEL-105 step 5: Share panes with my other devices, as core's UpdateDevice: shown at once, put back at the app's
+    /// next look if core turns it down (unless it's been changed since). No device listed: nothing to change.
+    pub(crate) fn write_share_panes(&mut self, on: bool) -> Result<(), String> {
+        let Some(was) = self.shares_panes else { return Err("Core doesn't list this Mac's device yet.".into()) };
+        if was == on {
+            return Ok(());
+        }
+        self.shares_panes = Some(on);
+        self.changes += 1;
+        self.answer(format!("UpdateDevice shares={on}"), Some(Back::Shares { now: on }), crate::SHARE_PANES_REFUSED);
         Ok(())
     }
 }

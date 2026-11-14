@@ -127,7 +127,7 @@ pub fn photo_buttons(data: &Data, out: &mut Vec<Row>) {
 /// but this one.
 pub fn device_buttons(d: &Device, devices: &[Device], out: &mut Vec<Row>) {
     if this_is_in(devices) && is_waiting(d) {
-        out.push(Row::stop(format!("{LET_IN}{}", d.id), Kind::Button { title: "Let in".into(), role: ButtonRole::Default, enabled: true }));
+        out.push(Row::stop(format!("{LET_IN}{}", d.id), Kind::Button { title: "Let in".into(), role: ButtonRole::Primary, enabled: true }));
     }
     if !d.current {
         out.push(Row::stop(format!("{REMOVE}{}", d.id), Kind::Button { title: "Remove…".into(), role: ButtonRole::Destructive, enabled: true }));
@@ -188,6 +188,11 @@ impl SettingsView {
     }
 
     /// Return (or a click) on a row of the Account page: false, not one of its own.
+    /// Pair a Device's sheet is up (tests, and a launch's `open_then`)
+    pub fn pair_sheet_open(&self) -> bool {
+        self.data.account.pairing
+    }
+
     pub(crate) fn account_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if self.page != Page::Account {
             return false;

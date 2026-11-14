@@ -84,6 +84,11 @@ impl Default for Media {
 }
 
 impl Media {
+    /// VEL-105 step 5: where the downloaded files are kept (Settings › Storage measures and clears it)
+    pub(crate) fn dir(&self) -> PathBuf {
+        self.state.lock().unwrap().dir.clone()
+    }
+
     pub(crate) fn new(dir: PathBuf) -> Media {
         let state = Fetches { dir, under_way: HashMap::new(), failed: HashMap::new(), no_copy: HashSet::new(), idle: IDLE };
         Media { state: Mutex::new(state), copies: Copies::default() }

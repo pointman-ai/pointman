@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
     ListAlignment, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
-    list, prelude::*, px, rems,
+    list, prelude::*, px, relative, rems,
 };
 use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
 use next_board::SharedBoard;
@@ -160,6 +160,8 @@ pub struct SettingsView {
     focus_pages: bool,
     /// Extensions' MCP server form, GitHub's sheet, a server's removal (mcp_form.rs)
     mcp: mcp_form::Mcp,
+    /// VEL-105: what the launch asked to open over the first page, until it has (`then_at_launch`)
+    opens_then: Option<Then>,
     /// the choice row whose pop-up menu is open (a Picker's menu), by its row
     menu: Option<usize>,
     /// the Mac's own window greys in the theme's light or dark, read as it draws: Swift's Settings is a grouped Form on
@@ -215,6 +217,23 @@ pub fn open_on(page: Page, cx: &mut App) {
 /// The page a new window opens on: the one asked for (once), else the Account.
 fn first_page(cx: &mut App) -> Page {
     if cx.has_global::<OpensOn>() { cx.remove_global::<OpensOn>().0 } else { Page::Account }
+}
+
+/// VEL-105: what the next Settings window opens over its page, for a still with no keys pressed (POINTMAN_NEXT_OPEN):
+/// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account), or a keep-awake time's
+/// editor (on Machines: its first time's, else a new one's, when the machine is on a schedule). Used once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    VaultItem,
+    Pair,
+    AwakeTime,
+}
+struct OpensThen(Then);
+impl gpui::Global for OpensThen {}
+
+/// The next Settings window opens `then` over the page `open_on` gave it.
+pub fn open_then(then: Then, cx: &mut App) {
+    cx.set_global(OpensThen(then));
 }
 
 /// The brand's mark (Brand.mark): white by night, black by day; an avatar with no photo is its colour, its initials the
@@ -303,10 +322,12 @@ impl SettingsView {
             focus: cx.focus_handle(),
             focus_pages: false,
             mcp,
+            opens_then: if cx.has_global::<OpensThen>() { Some(cx.remove_global::<OpensThen>().0) } else { None },
             _subs: subs,
         };
         v.rebuild(true);
         v.measure(cx);
+        v.then_at_launch(cx);
         SettingsView::follow(cx);
         v
     }
@@ -328,6 +349,8 @@ impl SettingsView {
                     v.agents_follow(cx);
                     // and what New Secret…'s store came to (mcp_form.rs)
                     v.follow_new_secret(cx);
+                    // a launch's vault item, once a live board's vault is in
+                    v.then_at_launch(cx);
                 });
                 if followed.is_err() {
                     return;
@@ -337,9 +360,59 @@ impl SettingsView {
         .detach();
     }
 
+    /// VEL-105 step 5: Clear Images, or Clear Everything, Downloads Too (Swift's StorageSection): the folders emptied off
+    /// the main thread (a file being written stays), the board told after, then all of it measured again; a file that
+    /// wouldn't go says why under the page.
+    pub fn clear_media(&mut self, offline: bool, cx: &mut Context<Self>) {
+        let Some((images, downloads)) = self.board.borrow().media_folders() else { return };
+        let task = cx.background_spawn(async move {
+            let a = next_board::clear_folder(&images);
+            let b = if offline { next_board::clear_folder(&downloads) } else { Ok(()) };
+            a.and(b)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.board.borrow_mut().forget_media(offline);
+                v.status = r.err().map(|e| format!("Couldn't clear all of it: {e}"));
+                v.measure(cx);
+                v.rebuild(false);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// VEL-105: what the launch asked to open over the page (`open_then`), once it can: the vault's first item once
+    /// the vault's listed, Pair a Device's sheet at once (on the fixture: a live board makes a real code).
+    fn then_at_launch(&mut self, cx: &mut Context<Self>) {
+        let Some(then) = self.opens_then else { return };
+        let done = match then {
+            Then::VaultItem => !self.data.secrets.is_empty() && self.security_activate("security.vault", cx),
+            Then::Pair => self.account_activate(account::PAIR, cx),
+            Then::AwakeTime => self.awake_time_at_launch(cx),
+        };
+        if done {
+            self.opens_then = None;
+        }
+    }
+
     /// Measures Pointman Next's own folder (the settings file's) on the background executor; Storage's row shows it
     /// once it's in.
     fn measure(&mut self, cx: &mut Context<Self>) {
+        // VEL-105 step 5: and the images' copies and the downloads, where this board keeps them
+        if let Some((images, downloads)) = self.board.borrow().media_folders() {
+            let task = cx.background_spawn(async move { (storage::measure(&images), storage::measure(&downloads)) });
+            cx.spawn(async move |this, cx| {
+                let measured = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    v.data.media = Some(measured);
+                    v.rebuild(false);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let Some(folder) = self.file.parent().map(Path::to_path_buf) else { return };
         let task = cx.background_spawn(async move { storage::measure(&folder) });
         cx.spawn(async move |this, cx| {
@@ -434,6 +507,7 @@ impl SettingsView {
     /// What the board has now, keeping what was measured here.
     fn read_board(&mut self) {
         let (storage, updates, test_board) = (self.data.storage.take(), self.data.updates.take(), self.data.test_board.take());
+        let media = self.data.media.take();
         let here = std::mem::take(&mut self.data.awake);
         // VEL-105 step 2: Account's question or sheet stays up while the board's read again (account.rs)
         let account = std::mem::take(&mut self.data.account);
@@ -448,6 +522,7 @@ impl SettingsView {
         // your keys as core has them now (VEL-108)
         self.keys.adopt(&board.your_keys());
         self.data.storage = storage;
+        self.data.media = media;
         self.data.updates = updates;
         self.data.test_board = test_board;
         let now = self.data.awake.now;
@@ -480,6 +555,7 @@ impl SettingsView {
         if page != self.page {
             self.data.awake.open = None;
             self.data.awake.asking = false;
+            self.data.awake.editing = None;
             self.security_show(page);
             self.account_show(page);
             self.agents_show();
@@ -611,6 +687,28 @@ impl SettingsView {
 
     /// Return on a row of Machines: a machine of the list opens its page; on a page, what the row does. False: not one
     /// of these.
+    /// VEL-105: the launch's keep-awake time (`Then::AwakeTime`), once the nodes are in: Machines on the machine kept awake
+    /// on a schedule (POINTMAN_NEXT_SCHEDULE=1 gives the fixture's Air one), else the list's first, and its first time's
+    /// editor open (else a new one's); a machine on no schedule has no times, and shows as it is. Tried once.
+    fn awake_time_at_launch(&mut self, cx: &mut Context<Self>) -> bool {
+        use next_board::awake::{Mode, settings, shown_mode};
+        if self.data.nodes.is_empty() {
+            return false;
+        }
+        if awake::shown(&self.data).is_none() {
+            let scheduled = self
+                .data
+                .nodes
+                .iter()
+                .find(|n| shown_mode(&settings(n)) == Mode::MODE_SCHEDULE)
+                .and_then(|n| n.machine.as_option().map(|m| m.name.clone()));
+            let id = scheduled.map(|m| format!("machines.machine.{m}")).unwrap_or_else(|| "machines.list".into());
+            self.awake_activate(&id, cx);
+        }
+        let _ = self.awake_activate("machines.time.0", cx) || self.awake_activate("machines.time.add", cx);
+        true
+    }
+
     fn awake_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if awake::shown(&self.data).is_none() {
             let all = next_board::awake::machines(&self.data.nodes);
@@ -618,6 +716,7 @@ impl SettingsView {
             let Some(m) = m else { return false };
             self.data.awake.open = Some(m);
             self.data.awake.asking = false;
+            self.data.awake.editing = None;
             self.rebuild(false);
             self.stop = self.stops().first().copied();
             self.reveal();
@@ -638,10 +737,12 @@ impl SettingsView {
         let Some(machine) = awake::shown(&self.data) else { return false };
         let several = next_board::awake::machines(&self.data.nodes).len() > 1;
         match key {
+            // VEL-105 step 5a: Esc folds a time's editor away unsaved (Swift's Cancel)
+            "escape" if awake::editing(&self.data).is_some() => self.awake_act(awake::Act::Close, cx),
             "escape" if self.data.awake.asking => self.awake_act(awake::Act::Fold(false), cx),
             "escape" if several => {
                 // back to the list, the keys on the machine
-                self.data.awake = awake::Here { open: None, asking: false, ..self.data.awake.clone() };
+                self.data.awake = awake::Here { open: None, asking: false, editing: None, ..self.data.awake.clone() };
                 self.rebuild(false);
                 let all = next_board::awake::machines(&self.data.nodes);
                 let id = match all.iter().position(|m| *m == machine) {
@@ -652,7 +753,11 @@ impl SettingsView {
                 self.reveal();
                 cx.notify();
             }
-            "delete" if self.stop_id() == Some("machines.session") => self.awake_act(awake::Act::Save(next_board::awake::Edit::Session(None)), cx),
+            // ⌫ on a session ends it; on a time (VEL-105 step 5a) removes it
+            "delete" => match awake::delete(&self.data, self.stop_id().unwrap_or_default()) {
+                Some(act) => self.awake_act(act, cx),
+                None => return false,
+            },
             k => match awake::key(&self.data, k) {
                 Some(act) => self.awake_act(act, cx),
                 None => return false,
@@ -699,6 +804,23 @@ impl SettingsView {
                 self.data.awake.until = (self.data.awake.until + by as i64 * 900).max(self.data.awake.now);
                 self.rebuild(false);
             }
+            // VEL-105 step 5a: Times and the time's editor (awake.rs)
+            act => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                let (save, to) = awake::times_act(&mut self.data, act);
+                if let Some(edit) = save {
+                    let r = self.board.borrow_mut().keep_awake(&machine, edit);
+                    self.status = r.err();
+                    self.read_board();
+                }
+                self.rebuild(false);
+                if let Some(to) = to {
+                    self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to.as_str())).or(self.stop);
+                }
+                self.side = Side::Page;
+            }
         }
         self.reveal();
         cx.notify();
@@ -707,8 +829,8 @@ impl SettingsView {
     /// ← or → on the stop: the choice before or after. False: nothing here to change.
     pub fn change(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return false };
-        if row.id.as_deref() == Some("machines.untilrow") {
-            self.awake_act(awake::Act::Shift(by), cx);
+        if let Some(act) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|id| awake::shift(id, by)) {
+            self.awake_act(act, cx);
             return true;
         }
         match row.kind {
@@ -964,8 +1086,8 @@ impl SettingsView {
 
     /// A switch's row (by its id) turned on or off.
     fn toggle(&mut self, id: Option<&str>, on: bool, cx: &mut Context<Self>) {
-        if let Some(edit) = id.and_then(|i| awake::toggle(i, on)) {
-            self.awake_act(awake::Act::Save(edit), cx);
+        if let Some(act) = id.and_then(|i| awake::toggle(i, on)) {
+            self.awake_act(act, cx);
             return;
         }
         match id {
@@ -977,8 +1099,20 @@ impl SettingsView {
             Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
             // dd-panes: every device's (app.toml), as Swift's AgentPanesSection saves it
             Some("agents.panes") => self.send_config(next_board::arranged::AGENTS_KEY, serde_json::json!(on), cx),
+            Some("general.share-panes") => self.set_share_panes(on, cx),
             _ => self.set_notifications(on, cx),
         }
+    }
+
+    /// VEL-105 step 5: Share panes with my other devices (Swift's SharePanesSection): the board's, shown at once, core
+    /// told after; why it couldn't be sent shows under the page as Swift's notice ("Couldn't change that: …"), and one
+    /// core turns down comes back the same way (`refused`).
+    pub fn set_share_panes(&mut self, on: bool, cx: &mut Context<Self>) {
+        let r = self.board.borrow_mut().share_panes(on);
+        self.status = r.err().map(|e| format!("{}: {e}", next_board::SHARE_PANES_REFUSED));
+        self.read_board();
+        self.rebuild(false);
+        cx.notify();
     }
 
     pub fn set_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1548,6 +1682,13 @@ impl SettingsView {
         if let Some(h) = self.security_hints() {
             return h;
         }
+        // VEL-105 step 5a: Times and the time's editor (awake.rs)
+        if self.side == Side::Page
+            && self.page == Page::Machines
+            && let Some(h) = awake::hints(&self.data, self.stop_id())
+        {
+            return h;
+        }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         match self.side {
             Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
@@ -1682,8 +1823,10 @@ impl SettingsView {
                 .items_start()
                 .gap(pt(Space::M))
                 .child(div().flex_1().min_w_0().child(title))
+                // VEL-105: at most 60% of the row, wrapping, so a long line (a key's note, a vault item's last use)
+                // leaves the name its width rather than squeezing it to a letter a line
                 .when(!lines.is_empty(), |d| {
-                    d.child(div().flex().flex_col().flex_shrink().min_w_0().items_end().gap(pt(2.)).children(lines.into_iter().map(
+                    d.child(div().flex().flex_col().flex_shrink().min_w_0().max_w(relative(0.6)).items_end().gap(pt(2.)).children(lines.into_iter().map(
                         |l| {
                             let line = div().text_color(p.dim).text_right();
                             if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)
@@ -2636,6 +2779,15 @@ impl Screen for SettingsView {
                     n
                 }
             };
+            // VEL-105 step 5a: a time's From and To, steppers VoiceOver adjusts (Swift's DatePicker)
+            if let Some((name, at, _)) = row.id.as_deref().filter(|_| self.page == Page::Machines).and_then(|i| awake::stepper(&self.data, i)) {
+                n.set_role(Role::SpinButton);
+                n.set_label(name);
+                n.set_value(at);
+                n.add_action(A11yAction::Increment);
+                n.add_action(A11yAction::Decrement);
+                n.add_action(A11yAction::SetValue);
+            }
             if row.id.is_some() {
                 n.set_selected(keyed);
             }
@@ -2839,6 +2991,18 @@ impl Screen for SettingsView {
                     (Kind::Action { .. }, A11yAction::Click) => {
                         self.select(ix, cx);
                         self.activate(None, cx);
+                    }
+                    // VEL-105 step 5a: a time's From or To adjusted, or set as typed ("8:30")
+                    (Kind::Action { .. }, A11yAction::Increment | A11yAction::Decrement | A11yAction::SetValue)
+                        if self.page == Page::Machines && row.id.as_deref().is_some_and(|i| awake::stepper(&self.data, i).is_some()) =>
+                    {
+                        self.select(ix, cx);
+                        let to = row.id.as_deref() == Some("machines.edit.to");
+                        match action {
+                            A11yAction::SetValue => self.awake_act(awake::Act::At { to, at: value.unwrap_or_default() }, cx),
+                            A11yAction::Increment => self.awake_act(awake::Act::Step { to, by: 1 }, cx),
+                            _ => self.awake_act(awake::Act::Step { to, by: -1 }, cx),
+                        }
                     }
                     // "opt+cmd+9, ctrl+w>h": its keys at once ("" for none, "default" for its own)
                     (Kind::Key { action, .. }, A11yAction::SetValue) => {

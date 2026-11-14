@@ -548,12 +548,19 @@ fn todays_editor_follows_your_order_changed_elsewhere(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mut TestAppContext) {
+    let shared_on = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        v.read_with(cx, |v, _| match v.rows().iter().find(|r| r.id.as_deref() == Some("general.share-panes")).map(|r| r.kind.clone()) {
+            Some(Kind::Toggle { on, .. }) => Some(on),
+            _ => None,
+        })
+    };
     let (v, cx) = windowed(cx, "share-off", next_board::fixture());
     let (role, label) = row_node(&v, cx, Page::General, "general.share-panes");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "Share panes with my other devices, Off");
+    assert_eq!((role, label.as_str()), (Role::Switch, "Share panes with my other devices"), "a switch, as Swift's");
+    assert_eq!(shared_on(&v, cx), Some(false));
     let (v, cx) = windowed(cx, "share-on", next_board::fixture_with(|f| f.shares_panes = Some(true)));
-    assert_eq!(row_node(&v, cx, Page::General, "general.share-panes").1, "Share panes with my other devices, On");
+    row_node(&v, cx, Page::General, "general.share-panes");
+    assert_eq!(shared_on(&v, cx), Some(true));
     // core doesn't list this Mac's device yet: no row, as the Mac shows no Panes section without its device
     let (v, cx) = windowed(cx, "share-unknown", next_board::fixture_with(|f| f.shares_panes = None));
     v.update(cx, |v, cx| v.show(Page::General, cx));
@@ -562,6 +569,71 @@ fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mu
         assert!(v.rows().iter().all(|r| r.id.as_deref() != Some("general.share-panes")), "no Share panes row");
         assert!(v.rows().iter().any(|r| r.id.as_deref() == Some("general.today")), "the page is drawn");
     });
+}
+
+/// VEL-105 step 5: Return turns it on, to the board at once (core's UpdateDevice); one core turns down is put back
+/// and says so under the page.
+#[gpui::test]
+fn share_panes_changes_by_keys_and_a_refusal_puts_it_back(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "share-change", board.clone());
+    row_node(&v, cx, Page::General, "general.share-panes");
+    press(cx, "enter");
+    assert_eq!(board.borrow().shares_panes(), Some(true), "on at once");
+    assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("UpdateDevice shares=true"));
+    fixture.borrow_mut().refuse_writes(Some("not your device"));
+    press(cx, "enter");
+    assert_eq!(board.borrow().shares_panes(), Some(false), "off at once");
+    let lines = board.borrow_mut().take_refused();
+    assert_eq!(lines, ["Couldn't change that: not your device"]);
+    assert_eq!(board.borrow().shares_panes(), Some(true), "put back");
+    v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+    assert_eq!(status(&v, cx), Some(lines[0].clone()));
+}
+
+/// VEL-105 step 5: Storage measures the images' copies and the downloads, and its Clear buttons empty them, a file being
+/// written aside staying: Clear Images only the copies, Clear Everything, Downloads Too the downloads as well.
+#[gpui::test]
+fn storage_clears_images_then_everything(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("pointman-next-settings-media-{}", std::process::id()));
+    let (images, downloads) = (root.join("images"), root.join("offline"));
+    for d in [&images, &downloads] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(images.join("abc-160"), [0u8; 1000]).unwrap();
+    std::fs::write(images.join(".abc-320.part-1-0"), [0u8; 10]).unwrap();
+    std::fs::write(downloads.join("abc.png"), [0u8; 2000]).unwrap();
+    let mut f = FixtureBoard::new();
+    f.media_folders = Some((images.clone(), downloads.clone()));
+    let (_, board) = shared(f);
+    let (v, cx) = windowed(cx, "storage-clear", board);
+    let said = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, which: &str| {
+        v.read_with(cx, |v, _| {
+            v.rows().iter().find_map(|r| match &r.kind {
+                Kind::Info { title, badge: Some((b, _)), .. } if title == which => Some(b.clone()),
+                _ => None,
+            })
+        })
+    };
+    row_node(&v, cx, Page::Advanced, rows::CLEAR_IMAGES);
+    assert_eq!((said(&v, cx, "Images").as_deref(), said(&v, cx, "Downloaded files").as_deref()), (Some("1 KB"), Some("2 KB")), "measured");
+    press(cx, "enter");
+    cx.run_until_parked();
+    let names = |d: &std::path::Path| {
+        let mut n: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&images), [".abc-320.part-1-0"], "the copies gone, the one being written kept");
+    assert_eq!(names(&downloads), ["abc.png"], "Clear Images leaves the downloads");
+    assert_eq!(said(&v, cx, "Images").as_deref(), Some("10 bytes"), "measured again");
+    row_node(&v, cx, Page::Advanced, rows::CLEAR_ALL);
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert!(names(&downloads).is_empty(), "Clear Everything takes the downloads too");
+    assert_eq!(said(&v, cx, "Downloaded files").as_deref(), Some("Zero KB"));
+    assert_eq!(status(&v, cx), None, "nothing failed");
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[gpui::test]
@@ -1169,6 +1241,228 @@ fn keep_awake_of_a_machine_you_didnt_approve_reads_the_same_and_changes_nothing(
     press(cx, "3");
     assert_eq!(acts(&f).len(), 1);
     assert_eq!(mode_of(&board, "mac-m4"), next_board::awake::Mode::MODE_ALWAYS);
+}
+
+// ---- VEL-105 step 5a, dd-awake: Keep awake's times
+
+fn times_of(b: &SharedBoard, machine: &str) -> Vec<next_board::awake::Window> {
+    let nodes = b.borrow().nodes();
+    next_board::awake::windows(&next_board::awake::settings(next_board::awake::settings_node(&nodes, machine).unwrap()))
+}
+
+/// The ids of Times' rows and the time's editor, in the page's order.
+fn time_ids(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Vec<String> {
+    v.read_with(cx, |v, _| {
+        v.rows().iter().filter_map(|r| r.id.clone()).filter(|i| i.starts_with("machines.time.") || i.starts_with("machines.edit.")).collect()
+    })
+}
+
+fn stop_now(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Option<String> {
+    v.read_with(cx, |v, _| v.stop_id().map(str::to_string))
+}
+
+fn go_to(v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str) {
+    v.update(cx, |v, cx| {
+        let ix = stop_of(v, id);
+        v.select(ix, cx);
+    });
+}
+
+fn title_of(v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str) -> String {
+    v.read_with(cx, |v, _| match &v.rows()[stop_of(v, id)].kind {
+        Kind::Action { title, .. } | Kind::Toggle { title, .. } | Kind::Button { title, .. } => title.clone(),
+        k => panic!("{id}: {k:?}"),
+    })
+}
+
+/// VoiceOver's action on a row of the page, by its id.
+fn ax(v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str, action: A11yAction, value: Option<&str>) -> bool {
+    let done = v.update(cx, |v, cx| {
+        let ix = stop_of(v, id);
+        let req = accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: NodeId(A_ROW0 + ix as u64),
+            data: value.map(|s| ActionData::Value(s.into())),
+        };
+        v.act(&req, cx)
+    });
+    cx.run_until_parked();
+    done
+}
+
+/// A row's node in the tree, drawn with the keys on it.
+fn ax_node(v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str) -> Node {
+    go_to(v, cx, id);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let ix = v.read_with(cx, |v, _| stop_of(v, id));
+    let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+    f.nodes.iter().find(|(n, _)| n.0 == A_ROW0 + ix as u64).map(|(_, n)| n.clone()).unwrap_or_else(|| panic!("{id} isn't in the tree"))
+}
+
+/// The editor's rows, after its time's row: the days, From and To.
+const EDITOR: [&str; 9] = [
+    "machines.edit.day.1",
+    "machines.edit.day.2",
+    "machines.edit.day.3",
+    "machines.edit.day.4",
+    "machines.edit.day.5",
+    "machines.edit.day.6",
+    "machines.edit.day.7",
+    "machines.edit.from",
+    "machines.edit.to",
+];
+
+#[gpui::test]
+fn keep_awake_times_by_keys_are_added_changed_and_removed_each_saved_whole(cx: &mut TestAppContext) {
+    let (f, board, v, cx) = air_page(cx, "awake-times", FixtureBoard::new());
+    let air = "jamess-macbook-air";
+    press(cx, "4");
+    assert_eq!(time_ids(&v, cx), ["machines.time.add"], "schedule mode: no times yet, only Add a time…");
+    let footer = v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(t) if t == "In jamess-macbook-air's own time. Outside these times it sleeps as usual.")));
+    assert!(footer, "Swift's footer, without \"not in Pointman Next yet\"");
+    // Return on Add a time…: the editor under it as Swift's sheet starts, Mon–Fri 08:00 to 23:00, the keys on Monday
+    go_to(&v, cx, "machines.time.add");
+    press(cx, "enter");
+    let mut want = vec!["machines.time.add"];
+    want.extend(EDITOR);
+    want.extend(["machines.edit.cancel", "machines.edit.save"]);
+    assert_eq!(time_ids(&v, cx), want, "a new one has no Delete Time");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.edit.day.1"));
+    v.read_with(cx, |v, _| {
+        assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.5")].kind, Kind::Toggle { title, on: true } if title == "Friday"));
+        assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.6")].kind, Kind::Toggle { title, on: false } if title == "Saturday"));
+    });
+    assert_eq!((title_of(&v, cx, "machines.edit.from"), title_of(&v, cx, "machines.edit.to")), ("From 08:00".into(), "To 23:00".into()));
+    // the page's own keys rest while it's open, as under Swift's sheet
+    press(cx, "1");
+    assert_eq!(mode_of(&board, air), next_board::awake::Mode::MODE_SCHEDULE);
+    // Saturday on by Return on its switch, To back an hour by ←, nothing sent till it's saved
+    go_to(&v, cx, "machines.edit.day.6");
+    press(cx, "enter");
+    go_to(&v, cx, "machines.edit.to");
+    press(cx, "left left left left");
+    assert_eq!(title_of(&v, cx, "machines.edit.to"), "To 22:00");
+    assert!(v.read_with(cx, |v, cx| v.hints(cx)).contains(&("←→", "a quarter of an hour")));
+    assert_eq!(acts(&f).len(), 1, "only the mode so far");
+    // Return on To saves it (Swift's Return anywhere in the sheet): the times whole, the version read
+    press(cx, "enter");
+    assert_eq!(
+        acts(&f)[1],
+        r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{"windows":[{"days":["WEEKDAY_MON","WEEKDAY_TUE","WEEKDAY_WED","WEEKDAY_THU","WEEKDAY_FRI","WEEKDAY_SAT"],"from":"08:00","to":"22:00"}]}} version=v2"#
+    );
+    assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"], "the editor folded");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.time.0"), "the keys on the time it made");
+    assert_eq!(title_of(&v, cx, "machines.time.0"), "Mon–Sat 08:00 to 22:00");
+    // Return on it: its editor under it, with Delete Time; Monday off by Space, then Esc folds it away unsaved
+    press(cx, "enter");
+    let mut want = vec!["machines.time.0"];
+    want.extend(EDITOR);
+    want.extend(["machines.edit.delete", "machines.edit.cancel", "machines.edit.save", "machines.time.add"]);
+    assert_eq!(time_ids(&v, cx), want);
+    press(cx, "space");
+    assert!(v.read_with(cx, |v, _| matches!(&v.rows()[stop_of(v, "machines.edit.day.1")].kind, Kind::Toggle { on: false, .. })));
+    press(cx, "escape");
+    assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"]);
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.time.0"), "Esc: the keys back on its row, still on the page");
+    assert_eq!(acts(&f).len(), 2, "Esc sends nothing");
+    assert_eq!(times_of(&board, air)[0].days, [1, 2, 3, 4, 5, 6]);
+    // ⌫ on it removes it: the mask names them and none go; the keys on Add a time…
+    press(cx, "backspace");
+    assert_eq!(acts(&f)[2], r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{}} version=v3"#);
+    assert!(times_of(&board, air).is_empty());
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.time.add"));
+    // Esc with no editor open: back to the list, as before
+    press(cx, "escape");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.list"));
+}
+
+#[gpui::test]
+fn keep_awake_times_by_clicks_and_voiceover_switches_steppers_and_buttons(cx: &mut TestAppContext) {
+    let (f, board, v, cx) = air_page(cx, "awake-times-ax", FixtureBoard::new());
+    press(cx, "4");
+    // a click on Add a time… (a button row) opens the editor, the keys on Monday
+    assert!(ax(&v, cx, "machines.time.add", A11yAction::Click, None));
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.edit.day.1"));
+    // the days are switches named as Swift's day buttons are to VoiceOver
+    let monday = ax_node(&v, cx, "machines.edit.day.1");
+    assert_eq!((monday.role(), monday.label(), monday.toggled()), (Role::Switch, Some("Monday"), Some(Toggled::True)));
+    // From and To are steppers: adjusted a quarter of an hour, or set as typed
+    let from = ax_node(&v, cx, "machines.edit.from");
+    assert_eq!((from.role(), from.label(), from.value()), (Role::SpinButton, Some("From"), Some("08:00")));
+    assert!([A11yAction::Increment, A11yAction::Decrement, A11yAction::SetValue].iter().all(|a| from.supports_action(*a)));
+    assert!(ax(&v, cx, "machines.edit.from", A11yAction::Increment, None));
+    assert_eq!(ax_node(&v, cx, "machines.edit.from").value(), Some("08:15"));
+    assert!(ax(&v, cx, "machines.edit.from", A11yAction::SetValue, Some("9:30")));
+    assert!(ax(&v, cx, "machines.edit.from", A11yAction::SetValue, Some("half nine")));
+    assert_eq!(ax_node(&v, cx, "machines.edit.from").value(), Some("09:30"), "not a time: kept as it was");
+    assert!(ax(&v, cx, "machines.edit.to", A11yAction::SetValue, Some("24:00")));
+    assert_eq!(ax_node(&v, cx, "machines.edit.to").value(), Some("24:00"), "To may end at midnight");
+    // every day off: Save is dimmed and does nothing (Swift's `.disabled(days.isEmpty)`)
+    for d in 1..=5 {
+        assert!(ax(&v, cx, &format!("machines.edit.day.{d}"), A11yAction::Click, None));
+    }
+    let save = ax_node(&v, cx, "machines.edit.save");
+    assert_eq!((save.role(), save.label(), save.is_disabled()), (Role::Button, Some("Save"), true));
+    press(cx, "enter");
+    assert!(ax(&v, cx, "machines.edit.save", A11yAction::Click, None));
+    assert_eq!(acts(&f).len(), 1, "no days: nothing saved");
+    // Wednesday back on by a click, then a click on Save
+    assert!(ax(&v, cx, "machines.edit.day.3", A11yAction::Click, None));
+    assert!(!ax_node(&v, cx, "machines.edit.save").is_disabled());
+    assert!(ax(&v, cx, "machines.edit.save", A11yAction::Click, None));
+    assert_eq!(
+        acts(&f)[1],
+        r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{"windows":[{"days":["WEEKDAY_WED"],"from":"09:30","to":"24:00"}]}} version=v2"#
+    );
+    assert_eq!(times_of(&board, "jamess-macbook-air")[0].words(), "Wed 09:30 to 24:00");
+    // a click on the time opens it; Delete Time, a destructive button, removes it
+    assert!(ax(&v, cx, "machines.time.0", A11yAction::Click, None));
+    let delete = ax_node(&v, cx, "machines.edit.delete");
+    assert_eq!((delete.role(), delete.label()), (Role::Button, Some("Delete Time")));
+    assert!(v.read_with(cx, |v, _| matches!(&v.rows()[stop_of(v, "machines.edit.delete")].kind, Kind::Button { role: rows::ButtonRole::Destructive, .. })));
+    assert!(ax(&v, cx, "machines.edit.delete", A11yAction::Click, None));
+    assert_eq!(acts(&f)[2], r#"UpdateNodeSettings jamess-macbook-air keepAwake.windows {"keepAwake":{}} version=v3"#);
+    assert_eq!(time_ids(&v, cx), ["machines.time.add"]);
+    // Cancel folds a new one away unsaved
+    assert!(ax(&v, cx, "machines.time.add", A11yAction::Click, None));
+    assert!(ax(&v, cx, "machines.edit.cancel", A11yAction::Click, None));
+    assert_eq!((time_ids(&v, cx), acts(&f).len()), (vec!["machines.time.add".to_string()], 3));
+}
+
+#[gpui::test]
+fn keep_awake_times_of_a_machine_you_didnt_approve_read_and_change_nothing(cx: &mut TestAppContext) {
+    let mut fixture = FixtureBoard::new();
+    fixture.workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
+    // nixos, online, on a schedule: nobody approved its key
+    let mut nodes = fixture.nodes();
+    let mut nixos = serde_json::to_value(&nodes[2]).unwrap();
+    nixos["online"] = serde_json::json!(true);
+    nixos["settings"] = serde_json::json!({"keepAwake": {"mode": "MODE_SCHEDULE", "windows": [
+        {"days": ["WEEKDAY_MON", "WEEKDAY_TUE", "WEEKDAY_WED"], "from": "08:00", "to": "23:00"}
+    ]}});
+    nixos["settingsVersion"] = serde_json::json!("v1");
+    nodes[2] = serde_json::from_value(nixos).unwrap();
+    fixture.awake.nodes = Some(nodes);
+    let (f, board) = shared(fixture);
+    let (v, cx) = windowed(cx, "awake-times-member", board);
+    v.update(cx, |v, cx| {
+        v.show(Page::Machines, cx);
+        v.enter_page(cx);
+        let ix = stop_of(v, "machines.machine.nixos");
+        v.select(ix, cx);
+    });
+    press(cx, "enter");
+    assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"]);
+    assert_eq!(title_of(&v, cx, "machines.time.0"), "Mon–Wed 08:00 to 23:00");
+    assert!(v.read_with(cx, |v, _| matches!(&v.rows()[stop_of(v, "machines.time.add")].kind, Kind::Button { enabled: false, .. })), "dimmed, as Swift's section");
+    go_to(&v, cx, "machines.time.0");
+    press(cx, "enter");
+    press(cx, "backspace");
+    assert!(ax(&v, cx, "machines.time.add", A11yAction::Click, None));
+    assert_eq!(time_ids(&v, cx), ["machines.time.0", "machines.time.add"], "no editor opens");
+    assert!(acts(&f).is_empty(), "Return, ⌫ and a click send nothing: {:?}", acts(&f));
 }
 
 #[gpui::test]

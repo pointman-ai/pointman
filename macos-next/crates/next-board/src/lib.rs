@@ -70,6 +70,8 @@ pub mod calls_fixture;
 // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
 pub mod account;
 pub mod agents_writes;
+/// VEL-105 step 6b: an agent's settings, notes and extensions on its profile
+pub mod agent_profiles;
 pub mod approvals;
 // ---- end of step 1
 //
@@ -1867,6 +1869,37 @@ pub trait Board {
     fn take_secret_stored_named(&mut self, _name: &str) -> Option<vault::SecretStored> {
         None
     }
+    //
+    // ---- VEL-105 step 5: Settings' odds and ends (dd-notify)
+    /// Whether this device shows the same panes as your other devices that share (`UpdateDevice {device, changes:
+    /// {shares}, updateMask: "shares"}`, Swift's `sharePanes`): shown at once, core told after, then this device's layout
+    /// read again (core moves it to the shared one, or its own). One core turns down is put back, its line
+    /// (`SHARE_PANES_REFUSED`: …) waiting in `take_refused`. Err: core doesn't list this device yet, or writes are held.
+    fn share_panes(&mut self, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Where this Mac keeps images' copies and downloaded files (Swift's MediaCache: Caches' `images`, Application
+    /// Support's `offline`), for Settings › Advanced › Storage to measure and clear; None: this board keeps neither.
+    fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        None
+    }
+    /// Settings › Storage emptied the images' folder (and with `offline`, the downloads'): what this board knew of
+    /// them goes too, so the next ask fetches again.
+    fn forget_media(&mut self, _offline: bool) {}
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify)
+    /// Your own description (UpdateMe {changes: {description}, updateMask: "description"}; ProfileView's editor): empty
+    /// clears it; more than 600 characters is refused here. Your profile is read again once core has it; a refusal
+    /// comes as a line (`profiles::DESCRIPTION_REFUSED`: …).
+    fn set_description(&mut self, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Their next page of posts under the ones shown (GetProfile {page: {after}}; ProfileView's Older posts): nothing
+    /// when core said there are no more, or a page is on its way.
+    fn older_posts(&mut self, _handle: &str) -> Result<(), String> {
+        Ok(())
+    }
+    //
     // ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in (terminal_apps.rs)
     /// Where terminals can open on this Mac: Pointman's own pane first, then each terminal app installed here, in the
     /// Mac's order (TerminalApps.swift: the `allCases` that are installed). A board that can't ask macOS: the pane only.
@@ -1886,7 +1919,54 @@ pub trait Board {
     /// Closes it there and at its node: closing either closes both (its pane's Close).
     fn close_outside(&self, _id: &str) {}
     // ---- end of step 5b
+    //
+    // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify, agent_profiles.rs)
+    /// Its settings (GetAgent), asked the first time; None until core answers. Missing: not in the registry (a 404),
+    /// so its profile shows no agent sections; a board without agents says so for everyone.
+    fn agent_settings(&self, _handle: &str) -> Option<agent_profiles::AgentRead> {
+        Some(agent_profiles::AgentRead::Missing)
+    }
+    /// Ask core for them again (Try Again).
+    fn reload_agent(&mut self, _handle: &str) {}
+    /// The workspace's notes for it (UpdateAgent {changes: {notes}, updateMask: "notes"}), owners and admins: trimmed,
+    /// empty clears them, more than 4000 characters refused here; its settings are core's answer. A refusal comes as a
+    /// line (`agent_profiles::NOTES_REFUSED`: …).
+    fn set_agent_notes(&mut self, _handle: &str, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Give it one of the workspace's extensions, or a claude.ai connector, or take one away (GrantAgentExtension,
+    /// RevokeAgentExtension), owners and admins; the extensions and its settings read again once core has it. A refusal
+    /// comes as a line (`agent_profiles::NOT_THROUGH`: …).
+    fn grant_extension(&mut self, _handle: &str, _id: &str, _add: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Edit how it runs (UpdateAgent, the mask naming each change), owners and admins: its settings are core's answer.
+    /// A refusal comes as a line (`agent_profiles::NOTES_REFUSED`: …).
+    fn update_agent(&mut self, _handle: &str, _changes: &agent_profiles::AgentChanges) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
+
+/// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
+/// and not one being written aside (`.<name>.part-…`); a folder that isn't there is empty already. The first file that
+/// won't go says why.
+pub fn clear_folder(dir: &std::path::Path) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
+    let mut first: Option<String> = None;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        if let Err(err) = std::fs::remove_file(e.path()) {
+            first.get_or_insert(format!("{name}: {err}"));
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// VEL-105 step 5: what a Share panes change core turned down says first (Swift's notice)
+pub const SHARE_PANES_REFUSED: &str = "Couldn't change that";
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
 /// `project_boards` among Swift's), so the screens' tests find their rows.
@@ -1924,6 +2004,8 @@ pub struct FixtureBoard {
     pub today: today::TodayFixture,
     /// this device's `shares` (None: core doesn't list it)
     pub shares_panes: Option<bool>,
+    /// VEL-105 step 5: the images' and downloads' folders Settings › Storage measures and clears (tests); None: none
+    pub media_folders: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// your `app.panes.terminal.*`
     pub terminal_config: TerminalConfig,
     /// your `app.panes.bar`, `app.panes.opacity` and `app.vignette`: the bar always shows here, as every panel test before
@@ -2041,6 +2123,10 @@ pub struct FixtureBoard {
     /// what the app last handed the board for Settings › Terminals › Open terminals in ("" until it has)
     pub terminal_app_picked: String,
     // ---- end of step 5b
+    // ---- VEL-105 step 6: Profiles (dd-notify): Older posts' pages (profiles.rs)
+    pub profiles: profiles::FixtureProfiles,
+    /// VEL-105 step 6b: the agents' settings and what the profile's writes did to them (agent_profiles.rs)
+    pub agent_profiles: agent_profiles::FixtureAgentProfiles,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2242,7 +2328,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2261,6 +2347,9 @@ impl FixtureBoard {
             security: Default::default(),
             // ---- end of step 3
             terminal_app_picked: String::new(),
+            // ---- VEL-105 step 6: Profiles (dd-notify)
+            profiles: Default::default(),
+            agent_profiles: Default::default(),
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -4051,6 +4140,23 @@ impl Board for FixtureBoard {
     fn take_secret_stored_named(&mut self, name: &str) -> Option<vault::SecretStored> {
         self.fixture_take_secret_named(name)
     }
+    //
+    // ---- VEL-105 step 5: Settings' odds and ends (dd-notify)
+    fn share_panes(&mut self, on: bool) -> Result<(), String> {
+        self.write_share_panes(on)
+    }
+    fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        self.media_folders.clone()
+    }
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify)
+    fn set_description(&mut self, text: &str) -> Result<(), String> {
+        self.fixture_describe(text)
+    }
+    fn older_posts(&mut self, handle: &str) -> Result<(), String> {
+        self.fixture_older(handle)
+    }
+    //
     // ---- VEL-105 step 5b, dd-termapp
     /// the fixture's Mac has Ghostty, and Terminal as every Mac has; never asked of macOS, so tests are the same anywhere
     fn terminal_apps(&self) -> Vec<TerminalApp> {
@@ -4061,6 +4167,20 @@ impl Board for FixtureBoard {
         self.terminal_app_picked = picked.to_string();
     }
     // ---- end of step 5b
+    //
+    // ---- VEL-105 step 6b: an agent's settings on its profile (dd-notify)
+    fn agent_settings(&self, handle: &str) -> Option<agent_profiles::AgentRead> {
+        Some(self.fixture_agent(handle))
+    }
+    fn set_agent_notes(&mut self, handle: &str, text: &str) -> Result<(), String> {
+        self.fixture_agent_notes(handle, text)
+    }
+    fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
+        self.fixture_grant(handle, id, add)
+    }
+    fn update_agent(&mut self, handle: &str, changes: &agent_profiles::AgentChanges) -> Result<(), String> {
+        self.fixture_update_agent(handle, changes)
+    }
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

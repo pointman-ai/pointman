@@ -775,6 +775,10 @@ impl SettingsView {
         if self.account_activate(id, cx) || self.security_activate(id, cx) || self.agents_activate(id, cx) {
             return;
         }
+        // VEL-105 step 5a: "Add a time…" and the time's editor's buttons on Machines (awake.rs)
+        if self.page == crate::pages::Page::Machines && self.awake_activate(id, cx) {
+            return;
+        }
         match id {
             ADD if self.data.owns_workspace => self.open_form(None, cx),
             "mcp.edit.save" => self.save_form(cx),
@@ -787,6 +791,9 @@ impl SettingsView {
             "mcp.edit.secret.add" => self.add_secret(cx),
             NEW_CANCEL => self.cancel_new_secret(cx),
             NEW_STORE => self.store_new_secret(cx),
+            // VEL-105 step 5: Settings › Advanced › Storage (lib.rs)
+            crate::rows::CLEAR_IMAGES => self.clear_media(false, cx),
+            crate::rows::CLEAR_ALL => self.clear_media(true, cx),
             _ => {}
         }
     }
@@ -1091,6 +1098,8 @@ impl SettingsView {
         // on it), Remove Server… the destructive one, the rest the system's bordered buttons
         let (bg, fg) = match role {
             ButtonRole::Default if enabled => (p.highlight, p.top),
+            // a card's answer in Needs you (approval_cards.rs's Look::Ink): the accent, the ink on it
+            ButtonRole::Primary if enabled => (p.accent, p.ink),
             ButtonRole::Destructive => (p.quaternary, p.alert),
             _ => (p.quaternary, if enabled { p.text } else { p.dim }),
         };
@@ -1105,7 +1114,7 @@ impl SettingsView {
                     .bg(bg)
                     .text_color(fg)
                     .typed(TypeStyle::Callout, p)
-                    .when(role == ButtonRole::Default, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(matches!(role, ButtonRole::Default | ButtonRole::Primary), |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(title),
             )
             .on_click(cx.listener(move |v, _, _, cx| {

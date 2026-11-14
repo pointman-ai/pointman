@@ -169,6 +169,10 @@ enum Want {
     TaskPosts(String),
     /// dd-posts (VEL-101): core's tasks for a post's Link to Task… (SuggestTasks; post_tasks.rs)
     Suggest(String),
+    /// VEL-105 step 6: their next page of posts on their profile, by handle (GetProfile {page: {after}}; profiles.rs)
+    Older(String),
+    /// VEL-105 step 6b: an agent's settings, by handle (GetAgent; profiles.rs)
+    Agent(String),
     Stop,
 }
 
@@ -190,6 +194,8 @@ struct State {
     posts: HashMap<String, Arc<Vec<Post>>>,
     /// dd-tasks: profiles by handle, once read (profiles.rs)
     profiles: HashMap<String, pb::GetProfileResponse>,
+    /// VEL-105 step 6b: agents' settings by handle, once read (GetAgent; profiles.rs)
+    agents_read: HashMap<String, next_board::agent_profiles::AgentRead>,
     /// dd-tasks: the posts about a task elsewhere, by the task as asked, each with its thread's title (tasks.rs)
     task_posts: HashMap<String, Vec<(Post, String)>>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
@@ -252,6 +258,8 @@ struct State {
     controlled: next_board::controlled::Controlled,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
+    /// VEL-105 step 5: this Mac's device's id in core (ListDevices, by its fingerprint), for Share panes
+    this_device: Option<String>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
     post_threads: HashMap<String, Option<String>>,
     /// post id -> the post whose side thread it's in, as GetPost said (only side threads' posts)
@@ -838,7 +846,11 @@ fn device_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let mine: Value = call(client, "ListDevices", json!({"page": {"limit": 200}}))?;
     let this = mine["devices"].as_array().into_iter().flatten().find(|d| d["fingerprint"].as_str().is_some_and(|f| next_device::trust::same(f, &fp)));
     // left out: false (BoardV1's sharePanes)
-    shared.state.lock().unwrap().shares_panes = this.map(|d| d["shares"].as_bool().unwrap_or(false));
+    {
+        let mut st = shared.state.lock().unwrap();
+        st.shares_panes = this.map(|d| d["shares"].as_bool().unwrap_or(false));
+        st.this_device = this.and_then(|d| d["id"].as_str()).map(str::to_string);
+    }
     let state = match this.and_then(|d| d["state"].as_str()) {
         Some("STATE_ROOT" | "STATE_JOINED") => DeviceState::In,
         Some(_) => DeviceState::Waiting,
@@ -979,6 +991,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Profile(h) => profiles::profile_of(shared, client, h),
         Want::TaskPosts(t) => tasks::posts_about(shared, client, t),
         Want::Suggest(p) => post_tasks::suggest_of(shared, client, p),
+        Want::Older(h) => profiles::older_of(shared, client, h),
+        Want::Agent(h) => profiles::agent_of(shared, client, h),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -2456,6 +2470,123 @@ impl Board for LiveBoard {
         let mut st = self.shared.state.lock().unwrap();
         let at = st.secrets_stored.iter().position(|s| s.name == name)?;
         Some(st.secrets_stored.remove(at))
+    }
+
+    // VEL-105 step 5: Share panes with my other devices (UpdateDevice shares, as Swift's sharePanes), shown at once;
+    // this device's layout read again once core has it (layout.rs), as Swift reads paneLayout again
+    fn share_panes(&mut self, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("sharing panes", None) {
+            return Err(why);
+        }
+        let id = {
+            let mut st = self.shared.state.lock().unwrap();
+            let id = st.this_device.clone().ok_or_else(|| "Core doesn't list this Mac's device yet.".to_string())?;
+            if st.shares_panes == Some(on) {
+                return Ok(());
+            }
+            st.shares_panes = Some(on);
+            id
+        };
+        self.shared.changed();
+        let req = json!({"device": {"id": id}, "changes": {"shares": on}, "updateMask": "shares"});
+        writes::send_work(&self.shared, &self.client, writes::Work::Run {
+            run: Box::new(move |s, c| {
+                let got: Value = call(c, "UpdateDevice", req)?;
+                let _ = layout::read(s, c);
+                Ok(got)
+            }),
+            back: Box::new(move |st, e| {
+                if st.shares_panes == Some(on) {
+                    st.shares_panes = Some(!on);
+                }
+                Some(format!("{}: {}", next_board::SHARE_PANES_REFUSED, writes::words(e)))
+            }),
+            // left out: false (BoardV1's sharePanes)
+            took: Box::new(|st, got| st.shares_panes = Some(got["device"]["shares"].as_bool().unwrap_or(false))),
+        });
+        Ok(())
+    }
+
+    // VEL-105 step 5: Settings › Storage measures and clears the images' copies (copies.rs) and the downloads (media.rs)
+    fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        Some((self.shared.media.copies.dir(), self.shared.media.dir()))
+    }
+
+    fn forget_media(&mut self, _offline: bool) {
+        // the downloads are looked for on disk at each ask; only the copies are counted here
+        self.shared.media.copies.forget();
+        self.shared.changed();
+    }
+
+    // VEL-105 step 6: your description (UpdateMe), your profile read again once core has it (profiles.rs)
+    fn set_description(&mut self, text: &str) -> Result<(), String> {
+        if !next_board::profiles::description_fits(text) {
+            return Err(format!("{}: a description is at most {} characters", next_board::profiles::DESCRIPTION_REFUSED, next_board::profiles::DESCRIPTION_LIMIT));
+        }
+        if let Some(why) = self.withheld("changing your description", None) {
+            return Err(why);
+        }
+        profiles::set_description(&self.shared, &self.client, text);
+        Ok(())
+    }
+
+    // VEL-105 step 6: Older posts on a profile, a page at a time, one on its way at most (a read)
+    fn older_posts(&mut self, handle: &str) -> Result<(), String> {
+        self.shared.want_once(Want::Older(handle.trim_start_matches('@').to_string()));
+        Ok(())
+    }
+
+    // VEL-105 step 6b: an agent's settings, read the first time its profile shows (a read, so held writes don't stop it)
+    fn agent_settings(&self, handle: &str) -> Option<next_board::agent_profiles::AgentRead> {
+        let h = handle.trim_start_matches('@');
+        if let Some(r) = self.shared.state.lock().unwrap().agents_read.get(h) {
+            return Some(r.clone());
+        }
+        self.shared.want_once(Want::Agent(h.to_string()));
+        None
+    }
+
+    // VEL-105 step 6b: Try Again
+    fn reload_agent(&mut self, handle: &str) {
+        let h = handle.trim_start_matches('@').to_string();
+        {
+            let mut st = self.shared.state.lock().unwrap();
+            st.agents_read.remove(&h);
+            st.asked.remove(&Want::Agent(h.clone()));
+        }
+        self.shared.want_once(Want::Agent(h));
+        self.shared.changed();
+    }
+
+    // VEL-105 step 6b: an agent's notes (UpdateAgent), owners and admins
+    fn set_agent_notes(&mut self, handle: &str, text: &str) -> Result<(), String> {
+        use next_board::agent_profiles::{NOTES_LIMIT, NOTES_REFUSED, notes_fit};
+        if !notes_fit(text) {
+            return Err(format!("{NOTES_REFUSED}: notes are at most {NOTES_LIMIT} characters"));
+        }
+        if let Some(why) = self.withheld("changing an agent's notes", None) {
+            return Err(why);
+        }
+        profiles::set_agent_notes(&self.shared, &self.client, handle.trim_start_matches('@'), text);
+        Ok(())
+    }
+
+    // VEL-105 step 6b: Edit how it runs (UpdateAgent), owners and admins
+    fn update_agent(&mut self, handle: &str, changes: &next_board::agent_profiles::AgentChanges) -> Result<(), String> {
+        if let Some(why) = self.withheld("changing how an agent runs", None) {
+            return Err(why);
+        }
+        profiles::update_agent(&self.shared, &self.client, handle.trim_start_matches('@'), changes);
+        Ok(())
+    }
+
+    // VEL-105 step 6b: an extension given to an agent or taken away (Grant/RevokeAgentExtension), owners and admins
+    fn grant_extension(&mut self, handle: &str, id: &str, add: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if add { "giving an agent an extension" } else { "taking an extension from an agent" }, None) {
+            return Err(why);
+        }
+        profiles::grant_extension(&self.shared, &self.client, handle.trim_start_matches('@'), id, add);
+        Ok(())
     }
 
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
