@@ -394,6 +394,11 @@ impl VideoView {
         }
     }
 
+    /// Whether it was last drawn narrower than `control::NARROW`: its tile's strip has no room for the switch.
+    pub fn narrow(&self) -> bool {
+        self.area.get().is_some_and(|b| control::narrow(f32::from(b.size.width)))
+    }
+
     /// Whether its tile was drawn last frame.
     pub fn is_visible(&self) -> bool {
         self.visible
@@ -477,6 +482,11 @@ impl Render for VideoView {
                 canvas(
                     |b, _, _| b,
                     move |b, _, window, _| {
+                        // become narrow, or no longer: the tile's strip draws again, with the switch in it or not
+                        let narrow = |b: Bounds<Pixels>| control::narrow(f32::from(b.size.width));
+                        if area.get().is_some_and(narrow) != narrow(b) {
+                            window.request_animation_frame();
+                        }
                         area.set(Some(b));
                         let width = (f32::from(b.size.width) * window.scale_factor()).round().max(1.) as u32;
                         let h = VideoHint { width, visible };
@@ -564,6 +574,8 @@ impl Render for VideoView {
                         .bg(gpui::rgba(0x000000a6))
                         .typed(TypeStyle::Callout, &p)
                         .text_color(gpui::rgba(0xffffffe6))
+                        // wrapped in a narrow tile, its lines centred (Swift's multilineTextAlignment(.center))
+                        .text_center()
                         .child(words),
                 )
             }))

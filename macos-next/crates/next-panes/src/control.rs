@@ -231,6 +231,17 @@ pub fn switch_words(on: bool, over_picture: bool) -> &'static str {
     if on && over_picture { "Controlling" } else { "Control" }
 }
 
+/// A screen pane narrower than this (points) has no room in its tile's strip for the switch, so the switch sits over
+/// the picture, as in a panel of its own. Swift calls a panel under 360 narrow too (TilesView.swift's `narrow`) and
+/// shows the switch's symbol alone there; Next's tile strip keeps four buttons where Swift's has a menu, so in half a
+/// 380 pt panel even the symbol would push Close off the edge.
+pub const NARROW: f32 = 360.;
+
+/// Whether a screen pane drawn `width` points wide is narrow (`NARROW`).
+pub fn narrow(width: f32) -> bool {
+    width < NARROW
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

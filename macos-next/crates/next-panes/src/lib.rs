@@ -692,7 +692,9 @@ impl PanesView {
                     Axis::H => first.w(relative(*ratio)).h_full(),
                     Axis::V => first.h(relative(*ratio)).w_full(),
                 };
-                let second = div().flex_1().size_full().child(b);
+                // VEL-103: what's in it can't make it bigger than its share, as the first's ratio can't: a picture's
+                // width at the tile's height took the panel's whole width and ran the second tile off its edge
+                let second = div().flex_1().min_w_0().min_h_0().size_full().child(b);
                 let split = div().size_full().flex().gap(pt(Parts::PANEL_GAP));
                 match axis {
                     Axis::H => split.flex_row(),
@@ -729,12 +731,20 @@ impl PanesView {
                 (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_still(pane))))
             }
         };
-        // dd-panes (VEL-103): a screen pane's Control switch, in the strip, or over the picture in a panel of its own
+        // dd-panes (VEL-103): a screen pane's Control switch, in the strip, or over the picture in a panel of its own or a
+        // tile too narrow for it there (control::NARROW)
         let switch = match &body {
-            Some((key, Body::Video, _)) => self.video_view(key, &t.content, cx).and_then(|v| self.control_switch(base, &v, lone, cx)),
+            Some((key, Body::Video, _)) => self.video_view(key, &t.content, cx).and_then(|v| {
+                let over = lone || v.read(cx).narrow();
+                self.control_switch(base, &v, over, cx).map(|s| (s, over))
+            }),
             _ => None,
         };
-        let (strip_switch, over_switch) = if lone { (None, switch) } else { (switch, None) };
+        let (strip_switch, over_switch) = match switch {
+            Some((s, true)) => (None, Some(s)),
+            Some((s, false)) => (Some(s), None),
+            None => (None, None),
+        };
         // a pane's strip, as a panel's (PanelsView.swift's strip): 30 pt on the sky's top colour under its rounded top
         // corners, its title, what's up with it dimmed, then its buttons
         let words = |d: gpui::Div| d.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis();
@@ -2443,6 +2453,46 @@ mod tests {
         v.update(cx, |v, cx| v.run("panels.zoom", cx));
         draw(&v, cx);
         video.read_with(cx, |vv, _| assert!(vv.is_visible(), "back in sight"));
+    }
+
+    /// VEL-103: a screen pane beside another keeps to its share of the panel, though its picture (16:9 at the tile's
+    /// height) is wider than that; in a tile under 360 pt its Control switch sits over the picture, not in a strip it
+    /// would run off. aba773c83's stills had the second tile the panel's whole width, the switch and hint cut.
+    #[gpui::test]
+    fn a_screen_pane_beside_another_keeps_to_its_share_and_a_narrow_ones_switch_sits_over_its_picture(cx: &mut TestAppContext) {
+        control::force(Some(true));
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().screen.shown = true;
+        let board: next_board::SharedBoard = fixture.clone();
+        let (v, cx) = cx.add_window_view(|_, cx| PanesView::new(board, cx));
+        let screen = v.update(cx, |v, cx| {
+            let n = v.available.iter().position(|p| p.id.as_deref() == Some(next_board::pane_control::FIXTURE_SCREEN)).expect("the screen pane");
+            v.open_nth(n, cx).expect("opened")
+        });
+        assert_eq!(v.read_with(cx, |v, _| v.tiles.count()), 2, "beside the first");
+        let base = A_TILE0 + place(screen) * 10;
+        for (width, in_strip) in [(1200., true), (400., false), (1200., true)] {
+            let at = |cx: &mut gpui::VisualTestContext| {
+                let v = v.clone();
+                cx.draw(point(px(0.), px(0.)), size(px(width), px(800.)), move |_, _| div().size_full().child(v));
+            };
+            at(cx);
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            at(cx);
+            at(cx); // become narrow, or no longer: its strip draws again
+            let (tile, switch) = v.read_with(cx, |v, _| {
+                let r = v.rects.borrow();
+                (r.get(&(base + T_TILE)).copied().expect("the tile drawn"), r.get(&(base + T_CONTROL)).copied().expect("its switch drawn"))
+            });
+            assert!(f32::from(tile.right()) <= width, "{width}: the tile ends in the panel: {tile:?}");
+            assert!(f32::from(tile.size.width) < width / 2., "{width}: no more than its share: {tile:?}");
+            assert!(switch.right() <= tile.right(), "{width}: the switch is in its tile: {switch:?} {tile:?}");
+            let strip = switch.origin.y < tile.origin.y + px(Parts::PANEL_STRIP);
+            assert_eq!(strip, in_strip, "{width}: in the strip, or over the picture: {switch:?} {tile:?}");
+        }
+        control::force(None);
     }
 
     #[gpui::test]
