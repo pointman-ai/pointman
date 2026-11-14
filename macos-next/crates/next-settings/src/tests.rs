@@ -768,13 +768,15 @@ fn the_terminals_page_lists_yours_with_where_each_is(cx: &mut TestAppContext) {
 /// settings file. The fixture's Mac has Ghostty and Terminal (FixtureBoard::terminal_apps): nothing asks macOS.
 #[gpui::test]
 fn open_terminals_in_picks_an_app_on_this_mac_and_keeps_it_in_the_file(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "terminal-app", next_board::fixture());
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "terminal-app", board);
     let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.app");
     assert_eq!((role, label.as_str()), (Role::RadioGroup, "Open terminals in"), "a choice, as the Mac's picker");
     assert_eq!(options(&v, cx), [("Pointman".into(), true), ("Ghostty".into(), false), ("Terminal".into(), false)], "its own pane unless you pick");
     let file = v.read_with(cx, |v, _| v.file.clone());
     press(cx, "right");
     assert_eq!(Settings::load_from(&file).terminal_app, "ghostty", "this Mac's, in its file");
+    assert_eq!(fixture.borrow().terminal_app_picked, "ghostty", "and the board's at once, for the next terminal opened");
     assert_eq!(options(&v, cx)[1], ("Ghostty".into(), true));
     press(cx, "left");
     press(cx, "left");

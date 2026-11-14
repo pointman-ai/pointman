@@ -996,6 +996,10 @@ impl SettingsView {
     /// defaults): `[terminal] app` in the settings file, the rest of it kept. Terminals opened from here open there.
     pub fn set_terminal_app(&mut self, app: next_board::TerminalApp, cx: &mut Context<Self>) {
         let r = settings::edit(&self.file, |t| settings::with_table_field(t, "terminal", "app", &format!("{:?}", app.id())));
+        if r.is_ok() {
+            // the main window takes it from the file too, within its 2 s look; the board has it at once
+            self.board.borrow_mut().set_terminal_app(app.id());
+        }
         self.saved(r, cx);
     }
 

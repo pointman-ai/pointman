@@ -1873,6 +1873,18 @@ pub trait Board {
     fn terminal_apps(&self) -> Vec<TerminalApp> {
         vec![TerminalApp::Pointman]
     }
+    /// Where terminals opened from here open: Settings' pick, the settings file's `[terminal] app` word, which the app
+    /// hands the board at launch and whenever it changes. One not installed (any more) opens in the pane.
+    fn set_terminal_app(&mut self, _picked: &str) {}
+    /// A terminal opened from here in your own terminal app (`pointman attach` there): which app, and whether attach has
+    /// connected. None: in Pointman's own pane, or not opened here.
+    fn terminal_outside(&self, _id: &str) -> Option<terminal_apps::Outside> {
+        None
+    }
+    /// Brings that app's window forward (its pane's "In Ghostty ↗").
+    fn bring_outside_forward(&self, _id: &str) {}
+    /// Closes it there and at its node: closing either closes both (its pane's Close).
+    fn close_outside(&self, _id: &str) {}
     // ---- end of step 5b
 }
 
@@ -2024,6 +2036,11 @@ pub struct FixtureBoard {
     /// the Security page's machine keys and writes (security.rs)
     pub security: security::FixtureSecurity,
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 5b, dd-termapp
+    /// what the app last handed the board for Settings › Terminals › Open terminals in ("" until it has)
+    pub terminal_app_picked: String,
+    // ---- end of step 5b
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2243,6 +2260,7 @@ impl FixtureBoard {
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
             security: Default::default(),
             // ---- end of step 3
+            terminal_app_picked: String::new(),
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -4037,6 +4055,10 @@ impl Board for FixtureBoard {
     /// the fixture's Mac has Ghostty, and Terminal as every Mac has; never asked of macOS, so tests are the same anywhere
     fn terminal_apps(&self) -> Vec<TerminalApp> {
         vec![TerminalApp::Pointman, TerminalApp::Ghostty, TerminalApp::Terminal]
+    }
+    /// kept for tests to read (`terminal_app_picked`); the fixture opens no terminals, here or outside
+    fn set_terminal_app(&mut self, picked: &str) {
+        self.terminal_app_picked = picked.to_string();
     }
     // ---- end of step 5b
 }
