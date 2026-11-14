@@ -311,6 +311,32 @@ fn windowed<'a>(cx: &'a mut TestAppContext, name: &str, board: SharedBoard) -> (
     (v, cx)
 }
 
+/// As `windowed`, with the window `size` from its first frame, as the app's opens. `add_window_view` draws it at the
+/// test display's 1920 × 1080 first, and a list whose rest fits under its top there moves its top up to fill the
+/// window; a resize after keeps that top, so what was at the top can end up under a smaller window's fold.
+fn windowed_at<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    board: SharedBoard,
+    size: gpui::Size<gpui::Pixels>,
+) -> (Entity<SettingsView>, &'a mut VisualTestContext) {
+    let file = scratch_file(name);
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let bounds = gpui::Bounds::new(gpui::point(gpui::px(0.), gpui::px(0.)), size);
+    let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
+    let window = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view_with(board, file.clone(), cx))))).unwrap();
+    let host = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.run_until_parked();
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    (v, cx)
+}
+
 /// A row's node in the accessibility tree once its page is shown and the keys are on it (so it's drawn): its role
 /// and its label.
 fn row_node(v: &Entity<SettingsView>, cx: &mut VisualTestContext, page: Page, id: &str) -> (Role, String) {
@@ -1637,8 +1663,8 @@ fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx:
         crate::open_on(Page::Machines, cx);
         crate::open_then(crate::Then::AwakeTime, cx);
     });
-    let (v, cx) = windowed(cx, "awake-launch", board);
-    cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(600.)));
+    // 720 × 600 from the first frame, as the app's window opens (`windowed_at`)
+    let (v, cx) = windowed_at(cx, "awake-launch", board, gpui::size(gpui::px(720.), gpui::px(600.)));
     let monday_in_sight = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, when: &str| {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear());
