@@ -1879,12 +1879,14 @@ impl Root {
     /// Take Back the Terminal, from `panel`'s shell, else the terminal with the keys, else the one on screen.
     pub(crate) fn take_back_terminal(&mut self, panel: Option<Entity<crate::terminals::TerminalPanel>>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
-        let done = self.terminals.take_back(panel.as_ref(), on, other, window, cx);
-        if !done {
-            self.status = "No agent is in the terminal to take it back from".into();
-            cx.notify();
+        match self.terminals.take_back(panel.as_ref(), on, other, window, cx) {
+            Ok(()) => true,
+            Err(why) => {
+                self.status = why;
+                cx.notify();
+                false
+            }
         }
-        done
     }
 
     /// The terminal panel an action from the menu bar or a key is for: the focused panel, if it's a terminal panel and
