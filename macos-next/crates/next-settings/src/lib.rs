@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
     ListAlignment, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
-    list, prelude::*, px, rems,
+    list, prelude::*, px, relative, rems,
 };
 use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
 use next_board::SharedBoard;
@@ -1748,8 +1748,10 @@ impl SettingsView {
                 .items_start()
                 .gap(pt(Space::M))
                 .child(div().flex_1().min_w_0().child(title))
+                // VEL-105: at most 60% of the row, wrapping, so a long line (a key's note, a vault item's last use)
+                // leaves the name its width rather than squeezing it to a letter a line
                 .when(!lines.is_empty(), |d| {
-                    d.child(div().flex().flex_col().flex_shrink().min_w_0().items_end().gap(pt(2.)).children(lines.into_iter().map(
+                    d.child(div().flex().flex_col().flex_shrink().min_w_0().max_w(relative(0.6)).items_end().gap(pt(2.)).children(lines.into_iter().map(
                         |l| {
                             let line = div().text_color(p.dim).text_right();
                             if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)

@@ -234,11 +234,16 @@ mod open_tests {
 
     /// A window as main.rs opens it over the fixture, then what `open` names opened in it as main.rs does.
     fn launched<'a>(cx: &'a mut TestAppContext, open: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+        launched_on(cx, open, next_board::fixture())
+    }
+
+    /// `launched`, over this board (VEL-105: the fixture with its approvals, as POINTMAN_NEXT_APPROVALS=1 gives the stills).
+    fn launched_on<'a>(cx: &'a mut TestAppContext, open: &str, board: next_board::SharedBoard) -> (Entity<Root>, &'a mut VisualTestContext) {
         cx.update(|cx| {
             next_theme::install(cx, "day");
             next_ui::text_input::bind_keys(cx);
         });
-        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, next_theme::settings::Settings::default(), window, cx));
         let action = super::opens_at_launch(Some(open)).unwrap_or_else(|| panic!("{open:?} is a value it knows"));
         root.update_in(cx, |r, window, cx| {
             window.focus(&r.focus);
@@ -428,8 +433,10 @@ mod open_tests {
     /// VEL-105: Needs you with its first approval's card picked, where Return and ⌫ go.
     #[gpui::test]
     fn needs_you_card_picks_the_first_approvals_card(cx: &mut TestAppContext) {
-        let (root, cx) = launched(cx, "needs-you-card");
-        let first = next_board::fixture().borrow().approvals().first().map(|a| a.id.clone()).expect("the fixture has approvals");
+        // the approvals are the stills' (POINTMAN_NEXT_APPROVALS=1); the plain fixture has none, and there's no card to pick
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_approvals()));
+        let first = board.borrow().approvals().first().map(|a| a.id.clone()).expect("the fixture has approvals");
+        let (root, cx) = launched_on(cx, "needs-you-card", board);
         root.read_with(cx, |r, _| {
             let k = r.panels.focused_key().expect("a panel has the keys");
             assert_eq!(r.list_panels.get(&k).and_then(|s| s.picked.clone()), Some(first));
