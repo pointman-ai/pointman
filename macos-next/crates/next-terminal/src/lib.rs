@@ -61,9 +61,11 @@ pub const A_SCREEN: u64 = 140_002;
 pub const A_BUTTON0: u64 = 140_010;
 pub const A_CLOSED: u64 = 140_100;
 pub const A_CLOSED_BUTTON0: u64 = 140_110;
-/// VEL-105 step 5b: the placeholder of a terminal open in your own app, and its buttons
-pub const A_OUTSIDE: u64 = 140_200;
-pub const A_OUTSIDE_BUTTON0: u64 = 140_210;
+/// VEL-105 step 5b: the placeholder of a terminal open in your own app, and its buttons (at most 10). 140_200–140_399
+/// are the agent strip's and Let an agent in's (VEL-103).
+pub const A_OUTSIDE: u64 = 140_400;
+pub const A_OUTSIDE_BUTTON0: u64 = 140_410;
+pub const A_OUTSIDE_END: u64 = 140_420;
 pub const A_END: u64 = 150_000;
 
 /// The header's buttons, in order: (action id, label).
@@ -1082,7 +1084,7 @@ impl Screen for TerminalPane {
         }
         let action = if (A_BUTTON0..A_CLOSED).contains(&id) {
             self.header_buttons().get((id - A_BUTTON0) as usize).map(|b| b.0)
-        } else if id >= A_OUTSIDE_BUTTON0 {
+        } else if (A_OUTSIDE_BUTTON0..A_OUTSIDE_END).contains(&id) {
             self.outside_buttons().get((id - A_OUTSIDE_BUTTON0) as usize).map(|b| b.0)
         } else if id >= A_CLOSED_BUTTON0 {
             ["terminal.open_again", "terminal.done"].get((id - A_CLOSED_BUTTON0) as usize).copied()
