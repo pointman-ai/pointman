@@ -37,6 +37,12 @@ fn main() {
         // a key after a pause wakes the cores before its frame (warm.rs)
         cx.intercept_keystrokes(|_, _, _| pointman_next::warm::touch()).detach();
         cx.on_action(|_: &menus::Quit, cx| cx.quit());
+        // a clean quit was answering: pages it marked loading don't wait for Load next launch (next-panes' loads)
+        cx.on_app_quit(|_| {
+            next_panes::web::loads::quitting();
+            async {}
+        })
+        .detach();
         cx.on_action(|_: &menus::About, _| {});
         #[cfg(feature = "bench")]
         let bench_out = pointman_next::bench::enabled();

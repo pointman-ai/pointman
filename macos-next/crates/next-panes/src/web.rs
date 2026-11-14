@@ -269,10 +269,18 @@ pub mod loads {
         });
     }
 
-    /// The app is answering (a page panel's poll): once it has for 15 s since the mark, the mark goes.
+    /// The app is answering (a page panel's poll, the window's frame): once it has for 15 s since the mark, the mark goes.
     pub fn tick(now: Instant) {
         let due = STATE.with(|s| s.borrow().since.is_some_and(|t| now.duration_since(t) >= ANSWERING));
         if due {
+            clear();
+        }
+    }
+
+    /// The app is quitting cleanly (⌘Q, Quit in the Dock): it was answering, so the mark this launch made goes, and the
+    /// next launch doesn't say it stopped responding. One a frozen launch left stays: this launch made none.
+    pub fn quitting() {
+        if STATE.with(|s| s.borrow().since.is_some()) {
             clear();
         }
     }
@@ -969,6 +977,8 @@ mod mac {
 
     /// Ends a frame of the window GPUI's view `gpui` is in: a page there this frame didn't draw is hidden.
     pub fn sweep_view(gpui: &NSView) {
+        // the app is answering: the pages-loading mark's 15 s run on, with no page panel left open too (Swift's timer)
+        loads::tick(std::time::Instant::now());
         let frame = FRAME.with(|f| f.get());
         for p in live() {
             if p.is_on(gpui) && p.drawn.get() != frame {
@@ -1400,6 +1410,21 @@ mod tests {
         assert!(!mark.exists());
         loads::starting(t + loads::ANSWERING * 2);
         assert!(!mark.exists(), "once a launch, as Swift's");
+        // ⌘Q inside the 15 s: the app was answering, so the next launch loads its pages by itself
+        loads::use_path(Some(mark.clone()));
+        loads::starting(t);
+        loads::tick(t + loads::ANSWERING / 2);
+        assert!(mark.exists());
+        loads::quitting();
+        assert!(!mark.exists(), "a clean quit takes this launch's mark");
+        loads::use_path(Some(mark.clone()));
+        assert!(loads::automatic(), "the launch after a clean quit loads its pages");
+        // a frozen launch's mark stays through a launch that quits without loading a page
+        loads::starting(t);
+        loads::use_path(Some(mark.clone()));
+        assert!(!loads::automatic());
+        loads::quitting();
+        assert!(mark.exists(), "this launch marked nothing: the frozen one's mark stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
