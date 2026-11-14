@@ -2987,6 +2987,10 @@ impl Root {
                 // VEL-105 step 7 (dd-machines): a credential's Add opens dd-panes' store sheet on its form
                 MachinesEvent::AddCredential { form } => r.want_credential_form(form.clone(), None, None, cx),
                 MachinesEvent::Notice { words } => r.status = words.clone(),
+                // a row menu's run or agent, as a post's link to it opens
+                MachinesEvent::OpenLink { link } => {
+                    r.open_link(link, cx);
+                }
                 MachinesEvent::Left => {
                     r.area = Area::Sidebar;
                     window.focus(&r.focus);

@@ -737,3 +737,40 @@ fn check_now_when_everythings_up_to_date(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(fb.borrow().fixes.checks, 1, "not asked twice while it runs");
 }
+
+/// The rows' menus, as Swift's: the failed runs' problem has its run and its agent, a machine Keep Awake Settings…; a
+/// problem that names nothing else has none. Show Menu from VoiceOver opens one with its first item focused; Esc closes it.
+#[gpui::test]
+fn a_failed_runs_menu_opens_its_run_and_agent_and_a_machines_its_keep_awake(cx: &mut TestAppContext) {
+    let (v, events, cx) = shown(cx, fixture_board());
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    let act = |v: &Entity<MachinesView>, cx: &mut VisualTestContext, action: A11yAction, id: u64| -> bool {
+        let req = accesskit::ActionRequest { action, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        let done = cx.update(|_, cx| v.update(cx, |v, cx| Screen::act(v, &req, cx)));
+        cx.run_until_parked();
+        done
+    };
+    assert_eq!(label(&v, cx, A_PROBLEM0 + 1).as_deref(), Some("2 agent runs failed today"));
+    assert!(!act(&v, cx, A11yAction::ShowContextMenu, A_PROBLEM0), "nixos offline names nothing else: no menu");
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, A_PROBLEM0 + 1));
+    let items: Vec<Option<String>> = (1..4).map(|i| label(&v, cx, menu::A_MENU + i)).collect();
+    assert_eq!(items, [Some("Open vel29-trace's run · failed".into()), Some("Open @vel29-trace".into()), None]);
+    let focus = v.read_with(cx, |v, cx| v.fragment(cx).focus);
+    assert_eq!(focus, Some(NodeId(menu::A_MENU + 1)), "its first item has the focus");
+    assert!(act(&v, cx, A11yAction::Click, menu::A_MENU + 1));
+    assert_eq!(*events.borrow(), [MachinesEvent::OpenLink { link: "pointman://run/run_9309".into() }]);
+    assert!(v.read_with(cx, |v, _| v.menu.is_none()), "an item closes it");
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, A_PROBLEM0 + 1));
+    assert!(act(&v, cx, A11yAction::Click, menu::A_MENU + 2));
+    assert_eq!(events.borrow().last(), Some(&MachinesEvent::OpenLink { link: "pointman://member/vel29-trace".into() }));
+    // a machine's: Keep Awake Settings…
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, machine_node(0, M_ROW)));
+    assert_eq!(label(&v, cx, menu::A_MENU + 1).as_deref(), Some("Keep Awake Settings…"));
+    assert_eq!(at(&v, cx), Some(Stop::Machine("mac-m4".into())), "its row is picked");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(a11y(&v, cx, menu::A_MENU).is_none(), "Esc closes it");
+    assert!(act(&v, cx, A11yAction::ShowContextMenu, machine_node(0, M_ROW)));
+    assert!(act(&v, cx, A11yAction::Click, menu::A_MENU + 1));
+    assert_eq!(events.borrow().last(), Some(&MachinesEvent::OpenSettings { item: "machines.list".into() }));
+}

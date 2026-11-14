@@ -110,6 +110,8 @@ pub enum MachinesEvent {
     AddCredential { form: next_board::ext_forms::ExtensionForm },
     /// something to say in the window's status line: a form its machine hasn't described yet, a fix that couldn't start
     Notice { words: String },
+    /// a row menu's link: a failed run, its agent (menu.rs)
+    OpenLink { link: String },
     /// ← (h) on a row: the keys go back to the sidebar
     Left,
 }
@@ -226,6 +228,8 @@ pub struct MachinesView {
     scroll: ScrollHandle,
     /// the row with the keys moved: the next render scrolls it into view
     reveal: bool,
+    /// VEL-105 step 7: a row's menu, open where it was right-clicked, from the panel's corner (menu.rs)
+    pub menu: Option<(Stop, gpui::Point<gpui::Pixels>)>,
 }
 
 /// The screen, on the board's machines.
@@ -248,6 +252,7 @@ impl MachinesView {
             rects: Rects::default(),
             scroll: ScrollHandle::new(),
             reveal: false,
+            menu: None,
         }
     }
 
@@ -258,6 +263,10 @@ impl MachinesView {
             && !self.stops().contains(at)
         {
             self.at = self.stops().into_iter().next();
+        }
+        // a menu whose row went closes
+        if self.menu.as_ref().is_some_and(|(s, _)| !self.stops().contains(s)) {
+            self.menu = None;
         }
         cx.notify();
     }
@@ -463,6 +472,13 @@ impl MachinesView {
 
     fn on_key(&mut self, e: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        // Esc closes a row's menu first (menu.rs)
+        if self.menu.is_some() && k.key == "escape" {
+            self.menu = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if k.modifiers.number_of_modifiers() != 0 {
             return;
         }
@@ -613,11 +629,19 @@ impl MachinesView {
             .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
             .child(track(&self.rects, node));
         if let Some(s) = stop {
-            d = d.cursor_pointer().on_click(cx.listener(move |v, _, window, cx| {
-                v.at = Some(s.clone());
-                window.focus(&v.focus);
-                v.press(&s, cx);
-            }));
+            // VEL-105 step 7: its menu where it's right-clicked, when it has one (menu.rs)
+            let m = s.clone();
+            d = d
+                .cursor_pointer()
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    v.at = Some(s.clone());
+                    window.focus(&v.focus);
+                    v.press(&s, cx);
+                }))
+                .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |v, e: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&v.focus);
+                    v.open_menu(m.clone(), e.position, cx);
+                }));
         }
         d
     }
@@ -1073,6 +1097,7 @@ impl Render for MachinesView {
             .on_key_down(cx.listener(Self::on_key))
             .child(track(&self.rects, A_ROOT))
             .child(div().id("machines-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().items_center().child(col))
+            .children(self.menu_el(cx))
     }
 }
 
@@ -1125,6 +1150,9 @@ impl Screen for MachinesView {
         for (i, pr) in s.problems.iter().enumerate().take(100) {
             let mut b = button(pr.title.clone(), picked(Stop::Problem(pr.id.clone())));
             b.set_description(pr.detail.clone());
+            if !pr.refs.is_empty() {
+                b.add_action(A11yAction::ShowContextMenu);
+            }
             b.set_author_id(format!("machine-problem-{}", pr.id));
             sk.extend(put(&mut nodes, A_PROBLEM0 + i as u64, b));
         }
@@ -1201,6 +1229,7 @@ impl Screen for MachinesView {
                 row.set_description(about.join(" · "));
             }
             row.set_author_id(format!("machine-{name}"));
+            row.add_action(A11yAction::ShowContextMenu);
             ck.extend(put(&mut nodes, n(M_ROW), row));
             if m.shows_nodes() {
                 for (i, node) in m.nodes.iter().enumerate().take(10) {
@@ -1303,19 +1332,28 @@ impl Screen for MachinesView {
             kids.extend(put(&mut nodes, A_NEW_AGENTS, g));
         }
 
+        // VEL-105 step 7: a row's menu, its first item with the focus (menu.rs)
+        let focus = self.menu_nodes(&mut nodes, &mut kids);
         let mut root = label(Role::Group, "Machines".into());
         root.set_children(kids);
         if let Some(b) = rects.get(&A_ROOT) {
             root.set_bounds(arect(*b));
         }
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
         if !(A_ROOT..A_END).contains(&id) {
             return false;
+        }
+        // VEL-105 step 7: a menu's item, or Show Menu on a row (menu.rs)
+        if menu::owns(id) {
+            return req.action == A11yAction::Click && self.menu_press(id, cx);
+        }
+        if req.action == A11yAction::ShowContextMenu {
+            return self.show_menu(id, cx);
         }
         if req.action != A11yAction::Click {
             return id == A_ROOT;
@@ -1326,6 +1364,10 @@ impl Screen for MachinesView {
         true
     }
 }
+
+// VEL-105 step 7: the rows' menus
+mod menu;
+pub use menu::Item as MenuItem;
 
 #[cfg(test)]
 mod tests;

@@ -51,6 +51,9 @@ pub struct Problem {
     /// when it happened, for "new since you last looked" (failed runs)
     pub at: Option<i64>,
     pub route: Option<Route>,
+    /// VEL-105 step 7: what else it names, for its menu (MachineProblem.refs, MB-660): (its words, its link), the failed
+    /// run and its agent
+    pub refs: Vec<(String, String)>,
 }
 
 impl Problem {
@@ -218,6 +221,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                 detail: format!("Last seen {}. Its agents won't wake, and its files won't publish, until it's back.", ago(secs(a.last_seen_at.as_option()), now)),
                 at: None,
                 route: Some(Route::Machine(name.clone())),
+                refs: vec![],
             });
         }
         if let Some(p) = a.publishing.as_option() {
@@ -233,6 +237,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                     detail,
                     at: None,
                     route: Some(Route::Machine(name.clone())),
+                    refs: vec![],
                 });
             }
         }
@@ -244,6 +249,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                 detail: "Publishing stops when the disk fills up.".into(),
                 at: None,
                 route: Some(Route::Machine(name.clone())),
+                refs: vec![],
             });
         }
     }
@@ -258,6 +264,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
             detail: format!("{when} Its agents won't wake until it's back."),
             at: None,
             route: Some(Route::Machine(m.machine.clone())),
+            refs: vec![],
         });
     }
     let end = |r: &pb::Run| secs(r.finished_at.as_option()).or(secs(r.started_at.as_option())).unwrap_or(0);
@@ -277,6 +284,11 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
             ),
             at: Some(end(last)),
             route: last.thread.as_option().map(|t| Route::Thread(t.id.clone())),
+            // its run (failed), then its agent (RefMenuItems: "Open …")
+            refs: vec![
+                (format!("Open {who}'s run · failed"), format!("pointman://run/{}", last.id)),
+                (format!("Open @{who}"), format!("pointman://member/{}", who.to_lowercase())),
+            ],
         });
     }
     let waiting: Vec<&Machine> = keys.iter().filter(|k| k.state != pb::machine::State::STATE_APPROVED).collect();
@@ -292,6 +304,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
             detail: "Approve in Settings › Privacy & Security once the fingerprint matches what the machine shows.".into(),
             at: None,
             route: Some(Route::Settings(KEYS_ITEM.into())),
+            refs: vec![],
         });
     }
     out.sort_by_key(|p| p.kind);
