@@ -702,6 +702,8 @@ mod tests {
         use crate::root::post_writes::tests::{draw, window};
         use next_ui::a11y::Screen as _;
         let (root, cx, fixture, _, _) = window(cx);
+        // the window's tree has Root's nodes once Root is one of its screens, as the app adds it (main.rs)
+        cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
         fixture.borrow_mut().approvals = rules::FixtureApprovals::new(next_board::unix_now());
         cx.update(|window, cx| root.update(cx, |r, cx| r.open_banner(Open::NeedsYou, window, cx)));
         draw(cx);
