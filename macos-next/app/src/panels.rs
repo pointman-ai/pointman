@@ -4004,7 +4004,7 @@ impl Root {
 
     /// Writes the panels where they're kept if they've changed since they were last (each change, as Swift's persist(),
     /// on the window's 500 ms tick; not while something's dragged, so a divider is written once, where it's let go).
-    /// VEL-103: and, with saving to core switched on (layout_bridge's `CORE_SAVE`, off), saves them to core as this
+    /// VEL-103: and, with saving to core switched on (layout_bridge's `CORE_SAVE`, on), saves them to core as this
     /// device's layout once they've settled (`CORE_SETTLE`, Swift's LayoutSync), trying again while the board doesn't
     /// take it yet. What an agent opens still opens beside (VEL-85): core's layout isn't followed here.
     pub fn keep_panels(&mut self, cx: &gpui::App) {
@@ -5138,7 +5138,7 @@ mod tests {
         let _ = std::fs::remove_file(&f);
     }
 
-    /// VEL-103: with saving to core switched off (the default), the panels are kept on this Mac as before and nothing
+    /// VEL-103: with saving to core switched off (`POINTMAN_NEXT_CORE_LAYOUT=0`), the panels are kept on this Mac as before and nothing
     /// goes to core, however long they stay the same.
     #[gpui::test]
     fn with_saving_to_core_off_nothing_goes_to_core(cx: &mut TestAppContext) {

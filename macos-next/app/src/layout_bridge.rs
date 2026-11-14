@@ -311,10 +311,11 @@ fn build(n: &Value, unused: &mut Vec<SPanel>, fresh: &mut dyn FnMut() -> String)
 }
 
 /// Whether this app saves its panels to core as this device's layout, unless `POINTMAN_NEXT_CORE_LAYOUT` says (`1`/`on`:
-/// yes; `0`/`off`: no). Off until it's known which device Next's token saves as on a real board: core keys a layout by
-/// the device the token registered (panes.py's `device_of`), and a token with none saves the shared layout the CLI and
-/// nodes use, so a save could replace panels arranged in the Mac app or elsewhere.
-pub const CORE_SAVE: bool = false;
+/// yes; `0`/`off`: no). On: your own panels go to core, and an agent's pane still opens beside (VEL-85); core's layout
+/// isn't followed here. Core keys a layout by the device the token registered (panes.py's `device_of`); a token with
+/// none reads the shared layout the CLI and nodes use, and next-live's save never goes over that one (`a_devices`), so
+/// only a layout core reads as this app's device is saved. Each save's device is in the log (next-live `saved_to`).
+pub const CORE_SAVE: bool = true;
 
 thread_local! {
     /// a test's own choice, whatever the launch's (`force_save`)
@@ -425,8 +426,9 @@ mod tests {
     }
 
     #[test]
-    fn saving_to_core_is_off_unless_the_variable_says() {
-        assert!(!save_on_from(None), "off until Next's device on a real board is known");
+    fn saving_to_core_is_on_unless_the_variable_says() {
+        assert!(save_on_from(None), "on: your panels go to core, an agent's still open beside");
+        assert!(!save_on_from(Some("0")));
         assert!(save_on_from(Some(" On ")));
         assert!(save_on_from(Some("1")));
         assert!(!save_on_from(Some("off")));

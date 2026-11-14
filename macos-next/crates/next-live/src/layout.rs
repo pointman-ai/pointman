@@ -102,6 +102,9 @@ pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
         // never over the shared layout the CLI and nodes use, read by a token with no device (Next's first launch,
         // before core has its key, or a key core refused): not taken, so the app asks again once core says a device
         if !a_devices(now) {
+            if !NO_DEVICE_SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("pointman-next: panels not saved to core: core read this app's layout as no device's (the shared one)");
+            }
             return false;
         }
         if arranged::front_root(now) == Some(&root) {
@@ -146,12 +149,31 @@ pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
         took: Box::new(|st: &mut State, v: Value| {
             st.layout.sent = None;
             let Some(l) = v.get("layout").filter(|l| l.is_object()) else { return };
+            eprintln!("pointman-next: {}", saved_to(l));
             if st.layout.now.as_ref().is_none_or(|now| arranged::version(l) >= arranged::version(now)) {
                 st.layout.now = Some(l.clone());
             }
         }),
     });
     true
+}
+
+/// said once a launch: a save that wasn't taken because core read the layout as no device's
+static NO_DEVICE_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// VEL-103: the log's line for a save core took (`layout`, its answer): the device it went to, so the first save on a
+/// real board can be checked against `read_pane_layout` (that device's panes are these, the Mac app's are as they were).
+fn saved_to(layout: &Value) -> String {
+    let d = layout.get("device");
+    let word = |k: &str| d.and_then(|d| d.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("?");
+    let shares = d.and_then(|d| d.get("shares")).and_then(Value::as_bool).unwrap_or(false);
+    format!(
+        "panels saved to core as device {} \"{}\"{}, version {}",
+        word("id"),
+        word("name"),
+        if shares { " (the layout your devices that share use)" } else { " (its own layout)" },
+        arranged::version(layout)
+    )
 }
 
 /// VEL-103: whether core read this layout as a device's (its `device`: this Mac's own, or the one your devices that share
@@ -386,6 +408,16 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(core.saves.lock().unwrap().is_empty(), "UpdatePaneLayout never left the Mac");
         assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "PATCH" && p.contains("/layout")));
+    }
+
+    /// VEL-103: the log names the device a save went to, and whether it's that device's own layout or the shared one.
+    #[test]
+    fn a_save_logs_the_device_it_went_to() {
+        let own = json!({"version": 5, "device": {"id": "dev_9", "name": "macbook-pro-3", "shares": false}});
+        assert_eq!(super::saved_to(&own), "panels saved to core as device dev_9 \"macbook-pro-3\" (its own layout), version 5");
+        let shared = json!({"version": 6, "device": {"id": "dev_9", "name": "macbook-pro-3", "shares": true}});
+        assert!(super::saved_to(&shared).contains("(the layout your devices that share use)"));
+        assert_eq!(super::saved_to(&json!({"version": 1})), "panels saved to core as device ? \"?\" (its own layout), version 1");
     }
 
     /// VEL-103: your panels go to core only over a layout core read as this device's; read as no device's (the shared
