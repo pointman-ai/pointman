@@ -71,6 +71,21 @@ impl Root {
         }
     }
 
+    /// VEL-105: the profile launch values (lib.rs): the Inbox's first thread, and beside it `who`'s profile (yours when
+    /// None), with Edit how it runs over it when `edit` (it opens as the next frame draws).
+    pub(crate) fn profile_at_launch(&mut self, who: Option<&str>, edit: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        for step in ["go.inbox", "list.first"] {
+            self.run(step, window, cx);
+        }
+        let who = who.map(str::to_string).unwrap_or_else(|| self.board.borrow().me());
+        let opened = self.open_profile_panel(&who, window, cx).is_some();
+        if edit {
+            self.want_words(Words::HowItRuns(who), String::new(), cx);
+        }
+        cx.notify();
+        opened
+    }
+
     // ---- Edit how it runs
 
     /// The sheet over the window, filled as the agent is (Swift's `fill`), the keys in Folder. Nothing opens until its

@@ -220,11 +220,13 @@ fn first_page(cx: &mut App) -> Page {
 }
 
 /// VEL-105: what the next Settings window opens over its page, for a still with no keys pressed (POINTMAN_NEXT_OPEN):
-/// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account). Used once.
+/// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account), or a keep-awake time's
+/// editor (on Machines: its first time's, else a new one's, when the machine is on a schedule). Used once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
     VaultItem,
     Pair,
+    AwakeTime,
 }
 struct OpensThen(Then);
 impl gpui::Global for OpensThen {}
@@ -388,6 +390,7 @@ impl SettingsView {
         let done = match then {
             Then::VaultItem => !self.data.secrets.is_empty() && self.security_activate("security.vault", cx),
             Then::Pair => self.account_activate(account::PAIR, cx),
+            Then::AwakeTime => self.awake_time_at_launch(cx),
         };
         if done {
             self.opens_then = None;
@@ -684,6 +687,28 @@ impl SettingsView {
 
     /// Return on a row of Machines: a machine of the list opens its page; on a page, what the row does. False: not one
     /// of these.
+    /// VEL-105: the launch's keep-awake time (`Then::AwakeTime`), once the nodes are in: Machines on the machine kept awake
+    /// on a schedule (POINTMAN_NEXT_SCHEDULE=1 gives the fixture's Air one), else the list's first, and its first time's
+    /// editor open (else a new one's); a machine on no schedule has no times, and shows as it is. Tried once.
+    fn awake_time_at_launch(&mut self, cx: &mut Context<Self>) -> bool {
+        use next_board::awake::{Mode, settings, shown_mode};
+        if self.data.nodes.is_empty() {
+            return false;
+        }
+        if awake::shown(&self.data).is_none() {
+            let scheduled = self
+                .data
+                .nodes
+                .iter()
+                .find(|n| shown_mode(&settings(n)) == Mode::MODE_SCHEDULE)
+                .and_then(|n| n.machine.as_option().map(|m| m.name.clone()));
+            let id = scheduled.map(|m| format!("machines.machine.{m}")).unwrap_or_else(|| "machines.list".into());
+            self.awake_activate(&id, cx);
+        }
+        let _ = self.awake_activate("machines.time.0", cx) || self.awake_activate("machines.time.add", cx);
+        true
+    }
+
     fn awake_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         if awake::shown(&self.data).is_none() {
             let all = next_board::awake::machines(&self.data.nodes);
