@@ -715,7 +715,12 @@ impl SettingsView {
             let id = scheduled.map(|m| format!("machines.machine.{m}")).unwrap_or_else(|| "machines.list".into());
             self.awake_activate(&id, cx);
         }
-        let _ = self.awake_activate("machines.time.0", cx) || self.awake_activate("machines.time.add", cx);
+        // its first time's editor, else a new one's, each only if its row's there: "machines.time.0" with no time 0
+        // opens nothing yet counts as done, and Add a time… on no schedule would leave an unseen draft
+        let first = ["machines.time.0", "machines.time.add"].into_iter().find(|id| self.rows.iter().any(|r| r.id.as_deref() == Some(*id)));
+        if let Some(first) = first {
+            self.awake_activate(first, cx);
+        }
         // the editor is under Times, below a window's fold: Times at the top, as if scrolled there. A reveal can't do
         // it yet: rows a rebuild made have no height until they're drawn, so it leaves the page at its top.
         if let Some(ix) = self.rows.iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")) {
