@@ -729,13 +729,21 @@ mod tests {
     fn names_keep_their_width_beside_long_lines(cx: &mut TestAppContext) {
         let (v, cx) = windowed(cx, "names", next_board::fixture());
         cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(1000.)));
-        for (id, name) in [("security.machine.nixos", "nixos"), ("security.vault.GRAFANA_API_KEY", "GRAFANA_API_KEY")] {
-            on(&v, cx, id);
+        // by their names: a section's first row has the section's id (key_row_id, vault_row_id), not its own
+        let row_of = |v: &SettingsView, name: &str| v.rows().iter().position(|r| matches!(&r.kind, Kind::Info { title, .. } if title == name));
+        for name in ["nixos", "GRAFANA_API_KEY"] {
+            v.update(cx, |v, cx| {
+                if v.page() != Page::Security {
+                    v.show(Page::Security, cx);
+                }
+                let ix = row_of(v, name).unwrap_or_else(|| panic!("no {name} row"));
+                v.select(ix, cx);
+            });
+            cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear());
             cx.update(|window, cx| window.draw(cx).clear());
             v.read_with(cx, |v, _| {
-                let ix = v.rows().iter().position(|r| r.id.as_deref() == Some(id)).unwrap();
-                assert!(matches!(&v.rows()[ix].kind, Kind::Info { title, .. } if title == name));
+                let ix = row_of(v, name).unwrap();
                 let b = v.rects.borrow().get(&(crate::A_ROW0 + ix as u64)).copied().unwrap_or_else(|| panic!("{name}'s row isn't drawn"));
                 assert!(b.size.height < gpui::px(160.), "{name}'s row is {:?} high: its name is squeezed", b.size.height);
             });
