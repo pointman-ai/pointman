@@ -107,6 +107,207 @@ pub fn covered(visible: Bounds<Pixels>, covers: &[Bounds<Pixels>]) -> bool {
     })
 }
 
+/// Where a link in a page goes, decided before WebKit's own new-window path (Swift's PageLinks): that path runs the
+/// single sign-on check the page's view turns off, and stopped the Mac app when it found it off (a `target=_blank`
+/// link in a page panel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkGoes {
+    /// a link for an app (pointman://, mailto:), tapped: to that app
+    App,
+    /// one for an app the page asked for by itself: nowhere
+    Nowhere,
+    /// one meant for a new tab or window: this view loads it
+    Here,
+    /// the rest: as WebKit goes
+    Page,
+}
+
+/// `app_scheme`: WebKit doesn't load the link's scheme; `new_window`: it names no frame; `tapped`: a click on a link.
+pub fn link_goes(app_scheme: bool, new_window: bool, tapped: bool) -> LinkGoes {
+    match (app_scheme, new_window) {
+        (true, _) if tapped => LinkGoes::App,
+        (true, _) => LinkGoes::Nowhere,
+        (false, true) => LinkGoes::Here,
+        (false, false) => LinkGoes::Page,
+    }
+}
+
+/// An element picked on a page with a right-click (Swift's PagePick): a selector that finds it alone, and what it says
+/// (or the words selected in it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub selector: String,
+    pub text: String,
+}
+
+impl Pick {
+    /// What the picker script sends: `{"selector": …, "text": …}`, as JSON text.
+    pub fn of(json: &str) -> Option<Pick> {
+        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let selector = v.get("selector")?.as_str()?.to_string();
+        if selector.is_empty() {
+            return None;
+        }
+        let text = v.get("text").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+        Some(Pick { selector, text })
+    }
+
+    /// Its line in a reply: the selector, and its words in quotes when it has any (Swift's PageRefs.line).
+    pub fn line(&self) -> String {
+        if self.text.is_empty() { format!("`{}`", self.selector) } else { format!("`{}` “{}”", self.selector, self.text) }
+    }
+}
+
+/// A picked element added to a reply, as Swift's PageRefs.adding: the page once (without its #fragment), then a line
+/// per element, each by its selector (an agent finds it with document.querySelector) and its words, then yours.
+pub fn adding(pick: &Pick, page: &str, draft: &str) -> String {
+    let address = page.split('#').next().unwrap_or(page);
+    let mut out = draft.trim_end_matches(' ').to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !draft.contains(address) {
+        out.push_str(&format!("On {address}:\n"));
+    }
+    out + "- " + &pick.line() + " "
+}
+
+/// Copy Element Reference's text: the page and the element's line, as Add to Chat would put them in an empty reply.
+pub fn reference(pick: &Pick, page: &str) -> String {
+    adding(pick, page, "").trim_matches([' ', '\t']).to_string()
+}
+
+/// The picker script (page_pick.js, Swift's PagePicker.script), its world and the name it sends picks to.
+pub const PICK_SCRIPT: &str = include_str!("page_pick.js");
+pub const PICK_WORLD: &str = "messageboard";
+pub const PICK_HANDLER: &str = "mbPick";
+
+/// Pages wait to be asked for after a launch that stopped responding while its pages loaded (Swift's PageLoads: on
+/// 9 Oct the Mac app froze at launch, launch after launch, inside macOS's own code as its page panels loaded). A file
+/// marks pages loading; it goes once a page has loaded, or once the app has gone on answering for 15 s. A launch that
+/// finds it there didn't get that far: its pages wait for Load, and one that loads clears it. On AppKit's main thread
+/// only, as the pages are.
+pub mod loads {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    /// how long the app goes on answering before the mark goes
+    pub const ANSWERING: Duration = Duration::from_secs(15);
+
+    #[derive(Default)]
+    struct State {
+        /// where the mark is, once read (`use_path`)
+        path: Option<Option<PathBuf>>,
+        /// whether pages load by themselves, once read
+        automatic: Option<bool>,
+        /// this launch has marked pages loading (once a launch, as Swift's)
+        marked: bool,
+        /// when the mark was made, while it's there
+        since: Option<Instant>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<State> = RefCell::new(State::default());
+    }
+
+    /// `~/Library/Caches/Pointman Next/pages-loading`, beside the app's other caches (next-live's copies.rs)
+    fn default_path() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches/Pointman Next/pages-loading"))
+    }
+
+    fn path(s: &mut State) -> Option<PathBuf> {
+        s.path.get_or_insert_with(default_path).clone()
+    }
+
+    /// Where the mark is kept (None: nowhere), and the launch's reading of it afresh: a test's own folder.
+    pub fn use_path(p: Option<PathBuf>) {
+        STATE.with(|s| *s.borrow_mut() = State { path: Some(p), ..State::default() });
+    }
+
+    /// Pages load by themselves: the last launch left no mark, or this one has since got through a page.
+    pub fn automatic() -> bool {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(a) = s.automatic {
+                return a;
+            }
+            let a = path(&mut s).is_none_or(|p| !p.exists());
+            s.automatic = Some(a);
+            a
+        })
+    }
+
+    /// A page is about to load: marked until the app shows it got through.
+    pub fn starting(now: Instant) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.marked {
+                return;
+            }
+            s.marked = true;
+            s.since = Some(now);
+            if let Some(p) = path(&mut s) {
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(&p, b"");
+            }
+        });
+    }
+
+    /// The app got through its pages: from now on, and next launch, they load by themselves (pages already held wait
+    /// for their Load).
+    pub fn clear() {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.automatic = Some(true);
+            s.since = None;
+            if let Some(p) = path(&mut s) {
+                let _ = std::fs::remove_file(p);
+            }
+        });
+    }
+
+    /// The app is answering (a page panel's poll, the window's frame): once it has for 15 s since the mark, the mark goes.
+    pub fn tick(now: Instant) {
+        let due = STATE.with(|s| s.borrow().since.is_some_and(|t| now.duration_since(t) >= ANSWERING));
+        if due {
+            clear();
+        }
+    }
+
+    /// The app is quitting cleanly (⌘Q, Quit in the Dock): it was answering, so the mark this launch made goes, and the
+    /// next launch doesn't say it stopped responding. One a frozen launch left stays: this launch made none.
+    pub fn quitting() {
+        if STATE.with(|s| s.borrow().since.is_some()) {
+            clear();
+        }
+    }
+}
+
+/// Why a page's first load failed, in plain words, from WebKit's error: its domain and code. None when it isn't a failure
+/// to show (it was stopped for another load, or a link went to another app); "" when WebKit's reason isn't worth
+/// showing (the panel says only that it couldn't open). Swift shows WebKit's blank page either way.
+pub fn failed_why(domain: &str, code: isize) -> Option<&'static str> {
+    match (domain, code) {
+        // NSURLErrorCancelled: stopped for the next load; WebKitErrorFrameLoadInterruptedByPolicyChange: sent elsewhere
+        ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102) => None,
+        // NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed
+        ("NSURLErrorDomain", -1009 | -1020) => Some(NO_CONNECTION),
+        // NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed
+        ("NSURLErrorDomain", -1003 | -1006) => Some(NOT_FOUND),
+        // NSURLErrorTimedOut
+        ("NSURLErrorDomain", -1001) => Some(TOO_LONG),
+        _ => Some(""),
+    }
+}
+
+/// The reasons a page couldn't open that are worth saying (`failed_why`).
+pub const NO_CONNECTION: &str = "This Mac isn't connected to the internet.";
+pub const NOT_FOUND: &str = "The address wasn't found.";
+pub const TOO_LONG: &str = "It took too long to answer.";
+
 /// What the page says of itself now: the bar shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -116,6 +317,11 @@ pub struct Shown {
     pub loading: bool,
     pub back: bool,
     pub forward: bool,
+    /// a page of it has come (its first load committed): until then its view stays hidden, so the panel shows its own
+    /// background and what's loading, not WebKit's white before anything paints
+    pub painted: bool,
+    /// its first load failed before anything came (`failed_why`): the panel says it couldn't open, and why
+    pub failed: Option<&'static str>,
 }
 
 #[cfg(target_os = "macos")]
@@ -126,17 +332,21 @@ mod mac {
 
     use gpui::{Bounds, IntoElement, Pixels, Window, canvas, deferred, prelude::*};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Method, Sel};
-    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Method, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{
-        NSAccessibilityUnignoredChildren, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow,
-        NSWorkspace,
+        NSAccessibilityUnignoredChildren, NSColor, NSColorSpace, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+        NSPasteboard, NSPasteboardTypeString, NSResponder, NSView, NSWindow, NSWorkspace,
     };
-    use objc2_foundation::{NSArray, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
-    use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+    use objc2_foundation::{NSArray, NSError, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+    use objc2_web_kit::{
+        WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType,
+        WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+        WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    use super::{KeyGoes, Placed, Shown, key_goes};
+    use super::{KeyGoes, LinkGoes, PICK_HANDLER, PICK_SCRIPT, PICK_WORLD, Pick, Placed, Shown, failed_why, key_goes, link_goes, loads, reference};
 
     thread_local! {
         /// every page made, for the frame's sweep and the key monitor
@@ -174,11 +384,263 @@ mod mac {
         clip: Retained<NSView>,
         web: Retained<WKWebView>,
         gpui: Retained<NSView>,
+        /// where its links go and when a page has loaded (the web view keeps it weakly)
+        _delegate: Retained<PageDelegate>,
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPageDelegate"]
+        struct PageDelegate;
+
+        unsafe impl NSObjectProtocol for PageDelegate {}
+
+        unsafe impl WKNavigationDelegate for PageDelegate {
+            /// Swift's PageLinks: a link for an app goes to it, one for a new tab or window loads here.
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide(&self, web: &WKWebView, action: &WKNavigationAction, handler: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+                let request = unsafe { action.request() };
+                let url = request.URL();
+                let scheme = url.as_ref().and_then(|u| u.scheme());
+                let app_scheme = scheme.as_ref().is_some_and(|s| !unsafe { WKWebView::handlesURLScheme(s, self.mtm()) });
+                let new_window = unsafe { action.targetFrame() }.is_none();
+                let tapped = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
+                match link_goes(app_scheme, new_window, tapped) {
+                    LinkGoes::App => {
+                        handler.call((WKNavigationActionPolicy::Cancel,));
+                        if let Some(u) = url {
+                            NSWorkspace::sharedWorkspace().openURL(&u);
+                        }
+                    }
+                    LinkGoes::Nowhere => handler.call((WKNavigationActionPolicy::Cancel,)),
+                    LinkGoes::Here => {
+                        handler.call((WKNavigationActionPolicy::Cancel,));
+                        unsafe { web.loadRequest(&request) };
+                    }
+                    LinkGoes::Page => handler.call((WKNavigationActionPolicy::Allow,)),
+                }
+            }
+
+            /// A load starts (Reload, a link): a failure before it is no longer what the panel says.
+            #[unsafe(method(webView:didStartProvisionalNavigation:))]
+            fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if let Some(p) = page_of(web) {
+                    p.failed.set(None);
+                }
+            }
+
+            /// The page's content has started to come: from now it draws the page, not a blank white view.
+            #[unsafe(method(webView:didCommitNavigation:))]
+            fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if let Some(p) = page_of(web) {
+                    p.painted.set(true);
+                }
+            }
+
+            #[unsafe(method(webView:didFinishNavigation:))]
+            fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                loaded(web, true);
+            }
+
+            #[unsafe(method(webView:didFailNavigation:withError:))]
+            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
+                loaded(web, false);
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+                // before anything came: the panel would go on saying "Opening…", so it says it couldn't
+                if let Some(p) = page_of(web).filter(|p| !p.painted.get())
+                    && let Some(why) = failed_why(&error.domain().to_string(), error.code())
+                {
+                    p.failed.set(Some(why));
+                }
+                loaded(web, false);
+            }
+        }
+
+        unsafe impl WKUIDelegate for PageDelegate {
+            /// window.open, or a new window WebKit still asks for: this view loads it, and no window is made
+            #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+            fn new_window(
+                &self,
+                web: &WKWebView,
+                _configuration: &WKWebViewConfiguration,
+                action: &WKNavigationAction,
+                _features: &WKWindowFeatures,
+            ) -> Option<Retained<WKWebView>> {
+                if unsafe { action.targetFrame() }.is_none() {
+                    unsafe { web.loadRequest(&action.request()) };
+                }
+                None
+            }
+        }
+    );
+
+    impl PageDelegate {
+        fn new(mtm: MainThreadMarker) -> Retained<PageDelegate> {
+            let this = PageDelegate::alloc(mtm).set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// The page whose view `web` is.
+    fn page_of(web: &WKWebView) -> Option<Rc<Page>> {
+        live().into_iter().find(|p| p.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.web, web)))
+    }
+
+    /// A page's load ended (loaded or not): one that loaded clears the pages-loading mark.
+    fn loaded(web: &WKWebView, ok: bool) {
+        if ok && page_of(web).is_some() {
+            loads::clear();
+        }
+    }
+
+    define_class!(
+        // SAFETY: WKWebView may be subclassed; this keeps nothing of its own and has no Drop, and its two overrides call
+        // WKWebView's first.
+        #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPageWebView"]
+        struct PageWebView;
+
+        // Swift's PageWebView: a right-click on anything in the page offers to put that element in the reply.
+        impl PageWebView {
+            #[unsafe(method(willOpenMenu:withEvent:))]
+            fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+                let _: () = unsafe { msg_send![super(self), willOpenMenu: menu, withEvent: event] };
+                menu_items(self, menu);
+            }
+
+            #[unsafe(method(didCloseMenu:withEvent:))]
+            fn did_close_menu(&self, menu: &NSMenu, event: Option<&NSEvent>) {
+                let _: () = unsafe { msg_send![super(self), didCloseMenu: menu, withEvent: event] };
+                if let Some(p) = page_of(self) {
+                    p.picker("unmark");
+                }
+            }
+
+            #[unsafe(method(mbAddPicked:))]
+            fn add_picked(&self, _sender: Option<&AnyObject>) {
+                if let Some(p) = page_of(self) {
+                    p.add_picked();
+                }
+            }
+
+            #[unsafe(method(mbCopyPicked:))]
+            fn copy_picked(&self, _sender: Option<&AnyObject>) {
+                if let Some(p) = page_of(self) {
+                    p.copy_picked();
+                }
+            }
+        }
+    );
+
+    impl PageWebView {
+        fn new(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Retained<WKWebView> {
+            let this = PageWebView::alloc(mtm).set_ivars(());
+            let web: Retained<PageWebView> = unsafe { msg_send![super(this), initWithFrame: rect((0., 0., 100., 100.)), configuration: config] };
+            Retained::into_super(web)
+        }
+    }
+
+    /// Add to Chat and Copy Element Reference at the top of the page's menu, for the element this right-click picked
+    /// (the picker's note from the last 2 s, not an earlier click's).
+    fn menu_items(web: &PageWebView, menu: &NSMenu) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        if page_of(web).and_then(|p| p.picked_now()).is_none() {
+            return;
+        }
+        let target: &AnyObject = web;
+        let items = [("Add to Chat", sel!(mbAddPicked:)), ("Copy Element Reference", sel!(mbCopyPicked:))];
+        for (i, (title, action)) in items.into_iter().enumerate() {
+            let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), Some(action), &NSString::from_str("")) };
+            unsafe { item.setTarget(Some(target)) };
+            menu.insertItem_atIndex(&item, i as isize);
+        }
+        menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), items.len() as isize);
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "PointmanNextPagePicker"]
+        struct PickHandler;
+
+        unsafe impl NSObjectProtocol for PickHandler {}
+
+        // The picker script's notes: what a right-click was on, kept on its page for the menu.
+        unsafe impl WKScriptMessageHandler for PickHandler {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn received(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+                let body = unsafe { message.body() };
+                let Some(json) = body.downcast_ref::<NSString>() else { return };
+                let Some(pick) = Pick::of(&json.to_string()) else { return };
+                let Some(web) = (unsafe { message.webView() }) else { return };
+                if let Some(p) = page_of(&web) {
+                    p.note_pick(pick, unsafe { message.frameInfo() });
+                }
+            }
+        }
+    );
+
+    impl PickHandler {
+        fn new(mtm: MainThreadMarker) -> Retained<PickHandler> {
+            let this = PickHandler::alloc(mtm).set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// The picker in `config`: its script in its own world, and its notes to a handler.
+    fn install_picker(config: &WKWebViewConfiguration, mtm: MainThreadMarker) {
+        unsafe {
+            let world = WKContentWorld::worldWithName(&NSString::from_str(PICK_WORLD), mtm);
+            let controller = config.userContentController();
+            let handler = PickHandler::new(mtm);
+            controller.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*handler), &world, &NSString::from_str(PICK_HANDLER));
+            let source = NSString::from_str(&PICK_SCRIPT.replace("ACCENT", &accent()));
+            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm),
+                &source,
+                WKUserScriptInjectionTime::AtDocumentEnd,
+                false,
+                &world,
+            );
+            controller.addUserScript(&script);
+        }
+    }
+
+    /// The system's accent colour, as the page's CSS takes it (the picked element's outline).
+    fn accent() -> String {
+        let Some(c) = NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else { return "#0a84ff".into() };
+        let byte = |v: f64| (v.clamp(0., 1.) * 255.).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", byte(c.redComponent()), byte(c.greenComponent()), byte(c.blueComponent()))
+    }
+
+    /// The web view's settings with WebKit's single sign-on check off, as Swift's `WKWebViewConfiguration.board()`:
+    /// WebKit asks the system's SSO about each page, on the main thread, and on 9 Oct that ask never came back and the
+    /// Mac app froze at launch as its page panels loaded. A private setting, skipped where it isn't there.
+    fn sso_off(config: &WKWebViewConfiguration) {
+        let prefs = unsafe { config.preferences() };
+        if prefs.respondsToSelector(sel!(_setExtensibleSSOEnabled:)) {
+            let _: () = unsafe { msg_send![&*prefs, _setExtensibleSSOEnabled: false] };
+        }
+    }
+
+    /// `url` in `web`: marked as loading first (`loads`).
+    fn load(web: &WKWebView, url: &str) {
+        let Some(u) = NSURL::URLWithString(&NSString::from_str(url)) else { return };
+        loads::starting(std::time::Instant::now());
+        unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&u)) };
     }
 
     /// One page's web view: made the first time it's placed, loading `url`; gone with the last handle.
     pub struct Page {
-        url: String,
+        /// where it opened, or the page a link sent it to since (`navigate`)
+        url: RefCell<String>,
         views: RefCell<Option<Views>>,
         drawn: Cell<u64>,
         /// where this frame put it
@@ -188,16 +650,27 @@ mod mac {
         hidden: Cell<bool>,
         covered: Cell<bool>,
         clicked: Cell<bool>,
+        /// waiting for Load (`loads`): its view isn't made until it's asked for
+        held: Cell<bool>,
+        /// what the latest right-click was on (the picker's note), when, and the frame it's in
+        picked: RefCell<Option<(Pick, std::time::Instant, Retained<WKFrameInfo>)>>,
+        /// Add to Chat's picks the panel hasn't taken yet, each with the page it was on
+        added: RefCell<Vec<(Pick, String)>>,
         /// for POINTMAN_NEXT_AX_TRACE: what hid it last, and how often it's been set showing and been hidden
         hid_by: Cell<&'static str>,
         shown_n: Cell<u32>,
         hidden_n: Cell<u32>,
+        /// its first page has committed (`Shown::painted`): it shows only from then
+        painted: Cell<bool>,
+        /// its first load failed before anything came (`Shown::failed`)
+        failed: Cell<Option<&'static str>>,
     }
 
     impl Page {
-        pub fn new(url: &str) -> Rc<Page> {
+        /// `held`: it waits for Load (`load_now`), after a launch that stopped responding while pages loaded.
+        pub fn new(url: &str, held: bool) -> Rc<Page> {
             let p = Rc::new(Page {
-                url: url.to_string(),
+                url: RefCell::new(url.to_string()),
                 views: RefCell::new(None),
                 drawn: Cell::new(u64::MAX),
                 placed: Cell::new(None),
@@ -205,9 +678,14 @@ mod mac {
                 hidden: Cell::new(true),
                 covered: Cell::new(false),
                 clicked: Cell::new(false),
+                held: Cell::new(held),
+                picked: RefCell::new(None),
+                added: RefCell::new(vec![]),
                 hid_by: Cell::new("never shown"),
                 shown_n: Cell::new(0),
                 hidden_n: Cell::new(0),
+                painted: Cell::new(false),
+                failed: Cell::new(None),
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -223,10 +701,16 @@ mod mac {
             unsafe {
                 let config = WKWebViewConfiguration::new(mtm);
                 config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
-                let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect((0., 0., 100., 100.)), &config);
+                sso_off(&config);
+                install_picker(&config, mtm);
+                let web = PageWebView::new(&config, mtm);
                 web.setAllowsBackForwardNavigationGestures(true);
-                if let Some(url) = NSURL::URLWithString(&NSString::from_str(&self.url)) {
-                    web.loadRequest(&NSURLRequest::requestWithURL(&url));
+                let delegate = PageDelegate::new(mtm);
+                web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                if !self.held.get() {
+                    let url = self.url.borrow().clone();
+                    load(&web, &url);
                 }
                 let clip = NSView::initWithFrame(NSView::alloc(mtm), rect((0., 0., 1., 1.)));
                 clip.setClipsToBounds(true);
@@ -234,12 +718,15 @@ mod mac {
                 clip.addSubview(&web);
                 gpui.addSubview(&clip);
                 ax_install(gpui);
-                Some(Views { clip, web, gpui: Retained::retain(gpui as *const NSView as *mut NSView)? })
+                Some(Views { clip, web, gpui: Retained::retain(gpui as *const NSView as *mut NSView)?, _delegate: delegate })
             }
         }
 
         /// At `bounds` (window points, top-left), clipped to `clip`, over `gpui`: the panel's paint, each frame.
         pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+            if self.held.get() {
+                return;
+            }
             if self.views.borrow().is_none() {
                 let made = self.make(gpui);
                 *self.views.borrow_mut() = made;
@@ -262,6 +749,11 @@ mod mac {
             let Some(now) = self.placed.get() else { return };
             if !now.shows() || self.covered.get() {
                 self.hid_by.set(if self.covered.get() { "covered" } else { "none of it shows" });
+                self.hide();
+                return;
+            }
+            if !self.painted.get() {
+                self.hid_by.set("nothing painted yet");
                 self.hide();
                 return;
             }
@@ -299,10 +791,20 @@ mod mac {
             self.views.borrow().as_ref().map(|v| v.web.clone())
         }
 
+        /// The page again; a held one, loaded (Swift's bar: Reload is Load while it's held).
         pub fn reload(&self) {
-            if let Some(w) = self.web() {
-                unsafe { w.reload() };
+            if self.held.get() {
+                self.load_now();
+                return;
             }
+            let Some(w) = self.web() else { return };
+            // a first load that failed left no page to load again: it's asked for afresh
+            if self.failed.take().is_some() {
+                let url = self.url.borrow().clone();
+                load(&w, &url);
+                return;
+            }
+            unsafe { w.reload() };
         }
 
         pub fn back(&self) {
@@ -317,16 +819,95 @@ mod mac {
             }
         }
 
+        /// Another page in the same view (Swift's OpenPage.show): a link clicked while it's open. A load still going
+        /// stops, as WKWebView's own loadRequest does; not made yet, it loads this page when it is.
+        pub fn navigate(&self, url: &str) {
+            *self.url.borrow_mut() = url.to_string();
+            if self.held.get() {
+                return; // the page Load loads
+            }
+            let Some(w) = self.web() else { return };
+            unsafe { w.stopLoading() };
+            load(&w, url);
+        }
+
+        /// A held page, asked for: its view is made, loading it, when it's next placed.
+        pub fn load_now(&self) {
+            self.held.set(false);
+        }
+
+        /// waiting for Load
+        pub fn is_held(&self) -> bool {
+            self.held.get()
+        }
+
+        fn note_pick(&self, pick: Pick, frame: Retained<WKFrameInfo>) {
+            *self.picked.borrow_mut() = Some((pick, std::time::Instant::now(), frame));
+        }
+
+        /// this right-click's pick: one noted in the last 2 s
+        fn picked_now(&self) -> Option<(Pick, Retained<WKFrameInfo>)> {
+            let picked = self.picked.borrow();
+            let (pick, at, frame) = picked.as_ref()?;
+            (at.elapsed() < std::time::Duration::from_secs(2)).then(|| (pick.clone(), frame.clone()))
+        }
+
+        /// The page it's on now (after links followed), else where it opened.
+        fn now_url(&self) -> String {
+            let now = self.shown().url;
+            if now.is_empty() { self.url.borrow().clone() } else { now }
+        }
+
+        /// Add to Chat: the pick goes to the panel (`take_added`), and the element flashes.
+        fn add_picked(&self) {
+            let Some((pick, _)) = self.picked.borrow().as_ref().map(|(p, _, f)| (p.clone(), f.clone())) else { return };
+            let url = self.now_url();
+            self.added.borrow_mut().push((pick, url));
+            self.picker("flash");
+        }
+
+        /// Copy Element Reference: the page and the element's line on the pasteboard, and the element flashes.
+        fn copy_picked(&self) {
+            let Some(pick) = self.picked.borrow().as_ref().map(|(p, _, _)| p.clone()) else { return };
+            let text = reference(&pick, &self.now_url());
+            let board = NSPasteboard::generalPasteboard();
+            board.clearContents();
+            board.setString_forType(&NSString::from_str(&text), unsafe { NSPasteboardTypeString });
+            self.picker("flash");
+        }
+
+        /// The picker's outline round the picked element, in the frame it's in: `flash` or `unmark`.
+        fn picker(&self, call: &str) {
+            let (Some(w), Some(mtm)) = (self.web(), MainThreadMarker::new()) else { return };
+            let frame = self.picked.borrow().as_ref().map(|(_, _, f)| f.clone());
+            unsafe {
+                let world = WKContentWorld::worldWithName(&NSString::from_str(PICK_WORLD), mtm);
+                let js = NSString::from_str(&format!("window.__mbPick && __mbPick.{call}()"));
+                w.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&js, frame.as_deref(), &world, None);
+            }
+        }
+
+        /// Add to Chat's picks since last asked, each with the page it was on (the panel's poll).
+        pub fn take_added(&self) -> Vec<(Pick, String)> {
+            std::mem::take(&mut *self.added.borrow_mut())
+        }
+
+        /// Where it opened, or where `navigate` last sent it.
+        pub fn asked(&self) -> String {
+            self.url.borrow().clone()
+        }
+
         /// The page in the browser: where it is now, else where it started.
         pub fn open_in_browser(&self) {
             let now = self.shown().url;
-            let url = if now.is_empty() { self.url.clone() } else { now };
+            let url = if now.is_empty() { self.url.borrow().clone() } else { now };
             if let Some(u) = NSURL::URLWithString(&NSString::from_str(&url)) {
                 NSWorkspace::sharedWorkspace().openURL(&u);
             }
         }
 
         pub fn shown(&self) -> Shown {
+            loads::tick(std::time::Instant::now());
             let Some(w) = self.web() else { return Shown::default() };
             unsafe {
                 Shown {
@@ -335,6 +916,8 @@ mod mac {
                     loading: w.isLoading(),
                     back: w.canGoBack(),
                     forward: w.canGoForward(),
+                    painted: self.painted.get(),
+                    failed: self.failed.get(),
                 }
             }
         }
@@ -441,6 +1024,8 @@ mod mac {
 
     /// Ends a frame of the window GPUI's view `gpui` is in: a page there this frame didn't draw is hidden.
     pub fn sweep_view(gpui: &NSView) {
+        // the app is answering: the pages-loading mark's 15 s run on, with no page panel left open too (Swift's timer)
+        loads::tick(std::time::Instant::now());
         let frame = FRAME.with(|f| f.get());
         for p in live() {
             if p.is_on(gpui) && p.drawn.get() != frame {
@@ -724,15 +1309,29 @@ mod other {
 
     use super::Shown;
 
-    pub struct Page;
+    pub struct Page(std::cell::RefCell<String>, std::cell::Cell<bool>);
 
     impl Page {
-        pub fn new(_: &str) -> Rc<Page> {
-            Rc::new(Page)
+        pub fn new(url: &str, held: bool) -> Rc<Page> {
+            Rc::new(Page(std::cell::RefCell::new(url.to_string()), std::cell::Cell::new(held)))
+        }
+        pub fn load_now(&self) {
+            self.1.set(false);
+        }
+        pub fn is_held(&self) -> bool {
+            self.1.get()
+        }
+        pub fn navigate(&self, url: &str) {
+            *self.0.borrow_mut() = url.to_string();
+        }
+        pub fn asked(&self) -> String {
+            self.0.borrow().clone()
         }
         pub fn set_covered(&self, _: bool) {}
         pub fn hide(&self) {}
-        pub fn reload(&self) {}
+        pub fn reload(&self) {
+            self.1.set(false);
+        }
         pub fn back(&self) {}
         pub fn forward(&self) {}
         pub fn open_in_browser(&self) {}
@@ -749,6 +1348,9 @@ mod other {
         }
         pub fn take_clicked(&self) -> bool {
             false
+        }
+        pub fn take_added(&self) -> Vec<(super::Pick, String)> {
+            vec![]
         }
     }
 
@@ -802,6 +1404,90 @@ mod tests {
         assert_eq!(p.page_frame(true), (0., -20., 400., 300.));
         let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800. };
         assert!(!gone.shows(), "scrolled out of its clip");
+    }
+
+    #[test]
+    fn a_picked_element_reads_in_a_reply_as_swifts_page_refs() {
+        let pick = Pick::of(r##"{"selector": "#pricing > p:nth-of-type(2)", "text": "Plans from $9"}"##).expect("the picker's note");
+        assert_eq!(pick.line(), "`#pricing > p:nth-of-type(2)` “Plans from $9”");
+        assert_eq!(Pick::of(r#"{"selector": "img", "text": ""}"#).map(|p| p.line()).as_deref(), Some("`img`"), "no words: the selector alone");
+        assert_eq!(Pick::of(r#"{"selector": ""}"#), None);
+        assert_eq!(Pick::of("not json"), None);
+        let page = "https://example.com/pricing#top";
+        let one = adding(&pick, page, "");
+        assert_eq!(one, "On https://example.com/pricing:\n- `#pricing > p:nth-of-type(2)` “Plans from $9” ", "the page once, without its #fragment");
+        let h1 = Pick { selector: "h1".into(), text: "Pricing".into() };
+        assert_eq!(adding(&h1, page, &one), format!("{}\n- `h1` “Pricing” ", one.trim_end()), "a second element: its line, the page not again");
+        assert_eq!(adding(&h1, page, "Can you check  "), "Can you check\nOn https://example.com/pricing:\n- `h1` “Pricing” ", "after your words");
+        assert_eq!(reference(&h1, page), "On https://example.com/pricing:\n- `h1` “Pricing”");
+        assert!(PICK_SCRIPT.contains("mbPick.postMessage(JSON.stringify(") && PICK_SCRIPT.contains("ACCENT"), "the script sends JSON text, its outline coloured here");
+    }
+
+    #[test]
+    fn a_pages_links_go_as_swifts_page_links_send_them() {
+        assert_eq!(link_goes(true, false, true), LinkGoes::App, "pointman:// or mailto:, clicked: to its app");
+        assert_eq!(link_goes(true, true, true), LinkGoes::App, "even one for a new window");
+        assert_eq!(link_goes(true, false, false), LinkGoes::Nowhere, "one the page asked for by itself: nowhere");
+        assert_eq!(link_goes(false, true, true), LinkGoes::Here, "target=_blank: here, not WebKit's new window");
+        assert_eq!(link_goes(false, true, false), LinkGoes::Here);
+        assert_eq!(link_goes(false, false, true), LinkGoes::Page);
+    }
+
+    /// A first load that failed says why in plain words when WebKit's reason is one worth saying; one stopped for another
+    /// load, or sent to another app, isn't a failure at all.
+    #[test]
+    fn a_first_load_that_failed_says_why_in_plain_words() {
+        assert_eq!(failed_why("NSURLErrorDomain", -1009), Some(NO_CONNECTION));
+        assert_eq!(failed_why("NSURLErrorDomain", -1020), Some(NO_CONNECTION));
+        assert_eq!(failed_why("NSURLErrorDomain", -1003), Some(NOT_FOUND));
+        assert_eq!(failed_why("NSURLErrorDomain", -1006), Some(NOT_FOUND));
+        assert_eq!(failed_why("NSURLErrorDomain", -1001), Some(TOO_LONG));
+        assert_eq!(failed_why("NSURLErrorDomain", -999), None, "stopped for the next load (a link, navigate)");
+        assert_eq!(failed_why("WebKitErrorDomain", 102), None, "a link that went to another app");
+        assert_eq!(failed_why("NSURLErrorDomain", -1202), Some(""), "a bad certificate: the line alone");
+        assert_eq!(failed_why("NSPOSIXErrorDomain", -1003), Some(""), "the same number in another domain isn't that reason");
+    }
+
+    #[test]
+    fn pages_wait_after_a_launch_that_froze_loading_them() {
+        let dir = std::env::temp_dir().join(format!("next-page-loads-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mark = dir.join("Pointman Next/pages-loading");
+        loads::use_path(Some(mark.clone()));
+        assert!(loads::automatic(), "no mark: pages load by themselves");
+        let t = std::time::Instant::now();
+        loads::starting(t);
+        assert!(mark.exists(), "marked while pages load");
+        loads::tick(t + loads::ANSWERING / 2);
+        assert!(mark.exists(), "not yet");
+        // the app froze here: the next launch finds the mark
+        loads::use_path(Some(mark.clone()));
+        assert!(!loads::automatic(), "a launch after a freeze: pages wait for Load");
+        loads::clear();
+        assert!(loads::automatic() && !mark.exists(), "a page loaded: they load by themselves again");
+        // a launch that goes on answering for 15 s clears its own mark
+        loads::use_path(Some(mark.clone()));
+        loads::starting(t);
+        loads::tick(t + loads::ANSWERING);
+        assert!(!mark.exists());
+        loads::starting(t + loads::ANSWERING * 2);
+        assert!(!mark.exists(), "once a launch, as Swift's");
+        // ⌘Q inside the 15 s: the app was answering, so the next launch loads its pages by itself
+        loads::use_path(Some(mark.clone()));
+        loads::starting(t);
+        loads::tick(t + loads::ANSWERING / 2);
+        assert!(mark.exists());
+        loads::quitting();
+        assert!(!mark.exists(), "a clean quit takes this launch's mark");
+        loads::use_path(Some(mark.clone()));
+        assert!(loads::automatic(), "the launch after a clean quit loads its pages");
+        // a frozen launch's mark stays through a launch that quits without loading a page
+        loads::starting(t);
+        loads::use_path(Some(mark.clone()));
+        assert!(!loads::automatic());
+        loads::quitting();
+        assert!(mark.exists(), "this launch marked nothing: the frozen one's mark stays");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

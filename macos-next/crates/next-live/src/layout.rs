@@ -33,6 +33,9 @@ pub(crate) struct Layout {
     pub(crate) asking: std::collections::HashSet<String>,
     /// the shells opened for agents' panes, and the terminals they opened as (agent_shell.rs)
     pub(crate) shells: crate::agent_shell::Shells,
+    /// VEL-103: the windows this device last saved (`save`), until core's answer: its own `layout.updated` for them
+    /// changes nothing here
+    sent: Option<Value>,
 }
 
 /// GetPaneLayout, with everything: the layout to follow from (and, read again after a break, what agents changed
@@ -65,6 +68,11 @@ fn heard(shared: &Shared, layout: Value) {
         st.layout.now = before;
         return;
     }
+    // VEL-103: this device's own save coming back: what's on the screen already, nothing to open or close
+    if st.layout.sent.as_ref().is_some_and(|w| Some(w) == layout.get("windows")) {
+        st.layout.now = Some(layout);
+        return;
+    }
     let mine = !st.me_id.is_empty() && arranged::updated_by(&layout) == Some(st.me_id.as_str());
     let values = st.config.as_ref().map(|c| c.values.clone()).unwrap_or_default();
     let changes = arranged::changes(before.as_ref(), &layout);
@@ -80,6 +88,76 @@ fn heard(shared: &Shared, layout: Value) {
     if some {
         shared.changed();
     }
+}
+
+/// VEL-103: this device's own panels (`root`, the front tab's tree) saved to core, as Swift's LayoutSync saves: on the
+/// writer in its turn, at the version read; nothing when core has the same already. Saved first by another of your
+/// devices, or with no layout of its own yet: this goes on top. By an agent (an open_pane just before): theirs stays,
+/// and the panel it opens here (VEL-85) is in the next save. False: core's layout isn't read yet (writes held, or not
+/// loaded), so the app tries again.
+pub(crate) fn save(shared: &Arc<Shared>, client: &Client, root: Value) -> bool {
+    {
+        let st = shared.state.lock().unwrap();
+        let Some(now) = st.layout.now.as_ref() else { return false };
+        // never over the shared layout the CLI and nodes use, read by a token with no device (Next's first launch,
+        // before core has its key, or a key core refused): not taken, so the app asks again once core says a device
+        if !a_devices(now) {
+            return false;
+        }
+        if arranged::front_root(now) == Some(&root) {
+            return true;
+        }
+    }
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |shared, client| {
+            for _ in 0..TRIES {
+                let (now, me) = {
+                    let st = shared.state.lock().unwrap();
+                    (st.layout.now.clone(), st.me_id.clone())
+                };
+                let Some(now) = now.filter(a_devices) else { return Ok(Value::Null) };
+                if arranged::front_root(&now) == Some(&root) {
+                    return Ok(Value::Null);
+                }
+                let windows = arranged::with_front_root(&now, &root);
+                shared.state.lock().unwrap().layout.sent = Some(windows.clone());
+                let req = json!({"version": arranged::version(&now), "windows": windows});
+                match call::<Value>(client, "UpdatePaneLayout", req) {
+                    Ok(v) => return Ok(v),
+                    Err(e) if e.contains("409") || e.contains("conflict") => {
+                        read(shared, client)?;
+                        let st = shared.state.lock().unwrap();
+                        let by = st.layout.now.as_ref().and_then(|l| arranged::updated_by(l).map(str::to_string));
+                        let version = st.layout.now.as_ref().map(arranged::version).unwrap_or(0);
+                        // an agent's change: theirs stays (the app opens its panel, then saves again)
+                        if version != 0 && by.is_some_and(|b| b != me) {
+                            return Ok(Value::Null);
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Err("another device kept saving first".into())
+        }),
+        back: Box::new(|st: &mut State, e: &str| {
+            st.layout.sent = None;
+            Some(format!("Couldn't save your panels to core: {}", words(e)))
+        }),
+        took: Box::new(|st: &mut State, v: Value| {
+            st.layout.sent = None;
+            let Some(l) = v.get("layout").filter(|l| l.is_object()) else { return };
+            if st.layout.now.as_ref().is_none_or(|now| arranged::version(l) >= arranged::version(now)) {
+                st.layout.now = Some(l.clone());
+            }
+        }),
+    });
+    true
+}
+
+/// VEL-103: whether core read this layout as a device's (its `device`: this Mac's own, or the one your devices that share
+/// use), not the shared one a token with no device reads (panes.py's `device_of`, unset `device`).
+fn a_devices(layout: &Value) -> bool {
+    layout.get("device").is_some_and(Value::is_object)
 }
 
 pub(crate) fn take(shared: &Shared) -> Vec<Arranged> {
@@ -194,7 +272,11 @@ mod tests {
                     }
                     let mut l = k.layout.lock().unwrap();
                     let v = l["version"].as_i64().unwrap_or(0) + 1;
+                    let device = l.get("device").cloned();
                     *l = json!({"version": v, "updatedBy": {"id": "mem_2"}, "windows": body["windows"].clone()});
+                    if let Some(d) = device {
+                        l["device"] = d;
+                    }
                     (200, json!({"layout": l.clone()}))
                 }
                 ("GET", "/v1/me/config") => (200, json!({"config": {"version": 1, "values": k.values.lock().unwrap().clone()}})),
@@ -304,5 +386,40 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(core.saves.lock().unwrap().is_empty(), "UpdatePaneLayout never left the Mac");
         assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "PATCH" && p.contains("/layout")));
+    }
+
+    /// VEL-103: your panels go to core only over a layout core read as this device's; read as no device's (the shared
+    /// one the CLI and nodes use), nothing is sent and the app is told it wasn't taken, so it asks again later.
+    #[test]
+    fn your_panels_are_saved_only_over_a_layout_core_read_as_this_devices() {
+        let thread = json!({"kind": "thread", "thread": "thr_28818"});
+        let root = json!({"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [{"pane": thread.clone()}, {"pane": {"kind": "inbox"}}]}});
+        let (core, url, _) = core(layout(3, "mem_2", &[thread.clone()]));
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(3));
+        assert!(!b.save_layout(root.clone()), "read with no device: the shared layout, not taken");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(core.saves.lock().unwrap().is_empty(), "nothing sent over the shared layout");
+        // core now reads it as this Mac's own device
+        let mut own = layout(4, "mem_2", &[thread.clone()]);
+        own["device"] = json!({"id": "dev_7", "name": "James's Mac mini"});
+        *core.layout.lock().unwrap() = own.clone();
+        hear(&b, event(&own));
+        until("this device's layout held", || held(&b) == Some(4));
+        assert_eq!(b.take_arranged(), vec![], "your own layout: nothing to open");
+        assert!(b.save_layout(root.clone()));
+        until("the save", || core.saves.lock().unwrap().len() == 1);
+        let saves = core.saves.lock().unwrap().clone();
+        assert_eq!(saves[0]["version"], json!(4), "at the version read");
+        assert_eq!(saves[0]["windows"][0]["tabs"][0]["root"], root, "your panels as the front tab");
+        until("the answer kept", || held(&b) == Some(5));
+        // its own save coming back as layout.updated: nothing opens or closes
+        let back = core.layout.lock().unwrap().clone();
+        hear(&b, event(&back));
+        assert_eq!(b.take_arranged(), vec![]);
+        assert!(b.save_layout(root.clone()), "core has the same already: taken, nothing sent");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(core.saves.lock().unwrap().len(), 1);
+        assert_eq!(b.take_refused(), Vec::<String>::new());
     }
 }

@@ -14,4 +14,6 @@ buffa-types.workspace = true
 buffa-descriptor.workspace = true
 # VEL-105: an approval card's hash, checked before this Mac signs it (approvals.rs)
 sha2 = "0.10"
+# VEL-103: a credential form's pattern (ext_forms.rs); already linked into the app through gpui_util
+regex = "1"
 

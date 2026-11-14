@@ -41,6 +41,9 @@ pub mod task_panels;
 /// dd-files: a page that's a file, live in a panel and following its newest version (a child of this module)
 #[path = "artifact.rs"]
 pub mod artifact;
+/// VEL-103: a web link clicked in a post, in a page panel beside its thread (a child of this module)
+#[path = "page_links.rs"]
+pub mod page_links;
 pub use sides::{Side, SidePlace};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
@@ -123,6 +126,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Terminal(..)) => "apple.terminal",
         Some(Panel::Pinned(_)) => "pin",
         Some(Panel::Machines(_)) => "desktopcomputer",
+        Some(Panel::Telemetry(_)) => "chart.bar.xaxis",
         Some(Panel::Inbox) => "tray",
         Some(Panel::NeedsYou) => "hand.point.up.left",
         Some(Panel::Page(_)) => "globe",
@@ -515,6 +519,33 @@ pub struct Row {
     pub detail: Option<SharedString>,
 }
 
+/// VEL-103: rota's Claude accounts as an extension pane's spec (Swift's `PaneRequest.accounts`): on the machine a
+/// `rota/accounts@mac-m4` source names, else wherever a node runs it.
+pub fn rota_spec(source: Option<&str>) -> Map<String, Value> {
+    let mut s = Map::new();
+    s.insert("extension".into(), Value::from("rota"));
+    s.insert("open".into(), Value::from("accounts"));
+    s.insert("target".into(), Value::Object(Map::new()));
+    if let Some(m) = source.and_then(|s| s.split_once('@')).map(|(_, m)| m).filter(|m| !m.is_empty()) {
+        s.insert("machine".into(), Value::from(m));
+    }
+    s
+}
+
+/// Whether a pane's spec is rota's accounts.
+fn is_rota(spec: &Map<String, Value>) -> bool {
+    spec.get("extension").and_then(Value::as_str) == Some("rota") && spec.get("open").and_then(Value::as_str) == Some("accounts")
+}
+
+/// A rota accounts pane's source, as Swift keeps it: `rota/accounts@<its machine>`, None with no machine named.
+fn rota_source(spec: &Map<String, Value>) -> Option<String> {
+    spec.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty()).map(|m| format!("rota/accounts@{m}"))
+}
+
+/// VEL-103: how long the panels stay as they are before they're saved to core (Swift's LayoutSync: 0.7 s, so a divider
+/// dragged is one save, not fifty)
+pub const CORE_SETTLE: std::time::Duration = std::time::Duration::from_millis(700);
+
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
 /// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
@@ -522,14 +553,14 @@ pub struct Row {
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Thread", None),
     (Kind::Project, "Project", None),
-    (Kind::Rota, "Rota", Some("not in Next yet")),
+    (Kind::Rota, "Rota", None),
     (Kind::Terminal, "Terminal", None),
     (Kind::File, "File", Some("from a post's file")),
     (Kind::Artifact, "Artifact", Some("from a post's file")),
     (Kind::Inbox, "Inbox", None),
     (Kind::NeedsYou, "Needs you", None),
     (Kind::Machines, "Machines", None),
-    (Kind::Usage, "Telemetry", Some("not in Next yet")),
+    (Kind::Usage, "Telemetry", None),
     (Kind::Pinned, "Pinned", None),
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
@@ -566,6 +597,9 @@ pub enum Panel {
     Pinned(Entity<next_pinned::PinnedView>),
     /// your machines: what's wrong first, each with its nodes (ThreadListView.swift's MachinesListView), read-only
     Machines(Entity<next_machines::MachinesView>),
+    /// VEL-103: the telemetry board (next-trace's TelemetryView, Swift's TelemetryView in a panel: an Inbox panel on its
+    /// Telemetry list)
+    Telemetry(Entity<next_trace::TelemetryView>),
     /// the Inbox (an Inbox panel on its own list): list.rs draws it and keeps its state under the panel's key
     Inbox,
     /// Needs you (an Inbox panel on its Needs you list), as the Inbox
@@ -626,6 +660,9 @@ pub struct Panels {
     /// where the panels are kept, and what was written there last
     pub store: Store,
     pub kept: Vec<u8>,
+    /// VEL-103: the layout last saved to core (`keep_panels`), and one waiting to settle with when it was first seen
+    pub core_sent: Option<Value>,
+    pub core_due: Option<(Value, std::time::Instant)>,
     /// Save Layout's name field, while it's open (⇧⌘S)
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
     /// the layout whose menu is open (a right-click on its button)
@@ -676,6 +713,8 @@ impl Panels {
             wants: HashMap::new(),
             store: Store::None,
             kept: vec![],
+            core_sent: None,
+            core_due: None,
             naming: None,
             layout_menu: None,
             panel_menu: None,
@@ -728,6 +767,7 @@ impl Panels {
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
+            Panel::Telemetry(v) => Some(v.focus_handle(cx)),
             Panel::Page(v) => Some(v.focus_handle(cx)),
             Panel::Card(c) => Some(c.focus_handle(cx)),
             // a side thread's keys are its own (sides::side_key), the window's go on; the Inbox's and Needs you's
@@ -1111,6 +1151,8 @@ impl Root {
             Kind::Extensions => {
                 let v = next_panes::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                // VEL-103: a credential block's Add, from any of its panes
+                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, _, cx| r.pane_credential(v, e, cx)).detach();
                 Panel::Panes(v)
             }
             Kind::Terminal => return self.terminal_panel(None, window, cx),
@@ -1126,8 +1168,16 @@ impl Root {
                 Root::watch_machines(&v, window, cx);
                 Panel::Machines(v)
             }
+            // VEL-103: the telemetry board, as the sidebar's Telemetry draws it
+            Kind::Usage => {
+                let v = next_trace::telemetry_view(board, cx);
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Panel::Telemetry(v)
+            }
             Kind::Inbox => Panel::Inbox,
             Kind::NeedsYou => Panel::NeedsYou,
+            // VEL-103: rota's Claude accounts, on the first machine that runs rota (Swift's PaneRequest.accounts)
+            Kind::Rota => self.pane_panel(rota_spec(None), None, window, cx),
             // a pane the board lists, kept as Swift's spec with its id
             Kind::Pane(i) => {
                 let pane = self.board.borrow().panes().into_iter().nth(i as usize)?;
@@ -1258,15 +1308,15 @@ impl Root {
 
     /// Scrolls a picker so the row the keys are on is in sight, as KeyPicker's list does (VEL-89: James moves by keys
     /// alone, and a row per pane makes the picker longer than a split panel). It reads where that row was drawn last
-    /// (its own rect, for the first P_ROWS - 1 rows; past them, the last of those and the spacing before it), so call it
-    /// as the keys move, before the next frame.
+    /// (its own rect, for the first P_ROWS rows; past them, the last of those and the spacing before it), so call it as
+    /// the keys move, before the next frame.
     fn reveal_picker_row(&self, tile: TileId) {
         let at = self.panels.pickers.get(&tile).map_or(0, |p| p.at);
         let Some(scroll) = self.panels.picker_scrolls.borrow().get(&tile).cloned() else { return };
         let rects = self.rects.borrow();
         let row = |i: usize| rects.get(&panel_node(tile, P_ROW0 + i as u64)).copied();
-        // rows from P_ROWS - 1 on share one tracked id: only the ones before it are each where they were drawn
-        let known = at.min(P_ROWS as usize - 2);
+        // only the first P_ROWS rows are tracked, each by its own id: past them, a row is put by the spacing before
+        let known = at.min(P_ROWS as usize - 1);
         let Some(base) = row(known) else { return };
         let (top, height) = if known == at {
             (base.top(), base.size.height)
@@ -1859,6 +1909,7 @@ impl Root {
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
+            Some(Panel::Telemetry(v)) => ("Telemetry".into(), v.clone().into_any_element()),
             Some(Panel::Page(v)) => (v.read(cx).title(), v.clone().into_any_element()),
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
@@ -2493,7 +2544,9 @@ impl Root {
                     .bg(if on { alpha(p.accent, PickFill::PICKED) } else { alpha(p.text, PickFill::FIELD) })
                     .cursor_pointer()
                     .when(why.is_some(), |d| d.opacity(0.5))
-                    .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
+                    // its own id for each of the first P_ROWS (the ids after them are the strip's): a row past them shared
+                    // the last one's, so that row's rect (and its node's bounds) was the picker's last row's
+                    .when(pos < P_ROWS as usize, |d| d.child(track(&self.rects, panel_node(tile, P_ROW0 + pos as u64))))
                     // rows 1 to 9 show their number while nothing's typed, as KeyPicker's (`numbered && query.isEmpty`)
                     .children((n <= 9 && picker.query.is_empty()).then_some(badge))
                     .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(row_symbol(kind)).color(p.text)))
@@ -2627,6 +2680,7 @@ impl Root {
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
+                Panel::Telemetry(v) => (8, v.entity_id()),
                 // a page panel's bar (the page itself is WebKit's, outside this tree), in its panel's scope
                 Panel::Page(v) => {
                     out.push(v.entity_id());
@@ -2729,6 +2783,7 @@ impl Root {
                 Some(Panel::Pane(v, _)) => v.read(cx).title(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
+                Some(Panel::Telemetry(_)) => "Telemetry".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
                 Some(Panel::Side(_)) => "Side thread".into(),
@@ -3030,9 +3085,18 @@ impl Root {
                 let Some(tile) = r.pane_tile_of(v) else { return };
                 r.close_pane_tile(tile, window, cx);
             }
+            e @ next_panes::PanesEvent::Credential { .. } => r.pane_credential(v, e, cx),
         })
         .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// VEL-103: a pane's credential block's Add: the store sheet on its extension's form; once it's in, that pane's view
+    /// sends `tap "added"` (secret_form.rs).
+    pub(super) fn pane_credential(&mut self, v: &Entity<next_panes::PanesView>, e: &next_panes::PanesEvent, cx: &mut Context<Self>) {
+        if let next_panes::PanesEvent::Credential { form, label, pane, block } = e {
+            self.want_credential_form(form.clone(), label.clone(), Some((v.downgrade(), pane.clone(), block.clone())), cx);
+        }
     }
 
     /// A pane's panel closes (a call's Leave or Close, a terminal's end): the window's last goes back to What goes here?
@@ -3729,9 +3793,12 @@ impl Root {
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Panes(_) => What::Extensions,
+            // VEL-103: rota's accounts pane is kept as Swift's Rota panel, its machine as its source
+            Panel::Pane(v, _) if v.read(cx).spec().is_some_and(|s| is_rota(&s)) => What::Rota(rota_source(&v.read(cx).spec().unwrap_or_default())),
             Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
+            Panel::Telemetry(_) => What::Telemetry,
             // dd-files: an artifact's page is kept as Swift's artifact (artifact.rs)
             Panel::Page(v) => What::Page(self.artifact_content(v).unwrap_or_else(|| v.read(cx).content())),
             Panel::Inbox => What::Inbox,
@@ -3752,6 +3819,15 @@ impl Root {
         // who opened it, its state and a workflow's instructions, while it's on what its layout gave it
         if let Some(spec) = self.panel_spec(&key, &what) {
             c.insert("pane".into(), Value::Object(spec.clone()));
+        }
+        // VEL-103: a panel opened for an agent's pane keeps its spec, so saving the layout to core keeps the agent's pane
+        // (layout_bridge's spec says it again while the panel still shows the same); only while saving to core is on
+        if crate::layout_bridge::save_on()
+            && !c.contains_key("pane")
+            && c.get("kind").and_then(Value::as_str) != Some("pane")
+            && let Some(spec) = self.arranged_spec(&key, cx)
+        {
+            c.insert("pane".into(), Value::Object(spec));
         }
         Some(c)
     }
@@ -3782,14 +3858,37 @@ impl Root {
 
     /// Writes the panels where they're kept if they've changed since they were last (each change, as Swift's persist(),
     /// on the window's 500 ms tick; not while something's dragged, so a divider is written once, where it's let go).
+    /// VEL-103: and, with saving to core switched on (layout_bridge's `CORE_SAVE`, off), saves them to core as this
+    /// device's layout once they've settled (`CORE_SETTLE`, Swift's LayoutSync), trying again while the board doesn't
+    /// take it yet. What an agent opens still opens beside (VEL-85): core's layout isn't followed here.
     pub fn keep_panels(&mut self, cx: &gpui::App) {
         if self.panels.store == Store::None || cx.has_active_drag() {
             return;
         }
-        let bytes = self.saved_panels(cx).bytes();
+        let saved = self.saved_panels(cx);
+        let bytes = saved.bytes();
         if bytes != self.panels.kept {
             self.panels.store.write(&bytes);
             self.panels.kept = bytes;
+        }
+        if !crate::layout_bridge::save_on() {
+            return;
+        }
+        let node = crate::layout_bridge::node(&saved.tree);
+        if self.panels.core_sent.as_ref() == Some(&node) {
+            self.panels.core_due = None;
+            return;
+        }
+        match self.panels.core_due.take() {
+            Some((due, at)) if due == node && at.elapsed() >= CORE_SETTLE => {
+                if self.board.borrow_mut().save_layout(node.clone()) {
+                    self.panels.core_sent = Some(node);
+                } else {
+                    self.panels.core_due = Some((due, at));
+                }
+            }
+            Some((due, at)) if due == node => self.panels.core_due = Some((due, at)),
+            _ => self.panels.core_due = Some((node, std::time::Instant::now())),
         }
     }
 
@@ -4014,11 +4113,13 @@ impl Root {
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
                     What::Machines => self.make_panel(Kind::Machines, window, cx),
+                    What::Telemetry => self.make_panel(Kind::Usage, window, cx),
                     What::Inbox => self.make_panel(Kind::Inbox, window, cx),
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, window, cx)),
+                    What::Rota(src) => Some(self.pane_panel(rota_spec(src.as_deref()), None, window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
                     What::Page(c) if crate::page::panes_on() => self.page_panel(c, window, cx),
@@ -4332,7 +4433,7 @@ mod tests {
         act(&root, cx, "panels.split_right");
         root.read_with(cx, |r, _| {
             let rows = r.picker_rows("");
-            assert_eq!(rows.len(), ROWS.len() + 6, "the kinds, then the fixture's six panes");
+            assert_eq!(rows.len(), ROWS.len() + 7, "the kinds, then the fixture's seven panes");
             let panes: Vec<(usize, String, Option<String>)> =
                 rows.iter().filter(|r| matches!(r.kind, Kind::Pane(_))).map(|r| (r.n, r.title.to_string(), r.detail.as_ref().map(|d| d.to_string()))).collect();
             assert_eq!(panes[0], (ROWS.len() + 1, "Linear".into(), None), "numbered on after the kinds; Linear's name says its extension");
@@ -4384,7 +4485,7 @@ mod tests {
         };
         let top = field(&root, cx);
         let rows = root.read_with(cx, |r, _| r.picker_rows("").len());
-        assert_eq!(rows, ROWS.len() + 6);
+        assert_eq!(rows, ROWS.len() + 7);
         for at in 1..rows.min(P_ROWS as usize) {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("down"), window, cx)));
             draw(cx);
@@ -4797,6 +4898,117 @@ mod tests {
         cx.simulate_keystrokes("escape");
         draw(cx);
         cx.update(|window, cx| assert!(root.read(cx).focus.is_focused(window), "the window has the keys"));
+    }
+
+    /// VEL-103: Telemetry in What goes here? is the telemetry board in a panel, kept as the Mac app keeps its Telemetry
+    /// panel (an Inbox panel on its `usage` list), and a kept one comes back as it.
+    #[gpui::test]
+    fn telemetry_opens_in_a_panel_and_is_kept_as_swifts(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.split_panel(Axis::H);
+                assert!(r.pick(Kind::Usage, window, cx), "not \"not in Next yet\" any more");
+            })
+        });
+        draw(cx);
+        let kept = root.read_with(cx, |r, cx| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Telemetry(_))), "a Telemetry panel, focused");
+            assert_eq!(r.status, "");
+            let leaves = r.panels.tiles.leaves();
+            let t = leaves.into_iter().find(|t| t.id == r.panels.tiles.focused).expect("its tile");
+            r.panel_content(t, cx)
+        });
+        assert_eq!(kept, serde_json::json!({"kind": "inbox", "list": "usage"}).as_object().cloned());
+        assert_eq!(kept::what(kept.as_ref()), What::Telemetry);
+    }
+
+    /// VEL-103: Rota in What goes here? is rota's accounts pane (`rota/accounts`, wherever a node runs rota), kept as
+    /// the Mac app keeps its Rota panel; one kept on a machine opens there.
+    #[gpui::test]
+    fn rota_opens_its_accounts_pane_and_is_kept_as_swifts(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.split_panel(Axis::H);
+                assert!(r.pick(Kind::Rota, window, cx), "not \"not in Next yet\" any more");
+            })
+        });
+        draw(cx);
+        let (spec, kept) = root.read_with(cx, |r, cx| {
+            let spec = match r.panels.focused_panel() {
+                Some(Panel::Pane(v, _)) => v.read(cx).spec(),
+                _ => None,
+            };
+            let leaves = r.panels.tiles.leaves();
+            let t = leaves.into_iter().find(|t| t.id == r.panels.tiles.focused).expect("its tile");
+            (spec, r.panel_content(t, cx))
+        });
+        let spec = spec.expect("a pane panel, focused");
+        assert_eq!((spec.get("extension"), spec.get("open"), spec.get("machine")), (Some(&Value::from("rota")), Some(&Value::from("accounts")), None));
+        assert_eq!(kept, serde_json::json!({"kind": "accounts"}).as_object().cloned(), "Swift's Rota panel");
+        let on_m4 = rota_spec(Some("rota/accounts@mac-m4"));
+        assert_eq!(on_m4.get("machine"), Some(&Value::from("mac-m4")));
+        assert_eq!(rota_source(&on_m4).as_deref(), Some("rota/accounts@mac-m4"), "kept with its machine");
+    }
+
+    /// VEL-103: the panels go to core as this device's layout once they've settled (0.7 s), once per change; a page
+    /// panel an agent opened keeps the agent's spec there (who opened it), so core doesn't read its pane as gone.
+    #[gpui::test]
+    fn the_panels_go_to_core_once_settled_keeping_an_agents_spec(cx: &mut TestAppContext) {
+        crate::layout_bridge::force_save(Some(true));
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let f = temp("core-layout");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        draw(cx);
+        let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
+        keep(&root, cx);
+        assert!(fx.borrow().layout_saves.is_empty(), "not before it's settled");
+        settle();
+        keep(&root, cx);
+        let saves = fx.borrow().layout_saves.clone();
+        assert_eq!(saves.len(), 1, "{saves:?}");
+        assert_eq!(saves[0].pointer("/pane/kind"), Some(&serde_json::json!("thread")), "the window's thread panel, as core's tree");
+        settle();
+        keep(&root, cx);
+        assert_eq!(fx.borrow().layout_saves.len(), 1, "nothing changed: not saved again");
+        // an agent's page, opened beside (VEL-85): the next save says it as the agent's layout had it
+        crate::page::force_panes(Some(true));
+        let page = serde_json::json!({"kind": "page", "url": "https://a.test/", "opened_by": "velocity"}).as_object().cloned().unwrap();
+        next_board::arranged::fixture_arrange(next_board::arranged::Arranged::Open { spec: page.clone(), by: "velocity".into() });
+        cx.update(|window, cx| root.update(cx, |r, cx| r.sync_arranged(window, cx)));
+        draw(cx);
+        keep(&root, cx);
+        settle();
+        keep(&root, cx);
+        let last = fx.borrow().layout_saves.last().cloned().expect("saved again");
+        assert_eq!(fx.borrow().layout_saves.len(), 2);
+        let panes = next_board::arranged::panes(&serde_json::json!({"windows": [{"tab": 0, "tabs": [{"root": last}]}]}));
+        assert!(panes.contains(&page), "the agent's pane as its layout had it: {panes:?}");
+        crate::layout_bridge::force_save(None);
+        crate::page::force_panes(None);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// VEL-103: with saving to core switched off (the default), the panels are kept on this Mac as before and nothing
+    /// goes to core, however long they stay the same.
+    #[gpui::test]
+    fn with_saving_to_core_off_nothing_goes_to_core(cx: &mut TestAppContext) {
+        crate::layout_bridge::force_save(Some(false));
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let f = temp("core-layout-off");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        draw(cx);
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        assert!(fx.borrow().layout_saves.is_empty(), "nothing saved to core: {:?}", fx.borrow().layout_saves);
+        assert!(std::fs::metadata(&f).is_ok_and(|m| m.len() > 0), "still kept on this Mac");
+        crate::layout_bridge::force_save(None);
+        let _ = std::fs::remove_file(&f);
     }
 
     #[gpui::test]
@@ -5847,16 +6059,17 @@ mod tests {
         cx.update(|window, cx| next_ui::a11y::perform(cx, window, click(open)));
         draw(cx);
         assert!(by_id(cx, "pane-button-go-ship").is_some(), "Release 18's controls are in the tree");
-        // Tab goes round its 8 controls, never stopping on the credential
+        // Tab goes round its 11 controls (the checklist's add field and the two tabs among them), never stopping on the
+        // credential
         let mut stops = vec![];
-        for _ in 0..9 {
+        for _ in 0..12 {
             cx.simulate_keystrokes("tab");
             draw(cx);
             stops.push(focused_id(cx));
         }
         assert!(stops.iter().all(|s| s.starts_with("pane-") && s != "pane-credential-token"), "{stops:?}");
-        assert_eq!(stops[..8].iter().collect::<std::collections::HashSet<_>>().len(), 8, "{stops:?}");
-        assert_eq!(stops[0], stops[8], "and round again: {stops:?}");
+        assert_eq!(stops[..11].iter().collect::<std::collections::HashSet<_>>().len(), 11, "{stops:?}");
+        assert_eq!(stops[0], stops[11], "and round again: {stops:?}");
         // an action: Tab to Ship, ↩ taps it
         tab_to(cx, "pane-button-go-ship");
         cx.simulate_keystrokes("enter");

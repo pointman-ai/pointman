@@ -146,6 +146,11 @@ pub enum What {
     Pinned,
     /// your machines (an Inbox panel on its Machines list)
     Machines,
+    /// VEL-103: the telemetry board (an Inbox panel on its Telemetry list, Swift's `usage`)
+    Telemetry,
+    /// VEL-103: rota's Claude accounts, its `rota/accounts` pane (Swift's `accounts` panel): on the machine its source
+    /// names (`rota/accounts@mac-m4`), else the first that runs rota
+    Rota(Option<String>),
     /// an Inbox panel on its own list (PanelContent.list(.inbox): no `list`)
     Inbox,
     /// an Inbox panel on its Needs you list
@@ -187,8 +192,9 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
         "inbox" if s("list") == Some("pinned") => What::Pinned,
         "inbox" if s("list") == Some("machines") => What::Machines,
         "inbox" if s("list") == Some("needs_you") => What::NeedsYou,
-        // Telemetry isn't in Next yet; no list, or one Swift doesn't know, is the Inbox (PanelList's decoder)
-        "inbox" if s("list") != Some("usage") => What::Inbox,
+        "inbox" if s("list") == Some("usage") => What::Telemetry,
+        // no list, or one Swift doesn't know, is the Inbox (PanelList's decoder)
+        "inbox" => What::Inbox,
         "extensions" if s("listing").is_none() => What::Extensions,
         "terminal" => What::Terminal(c.get("pane").and_then(Value::as_object).cloned()),
         "pane" => {
@@ -207,6 +213,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
             }
         }
         "page" if s("url").and_then(crate::page::web_link).is_some() => What::Page(c.clone()),
+        "accounts" => What::Rota(s("source").filter(|s| !s.is_empty()).map(str::to_string)),
         _ => What::Kept(title(c)),
     }
 }
@@ -226,6 +233,9 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
         What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
         What::Machines => json!({"kind": "inbox", "list": "machines"}),
+        What::Telemetry => json!({"kind": "inbox", "list": "usage"}),
+        What::Rota(Some(src)) => json!({"kind": "accounts", "source": src}),
+        What::Rota(None) => json!({"kind": "accounts"}),
         What::Inbox => json!({"kind": "inbox"}),
         What::NeedsYou => json!({"kind": "inbox", "list": "needs_you"}),
         What::Extensions => json!({"kind": "extensions"}),
@@ -543,6 +553,13 @@ mod tests {
         assert_eq!(what(json!({"kind": "inbox", "list": "pinned"}).as_object()), What::Pinned, "the Mac app's Pinned panel");
         assert_eq!(s(What::Machines), json!({"kind": "inbox", "list": "machines"}));
         assert_eq!(what(json!({"kind": "inbox", "list": "machines"}).as_object()), What::Machines);
+        // VEL-103: the Mac app's Telemetry panel
+        assert_eq!(s(What::Telemetry), json!({"kind": "inbox", "list": "usage"}));
+        assert_eq!(what(json!({"kind": "inbox", "list": "usage"}).as_object()), What::Telemetry);
+        // VEL-103: the Mac app's Rota panel, on a machine or not
+        assert_eq!(what(json!({"kind": "accounts", "source": "rota/accounts@mac-m4"}).as_object()), What::Rota(Some("rota/accounts@mac-m4".into())));
+        assert_eq!(s(What::Rota(None)), json!({"kind": "accounts"}));
+        assert_eq!(what(json!({"kind": "accounts"}).as_object()), What::Rota(None));
         // Swift writes the Inbox's own list as no `list` at all, and reads a list it doesn't know as the Inbox
         assert_eq!(s(What::Inbox), json!({"kind": "inbox"}));
         assert_eq!(what(json!({"kind": "inbox"}).as_object()), What::Inbox, "the Mac app's Inbox panel");
@@ -550,9 +567,8 @@ mod tests {
         assert_eq!(what(json!({"kind": "inbox", "list": "later"}).as_object()), What::Inbox, "a list Swift doesn't know");
         assert_eq!(s(What::NeedsYou), json!({"kind": "inbox", "list": "needs_you"}));
         assert_eq!(what(json!({"kind": "inbox", "list": "needs_you"}).as_object()), What::NeedsYou);
-        assert_eq!(what(json!({"kind": "inbox", "list": "usage"}).as_object()), What::Kept("Telemetry".into()), "not in Next yet");
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
-        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
+        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Roadmap, What::Workflows, What::Inbox, What::NeedsYou, What::Telemetry, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");
