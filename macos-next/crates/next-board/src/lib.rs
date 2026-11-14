@@ -76,6 +76,11 @@ pub mod approvals;
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
 pub mod security;
 // ---- end of step 3
+//
+// ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in
+pub mod terminal_apps;
+pub use terminal_apps::TerminalApp;
+// ---- end of step 5b
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
@@ -1862,6 +1867,13 @@ pub trait Board {
     fn take_secret_stored_named(&mut self, _name: &str) -> Option<vault::SecretStored> {
         None
     }
+    // ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in (terminal_apps.rs)
+    /// Where terminals can open on this Mac: Pointman's own pane first, then each terminal app installed here, in the
+    /// Mac's order (TerminalApps.swift: the `allCases` that are installed). A board that can't ask macOS: the pane only.
+    fn terminal_apps(&self) -> Vec<TerminalApp> {
+        vec![TerminalApp::Pointman]
+    }
+    // ---- end of step 5b
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -4021,6 +4033,12 @@ impl Board for FixtureBoard {
     fn take_secret_stored_named(&mut self, name: &str) -> Option<vault::SecretStored> {
         self.fixture_take_secret_named(name)
     }
+    // ---- VEL-105 step 5b, dd-termapp
+    /// the fixture's Mac has Ghostty, and Terminal as every Mac has; never asked of macOS, so tests are the same anywhere
+    fn terminal_apps(&self) -> Vec<TerminalApp> {
+        vec![TerminalApp::Pointman, TerminalApp::Ghostty, TerminalApp::Terminal]
+    }
+    // ---- end of step 5b
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.

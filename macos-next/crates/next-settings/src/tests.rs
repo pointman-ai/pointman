@@ -764,12 +764,28 @@ fn the_terminals_page_lists_yours_with_where_each_is(cx: &mut TestAppContext) {
     });
 }
 
+/// VEL-105 step 5b, dd-termapp: the Mac's picker (TerminalApps.swift's TerminalAppSection), kept for this Mac in the
+/// settings file. The fixture's Mac has Ghostty and Terminal (FixtureBoard::terminal_apps): nothing asks macOS.
 #[gpui::test]
-fn open_terminals_in_is_pointman_s_own_pane(cx: &mut TestAppContext) {
+fn open_terminals_in_picks_an_app_on_this_mac_and_keeps_it_in_the_file(cx: &mut TestAppContext) {
     let (v, cx) = windowed(cx, "terminal-app", next_board::fixture());
     let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.app");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "Open terminals in, Terminals open in Pointman Next's own pane. Your own app isn't in Pointman Next yet., Pointman");
+    assert_eq!((role, label.as_str()), (Role::RadioGroup, "Open terminals in"), "a choice, as the Mac's picker");
+    assert_eq!(options(&v, cx), [("Pointman".into(), true), ("Ghostty".into(), false), ("Terminal".into(), false)], "its own pane unless you pick");
+    let file = v.read_with(cx, |v, _| v.file.clone());
+    press(cx, "right");
+    assert_eq!(Settings::load_from(&file).terminal_app, "ghostty", "this Mac's, in its file");
+    assert_eq!(options(&v, cx)[1], ("Ghostty".into(), true));
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(Settings::load_from(&file).terminal_app, "terminal", "← from the first goes round, as Swift's `cycled`");
+    assert_eq!(options(&v, cx)[2], ("Terminal".into(), true));
+    // one picked on a Mac where it's gone: the pane, as terminals then open
+    std::fs::write(&file, "[terminal]\napp = \"kitty\"\n").unwrap();
+    v.update(cx, |v, _| v.reload_settings());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(options(&v, cx)[0], ("Pointman".into(), true));
     v.update(cx, |v, cx| {
         v.set_query("iterm", cx);
         assert_eq!(v.hits(), vec!["terminals.app"]);
@@ -808,10 +824,10 @@ fn terminal_theme_picks_by_name_and_one_it_doesnt_offer_is_automatic(cx: &mut Te
     let (v, cx) = windowed(cx, "terminal-theme", board.clone());
     let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.theme");
     assert_eq!((role, label.as_str()), (Role::RadioGroup, "Terminal theme"));
-    // the page's second choice: its options are the second hundred
+    // the page's third choice, after Open terminals in and When a terminal ends: its options are the third hundred
     let f = cx.update(|_, cx| v.read(cx).fragment(cx));
     let picked: Vec<(u64, String)> = f.nodes.iter().filter(|(_, n)| n.toggled() == Some(Toggled::True)).map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string())).collect();
-    assert!(picked.contains(&(A_OPTION0 + 100, "Automatic".into())), "{picked:?}");
+    assert!(picked.contains(&(A_OPTION0 + 200, "Automatic".into())), "{picked:?}");
     // → the first with colours of its own; ← twice goes round to the last
     press(cx, "right");
     assert_eq!(board.borrow().terminal_config().theme, themes[1].0);
