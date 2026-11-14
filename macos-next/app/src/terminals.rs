@@ -18,7 +18,10 @@ use serde_json::{Map, Value};
 
 /// Take Back's status where there's nobody let into the terminal
 pub const NOBODY_IN: &str = "No agent is in the terminal to take it back from";
-/// Take Back's status where an agent is in but the control can't go now (the shell is reattaching)
+/// Take Back's status where an agent is in but the control can't go now (the shell is reattaching): the strip's words
+#[cfg(target_os = "macos")]
+pub use next_terminal::STILL_CONNECTING;
+#[cfg(not(target_os = "macos"))]
 pub const STILL_CONNECTING: &str = "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.";
 
 /// Why Take Back didn't go: an agent still named in the strip means the control couldn't go yet, else nobody's in.
