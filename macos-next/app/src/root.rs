@@ -1247,6 +1247,23 @@ impl Root {
         }
     }
 
+    // ---- dd-panes (VEL-103): a screen pane's Control
+
+    /// The panes whose screen pane has the keys now, if one does (its Mac takes every key then).
+    fn controlling_panes(&self, window: &Window, cx: &App) -> Option<Entity<next_panes::PanesView>> {
+        match self.panels.focused_panel() {
+            Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) if v.read(cx).controlling(window, cx) => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    /// Control the Screen: the focused panel's screen pane asks for its Mac, or gives it back. False: there's none.
+    fn toggle_screen_control(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) = self.panels.focused_panel() else { return false };
+        let v = v.clone();
+        v.update(cx, |v, cx| v.toggle_control(window, cx))
+    }
+
     // ---- keys
 
     /// A key pressed anywhere in the window, before anything else sees it. The same rules as the Swift key monitor
@@ -1254,6 +1271,19 @@ impl Root {
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.last_key = Instant::now();
+        // dd-panes (VEL-103): a screen pane's Mac has the keys: every key is the Mac's, as Swift's PanelKeys hands them to
+        // its surface first; the Control key (⌃⌘R) gives them back (Esc twice is the surface's own)
+        if let Some(v) = self.controlling_panes(window, cx) {
+            let back = Stroke::from_gpui(ks).is_some_and(|s| self.keys.keys("screen.control").iter().any(|t| t.single() == Some(&s)));
+            v.update(cx, |v, cx| {
+                if back {
+                    v.toggle_control(window, cx);
+                } else {
+                    v.remote_key(ks, window, cx);
+                }
+            });
+            return true;
+        }
         // the updates prompt is over the window: ↩ and Esc are its (⌘ keys go on)
         if self.updater.prompting && self.update_key(ks, cx) {
             return true;
@@ -1764,6 +1794,8 @@ impl Root {
                 true
             }
             "view.terminal" => self.show_terminal(window, cx),
+            // dd-panes (VEL-103): the focused screen pane asks for its Mac's pointer and keys, or gives them back
+            "screen.control" => self.toggle_screen_control(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
             // the open thread's link (RefLink.thread: pointman://thread/40), as the Mac app's Copy Link

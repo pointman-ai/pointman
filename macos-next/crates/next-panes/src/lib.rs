@@ -19,6 +19,8 @@
 pub mod blocks;
 pub mod board_edit;
 pub mod content;
+// dd-panes (VEL-103): a screen pane's Control (EXT-60)
+pub mod control;
 pub mod inputs;
 pub mod one;
 pub mod slot;
@@ -65,6 +67,8 @@ const T_CLOSE: u64 = 1;
 const T_LEFT: u64 = 2;
 const T_RIGHT: u64 = 3;
 const T_ZOOM: u64 = 4;
+/// dd-panes (VEL-103): a screen pane's Control switch
+const T_CONTROL: u64 = 5;
 const T_SLOT: u64 = 6;
 /// a tile's cards: 132_000 + 100 a place + the card's number; a blocks tile's controls (inputs.rs) in the same 100, as
 /// a tile is a board or blocks, never both
@@ -358,9 +362,99 @@ impl PanesView {
             Content::Extension(p) => p.machine.as_option().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_default(),
             _ => String::new(),
         };
-        let v = cx.new(|cx| video::VideoView::new(feed, machine, cx));
+        // dd-panes (VEL-103): a screen pane's Mac can be controlled from it, while the switch is on (control.rs)
+        let screen = match content {
+            Content::Extension(p) => {
+                let ext = p.extension.as_option().map(|e| e.id.as_str()).unwrap_or_default();
+                next_board::pane_control::controllable(ext, true) && control::switched_on()
+            }
+            _ => false,
+        };
+        let board = self.board.clone();
+        let v = cx.new(|cx| {
+            let v = video::VideoView::new(feed, machine, cx);
+            if screen { v.with_control(board, key.to_string(), cx) } else { v }
+        });
         self.videos.borrow_mut().insert(key.to_string(), v.clone());
         Some(v)
+    }
+
+    /// The video view of the focused tile, if it's a video pane drawn here.
+    fn focused_video(&self) -> Option<Entity<video::VideoView>> {
+        let t = self.tiles.leaves().into_iter().find(|t| t.id == self.tiles.focused)?;
+        let Content::Extension(p) = &t.content else { return None };
+        self.videos.borrow().get(&tiles::pane_key(p)).cloned()
+    }
+
+    /// dd-panes (VEL-103): a screen pane's Mac has the keys: control is on and its surface has the focus. The
+    /// window's key monitor then hands it every key (root.rs).
+    pub fn controlling(&self, window: &Window, cx: &App) -> bool {
+        self.videos.borrow().values().any(|v| v.read(cx).controlling(window))
+    }
+
+    /// A key down for the controlled Mac (root.rs hands it every one while `controlling`).
+    pub fn remote_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let v = self.videos.borrow().values().find(|v| v.read(cx).controlling(window)).cloned();
+        if let Some(v) = v {
+            v.update(cx, |v, cx| v.remote_key(ks, window, cx));
+        }
+    }
+
+    /// Control the Screen (⌃⌘R, `screen.control`): the screen pane that has the keys gives them back; else the
+    /// focused tile's screen pane asks for them. False: no screen pane here to control.
+    pub fn toggle_control(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let v = self.videos.borrow().values().find(|v| v.read(cx).controlling(window)).cloned().or_else(|| self.focused_video());
+        let Some(v) = v.filter(|v| v.read(cx).control().is_some()) else { return false };
+        v.update(cx, |v, cx| v.toggle_control(Some(window), cx));
+        cx.notify();
+        true
+    }
+
+    /// A screen pane's Control switch (Swift's PaneControlSwitch): in the tile's strip, or over the picture's top left
+    /// where there's none (`over`). On, it's the accent's capsule; asked for, a spinner's place; it can't be pressed
+    /// until the picture's path is live (unless it's on or asked).
+    fn control_switch(&self, base: u64, v: &Entity<video::VideoView>, over: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (on, asking, live) = v.read(cx).switch_state()?;
+        let p = palette(cx).clone();
+        let words = control::switch_words(on, over);
+        let symbol = if asking { "ellipsis" } else { "cursorarrow.click.2" };
+        let (fg, bg): (gpui::Rgba, Option<gpui::Rgba>) = if on {
+            (gpui::rgb(0xffffff), Some(p.accent))
+        } else if over {
+            (gpui::rgb(0xffffff), Some(gpui::rgba(0x0000008c)))
+        } else {
+            (p.dim, None)
+        };
+        let v = v.clone();
+        Some(
+            div()
+                .id("pane-control")
+                .relative()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(pt(Space::XS))
+                .h(pt(if over { 30. } else { 22. }))
+                .when(on || over, |d| d.px(pt(Space::S)))
+                .rounded_full()
+                .when_some(bg, |d, bg| d.bg(bg))
+                .when(!live, |d| d.opacity(0.4))
+                .when(live, |d| d.cursor_pointer())
+                .typed(TypeStyle::Callout, &p)
+                .when(over, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                .text_color(fg)
+                .child(track(&self.rects, base + T_CONTROL))
+                .child(icon(symbol).color(fg))
+                .child(div().whitespace_nowrap().child(words))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    if live {
+                        v.update(cx, |v, cx| v.toggle_control(Some(window), cx));
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+        )
     }
 
     /// After a frame: a video whose tile wasn't drawn is out of sight (paused), and one whose pane the board no longer
@@ -635,6 +729,12 @@ impl PanesView {
                 (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_still(pane))))
             }
         };
+        // dd-panes (VEL-103): a screen pane's Control switch, in the strip, or over the picture in a panel of its own
+        let switch = match &body {
+            Some((key, Body::Video, _)) => self.video_view(key, &t.content, cx).and_then(|v| self.control_switch(base, &v, lone, cx)),
+            _ => None,
+        };
+        let (strip_switch, over_switch) = if lone { (None, switch) } else { (switch, None) };
         // a pane's strip, as a panel's (PanelsView.swift's strip): 30 pt on the sky's top colour under its rounded top
         // corners, its title, what's up with it dimmed, then its buttons
         let words = |d: gpui::Div| d.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis();
@@ -655,6 +755,7 @@ impl PanesView {
             .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title.clone()))
             .children(note.map(|n| words(div()).text_color(p.dim).child(n)))
             .child(div().flex_1().min_w(pt(Space::S)))
+            .children(strip_switch)
             .child(self.icon_button(("tile-left", id as usize), base + T_LEFT, "chevron.left", cx, move |v, cx| {
                 v.tiles.focus(id);
                 v.run("panels.swap_left", cx);
@@ -801,6 +902,7 @@ impl PanesView {
                     Some(v) => {
                         v.update(cx, |v, _| v.set_visible(true));
                         main = main.child(v);
+                        main = main.children(over_switch.map(|sw| div().absolute().top(pt(Space::S)).left(pt(Space::S)).child(sw)));
                     }
                     // its key is its opener's (Swift's words)
                     None => main = main.child(note_text(&p, "This video was opened on another device.".into())),
@@ -1991,6 +2093,28 @@ impl Screen for PanesView {
                     kids.push(n);
                 }
             }
+            // dd-panes (VEL-103): a screen pane's Control (Swift's `pane-control`: Control, or Controlling mac-m4; on or off)
+            let control = match &t.content {
+                Content::Extension(p) => self.videos.borrow().get(&tiles::pane_key(p)).and_then(|v| {
+                    let v = v.read(cx);
+                    v.switch_state().map(|(on, _, live)| (on, live, v.machine().to_string()))
+                }),
+                _ => None,
+            };
+            if let Some((on, live, machine)) = control {
+                let machine = if machine.is_empty() { "the Mac".to_string() } else { machine };
+                let label = if on { format!("Controlling {machine}") } else { "Control".to_string() };
+                if put(&mut nodes, base + T_CONTROL, Role::Button, label, live || on).is_some() {
+                    if let Some((_, n)) = nodes.last_mut() {
+                        n.set_author_id("pane-control".to_string());
+                        n.set_value(if on { "on" } else { "off" });
+                        if !(live || on) {
+                            n.set_disabled();
+                        }
+                    }
+                    kids.push(NodeId(base + T_CONTROL));
+                }
+            }
             let video = matches!(&t.content, Content::Extension(p) if content::is_video(p));
             let slot = if video { format!("{title}: video") } else { format!("{title}: native view") };
             if let Some(n) = put(&mut nodes, base + T_SLOT, Role::GenericContainer, slot, false) {
@@ -2134,6 +2258,14 @@ impl Screen for PanesView {
                     }
                 }
                 T_ZOOM => self.tiles.toggle_zoom(),
+                // dd-panes (VEL-103): the Control switch, as a click on it
+                T_CONTROL => {
+                    let Some(v) = self.focused_video() else { return false };
+                    if v.read(cx).switch_state().is_none() {
+                        return false;
+                    }
+                    v.update(cx, |v, cx| v.toggle_control(None, cx));
+                }
                 _ => return false,
             }
             self.focus_changed();

@@ -3435,8 +3435,6 @@ needs! {
     g_node_this_mac => "needs This Mac's node";
     /// profiles: Tab in the reply box completes /spawn's --profile and then the profile
     g_profiles_spawn_tab_completion => "needs /spawn completion in the reply box";
-    /// control: ⌃⌘R takes control of a Mac in a screen pane; keys go to it; Esc Esc gives it back
-    g_control_screen_pane => "needs the screen pane";
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
@@ -4402,6 +4400,54 @@ fn click_named(s: &mut harness::Smoke, ident: &str) {
 }
 
 /// ⌃W v, "ext" ↩ in its picker: the Extensions panel; then Release 18 opened by a click on its button.
+/// control (the Mac app's keys-smoke Control.swift:77; VEL-103): the fixture's screen pane (mac-m4's) in a panel, its
+/// Control switch shown (off by default: forced on here), ⌃⌘R takes control of its Mac (the fixture grants at once);
+/// a key goes to the Mac as its code and none to the window; Esc Esc gives it back, the first Esc still the Mac's; ⌃⌘R
+/// takes it again and gives it back, its R never sent.
+#[gpui::test]
+fn g_control_screen_pane(cx: &mut TestAppContext) {
+    use next_board::RemoteEvent;
+    next_panes::control::force(Some(true));
+    let mut s = harness::open(cx);
+    s.fixture.borrow_mut().screen.shown = true;
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("e x t enter");
+    click_named(&mut s, "pane-open-pane_8");
+    s.draw();
+    let switch = |s: &mut harness::Smoke| {
+        s.nodes().into_iter().find(|(_, n)| n.author_id() == Some("pane-control")).map(|(_, n)| (n.label().map(str::to_string), n.value().map(str::to_string)))
+    };
+    assert_eq!(switch(&mut s), Some((Some("Control".into()), Some("off".into()))), "the screen pane's switch, off");
+    let on = |s: &mut harness::Smoke| s.fixture.borrow().screen.control("pane_8").on(next_board::unix_now());
+    let sent = |s: &mut harness::Smoke| s.fixture.borrow().screen.sent.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>();
+
+    s.press("ctrl+cmd+r");
+    s.draw();
+    assert!(on(&mut s), "⌃⌘R: control of mac-m4");
+    assert_eq!(switch(&mut s).and_then(|(_, v)| v).as_deref(), Some("on"));
+    let post = s.read(|r| r.post_ix);
+    s.press("j");
+    assert!(sent(&mut s).iter().any(|e| matches!(e, RemoteEvent::Key { code: 0x26, down: true, .. })), "j goes to the Mac as its code");
+    assert_eq!(s.read(|r| r.post_ix), post, "and not to the thread's posts");
+
+    s.press("escape escape");
+    s.draw();
+    assert!(!on(&mut s), "Esc Esc gives it back");
+    assert!(sent(&mut s).iter().any(|e| matches!(e, RemoteEvent::Key { code: 0x35, down: true, .. })), "the first Esc went to the Mac");
+    let count = sent(&mut s).len();
+    s.press("j");
+    assert_eq!(sent(&mut s).len(), count, "given back: nothing more goes");
+
+    s.press("ctrl+cmd+r");
+    assert!(on(&mut s), "⌃⌘R again: control");
+    let count = sent(&mut s).len();
+    s.press("ctrl+cmd+r");
+    assert!(!on(&mut s), "⌃⌘R while it's on gives it back");
+    assert!(!sent(&mut s)[count..].iter().any(|e| matches!(e, RemoteEvent::Key { code: 0x0F, down: true, .. })), "⌃⌘R's R isn't sent");
+    next_panes::control::force(None);
+}
+
 fn to_release_18(s: &mut harness::Smoke) {
     in_the_posts(s, 1);
     s.press("ctrl+w>v");
