@@ -212,6 +212,11 @@ fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &str, note:
 
 /// A panel's edge (PanelEdge), over what it shows: the theme's edge, or the keys' mark (the chrome, 1.5) while it has
 /// them. A lone panel's mark is a little in from its edge. A stroke only: it takes no clicks.
+/// a panel's edge line (points): the keys' while it has them
+fn edge_width(marked: bool) -> f32 {
+    if marked { Parts::KEYS_EDGE } else { 1. }
+}
+
 fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
     let inset = pt(if lone { Parts::KEYS_EDGE_INSET } else { 0. });
     div()
@@ -221,7 +226,7 @@ fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
         .right(inset)
         .bottom(inset)
         .rounded(pt(Radius::CARD))
-        .border(gpui::px(if marked { Parts::KEYS_EDGE } else { 1. }))
+        .border(gpui::px(edge_width(marked)))
         .border_color(if marked { p.chrome } else { p.edge })
 }
 
@@ -1918,7 +1923,11 @@ impl Root {
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
             Some(Panel::Telemetry(v)) => ("Telemetry".into(), v.clone().into_any_element()),
-            Some(Panel::Page(v)) => (v.read(cx).title(), v.clone().into_any_element()),
+            Some(Panel::Page(v)) => {
+                // its web view covers whatever GPUI draws where it is, the edge too: the page sits inside the edge
+                v.update(cx, |v, _| v.set_edge(edge_width(marked)));
+                (v.read(cx).title(), v.clone().into_any_element())
+            }
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
