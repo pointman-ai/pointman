@@ -638,9 +638,12 @@ impl TerminalPane {
                 true
             }
             "terminal.outside" => {
+                // as the board has it now, not at the last frame: attach may have linked since
+                self.outside = self.board.borrow().terminal_outside(&self.terminal.id);
                 if self.outside.as_ref().is_some_and(|o| o.linked) {
                     self.board.borrow().bring_outside_forward(&self.terminal.id);
                 }
+                cx.notify();
                 true
             }
             "terminal.close" => {
@@ -1240,11 +1243,11 @@ mod tests {
         });
         run(cx, "terminal.outside");
         assert!(outsider.borrow().asked.borrow().is_empty(), "nothing to bring forward yet");
-        // attach is there: its title, and In Ghostty brings it forward
+        // attach is there: In Ghostty brings it forward, the first click too, before the pane has drawn again; its title
         *outsider.borrow().outside.borrow_mut() = Some(Outside { app: TerminalApp::Ghostty, linked: true, failed: None });
+        run(cx, "terminal.outside");
         let n = nodes(cx);
         assert!(n.contains(&(A_OUTSIDE, "~/vel29 on mac-m4".into())), "{n:?}");
-        run(cx, "terminal.outside");
         run(cx, "terminal.close");
         assert_eq!(*outsider.borrow().asked.borrow(), ["forward term_12", "close term_12"], "Close closes both");
         // it couldn't open there: why, and Done

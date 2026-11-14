@@ -24,7 +24,7 @@ use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -46,10 +46,17 @@ const HELLO_WAIT: Duration = Duration::from_secs(5);
 const MOST_KEPT: usize = 4096;
 /// A line from attach over this isn't a frame (attach's own limit).
 const MAX_LINE: usize = 4 << 20;
+/// A line to attach that can't go for this long: attach went or stopped reading, and the terminal closes.
+const WRITE_WAIT: Duration = Duration::from_secs(30);
+/// How often the node's frames' thread looks whether the terminal ended without a frame from the node.
+const ENDED_CHECK: Duration = Duration::from_secs(1);
 
 /// How a terminal app is started on a socket: the pid attach will descend from, or why not. The Mac's is NSWorkspace's
 /// ([`launch`]); tests give their own, which starts no app.
 pub type Launcher = Arc<dyn Fn(TerminalApp, &Path) -> Result<i32, String> + Send + Sync>;
+
+/// Tells the board its pane has something new to show (linked, ended, or why it couldn't open): its version goes up.
+pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
 /// Settings' pick and how apps start, as the board keeps them.
 #[derive(Default)]
@@ -95,16 +102,19 @@ pub struct Link {
     id: String,
     app: TerminalApp,
     signed: bool,
-    key: Zeroizing<[u8; 32]>,
     titled: Titled,
     up: terminal::Send,
+    changed: Changed,
     state: Mutex<State>,
 }
 
 #[derive(Default)]
 struct State {
-    /// attach's socket, once it has the key line
-    peer: Option<UnixStream>,
+    /// the terminal's key, until it ends
+    key: Option<Zeroizing<[u8; 32]>>,
+    /// attach's lines, once it's linked: its writer thread writes them in order (nothing waits on attach while holding
+    /// this state), and shuts its socket once this goes
+    peer: Option<Sender<Zeroizing<Vec<u8>>>>,
     /// the node's frames until attach connects
     kept: Vec<Value>,
     /// the node has opened it (`opened`, or output)
@@ -124,8 +134,8 @@ struct State {
 }
 
 impl Link {
-    /// Relays `id` to attach in `app`: the node's frames from `incoming`, attach's up by `up`. The app is started on a
-    /// socket under `base` on a thread of its own.
+    /// Relays `id` to attach in `app`: the node's frames from `incoming`, attach's up by `up`, and `changed` each time
+    /// its pane has something new to show. The app is started on a socket under `base` on a thread of its own.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         id: &str,
@@ -135,14 +145,22 @@ impl Link {
         titled: Titled,
         incoming: Receiver<Value>,
         up: terminal::Send,
+        changed: Changed,
         launcher: Launcher,
         base: PathBuf,
     ) -> Arc<Link> {
-        let link = Arc::new(Link { id: id.into(), app, signed, key, titled, up, state: Mutex::new(State::default()) });
+        let state = Mutex::new(State { key: Some(key), ..State::default() });
+        let link = Arc::new(Link { id: id.into(), app, signed, titled, up, changed, state });
         let l = link.clone();
+        // until it ends, by the node's frame or otherwise (a node that never answers keeps neither it nor its key)
         let _ = std::thread::Builder::new().name(format!("live outside {id}")).spawn(move || {
-            while let Ok(f) = incoming.recv() {
-                if !l.from_node(f) {
+            loop {
+                let more = match incoming.recv_timeout(ENDED_CHECK) {
+                    Ok(f) => l.from_node(f),
+                    Err(RecvTimeoutError::Timeout) => !l.ended(),
+                    Err(RecvTimeoutError::Disconnected) => false,
+                };
+                if !more {
                     return;
                 }
             }
@@ -186,9 +204,6 @@ impl Link {
         if st.ended.is_some() {
             return;
         }
-        if let Some(p) = st.peer.take() {
-            let _ = p.shutdown(Shutdown::Both);
-        }
         self.close_node(&st);
         self.end(&mut st, 0);
     }
@@ -210,9 +225,11 @@ impl Link {
             st.last_seq = None;
         }
         let closed = ctl.and_then(|c| c.get("closed").or_else(|| c.get("close"))).map(|c| c["reason"].as_str().unwrap_or("").to_string());
-        if let Some(peer) = st.peer.as_mut() {
-            // one that doesn't go: attach went, and its reader says so
-            let _ = write_line(peer, &f);
+        if let Some(peer) = &st.peer {
+            // on its way: one that doesn't go means attach went, and its writer or reader says so
+            if let Ok(line) = serde_json::to_vec(&f) {
+                let _ = peer.send(Zeroizing::new(line));
+            }
         } else if st.kept.len() < MOST_KEPT {
             st.kept.push(f);
         }
@@ -243,82 +260,98 @@ impl Link {
         }
     }
 
-    /// attach connected: it gets the key line, then what the node sent so far, then the rest as it comes.
-    fn linked(&self, mut peer: UnixStream) -> Result<(), String> {
+    /// attach connected: it gets the key line, then what the node sent so far, then the rest as it comes, all in order
+    /// by its writer thread.
+    fn linked(self: &Arc<Self>, peer: UnixStream) -> Result<(), String> {
         let mut st = self.state.lock().unwrap();
         if st.ended.is_some() {
             return Err("it closed meanwhile".into());
         }
-        let line = self.handoff();
-        write_bytes(&mut peer, &line).map_err(|e| format!("attach went before it had the terminal ({e})"))?;
+        let Some(key) = &st.key else { return Err("it closed meanwhile".into()) };
+        let (lines, rx) = channel();
+        let _ = lines.send(self.handoff(key));
         for f in std::mem::take(&mut st.kept) {
-            write_line(&mut peer, &f).map_err(|e| format!("attach went before it had the terminal ({e})"))?;
+            if let Ok(line) = serde_json::to_vec(&f) {
+                let _ = lines.send(Zeroizing::new(line));
+            }
         }
-        st.peer = Some(peer);
+        let l = self.clone();
+        std::thread::Builder::new()
+            .name(format!("live attach writes {}", self.id))
+            .spawn(move || write_to_attach(&l, peer, rx))
+            .map_err(|e| format!("Couldn't start its writer ({e})."))?;
+        st.peer = Some(lines);
+        drop(st);
+        (self.changed)();
         Ok(())
     }
 
     /// The line attach gets first: the terminal, its key, and where the counts are (the start: what was kept goes after
-    /// it, from the node's first frame).
-    fn handoff(&self) -> Zeroizing<Vec<u8>> {
+    /// it, from the node's first frame). The key's text is wiped wherever it was put: its encoding, the JSON's string,
+    /// and the line, made big enough up front that it's never moved.
+    fn handoff(&self, key: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+        let encoded = Zeroizing::new(B64.encode(key));
         let mut line = json!({
-            "v": VERSION, "terminal": self.id, "key": B64.encode(self.key.as_slice()), "epoch": 0, "signed": self.signed,
+            "v": VERSION, "terminal": self.id, "key": encoded.as_str(), "epoch": 0, "signed": self.signed,
             "seq_up": 0, "cols": 120, "rows": 40, "kind": self.titled.kind, "machine": self.titled.machine,
         });
         if let Some(h) = &self.titled.handle {
             line["handle"] = h.clone().into();
         }
-        let bytes = Zeroizing::new(serde_json::to_vec(&line).unwrap_or_default());
+        // a character escaped in JSON is at most 6 bytes
+        let words = self.id.len() + self.titled.machine.len() + self.titled.handle.as_ref().map_or(0, String::len);
+        let mut bytes = Zeroizing::new(Vec::with_capacity(512 + 6 * words));
+        let _ = serde_json::to_writer(&mut *bytes, &line);
         if let Value::String(k) = &mut line["key"] {
             k.zeroize();
         }
         bytes
     }
 
-    /// attach went (its window closed, or it quit): the terminal closes too.
+    /// attach went (its window closed, or it quit, or it stopped reading): the terminal closes too.
     fn attach_gone(&self) {
         let mut st = self.state.lock().unwrap();
         if st.ended.is_some() {
             return;
         }
-        st.peer = None;
         self.close_node(&st);
         self.end(&mut st, 0);
     }
 
-    /// It couldn't open in the app: the terminal closes at its node, and the pane says why.
+    /// It couldn't open in the app: the terminal closes at its node, and the pane says why (it isn't told it ended).
     fn failed(&self, why: String) {
         let mut st = self.state.lock().unwrap();
         if st.ended.is_some() {
             return;
         }
         self.close_node(&st);
-        st.ended = Some(-1);
         st.failed = Some(why);
-        st.kept.clear();
         st.view = None;
+        self.end(&mut st, -1);
     }
 
     /// The close at its node: sealed after attach's last frame in its epoch for a signed one the node has opened, then
     /// core's own, so it records why (terminal::Writer::close).
     fn close_node(&self, st: &State) {
+        let Some(key) = &st.key else { return };
         let seq = st.last_seq.map_or(0, |s| s + 1);
-        let mut w = terminal::Writer::new(&self.id, &self.key, st.epoch, seq, self.signed, self.up.clone());
+        let mut w = terminal::Writer::new(&self.id, key, st.epoch, seq, self.signed, self.up.clone());
         if st.opened {
             w.opened();
         }
         w.close("app");
     }
 
+    /// It ended: attach's writer writes what's on its way and shuts its socket, the key goes, and the pane is told.
     fn end(&self, st: &mut State, code: i32) {
         st.ended = Some(code);
         st.kept.clear();
-        if let Some(p) = st.peer.take() {
-            let _ = p.shutdown(Shutdown::Both);
-        }
+        st.peer = None;
+        st.key = None;
         if let Some(v) = st.view.take() {
             let _ = v.send(TermFrame::Closed(code));
         }
+        (self.changed)();
     }
 
     fn ended(&self) -> bool {
@@ -347,6 +380,27 @@ fn connect(link: &Arc<Link>, launcher: &Launcher, base: &Path) {
     }
 }
 
+/// attach's writer: its lines in order, until the link lets go of them (it ended) or one can't go within
+/// [`WRITE_WAIT`]; then its socket is shut, which ends attach. One that can't go means attach went or stopped reading:
+/// the terminal closes, and if attach never had the key line, the pane says why. Nothing waits on it but this thread.
+fn write_to_attach(link: &Link, mut socket: UnixStream, lines: Receiver<Zeroizing<Vec<u8>>>) {
+    let _ = socket.set_write_timeout(Some(WRITE_WAIT));
+    let mut first = true;
+    for line in lines {
+        if let Err(e) = write_bytes(&mut socket, &line) {
+            let _ = socket.shutdown(Shutdown::Both);
+            if first {
+                link.failed(format!("Couldn't open it in {}: attach went before it had the terminal ({e})", link.app.name()));
+            } else {
+                link.attach_gone();
+            }
+            return;
+        }
+        first = false;
+    }
+    let _ = socket.shutdown(Shutdown::Both);
+}
+
 /// What's typed in its pane goes nowhere: it's typed in the app.
 struct NoInput;
 
@@ -367,10 +421,6 @@ fn this_terminals<'a>(v: &'a Value, id: &str) -> Option<(&'static str, &'a Value
 /// A number as the stream's JSON has it: a string for 64 bits, or a number.
 fn number(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_str()?.parse().ok())
-}
-
-fn write_line(w: &mut impl Write, f: &Value) -> io::Result<()> {
-    write_bytes(w, &serde_json::to_vec(f)?)
 }
 
 fn write_bytes(w: &mut impl Write, line: &[u8]) -> io::Result<()> {
@@ -546,14 +596,15 @@ mod peer {
         (got == 0).then_some(pid)
     }
 
-    /// A process's parent (proc_pidinfo's BSD info, as Swift's KERN_PROC).
+    /// A process's parent, any user's (proc_pidinfo's short BSD info; Swift reads KERN_PROC_PID). The full BSD info is
+    /// only your own processes': Terminal, Ghostty and iTerm2 run attach under root's /usr/bin/login.
     pub fn parent(pid: i32) -> Option<i32> {
-        // SAFETY: proc_bsdinfo is plain data, and proc_pidinfo writes at most its size
+        // SAFETY: proc_bsdshortinfo is plain data, and proc_pidinfo writes at most its size
         unsafe {
-            let mut info: libc::proc_bsdinfo = std::mem::zeroed();
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            let n = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut libc::proc_bsdinfo as *mut libc::c_void, size);
-            (n == size).then_some(info.pbi_ppid as i32)
+            let mut info: libc::proc_bsdshortinfo = std::mem::zeroed();
+            let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+            let n = libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, &mut info as *mut libc::proc_bsdshortinfo as *mut libc::c_void, size);
+            (n == size).then_some(info.pbsi_ppid as i32)
         }
     }
 }
@@ -651,8 +702,13 @@ mod tests {
     //! connecting to the socket as attach would. No app opens, and no real `pointman attach` runs.
     use super::*;
     use crate::terminal::{Sealer, TO_NODE, epoch_key};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const KEY: [u8; 32] = [7; 32];
+
+    fn write_line(w: &mut impl Write, f: &Value) -> io::Result<()> {
+        write_bytes(w, &serde_json::to_vec(f)?)
+    }
 
     fn until(what: &str, f: impl Fn() -> bool) {
         let end = Instant::now() + Duration::from_secs(5);
@@ -662,15 +718,21 @@ mod tests {
         }
     }
 
-    /// A relay for term_7, signed, in Ghostty; what went up; and where the node's frames go in.
-    fn relay(launcher: Launcher) -> (Arc<Link>, Arc<std::sync::Mutex<Vec<Value>>>, Sender<Value>) {
+    /// A relay for term_7, signed, in Ghostty; what went up; where the node's frames go in; and how often its pane was
+    /// told to draw again.
+    fn relay(launcher: Launcher) -> (Arc<Link>, Arc<std::sync::Mutex<Vec<Value>>>, Sender<Value>, Arc<AtomicUsize>) {
         let sent = Arc::new(std::sync::Mutex::new(vec![]));
         let s = sent.clone();
         let up: terminal::Send = Arc::new(move |f: Value| s.lock().unwrap().push(f));
+        let told = Arc::new(AtomicUsize::new(0));
+        let t = told.clone();
+        let changed: Changed = Arc::new(move || {
+            t.fetch_add(1, Ordering::SeqCst);
+        });
         let (tx, rx) = channel();
         let titled = Titled { kind: "shell", machine: "mac-m4".into(), handle: None };
-        let link = Link::start("term_7", Zeroizing::new(KEY), true, TerminalApp::Ghostty, titled, rx, up, launcher, std::env::temp_dir());
-        (link, sent, tx)
+        let link = Link::start("term_7", Zeroizing::new(KEY), true, TerminalApp::Ghostty, titled, rx, up, changed, launcher, std::env::temp_dir());
+        (link, sent, tx, told)
     }
 
     /// Stands in for the app: attach (this process) connects to the socket it's given and says hello; the socket's
@@ -680,6 +742,8 @@ mod tests {
         Arc::new(move |app: TerminalApp, socket: &Path| -> Result<i32, String> {
             assert_eq!(app, TerminalApp::Ghostty);
             let mut s = UnixStream::connect(socket).unwrap();
+            // a read that never comes fails the test rather than hanging it (the clone is the same socket)
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             write_line(&mut s, &json!({"v": 2, "pid": std::process::id(), "tty": "/dev/ttys009"})).unwrap();
             let r = BufReader::new(s.try_clone().unwrap());
             attach.lock().unwrap().send((s, r)).unwrap();
@@ -701,12 +765,14 @@ mod tests {
         assert!(descends(me, 1), "everything descends from launchd");
         assert!(!descends(me, 999_999));
         assert!(peer::parent(me).is_some());
+        // root's processes too (Terminal's /usr/bin/login, which attach runs under): launchd's parent is the kernel
+        assert_eq!(peer::parent(1), Some(0), "read as any user's");
     }
 
     #[test]
     fn attach_gets_the_key_line_then_the_nodes_frames_and_its_own_go_up() {
         let (tx, rx) = channel();
-        let (link, sent, node) = relay(app_running_attach(tx));
+        let (link, sent, node, told) = relay(app_running_attach(tx));
         // the node answers before attach is there: kept for it
         node.send(json!({"termCtl": {"terminal": {"id": "term_7"}, "opened": {"cols": 120, "rows": 40}}})).unwrap();
         let (mut s, mut r) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -717,6 +783,7 @@ mod tests {
         assert_eq!(line(&mut r)["termCtl"]["opened"]["cols"], 120, "what was kept, after the key line");
         until("linked", || link.outside().linked);
         assert_eq!(link.outside(), Outside { app: TerminalApp::Ghostty, linked: true, failed: None });
+        until("its pane told it's linked", || told.load(Ordering::SeqCst) == 1);
         // live: the node's to attach, attach's up the stream; another terminal's or anything else, dropped
         node.send(json!({"term": {"terminal": {"id": "term_7"}, "data": "AAAA"}})).unwrap();
         assert_eq!(line(&mut r)["term"]["data"], "AAAA");
@@ -738,13 +805,14 @@ mod tests {
         assert_eq!(up[2], json!({"termCtl": {"terminal": {"id": "term_7"}, "close": {"reason": "app"}}}));
         assert_eq!(view.frames.recv_timeout(Duration::from_secs(5)).unwrap(), TermFrame::Closed(0), "its pane ends");
         assert!(!link.outside().linked);
+        until("its pane told it ended", || told.load(Ordering::SeqCst) == 2);
     }
 
     #[test]
     fn the_nodes_closed_ends_attach_and_the_panes_close_ends_both() {
         // the node closes it: attach's socket is shut, nothing goes up
         let (tx, rx) = channel();
-        let (link, sent, node) = relay(app_running_attach(tx));
+        let (link, sent, node, _) = relay(app_running_attach(tx));
         let (_s, mut r) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         line(&mut r);
         until("linked", || link.outside().linked);
@@ -757,7 +825,7 @@ mod tests {
 
         // the pane's Close: attach's socket ends, and the node is told; nothing was opened, so nothing's sealed
         let (tx, rx) = channel();
-        let (link, sent, _node) = relay(app_running_attach(tx));
+        let (link, sent, _node, _) = relay(app_running_attach(tx));
         let (_s, mut r) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         line(&mut r);
         until("linked", || link.outside().linked);
@@ -770,8 +838,9 @@ mod tests {
 
     #[test]
     fn an_app_that_doesnt_open_or_something_else_connecting_closes_it_and_says_why() {
-        let (link, sent, _node) = relay(Arc::new(|_: TerminalApp, _: &Path| -> Result<i32, String> { Err("Ghostty isn't installed on this Mac.".into()) }));
+        let (link, sent, _node, told) = relay(Arc::new(|_: TerminalApp, _: &Path| -> Result<i32, String> { Err("Ghostty isn't installed on this Mac.".into()) }));
         until("why", || link.outside().failed.is_some());
+        until("its pane told why", || told.load(Ordering::SeqCst) == 1);
         assert_eq!(link.outside().failed.as_deref(), Some("Couldn't open it in Ghostty: Ghostty isn't installed on this Mac."));
         assert_eq!(*sent.lock().unwrap(), [json!({"termCtl": {"terminal": {"id": "term_7"}, "close": {"reason": "app"}}})]);
         let view = link.view();
@@ -780,7 +849,7 @@ mod tests {
         // something that doesn't descend from the app it started connects first: turned away, and the socket's gone
         let path = Arc::new(std::sync::Mutex::new(PathBuf::new()));
         let p = path.clone();
-        let (link, _sent, _node) = relay(Arc::new(move |_: TerminalApp, socket: &Path| -> Result<i32, String> {
+        let (link, _sent, _node, _) = relay(Arc::new(move |_: TerminalApp, socket: &Path| -> Result<i32, String> {
             *p.lock().unwrap() = socket.to_path_buf();
             let mut s = UnixStream::connect(socket).unwrap();
             write_line(&mut s, &json!({"v": 2, "pid": std::process::id()})).unwrap();
@@ -791,5 +860,31 @@ mod tests {
         assert!(link.outside().failed.unwrap().ends_with("Something other than your terminal app connected, so it was turned away."));
         let socket = path.lock().unwrap().clone();
         assert!(!socket.exists() && !socket.parent().unwrap().exists(), "the socket and its folder are gone");
+    }
+
+    #[test]
+    fn attach_that_stops_reading_never_holds_up_its_pane_or_close() {
+        let (tx, rx) = channel();
+        let (link, sent, node, _) = relay(app_running_attach(tx));
+        let (_s, mut r) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        line(&mut r);
+        until("linked", || link.outside().linked);
+        // attach reads nothing more: far more than its socket holds comes its way
+        let data = "A".repeat(64 << 10);
+        for _ in 0..64 {
+            node.send(json!({"term": {"terminal": {"id": "term_7"}, "data": data}})).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        // the pane reads where it is and closes it, on a thread of its own: one that waits on attach fails, not hangs
+        let (done, answer) = channel();
+        let l = link.clone();
+        std::thread::spawn(move || {
+            let linked = l.outside().linked;
+            l.close();
+            let _ = done.send(linked);
+        });
+        assert_eq!(answer.recv_timeout(Duration::from_secs(5)), Ok(true), "neither waited on attach");
+        assert_eq!(sent.lock().unwrap().last(), Some(&json!({"termCtl": {"terminal": {"id": "term_7"}, "close": {"reason": "app"}}})));
+        assert!(!link.outside().linked);
     }
 }

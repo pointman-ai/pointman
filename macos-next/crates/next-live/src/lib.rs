@@ -705,8 +705,9 @@ fn keep_opened(shared: &Shared, id: &str, key: Zeroizing<[u8; 32]>) {
 }
 
 /// VEL-105 step 5b: a terminal just opened from here for your own terminal app: its relay, fed the frames that came for
-/// it before its answer did, the app started on a socket in the temporary folder (outside.rs).
-fn keep_outside(shared: &Shared, id: &str, key: Zeroizing<[u8; 32]>, app: next_board::TerminalApp, titled: outside::Titled) {
+/// it before its answer did, the app started on a socket in the temporary folder (outside.rs). Its pane draws again as
+/// it opens there, links, ends or can't open (the version goes up).
+fn keep_outside(shared: &Arc<Shared>, id: &str, key: Zeroizing<[u8; 32]>, app: next_board::TerminalApp, titled: outside::Titled) {
     let (incoming, rx) = channel();
     for f in shared.early.lock().unwrap().remove(id).unwrap_or_default() {
         let _ = incoming.send(f);
@@ -716,8 +717,17 @@ fn keep_outside(shared: &Shared, id: &str, key: Zeroizing<[u8; 32]>, app: next_b
         up.send(&f);
     });
     let launcher = shared.outside.launcher();
-    let link = outside::Link::start(id, key, true, app, titled, rx, send, launcher, std::env::temp_dir());
+    // weak: the relay is kept in `shared` itself
+    let board = Arc::downgrade(shared);
+    let changed: outside::Changed = Arc::new(move || {
+        if let Some(s) = board.upgrade() {
+            s.changed();
+        }
+    });
+    let link = outside::Link::start(id, key, true, app, titled, rx, send, changed, launcher, std::env::temp_dir());
     shared.opened.lock().unwrap().insert(id.to_string(), Live { incoming, hub: None, outside: Some(link) });
+    // "Opening Ghostty…"
+    shared.changed();
 }
 
 /// The person compares `fingerprint` with what `machine` shows (`key_check()`), while the open waits; no answer in 10
@@ -3449,7 +3459,9 @@ mod tests {
         let titled = outside::Titled { kind: "session", machine: "mac-m4".into(), handle: Some("velocity".into()) };
         keep_outside(&b.shared, "term_7", Zeroizing::new([9; 32]), next_board::TerminalApp::Ghostty, titled);
         assert!(b.holds_terminal("term_7"));
-        let s = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let s: UnixStream = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // a read that never comes fails the test rather than hanging it (the clone is the same socket)
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut r = BufReader::new(s.try_clone().unwrap());
         let mut line = || {
             let mut l = String::new();
@@ -3468,7 +3480,9 @@ mod tests {
         assert_eq!(b.terminal_outside("term_7"), Some(next_board::terminal_apps::Outside { app: next_board::TerminalApp::Ghostty, linked: true, failed: None }));
         assert_eq!(b.terminal_outside("term_8"), None);
         let view = b.terminal_stream("term_7").expect("its pane's");
+        let v = b.version();
         b.close_outside("term_7");
+        assert!(b.version() > v, "its pane draws again");
         assert_eq!(line(), "", "attach's socket ends");
         assert_eq!(view.frames.recv_timeout(Duration::from_secs(5)).unwrap(), TermFrame::Closed(0));
         assert!(!b.terminal_outside("term_7").unwrap().linked);
