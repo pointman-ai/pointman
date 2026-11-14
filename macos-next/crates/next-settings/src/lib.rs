@@ -869,6 +869,13 @@ impl SettingsView {
                 }
             }
             Some(id) if id.starts_with("mcp.edit.") => self.mcp_choose(id, k, cx),
+            // VEL-105 step 5b, dd-termapp
+            Some("terminals.app") => {
+                let (apps, now) = rows::terminal_app_choices(&self.data, &self.settings);
+                if let Some(app) = apps.get(k).filter(|_| k != now) {
+                    self.set_terminal_app(*app, cx);
+                }
+            }
             _ => self.set_zoom_step(k, cx),
         }
     }
@@ -1091,6 +1098,13 @@ impl SettingsView {
     /// The reply box's vim keys (`[compose] vim`): the app's open box switches within a couple of seconds.
     pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
         let r = settings::edit(&self.file, |t| settings::with_table_field(t, "compose", "vim", if on { "true" } else { "false" }));
+        self.saved(r, cx);
+    }
+
+    /// VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in, this Mac's own (the Mac app keeps it in its
+    /// defaults): `[terminal] app` in the settings file, the rest of it kept. Terminals opened from here open there.
+    pub fn set_terminal_app(&mut self, app: next_board::TerminalApp, cx: &mut Context<Self>) {
+        let r = settings::edit(&self.file, |t| settings::with_table_field(t, "terminal", "app", &format!("{:?}", app.id())));
         self.saved(r, cx);
     }
 

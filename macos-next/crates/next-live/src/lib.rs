@@ -74,6 +74,10 @@ mod approvals;
 // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
 mod security;
 // ---- end of step 3
+//
+// ---- VEL-105 step 5b, dd-termapp: Settings › Terminals › Open terminals in
+mod terminal_apps;
+// ---- end of step 5b
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -3133,6 +3137,13 @@ impl Board for LiveBoard {
         security::busy(&self.shared)
     }
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 5b, dd-termapp
+    /// what macOS says is installed here, looked at again after 10 s (terminal_apps.rs)
+    fn terminal_apps(&self) -> Vec<next_board::TerminalApp> {
+        terminal_apps::here()
+    }
+    // ---- end of step 5b
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.

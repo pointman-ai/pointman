@@ -74,6 +74,8 @@ pub struct Data {
     pub account: crate::account::Here,
     /// dd-notify (VEL-105 step 4): what Agents has up (agents.rs)
     pub agents: crate::agents::Here,
+    /// VEL-105 step 5b, dd-termapp: where terminals can open on this Mac, Pointman's own pane first (Board::terminal_apps)
+    pub terminal_apps: Vec<next_board::TerminalApp>,
 }
 
 /// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
@@ -151,6 +153,7 @@ impl Data {
             security: Default::default(),
             account: Default::default(),
             agents: Default::default(),
+            terminal_apps: board.terminal_apps(),
         }
     }
 
@@ -337,7 +340,17 @@ pub const LINKS_CHOICES: [(next_board::LinksOpen, &str); 2] =
 
 /// The choices ←→ go round, as Swift's `cycled`; the rest stop at either end.
 pub fn wraps(id: &str) -> bool {
-    matches!(id, "general.links" | "terminals.on-exit" | "terminals.theme" | "appearance.pane-bar")
+    matches!(id, "general.links" | "terminals.on-exit" | "terminals.theme" | "appearance.pane-bar" | "terminals.app")
+}
+
+/// VEL-105 step 5b: "Open terminals in"'s choices, Pointman's own pane and the apps installed on this Mac (the Mac's
+/// picker lists only those), and which is picked: the settings file's, while it's installed, else the pane, as
+/// terminals then open (TerminalApp::chosen).
+pub fn terminal_app_choices(data: &Data, settings: &Settings) -> (Vec<next_board::TerminalApp>, usize) {
+    let apps = if data.terminal_apps.is_empty() { vec![next_board::TerminalApp::Pointman] } else { data.terminal_apps.clone() };
+    let picked = next_board::TerminalApp::chosen(&settings.terminal_app, &apps);
+    let current = apps.iter().position(|a| *a == picked).unwrap_or(0);
+    (apps, current)
 }
 
 /// A row that opens something (Return, Space or a click): Today's sections' editor.
@@ -863,15 +876,12 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::info(Some("terminals.list".into()), "None open", vec![], None));
             }
             out.push(Row::note("Open on your machines now, from all your devices. The Terminals screen shows one, and opens one like it here."));
-            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection):
-            // the app's is read-only, your terminal panes' settings change (←→)
+            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection),
+            // both changed by ←→: where terminals open is this Mac's (the settings file), your terminal panes' are core's
             out.push(Row::section("On this Mac"));
-            out.push(Row::info(
-                Some("terminals.app".into()),
-                "Open terminals in",
-                vec!["Terminals open in Pointman Next's own pane. Your own app isn't in Pointman Next yet.".into()],
-                Some(("Pointman".into(), Tone::Plain)),
-            ));
+            let (apps, current) = terminal_app_choices(data, settings);
+            let options = apps.iter().map(|a| a.name().to_string()).collect();
+            out.push(Row::stop("terminals.app", Kind::Choice { title: "Open terminals in".into(), options, current }));
             out.push(Row::note(
                 "In your own app, the terminal opens beside Pointman and stays linked: its pane shows where it is, and closing either closes both. It needs `pointman attach` on this Mac.",
             ));
@@ -1267,6 +1277,24 @@ mod tests {
             "# Terminal panes",
             "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
         ]);
+    }
+
+    #[test]
+    fn open_terminals_in_offers_the_apps_on_this_mac_and_picks_the_files() {
+        use next_board::TerminalApp;
+        let row = |data: &Data, app: &str| {
+            let s = Settings { terminal_app: app.into(), ..Settings::default() };
+            rows(Page::Terminals, data, &s, &Keys::builtin(), "/tmp/settings.toml").into_iter().find(|r| r.id.as_deref() == Some("terminals.app")).unwrap().kind
+        };
+        // a board that can't ask macOS: the pane only
+        let only = row(&Data::default(), "ghostty");
+        assert!(matches!(&only, Kind::Choice { title, options, current: 0 } if title == "Open terminals in" && options == &["Pointman"]), "{only:?}");
+        let data = Data { terminal_apps: vec![TerminalApp::Pointman, TerminalApp::Ghostty, TerminalApp::Terminal], ..Data::default() };
+        let mac = row(&data, "terminal");
+        assert!(matches!(&mac, Kind::Choice { options, current: 2, .. } if options == &["Pointman", "Ghostty", "Terminal"]), "{mac:?}");
+        assert!(matches!(row(&data, "kitty"), Kind::Choice { current: 0, .. }), "not installed: the pane, where it opens");
+        assert!(matches!(row(&data, "pointman"), Kind::Choice { current: 0, .. }));
+        assert!(wraps("terminals.app"), "←→ go round, as Swift's `cycled`");
     }
 
     #[test]
