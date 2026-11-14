@@ -10,6 +10,8 @@
 //!   - `slot.rs`: where a native view (a web page) goes, and what its owner must do (`NativeHost`). Not built here.
 //!   - `video.rs`: a video pane's pictures, drawn by GPUI (dd-files).
 //!   - `board_edit.rs`: a board pane's gestures, as Swift's: cards moved, ranked, opened, edited, commented on and made.
+//!   - `traces.rs`: a pane's trace blocks (a `waterfall`, a `traces` list), drawn by next-trace's views held here; what
+//!     they ask (a span's words, older traces, a picked trace's pane) goes to the pane's extension (VEL-103).
 //!   - this file: the view, its actions and its accessibility tree (node ids 130_000 to 139_999).
 //!
 //! Terminal and call panes are later waves: a tile for one says so. Sizes are rems, colours `palette(cx)`, data `Board`.
@@ -22,9 +24,10 @@ pub mod one;
 pub mod slot;
 pub mod web;
 pub mod tiles;
+pub mod traces;
 pub mod video;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -128,6 +131,10 @@ pub struct PanesView {
     call: Option<Entity<next_call::pane::CallView>>,
     /// each board pane's gestures: the card open, what's out and waiting its turn, the keys (board_edit.rs, VEL-103)
     boards: board_edit::Boards,
+    /// VEL-103: the views of the panes' trace blocks, by the pane's key and the block's name (traces.rs), and the next
+    /// one's place in the tree
+    held: RefCell<HashMap<(String, String), traces::Held>>,
+    next_embed: Cell<u64>,
 }
 
 /// What a pane panel asks of the window it's in.
@@ -138,6 +145,12 @@ pub enum PanesEvent {
     /// VEL-103: a credential block's Add: the app's store sheet on `form` (`label` filled in if the block gives a good
     /// one); once it's stored, the app calls `credential_added(pane, block)`
     Credential { form: next_board::ext_forms::ExtensionForm, label: Option<String>, pane: String, block: String },
+    /// VEL-103: a pane's trace popped out of its navigator (⌥↩, its button): this spec (`{extension, open: "trace",
+    /// target: {thread}}`) in a panel of its own, as Swift's TraceNavigator.popOut
+    Panel(serde_json::Map<String, serde_json::Value>),
+    /// VEL-103: what a pane's lists and files say, as a post's: a row's link (`Open`), a file tile (`OpenFile`). The
+    /// window opens it as it opens a post's
+    Post(PostEvent),
 }
 
 impl gpui::EventEmitter<PanesEvent> for PanesView {}
@@ -166,6 +179,15 @@ impl PanesView {
         posts.refresh = Rc::new(move |_, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
+        // VEL-103: a row's link, a file tile: up to the window, which opens it as a post's (PanesEvent::Post); after the
+        // update it came in, as a row pressed by keys says it from inside this view's
+        let weak = cx.entity().downgrade();
+        posts.on_event = Rc::new(move |e, cx| {
+            let weak = weak.clone();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |_, cx| cx.emit(PanesEvent::Post(e)));
+            });
+        });
         PanesView {
             board,
             tiles,
@@ -193,6 +215,8 @@ impl PanesView {
             before: vec![],
             call: None,
             boards: Default::default(),
+            held: Default::default(),
+            next_embed: Cell::new(0),
         }
     }
 }
@@ -670,45 +694,86 @@ impl PanesView {
                 let _ = key;
             }
             Some((key, Body::Blocks(lines), away)) => {
-                let none_state = PaneState::default();
-                let none_texts = HashMap::new();
-                let seen = self.seen.get(&id).cloned().unwrap_or_default();
-                let weak = cx.entity().downgrade();
-                let weak_g = cx.entity().downgrade();
-                let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
-                let forms = self.board.borrow().extension_forms();
-                let (ext, machine) = self.source(id);
-                let inp = inputs::InputDraw {
-                    state: self.inputs.get(&key).unwrap_or(&none_state),
-                    at: self.at.as_ref().filter(|(t, _)| *t == id).map(|(_, c)| c),
-                    texts: self.texts.get(&key).unwrap_or(&none_texts),
-                    seen: &seen,
-                    rects: &self.rects,
-                    node: A_CARD0 + s * 100,
-                    act: Rc::new(move |c, window, cx| {
-                        let _ = weak.update(cx, |v, cx| v.press(id, c, Some(window), cx));
-                    }),
-                    live: !away,
-                    vault: &vault,
-                    forms: &forms,
-                    source: (!ext.is_empty()).then_some((ext.as_str(), machine.as_deref())),
-                    gesture: Rc::new(move |g, window, cx| {
-                        let _ = weak_g.update(cx, |v, cx| v.gesture(id, g, window, cx));
-                    }),
+                // VEL-103: a pane's trace blocks have views of their own, given their blocks (traces.rs): one trace or
+                // the navigator fills the tile; compact traces alone are the Live pane; else they sit among the blocks
+                let shape = traces::whole(&lines);
+                let live: Vec<&pb::WaterfallView> = match &shape {
+                    Some(traces::Whole::Navigator { live, .. }) => live.clone(),
+                    _ => vec![],
                 };
-                let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
-                let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp };
-                main = main.child(
-                    div()
-                        .id(("tile-blocks", id as usize))
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .when(away, |d| d.opacity(0.55))
-                        .child(blocks::lines(&lines, &d)),
-                );
-                // a row's menu, over the tile (its items are its last controls)
-                main = main.children(self.menu_el(id, &p, &inp, cx));
+                let views = self.trace_views(&key, &lines, &live, cx);
+                match shape {
+                    Some(traces::Whole::Trace(_, name) | traces::Whole::Navigator { name, .. }) => {
+                        main = main.p_0().children(views.get(name).cloned().map(|v| div().size_full().when(away, |d| d.opacity(0.55)).child(v)));
+                    }
+                    Some(traces::Whole::Live(list)) => {
+                        let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
+                        let rows: Vec<AnyElement> = list
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (w, _))| {
+                                let w = w.clone();
+                                let compact = traces::compact(&p, &w);
+                                div()
+                                    .id(("trace-live", id as usize * 1000 + i))
+                                    .cursor_pointer()
+                                    .child(compact)
+                                    .on_click(cx.listener(move |v, _, _, _| v.open_whole(&w)))
+                                    .into_any_element()
+                            })
+                            .collect();
+                        main = main.child(
+                            div()
+                                .id(("tile-live", id as usize))
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .when(away, |d| d.opacity(0.55))
+                                .child(div().flex().flex_col().gap(pt(Space::M)).children(rows)),
+                        );
+                    }
+                    None => {
+                        let none_state = PaneState::default();
+                        let none_texts = HashMap::new();
+                        let seen = self.seen.get(&id).cloned().unwrap_or_default();
+                        let weak = cx.entity().downgrade();
+                        let weak_g = cx.entity().downgrade();
+                        let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
+                        let forms = self.board.borrow().extension_forms();
+                        let (ext, machine) = self.source(id);
+                        let inp = inputs::InputDraw {
+                            state: self.inputs.get(&key).unwrap_or(&none_state),
+                            at: self.at.as_ref().filter(|(t, _)| *t == id).map(|(_, c)| c),
+                            texts: self.texts.get(&key).unwrap_or(&none_texts),
+                            seen: &seen,
+                            rects: &self.rects,
+                            node: A_CARD0 + s * 100,
+                            act: Rc::new(move |c, window, cx| {
+                                let _ = weak.update(cx, |v, cx| v.press(id, c, Some(window), cx));
+                            }),
+                            live: !away,
+                            vault: &vault,
+                            forms: &forms,
+                            source: (!ext.is_empty()).then_some((ext.as_str(), machine.as_deref())),
+                            gesture: Rc::new(move |g, window, cx| {
+                                let _ = weak_g.update(cx, |v, cx| v.gesture(id, g, window, cx));
+                            }),
+                        };
+                        let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
+                        let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp, views: &views };
+                        main = main.child(
+                            div()
+                                .id(("tile-blocks", id as usize))
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .when(away, |d| d.opacity(0.55))
+                                .child(blocks::lines(&lines, &d)),
+                        );
+                        // a row's menu, over the tile (its items are its last controls)
+                        main = main.children(self.menu_el(id, &p, &inp, cx));
+                    }
+                }
             }
             Some((key, Body::Native(fmt), _)) => {
                 shown.insert(key.clone());
@@ -1675,12 +1740,38 @@ impl PanesView {
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &e.keystroke;
         let m = ks.modifiers;
+        // VEL-103: a pane's trace or navigator has the keys: its own came first; Esc it let through gives them back
+        if self.held_has_keys(window, cx) {
+            if ks.key == "escape" && !m.modified() {
+                window.focus(&self.focus);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        // ↩ on a pane that's one trace or the navigator gives it the keys
+        if ks.key == "enter"
+            && !m.modified()
+            && self.focus.is_focused(window)
+            && let Some(h) = self.focused_whole(cx)
+        {
+            window.focus(&h);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let typing = self.typing(window, cx);
         // on a checklist's row, ⌘⌫ deletes it and ⌥⌘↑ ⌥⌘↓ move it (Swift's PaneChecklist on the Mac)
         if !typing
             && let Some((tile, Control::Check { block, item })) = self.at.clone()
             && self.row_key(tile, &block, &item, ks, cx)
         {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // a card's description box: ⌘↩ saves it (its Return is a new line: board_edit.rs)
+        if m.platform && !(m.shift || m.control || m.alt || m.function) && ks.key == "enter" && self.board_body_save(window, cx) {
             cx.stop_propagation();
             cx.notify();
             return;
@@ -1790,6 +1881,7 @@ impl Render for PanesView {
             window.focus(&self.focus);
         }
         self.board_focus(window);
+        self.held_frame(cx);
         self.videos_drawn.borrow_mut().clear();
         let mut shown = HashSet::new();
         let area = match (self.call.clone(), self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned())) {
@@ -1828,6 +1920,10 @@ impl Screen for PanesView {
     }
 
     fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        // VEL-103: a pane's trace or navigator has the keys: its own answer, at its place (traces.rs)
+        if let Some(n) = self.held_focus(window, cx) {
+            return Some(n);
+        }
         // on a control (a box of its own has the keys while it's typed in): that control's node
         if self.focus.contains_focused(window, cx) {
             if let Some(n) = self.board_at_node().or_else(|| self.at_node()) {
@@ -1837,7 +1933,12 @@ impl Screen for PanesView {
         self.focus.is_focused(window).then_some(NodeId(A_TILE0 + place(self.tiles.focused) * 10 + T_TILE))
     }
 
-    fn fragment(&self, _cx: &App) -> Fragment {
+    fn focus_handles(&self, cx: &App) -> Vec<(NodeId, FocusHandle)> {
+        // VEL-103: the held trace views' filters and searches
+        self.held_handles(cx)
+    }
+
+    fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
         let mut root_children: Vec<NodeId> = vec![];
@@ -1941,6 +2042,11 @@ impl Screen for PanesView {
                         }
                     }
                 }
+                // VEL-103: its trace views drawn now, each its own nodes at its place (traces.rs)
+                for f in self.held_nodes(&tile_ident, cx) {
+                    kids.push(f.root);
+                    nodes.extend(f.nodes);
+                }
             }
             tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused, tile_ident));
         }
@@ -1968,6 +2074,10 @@ impl Screen for PanesView {
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        // VEL-103: a node of a pane's trace or navigator: that view's (traces.rs)
+        if let Some(done) = self.held_act(req, cx) {
+            return done;
+        }
         let id = req.target_node.0;
         if req.action == A11yAction::ShowContextMenu && (A_CARD0..A_BLOCK0).contains(&id) {
             // a row's menu (a checklist's, a list row's that offers swipe actions), beside it
@@ -2729,9 +2839,15 @@ mod tests {
         cx.simulate_keystrokes("space");
         assert_eq!(sent_but_more(&fx).len(), 1, "not sent again while it's out");
         answer(&fx, cx);
+        let heard = Rc::new(RefCell::new(Vec::<PanesEvent>::new()));
+        let h = heard.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &PanesEvent, _| h.borrow_mut().push(e.clone())).detach());
         tab_to(&v, row("inbox", "m2"), cx);
         cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         assert_eq!(sent_but_more(&fx).len(), 1, "its link opens; nothing goes to the extension");
+        // VEL-103: up to the window, which opens it as a post's link (it went nowhere before)
+        assert_eq!(*heard.borrow(), vec![PanesEvent::Post(PostEvent::Open("https://example.com/plan".into()))]);
     }
 
     #[gpui::test]
@@ -2941,6 +3057,60 @@ mod tests {
         let spec = spec.as_object().cloned().unwrap();
         let (v, cx) = cx.add_window_view(move |_, cx| PanesView::one(board, spec, cx));
         (v, fx, cx)
+    }
+
+    /// VEL-103: Trace's navigator pane fills its panel with the pane's list; a picked trace opens Trace's `trace` pane for
+    /// its thread, whose trace shows on the right; a span's card there asks that pane for its words, "Older traces" asks
+    /// the navigator's pane; and both views are in the panes' tree, at their places.
+    #[gpui::test]
+    fn trace_panes_are_the_navigator_and_its_picked_trace_and_ask_their_extension(cx: &mut TestAppContext) {
+        let (v, fx, cx) = lone(serde_json::json!({"extension": "trace", "open": "traces", "target": {}}), cx);
+        for _ in 0..3 {
+            draw(&v, cx);
+        }
+        let nav = v
+            .read_with(cx, |v, _| {
+                v.held.borrow().values().find_map(|h| match &h.view {
+                    traces::HeldView::Nav(n) => Some(n.clone()),
+                    traces::HeldView::Trace(_) => None,
+                })
+            })
+            .expect("the navigator fills the panel");
+        nav.read_with(cx, |n, _| {
+            assert!(n.is_pane());
+            assert_eq!(n.listed().len(), 14, "the pane's list");
+        });
+        nav.update(cx, |n, cx| n.open_selected(false, cx));
+        let asked = fx.borrow().panes_asked.last().cloned().expect("the picked trace's pane asked for");
+        assert_eq!(serde_json::Value::Object(asked), serde_json::json!({"extension": "trace", "open": "trace", "target": {"thread": 28818}}));
+        for _ in 0..2 {
+            draw(&v, cx);
+        }
+        let trace = nav.read_with(cx, |n, _| n.trace().clone());
+        trace.read_with(cx, |t, _| {
+            assert_eq!(t.block(), Some("fall"), "the trace pane's trace, on the right");
+            assert!(t.tree().is_some());
+        });
+        trace.update(cx, |t, cx| {
+            t.right(cx);
+            t.right(cx);
+            t.enter(cx);
+        });
+        let span = trace.read_with(cx, |t, _| t.card().map(str::to_string)).expect("a span's card");
+        let oldest = nav.read_with(cx, |n, _| n.oldest_end()).expect("ended traces listed");
+        // drawn to its end, the list may have asked already; asked again for the same, it's once
+        nav.update(cx, |n, cx| {
+            n.older(cx);
+        });
+        cx.run_until_parked();
+        let sent = fx.borrow().pane_inputs.clone();
+        assert!(sent.contains(&("pane_102".to_string(), PaneInput::OpenSpan { block: "fall".into(), span })), "its words, of the trace's pane: {sent:?}");
+        assert!(sent.contains(&("pane_101".to_string(), PaneInput::More { block: "traces".into(), before: traces::iso_ms(oldest) })), "{sent:?}");
+        draw(&v, cx);
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        let held: Vec<String> = frag.nodes.iter().filter(|(i, _)| i.0 >= traces::EMBED0).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert!(held.iter().any(|l| l == "Trace navigator"), "{held:?}");
+        assert!(held.iter().any(|l| l.starts_with("Trace: ")), "the trace on its right: {held:?}");
     }
 
     #[gpui::test]

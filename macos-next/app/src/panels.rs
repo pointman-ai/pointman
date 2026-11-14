@@ -1152,7 +1152,15 @@ impl Root {
                 let v = next_panes::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 // VEL-103: a credential block's Add, from any of its panes
-                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, _, cx| r.pane_credential(v, e, cx)).detach();
+                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_panes::PanesEvent, window, cx| match e {
+                    // VEL-103: a pane's trace popped out of its navigator: the extension's `trace` pane, a panel of its own
+                    next_panes::PanesEvent::Panel(spec) => {
+                        r.open_pane_panel(spec, None, window, cx);
+                    }
+                    next_panes::PanesEvent::Post(post) => r.pane_post(post, cx),
+                    _ => r.pane_credential(v, e, cx),
+                })
+                .detach();
                 Panel::Panes(v)
             }
             Kind::Terminal => return self.terminal_panel(None, window, cx),
@@ -2988,7 +2996,8 @@ impl Root {
 
     pub(super) fn watch_navigator(v: &Entity<next_trace::NavigatorView>, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_trace::NavigatorEvent, window, cx| {
-            let next_trace::NavigatorEvent::PopOut(thread) = e;
+            // the Traces screen's navigator lists core's traces: only a pane's (VEL-103) says the rest
+            let next_trace::NavigatorEvent::PopOut(thread) = e else { return };
             r.pop_out_trace(thread.clone(), window, cx);
         })
         .detach();
@@ -3086,9 +3095,25 @@ impl Root {
                 r.close_pane_tile(tile, window, cx);
             }
             e @ next_panes::PanesEvent::Credential { .. } => r.pane_credential(v, e, cx),
+            // VEL-103: a pane's trace popped out of its navigator: the extension's `trace` pane, a panel of its own
+            next_panes::PanesEvent::Panel(spec) => {
+                r.open_pane_panel(spec, None, window, cx);
+            }
+            next_panes::PanesEvent::Post(post) => r.pane_post(post, cx),
         })
         .detach();
         Panel::Pane(v, thread)
+    }
+
+    /// VEL-103: a pane's row link or file tile, opened as a post's (a profile's posts do the same: task_panels.rs).
+    pub(super) fn pane_post(&mut self, e: &next_posts::ctx::PostEvent, cx: &mut Context<Self>) {
+        match e {
+            next_posts::ctx::PostEvent::Open(link) => {
+                self.open_link(link, cx);
+            }
+            next_posts::ctx::PostEvent::OpenFile { file, version } => self.open_post_file(file, version.clone(), None, cx),
+            _ => {}
+        }
     }
 
     /// VEL-103: a pane's credential block's Add: the store sheet on its extension's form; once it's in, that pane's view
@@ -3296,6 +3321,8 @@ impl Root {
                 window.focus(&r.focus);
                 cx.notify();
             }
+            // only a pane's trace asks for a span's words (VEL-103); a thread's has them from core
+            next_trace::trace::TraceEvent::OpenSpan(_) => {}
         })
         .detach();
         Panel::Trace(v, thread)
