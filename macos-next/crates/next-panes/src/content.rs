@@ -13,13 +13,32 @@ pub struct Card {
     pub title: String,
     pub owner: Option<String>,
     pub priority: Option<String>,
+    /// one of the six columns' categories (`COLUMNS`)
     pub category: String,
+    /// the tool's own state ("In QA"), which a card shows when its column's title doesn't say it
+    pub state: String,
 }
 
+impl Card {
+    /// What a card says of its state (Swift's `state(of:)`): the tool's own, when its column's title doesn't say it
+    /// already ("In QA" in In review; nothing for "In Progress" in In progress).
+    pub fn own_state(&self) -> Option<&str> {
+        let column = column_title(&self.category).unwrap_or_default();
+        (!self.state.is_empty() && !self.state.eq_ignore_ascii_case(column)).then_some(self.state.as_str())
+    }
+}
+
+/// A column of a board: one of the six categories every tool's states map onto (Swift's ProjectColumn), its cards,
+/// and the state a card dropped or made in it goes to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
+    /// its title: "In progress"
     pub name: String,
+    /// its category: "active"
     pub category: String,
+    /// the first of the tool's states in its category: where a card moved or made here goes; None when the tool has
+    /// none there (a column shown only for the cards in it)
+    pub to: Option<String>,
     pub cards: Vec<Card>,
 }
 
@@ -27,46 +46,78 @@ pub struct Column {
 pub struct BoardView {
     pub project: String,
     pub columns: Vec<Column>,
+    /// the tool's states, in its order: (name, category)
+    pub states: Vec<(String, String)>,
+}
+
+impl BoardView {
+    /// a state's category, as the tool lists it
+    pub fn category_of(&self, state: &str) -> Option<&str> {
+        self.states.iter().find(|(n, _)| n == state).map(|(_, c)| c.as_str())
+    }
+}
+
+/// The six columns a board shows, in order (Swift's ProjectColumn): each category of projects.md's seven but
+/// dropped, with its title.
+pub const COLUMNS: [(&str, &str); 6] =
+    [("triage", "Triage"), ("backlog", "Backlog"), ("todo", "Todo"), ("active", "In progress"), ("review", "In review"), ("done", "Done")];
+
+/// a category's column title: "In progress" for active; None for dropped or one the board doesn't know
+pub fn column_title(category: &str) -> Option<&'static str> {
+    COLUMNS.iter().find(|(c, _)| *c == category).map(|(_, t)| *t)
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// A board pane's content (docs/dev/panes.md, "Boards"): states are the columns, in order; an item's `state` says
-/// its column; a state no item names is an empty column, and an item in a state nobody listed gets one after.
+/// A board pane's content (docs/dev/panes.md, "Boards"), as Swift's PaneBoard lays it: a column per category, not
+/// per state, so a Linear team's board looks like the MB board. A card goes in its `category`'s column (else its
+/// state's); a task-level card only, in the node's order; dropped or unknown, it doesn't show. The columns that show:
+/// each a state maps onto, and any with cards (all of them while the tool lists no states); Triage only while
+/// something's in it.
 pub fn board_view(board: &Value) -> BoardView {
-    let mut columns: Vec<Column> = board
+    let states: Vec<(String, String)> = board
         .get("states")
         .and_then(|s| s.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| {
-                    Some(Column { name: text(s, "name")?, category: text(s, "category").unwrap_or_default(), cards: vec![] })
-                })
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(|s| Some((text(s, "name")?, text(s, "category")?))).collect())
         .unwrap_or_default();
+    let mut lanes: Vec<Vec<Card>> = vec![vec![]; COLUMNS.len()];
+    let mut seen = std::collections::HashSet::new();
     for item in board.get("items").and_then(|i| i.as_array()).into_iter().flatten() {
-        let state = text(item, "state").unwrap_or_default();
-        let card = Card {
-            id: text(item, "id").unwrap_or_default(),
+        let Some(id) = text(item, "id") else { continue };
+        if text(item, "level").is_some_and(|l| l != "task") || !seen.insert(id.clone()) {
+            continue;
+        }
+        let state = text(item, "state");
+        let category = text(item, "category")
+            .or_else(|| state.as_ref().and_then(|s| states.iter().find(|(n, _)| n == s).map(|(_, c)| c.clone())))
+            .unwrap_or_default();
+        let Some(lane) = COLUMNS.iter().position(|(c, _)| *c == category) else { continue };
+        lanes[lane].push(Card {
+            id,
             reference: text(item, "ref").unwrap_or_default(),
             title: text(item, "title").unwrap_or_default(),
             owner: text(item, "owner"),
             priority: text(item, "priority"),
-            category: text(item, "category").unwrap_or_default(),
-        };
-        match columns.iter_mut().find(|c| c.name == state) {
-            Some(c) => c.cards.push(card),
-            None => columns.push(Column { name: state, category: card.category.clone(), cards: vec![card] }),
-        }
+            state: state.unwrap_or_else(|| COLUMNS[lane].1.to_string()),
+            category,
+        });
     }
+    let columns = COLUMNS
+        .iter()
+        .zip(lanes)
+        .filter_map(|((category, title), cards)| {
+            let to = states.iter().find(|(_, c)| c == category).map(|(n, _)| n.clone());
+            let shows = if *category == "triage" { !cards.is_empty() } else { states.is_empty() || to.is_some() || !cards.is_empty() };
+            shows.then(|| Column { name: title.to_string(), category: category.to_string(), to, cards })
+        })
+        .collect();
     let project = board
         .get("project")
         .and_then(|p| text(p, "title").or_else(|| text(p, "key")))
         .unwrap_or_default();
-    BoardView { project, columns }
+    BoardView { project, columns, states }
 }
 
 /// The kinds a pane's block comes in: the Swift app's `PaneBlock.Kind`, each carried by a family of blocks.proto
@@ -406,29 +457,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_board_is_its_states_as_columns_with_the_items_in_them() {
+    fn a_board_is_a_column_per_category_with_the_items_in_them() {
         let v = serde_json::json!({
             "project": {"key": "VEL", "title": "Velocity"},
-            "states": [{"name": "Todo", "category": "unstarted"}, {"name": "Done", "category": "completed"}],
+            "states": [{"name": "Todo", "category": "todo"}, {"name": "In QA", "category": "review"},
+                       {"name": "Code review", "category": "review"}, {"name": "Done", "category": "done"}],
             "items": [
-                {"id": "a", "ref": "VEL-1", "title": "One", "state": "Todo", "owner": "james"},
+                {"id": "a", "ref": "VEL-1", "title": "One", "state": "Todo", "category": "todo", "owner": "james"},
                 {"id": "b", "ref": "VEL-2", "title": "Two", "state": "Todo"},
-                {"id": "c", "ref": "VEL-3", "title": "Three", "state": "Review", "category": "review"}]});
+                {"id": "c", "ref": "VEL-3", "title": "Three", "state": "Code review", "category": "review"},
+                {"id": "d", "ref": "VEL-4", "title": "Four", "state": "Started", "category": "active"},
+                {"id": "e", "ref": "VEL-5", "title": "Five", "state": "Triage", "category": "triage"},
+                {"id": "f", "ref": "VEL-6", "title": "Gone", "state": "Canceled", "category": "dropped"},
+                {"id": "g", "ref": "VEL-7", "title": "A sub-issue", "level": "subtask", "state": "Todo", "category": "todo"},
+                {"id": "a", "ref": "VEL-1", "title": "One again", "state": "Done", "category": "done"}]});
         let b = board_view(&v);
         assert_eq!(b.project, "Velocity");
         let names: Vec<_> = b.columns.iter().map(|c| (c.name.as_str(), c.cards.len())).collect();
-        assert_eq!(names, [("Todo", 2), ("Done", 0), ("Review", 1)], "a state nobody listed gets a column after");
-        assert_eq!(b.columns[0].cards[0].owner.as_deref(), Some("james"));
-        assert_eq!(b.columns[0].cards[1].owner, None);
+        assert_eq!(
+            names,
+            [("Triage", 1), ("Todo", 2), ("In progress", 1), ("In review", 1), ("Done", 0)],
+            "Triage for its card, In progress for its card though no state maps there, no Backlog; dropped, sub-issues \
+             and a repeated id don't show"
+        );
+        assert_eq!(b.columns[1].cards[0].owner.as_deref(), Some("james"));
+        assert_eq!(b.columns[1].cards[1].category, "todo", "no category of its own: its state's");
+        // where a card moved or made in a column goes: the first of the tool's states in its category
+        let to: Vec<_> = b.columns.iter().map(|c| c.to.as_deref()).collect();
+        assert_eq!(to, [None, Some("Todo"), None, Some("In QA"), Some("Done")]);
+        assert_eq!(b.category_of("Code review"), Some("review"));
+        // a card says its own state only when its column's title doesn't
+        assert_eq!(b.columns[3].cards[0].own_state(), Some("Code review"));
+        assert_eq!(b.columns[1].cards[0].own_state(), None);
+        // a tool that lists no states: every column but Triage
+        let bare = board_view(&serde_json::json!({"items": []}));
+        assert_eq!(bare.columns.iter().map(|c| c.category.as_str()).collect::<Vec<_>>(), ["backlog", "todo", "active", "review", "done"]);
     }
 
     #[test]
     fn linear_in_the_fixture_is_a_board_of_four_columns() {
         let panes = next_board::fixture().borrow().panes();
         let Body::Board(b) = body(&panes[0]) else { panic!("a board") };
-        assert_eq!(b.columns.len(), 4);
-        assert_eq!(b.columns[2].name, "In Progress");
+        let names: Vec<_> = b.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Backlog", "Todo", "In progress", "Done"], "the six's titles, not Linear's own");
+        assert_eq!(b.columns[2].to.as_deref(), Some("In Progress"), "a move there goes to Linear's state");
         assert_eq!(b.columns[2].cards.len(), 2);
+        assert_eq!(b.columns[2].cards[0].own_state(), None, "In Progress is In progress");
     }
 
     #[test]

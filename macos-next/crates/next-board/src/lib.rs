@@ -2510,12 +2510,12 @@ impl Board for FixtureBoard {
 
     fn panes(&self) -> Vec<Pane> {
         let items: Vec<Value> = [
-            ("VEL-29", "Rewrite the Mac app on GPUI", "In Progress", "started", "velocity", "high"),
-            ("VEL-30", "Keys and menus", "In Progress", "started", "james", "medium"),
-            ("VEL-31", "Themes and zoom", "Todo", "unstarted", "james", "medium"),
-            ("VEL-32", "Accessibility tree", "Todo", "unstarted", "vel23", "low"),
+            ("VEL-29", "Rewrite the Mac app on GPUI", "In Progress", "active", "velocity", "high"),
+            ("VEL-30", "Keys and menus", "In Progress", "active", "james", "medium"),
+            ("VEL-31", "Themes and zoom", "Todo", "todo", "james", "medium"),
+            ("VEL-32", "Accessibility tree", "Todo", "todo", "vel23", "low"),
             ("VEL-33", "Web and video panes", "Backlog", "backlog", "vel29-risks", "high"),
-            ("VEL-28", "Spike: thread view", "Done", "completed", "vel23", "medium"),
+            ("VEL-28", "Spike: thread view", "Done", "done", "vel23", "medium"),
         ]
         .iter()
         .enumerate()
@@ -2527,8 +2527,9 @@ impl Board for FixtureBoard {
         let linear = json!({"id": "pane_1", "extension": {"id": "linear"}, "open": "board", "title": "Linear", "state": "STATE_OPEN",
             "format": "PANE_FORMAT_BOARD", "snapshot": {"format": "PANE_FORMAT_BOARD", "title": "Linear", "board": {
                 "project": {"key": "VEL", "title": "Velocity", "leading_tool": "linear"},
-                "states": [{"name": "Backlog", "category": "backlog"}, {"name": "Todo", "category": "unstarted"},
-                           {"name": "In Progress", "category": "started"}, {"name": "Done", "category": "completed"}],
+                // Linear's own state names; their categories are projects.md's, as the extension's tracker.toml maps them
+                "states": [{"name": "Backlog", "category": "backlog"}, {"name": "Todo", "category": "todo"},
+                           {"name": "In Progress", "category": "active"}, {"name": "Done", "category": "done"}],
                 "items": items}}});
         let text = |id: &str, md: &str, level: Option<i32>| {
             let mut t = json!({"markdown": md});
