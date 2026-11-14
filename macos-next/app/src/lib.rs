@@ -89,6 +89,15 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "settings-vault-item" => SETTINGS_VAULT_ITEM,
         "settings-pair" => SETTINGS_PAIR,
         "needs-you-card" => NEEDS_YOU_CARD,
+        // VEL-105: Settings on Agents; on Machines with a keep-awake time's editor open; on Terminals (its Open terminals
+        // in); an agent's profile beside the Inbox's first thread (@velocity, the fixture's agent with settings), that
+        // with Edit how it runs over it, and your own profile
+        "settings-agents" => SETTINGS_AGENTS,
+        "settings-awake" => SETTINGS_AWAKE,
+        "settings-terminals" => SETTINGS_TERMINALS,
+        "profile-agent" => PROFILE_AGENT,
+        "profile-agent-edit" => PROFILE_AGENT_EDIT,
+        "profile-me" => PROFILE_ME,
         _ => return None,
     })
 }
@@ -105,6 +114,16 @@ const SETTINGS_VAULT_ITEM: &str = "settings.open.vault_item";
 const SETTINGS_PAIR: &str = "settings.open.pair";
 /// `needs-you-card`: Needs you with its first approval's card picked
 const NEEDS_YOU_CARD: &str = "needs_you.card.staged";
+/// VEL-105: `settings-agents`, `settings-awake`, `settings-terminals`
+const SETTINGS_AGENTS: &str = "settings.open.agents";
+const SETTINGS_AWAKE: &str = "settings.open.awake_time";
+const SETTINGS_TERMINALS: &str = "settings.open.terminals";
+/// VEL-105: `profile-agent`, `profile-agent-edit`, `profile-me`
+const PROFILE_AGENT: &str = "profile.agent.staged";
+const PROFILE_AGENT_EDIT: &str = "profile.agent_edit.staged";
+const PROFILE_ME: &str = "profile.me.staged";
+/// the agent the profile values show: the fixture's with settings
+pub const PROFILE_AGENT_HANDLE: &str = "velocity";
 
 /// The Settings page a launch value opens on, and what over it.
 fn settings_at(action: &str) -> Option<(next_settings::pages::Page, Option<next_settings::Then>)> {
@@ -114,6 +133,9 @@ fn settings_at(action: &str) -> Option<(next_settings::pages::Page, Option<next_
         SETTINGS_SECURITY => (Page::Security, None),
         SETTINGS_VAULT_ITEM => (Page::Security, Some(Then::VaultItem)),
         SETTINGS_PAIR => (Page::Account, Some(Then::Pair)),
+        SETTINGS_AGENTS => (Page::Agents, None),
+        SETTINGS_AWAKE => (Page::Machines, Some(Then::AwakeTime)),
+        SETTINGS_TERMINALS => (Page::Terminals, None),
         _ => return None,
     })
 }
@@ -144,6 +166,10 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
     }
     if action == NEEDS_YOU_CARD {
         return root.pick_first_card(window, cx);
+    }
+    if matches!(action, PROFILE_AGENT | PROFILE_AGENT_EDIT | PROFILE_ME) {
+        let who = (action != PROFILE_ME).then_some(PROFILE_AGENT_HANDLE);
+        return root.profile_at_launch(who, action == PROFILE_AGENT_EDIT, window, cx);
     }
     if action == ASSET_PANEL {
         for step in ["go.inbox", "list.first"] {
@@ -428,6 +454,48 @@ mod open_tests {
         assert_eq!(settings_pages(cx), [Some(Page::Account)]);
         let v = cx.update(|_, cx| cx.windows().iter().find_map(|w| w.downcast::<next_settings::SettingsView>()).unwrap());
         assert_eq!(cx.update(|_, cx| v.read(cx).map(|v| v.pair_sheet_open()).ok()), Some(true));
+    }
+
+    /// VEL-105: Settings on Agents, on Machines (a keep-awake time's editor waits for the machine's schedule), and on
+    /// Terminals.
+    #[gpui::test]
+    fn settings_agents_opens_settings_there(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings-agents");
+        assert_eq!(settings_pages(cx), [Some(next_settings::pages::Page::Agents)]);
+    }
+
+    #[gpui::test]
+    fn settings_awake_opens_settings_on_machines(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings-awake");
+        assert_eq!(settings_pages(cx), [Some(next_settings::pages::Page::Machines)]);
+    }
+
+    #[gpui::test]
+    fn settings_terminals_opens_settings_there(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings-terminals");
+        assert_eq!(settings_pages(cx), [Some(next_settings::pages::Page::Terminals)]);
+    }
+
+    /// VEL-105: @velocity's profile beside the Inbox's first thread, with Edit how it runs over it; your own profile.
+    #[gpui::test]
+    fn profile_agent_edit_opens_the_profile_and_its_editor(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "profile-agent-edit");
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Agent));
+            assert_eq!(r.sheet_title(), "How @velocity runs");
+        });
+    }
+
+    #[gpui::test]
+    fn profile_me_opens_your_profile(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "profile-me");
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| assert!(r.sheet.is_none(), "nothing over it"));
     }
 
     /// VEL-105: Needs you with its first approval's card picked, where Return and ⌫ go.
