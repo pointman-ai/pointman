@@ -1,9 +1,9 @@
 //! A web page in a panel (VEL-85): Swift's PagePane in a Tiles panel (ios/MessageBoard/Support/Docs.swift), for a page
 //! an agent opens beside the thread (`open_pane(page=…)`, a layout's `{kind: "page", url, thread}`). Its bar: the
-//! page's title (else its host) and, while it loads, Loading…; then the page before (when there is one), Reload, and
-//! Open in Browser. Under it the page itself, a WKWebView (next-panes' web.rs), placed in the panel each frame, hidden
-//! with it and under GPUI's menus. The page takes the keys with its panel's focus, and a click in it gives its panel
-//! the focus (`PageEvent::Clicked`).
+//! page's title (else its host) and, while it loads, Loading… (not while the middle says "Opening <host>…"); then the
+//! page before (when there is one), Reload, and Open in Browser. Under it the page itself, a WKWebView (next-panes'
+//! web.rs), placed in the panel each frame, hidden with it and under GPUI's menus. The page takes the keys with its
+//! panel's focus, and a click in it gives its panel the focus (`PageEvent::Clicked`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -46,6 +46,11 @@ pub const HELD_WHY: &str = "Not loaded yet: last time the app stopped responding
 /// What a page panel says when its page couldn't open: its host, else where it was asked to go.
 pub fn couldnt_open(url: &str) -> String {
     format!("Couldn't open {}.", host(url).unwrap_or_else(|| url.to_string()))
+}
+
+/// What a page panel says while its page opens, before anything's drawn: its host, else where it was asked to go.
+pub fn opening(url: &str) -> String {
+    format!("Opening {}…", host(url).unwrap_or_else(|| url.to_string()))
 }
 
 /// What a page panel tells the window.
@@ -314,6 +319,11 @@ impl PagePanel {
         self.edge
     }
 
+    /// Whether the middle says "Opening <host>…": its page hasn't drawn, isn't held and hasn't failed.
+    pub fn opening(&self) -> bool {
+        !self.shown.painted && self.shown.failed.is_none() && !self.page.is_held()
+    }
+
     /// its first load failed, as WebKit would say (for the window's tests, which have no web view)
     #[cfg(test)]
     pub(crate) fn fail_for_test(&mut self, why: &'static str) {
@@ -403,7 +413,8 @@ impl Render for PagePanel {
             .typed(TypeStyle::Callout, &p)
             .child(icon("doc.richtext").color(p.dim))
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(title))
-            .children(self.shown.loading.then(|| div().flex_none().text_color(p.dim).child("Loading…")))
+            // one word for one state: while the middle says "Opening <host>…", the bar shows only the host
+            .children((self.shown.loading && !self.opening()).then(|| div().flex_none().text_color(p.dim).child("Loading…")))
             .child(div().flex_1().min_w(pt(Space::S)))
             .children(self.shown.back.then(|| self.button("page-back", A_PAGE_BACK, "chevron.backward", BACK_TIP, cx, |v, _| v.back())))
             .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", if self.page.is_held() { "Load" } else { RELOAD_TIP }, cx, |v, _| v.reload()))
@@ -485,7 +496,18 @@ impl Render for PagePanel {
                         })),
                 )
         } else {
-            div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())))
+            // wrapped in the panel's width, as the failed page's lines are, not cut off at both sides
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .px(pt(Space::L))
+                .text_color(p.dim)
+                .typed(TypeStyle::Callout, &p)
+                .child(div().max_w_full().text_center().child(opening(&self.url)))
         };
         let slot = div()
             .id("page-slot")
@@ -725,6 +747,16 @@ mod tests {
         };
         cx.update(|window, cx| window.draw(cx).clear());
         assert!(node(&v, cx, A_PAGE_RETRY).is_none(), "loading: no Reload under the line");
+        // one word for opening: the middle's line, and the bar shows the host without Loading… beside it
+        assert_eq!(opening("https://example.com/a"), "Opening example.com…");
+        v.update(cx, |v, _| v.shown.loading = true);
+        assert!(v.read_with(cx, |v, _| v.opening()), "nothing drawn, not failed, not held");
+        v.update(cx, |v, _| v.shown.painted = true);
+        assert!(!v.read_with(cx, |v, _| v.opening()), "drawn: a later load's Loading… is the bar's again");
+        v.update(cx, |v, _| {
+            v.shown.painted = false;
+            v.shown.loading = false;
+        });
         v.update(cx, |v, cx| {
             v.shown.failed = web::failed_why("NSURLErrorDomain", -1003);
             cx.notify();

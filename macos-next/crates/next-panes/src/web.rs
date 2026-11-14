@@ -448,7 +448,9 @@ mod mac {
                 let app_scheme = scheme.as_ref().is_some_and(|s| !unsafe { WKWebView::handlesURLScheme(s, self.mtm()) });
                 let new_window = unsafe { action.targetFrame() }.is_none();
                 let tapped = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
-                match link_goes(app_scheme, new_window, tapped) {
+                let goes = link_goes(app_scheme, new_window, tapped);
+                note(|| format!("{goes:?} for {}", url.as_ref().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default()));
+                match goes {
                     LinkGoes::App => {
                         handler.call((WKNavigationActionPolicy::Cancel,));
                         if let Some(u) = url {
@@ -467,6 +469,7 @@ mod mac {
             /// A load starts (Reload, a link): a failure before it is no longer what the panel says.
             #[unsafe(method(webView:didStartProvisionalNavigation:))]
             fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                note(|| "load started".into());
                 if let Some(p) = page_of(web) {
                     p.failed.set(None);
                 }
@@ -475,6 +478,7 @@ mod mac {
             /// The page's content has started to come: from now it draws the page, not a blank white view.
             #[unsafe(method(webView:didCommitNavigation:))]
             fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                note(|| "committed: it draws from now".into());
                 if let Some(p) = page_of(web) {
                     p.painted.set(true);
                 }
@@ -482,16 +486,19 @@ mod mac {
 
             #[unsafe(method(webView:didFinishNavigation:))]
             fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                note(|| "finished".into());
                 loaded(web, true);
             }
 
             #[unsafe(method(webView:didFailNavigation:withError:))]
-            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
+            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+                note(|| format!("failed after it came: {}", error_words(error)));
                 loaded(web, false);
             }
 
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
             fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+                note(|| format!("failed before anything came: {}", error_words(error)));
                 // before anything came: the panel would go on saying "Opening…", so it says it couldn't
                 if let Some(p) = page_of(web).filter(|p| !p.painted.get())
                     && let Some(why) = failed_why(&error.domain().to_string(), error.code())
@@ -499,6 +506,16 @@ mod mac {
                     p.failed.set(Some(why));
                 }
                 loaded(web, false);
+            }
+
+            /// WebKit's process for the page stopped (it crashed, or macOS ended it). Before anything came the panel
+            /// would say "Opening…" for good, so it says it couldn't open, with Reload.
+            #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+            fn process_ended(&self, web: &WKWebView) {
+                note(|| "its web process stopped".into());
+                if let Some(p) = page_of(web).filter(|p| !p.painted.get()) {
+                    p.failed.set(Some(""));
+                }
             }
         }
 
@@ -537,6 +554,17 @@ mod mac {
         if ok && page_of(web).is_some() {
             loads::clear();
         }
+    }
+
+    /// For POINTMAN_NEXT_AX_TRACE: each step of a page's loading, so a page that never draws says where it stopped.
+    fn note(line: impl FnOnce() -> String) {
+        if tracing() {
+            eprintln!("page: {}", line());
+        }
+    }
+
+    fn error_words(error: &NSError) -> String {
+        format!("{} {}", error.domain(), error.code())
     }
 
     define_class!(
@@ -751,6 +779,7 @@ mod mac {
                 web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 if !self.held.get() {
                     let url = self.url.borrow().clone();
+                    note(|| format!("made, loading {url}"));
                     load(&web, &url);
                 }
                 let clip = NSView::initWithFrame(NSView::alloc(mtm), rect((0., 0., 1., 1.)));
@@ -872,6 +901,7 @@ mod mac {
                 return; // the page Load loads
             }
             let Some(w) = self.web() else { return };
+            note(|| format!("sent to {url}"));
             unsafe { w.stopLoading() };
             load(&w, url);
         }
@@ -1053,6 +1083,7 @@ mod mac {
                 {
                     w.makeFirstResponder(Some(&v.gpui));
                 }
+                note(|| format!("gone (drawn: {})", self.painted.get()));
                 unsafe { v.web.stopLoading() };
                 v.clip.removeFromSuperview();
             }
