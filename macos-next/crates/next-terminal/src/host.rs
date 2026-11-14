@@ -53,6 +53,8 @@ pub enum Event {
     Exited(i32),
     /// a key went to Ghostty (for the self-test's count)
     Key { keycode: u16, text: String, mods: u32 },
+    /// the node's word on who may read or type in it (the board's stream's, not Ghostty's)
+    Driver(Option<next_board::TermDriver>),
 }
 
 /// Where Ghostty's bytes go and come from: a local pty here (pty.rs), the node's stream in the app.

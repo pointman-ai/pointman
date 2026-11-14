@@ -70,6 +70,10 @@ pub const P_MENU_ZOOM: u64 = 31;
 pub const P_MENU_EVEN: u64 = 32;
 /// an agent's session's Take Over or Give Back, on its terminal panel's strip
 pub const P_KEYS: u64 = 33;
+/// dd-panes-term (VEL-103): a terminal panel's ⋯ menu rows for an agent in its shell: Take Back from @x, or Let an Agent
+/// Read… and Let an Agent Type… (terminals::panel_hand_over), in order
+pub const P_MENU_HAND0: u64 = 37;
+pub const P_MENU_HAND1: u64 = 38;
 /// the panel's bar (VEL-75's panel headers, a: one bar)
 pub const P_BAR: u64 = 34;
 /// with the bar shown on hover (`app.panes.bar`), the band at the panel's top where the pointer shows it
@@ -2409,6 +2413,24 @@ impl Root {
 
     /// The strip's ⋯ menu (Swift's strip Menu): Zoom or Unzoom, and Even Out. Drawn over everything (a terminal under it
     /// too), closed by a click elsewhere.
+    /// dd-panes-term (VEL-103): a terminal panel's ⋯ menu rows for an agent in its shell (at most two)
+    fn hand_over_rows(&self, tile: TileId, cx: &gpui::App) -> Vec<(terminals::HandOver, String)> {
+        match self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k)) {
+            Some(Panel::Terminal(v, _)) => terminals::panel_hand_over(v, cx).into_iter().take(2).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// dd-panes-term (VEL-103): one of those rows, on that panel's shell
+    fn hand_over(&mut self, tile: TileId, what: terminals::HandOver, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Panel::Terminal(v, _)) = self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k)) else { return false };
+        let v = v.clone();
+        match what {
+            terminals::HandOver::TakeBack => self.take_back_terminal(Some(v), window, cx),
+            terminals::HandOver::Let(mode) => self.let_agent(Some(mode), Some(v), window, cx),
+        }
+    }
+
     fn panel_menu(&self, id: TileId, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let item = |name: &'static str, part: u64, label: &'static str| {
@@ -2425,6 +2447,30 @@ impl Root {
                 .child(label)
         };
         let zoomed = self.panels.tiles.zoomed == Some(id);
+        // dd-panes-term (VEL-103): a terminal panel's shell let to an agent, or taken back (TerminalHandOverItems)
+        let mut hand = vec![];
+        for (i, (what, label)) in self.hand_over_rows(id, cx).into_iter().enumerate() {
+            hand.push(
+                div()
+                    .id(("panel-menu-hand", id as usize * 2 + i))
+                    .relative()
+                    .px(pt(Space::M))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CHIP))
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                    .child(track(&self.rects, panel_node(id, P_MENU_HAND0 + i as u64)))
+                    .child(label)
+                    .on_click(cx.listener(move |r, _, window, cx| {
+                        r.panels.panel_menu = None;
+                        r.panels.tiles.focus(id);
+                        r.hand_over(id, what, window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
         let menu = div()
             .id(("panel-menu-list", id as usize))
             .absolute()
@@ -2468,6 +2514,7 @@ impl Root {
                 r.run_panels("panels.even", window, cx);
                 cx.notify();
             })))
+            .children(hand)
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
                 if r.panels.panel_menu.take().is_some() {
                     cx.notify();
@@ -2828,8 +2875,13 @@ impl Root {
             };
             let zoom = if self.panels.tiles.zoomed == Some(id) { "Unzoom" } else { "Zoom" };
             let split = if self.bar_narrow(id) { Role::MenuItem } else { Role::Button };
+            let hand = self.hand_over_rows(id, cx);
+            let hand_label = |i: usize| hand.get(i).map(|(_, l)| l.clone()).unwrap_or_default();
             let buttons = [
                 (P_KEYS, Role::Button, keys.unwrap_or_default()),
+                // dd-panes-term (VEL-103): drawn only while the menu's open, as its other items
+                (P_MENU_HAND0, Role::MenuItem, hand_label(0)),
+                (P_MENU_HAND1, Role::MenuItem, hand_label(1)),
                 // a narrow bar's are in its ⋯ menu (VEL-75)
                 (P_SPLIT_RIGHT, split, "Split right".to_string()),
                 (P_SPLIT_DOWN, split, "Split down".to_string()),
@@ -3542,6 +3594,12 @@ impl Root {
             P_MENU_EVEN => {
                 self.panels.panel_menu = None;
                 self.run_panels("panels.even", window, cx)
+            }
+            P_MENU_HAND0 | P_MENU_HAND1 => {
+                let Some((what, _)) = self.hand_over_rows(tile, cx).into_iter().nth((part - P_MENU_HAND0) as usize) else { return false };
+                self.panels.panel_menu = None;
+                self.panels.tiles.focus(tile);
+                self.hand_over(tile, what, window, cx)
             }
             P_KEYS => {
                 let Some(Panel::Terminal(v, _)) = self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k)) else { return false };

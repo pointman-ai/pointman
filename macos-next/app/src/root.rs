@@ -1783,6 +1783,16 @@ impl Root {
             "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
+            // dd-panes-term (VEL-103): ⌃⌘A's picker over the shell, the thread's agents first; Take Back, from the
+            // terminal with the keys, else the focused terminal panel's
+            "terminal.let_agent" => {
+                let panel = self.menu_terminal_panel(window, cx);
+                self.let_agent(None, panel, window, cx)
+            }
+            "terminal.take_back" => {
+                let panel = self.menu_terminal_panel(window, cx);
+                self.take_back_terminal(panel, window, cx)
+            }
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
@@ -1830,6 +1840,58 @@ impl Root {
         self.open_item(ix);
         self.items_list.scroll_to_reveal_item(ix);
         true
+    }
+
+    /// dd-panes-term (VEL-103): Let an Agent into the Terminal… (⌃⌘A; `only` from a terminal panel's Let an Agent Read…
+    /// or Type…): its picker over the shell, offering the open thread's agents first (terminals::hand_over_agents). The
+    /// status says why not.
+    pub(crate) fn let_agent(
+        &mut self,
+        only: Option<next_board::DriverMode>,
+        panel: Option<Entity<crate::terminals::TerminalPanel>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let agents = {
+            let b = self.board.borrow();
+            let posts = self.current_thread().map(|t| b.posts(&t)).unwrap_or_default();
+            crate::terminals::hand_over_agents(&b.members(), &posts)
+        };
+        let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
+        match self.terminals.let_agent(agents, only, panel.as_ref(), on, other, window, cx) {
+            Ok(()) => {
+                self.status.clear();
+                true
+            }
+            Err(why) => {
+                self.status = why;
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Take Back the Terminal, from `panel`'s shell, else the terminal with the keys, else the one on screen.
+    pub(crate) fn take_back_terminal(&mut self, panel: Option<Entity<crate::terminals::TerminalPanel>>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
+        let done = self.terminals.take_back(panel.as_ref(), on, other, window, cx);
+        if !done {
+            self.status = "No agent is in the terminal to take it back from".into();
+            cx.notify();
+        }
+        done
+    }
+
+    /// The terminal panel an action from the menu bar or a key is for: the focused panel, if it's a terminal panel and
+    /// no terminal has the keys (one that has them is the one meant).
+    fn menu_terminal_panel(&self, window: &Window, cx: &gpui::App) -> Option<Entity<crate::terminals::TerminalPanel>> {
+        if Terminals::focused(window, cx) {
+            return None;
+        }
+        match self.panels.focused_panel() {
+            Some(panels::Panel::Terminal(v, _)) => Some(v.clone()),
+            _ => None,
+        }
     }
 
     /// Show Terminal (⌃`): a terminal takes the keys (terminals.rs says which).
@@ -5129,6 +5191,38 @@ mod tests {
         assert!(key(&root, cx, "j"), "j is the sidebar's again");
         assert_ne!(root.read_with(cx, |r, _| r.cursor), before);
         assert!(root.read_with(cx, |r, _| r.terminals.beside_pane()).is_some(), "the terminal stays open beside the thread");
+    }
+
+    /// dd-panes-term (VEL-103): ⌃⌘A on an agent's session beside the thread: only a live shell this Mac opened can let
+    /// an agent in, so the status says so and nothing comes up; Take Back with nobody in says that.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn let_an_agent_in_is_for_a_shell_this_mac_opened_and_says_why_not(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let channel = board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .map(|c| c.id.clone())
+            .expect("the planning thread's channel");
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel.clone()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(key(&root, cx, "ctrl-`"));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let pane = root.read_with(cx, |r, _| r.terminals.beside_pane()).expect("velocity's session beside the thread");
+        assert!(!cx.update(|window, cx| root.update(cx, |r, cx| r.run("terminal.let_agent", window, cx))));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Only a live shell this Mac opened can let an agent in");
+        assert!(pane.read_with(cx, |p, _| p.letting().is_none()), "no picker");
+        assert!(!cx.update(|window, cx| root.update(cx, |r, cx| r.run("terminal.take_back", window, cx))));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "No agent is in the terminal to take it back from");
     }
 
     #[gpui::test]
