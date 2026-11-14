@@ -70,6 +70,9 @@ pub mod calls_fixture;
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
+// dd-panes (VEL-103): a screen pane's Mac controlled from here
+pub mod pane_control;
+pub use pane_control::{PaneControl, RemoteEvent};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use video_feed::{VideoFeed, VideoHint, VideoPhase, VideoPicture};
 pub use today::TodayAnswer;
@@ -707,6 +710,23 @@ pub trait Board {
     /// None for one this app didn't open (its key is the opener's: "This video was opened on another device")
     fn video_feed(&self, _pane: &str) -> Option<std::sync::Arc<dyn VideoFeed>> {
         None
+    }
+    // dd-panes (VEL-103)
+    /// a screen pane's control from here (EXT-60; pane_control.rs): what its node last said of the grant, and whether
+    /// one's been asked for; off for a pane that can't be controlled, or on a board that doesn't control any
+    fn pane_control(&self, _pane: &str) -> PaneControl {
+        PaneControl::default()
+    }
+    /// The Control switch: on signs a grant for an hour with this device's key and sends it (`ControlPane`), which the
+    /// node answers (`pane_control` shows it); off gives the keys back here at once, and core is told after. Err: it
+    /// can't be asked for at all (no stream, a pane that isn't a screen's); a refusal after shows in `pane_control`.
+    fn set_pane_control(&mut self, _pane: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// An input to the controlled Mac (the pointer, a scroll, a key, a paste), as the pane's next input: only while
+    /// its grant holds. Nothing answers it, unlike `pane_input`'s.
+    fn pane_remote(&mut self, _pane: &str, _event: RemoteEvent) -> Result<(), String> {
+        Err("control is off".into())
     }
     /// this Mac's device key as the board knows it, on a board that signs what it opens (a live one); None for one that
     /// signs nothing (the fixture), whose terminals all show as they are
@@ -1813,6 +1833,9 @@ pub struct FixtureBoard {
     /// grants on machines, as `pane.controlled` would bring them (controlled.rs); none unless a test or
     /// POINTMAN_NEXT_CONTROLLED puts one here
     pub controlled: controlled::Controlled,
+    /// dd-panes (VEL-103): the screen pane (listed only with POINTMAN_NEXT_SCREEN_PANE, or when a test shows it) and
+    /// its control from here (pane_control.rs)
+    pub screen: pane_control::FixtureScreen,
     /// a thread's status lines as a test sets them (`set_status`), over the fixture's own
     status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
     /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
@@ -2059,7 +2082,7 @@ impl FixtureBoard {
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
             lists: Default::default(), sidebar: Default::default(),
-            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
+            machines: Default::default(), controlled: controlled_from_env(), screen: pane_control::FixtureScreen::from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
             reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets() }
             // dd-tasks: VEL-37's comments (tasks.rs)
@@ -2642,6 +2665,10 @@ impl Board for FixtureBoard {
                 "state": "STATE_OPEN", "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": format!("{ext} {open}"),
                     "blocks": blocks}}));
         }
+        // dd-panes (VEL-103): mac-m4's screen, last, so no other pane moves when it's shown
+        if self.screen.shown {
+            panes.push(pane_control::FixtureScreen::pane());
+        }
         panes.into_iter().map(from).collect()
     }
 
@@ -2704,9 +2731,23 @@ impl Board for FixtureBoard {
         (id == "term_11").then(|| terminal_stream::canned().0)
     }
 
-    /// the Demo cut pane's: a test card, as a live pane on this Mac draws one
+    /// the Demo cut pane's, and the screen pane's when it's shown: a test card, as a live pane on this Mac draws one
     fn video_feed(&self, pane: &str) -> Option<std::sync::Arc<dyn VideoFeed>> {
-        (pane == "pane_4").then(|| video_feed::still() as std::sync::Arc<dyn VideoFeed>)
+        let screen = self.screen.shown && pane == pane_control::FIXTURE_SCREEN;
+        (pane == "pane_4" || screen).then(|| video_feed::still() as std::sync::Arc<dyn VideoFeed>)
+    }
+
+    fn pane_control(&self, pane: &str) -> PaneControl {
+        self.screen.control(pane)
+    }
+
+    fn set_pane_control(&mut self, pane: &str, on: bool) -> Result<(), String> {
+        self.changes += 1;
+        self.screen.set(pane, on, unix_now())
+    }
+
+    fn pane_remote(&mut self, pane: &str, event: RemoteEvent) -> Result<(), String> {
+        self.screen.send(pane, event, unix_now())
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {
