@@ -34,18 +34,29 @@ pub fn status(url: &str, writes: &Writes) -> String {
     }
 }
 
-/// The board at `url`, signed in with `token`, under `writes`. No device key is registered while it's read-only
-/// (terminals need it, and they're writes).
+/// The board at `url`, signed in with `token`, under `writes`: the board alone. This Mac's device key goes to core
+/// for the sign-in only from `sign_in::launch`, and only with every write allowed (VEL-140); read-only or writing to
+/// one thread, none is sent (terminals need it, and they're writes).
 pub fn open(url: &str, token: &str, writes: &Writes) -> Launch {
     open_with_refresh(url, token, writes, None)
 }
 
 /// [`open`], its token got again from `refresh` (the Keychain's item) when core refuses it (VEL-87).
 pub fn open_with_refresh(url: &str, token: &str, writes: &Writes, refresh: Option<pointman_client::Refresh>) -> Launch {
+    launch(live(url, token, writes, refresh), url, writes)
+}
+
+/// The board [`open_with_refresh`] opens, before the app has it (`sign_in::launch` sends this Mac's key with it first).
+pub(crate) fn live(url: &str, token: &str, writes: &Writes, refresh: Option<pointman_client::Refresh>) -> LiveBoard {
     let mut board = open_board(url, token, writes);
     if let Some(r) = refresh {
         board = board.with_refresh(r);
     }
+    board
+}
+
+/// `board` as the app has it, with its status line.
+pub(crate) fn launch(board: LiveBoard, url: &str, writes: &Writes) -> Launch {
     Launch { board: Rc::new(RefCell::new(board)), status: Some(status(url, writes)), test_board: None, sign_in: None }
 }
 

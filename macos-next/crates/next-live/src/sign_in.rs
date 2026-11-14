@@ -171,7 +171,22 @@ pub(crate) fn launch(url: &str, writes: Option<&str>, here: &dyn test_board::Her
         Err(why) => return fixture(format!("Board: {why}"), None),
     };
     match token(url, here) {
-        Some(t) => board::open_with_refresh(url, &t, &board::writes(writes), here.refresh(TOKEN_SERVICE, &host)),
+        Some(t) => {
+            let writes = board::writes(writes);
+            let live = board::live(url, &t, &writes, here.refresh(TOKEN_SERVICE, &host));
+            // VEL-140: core knows which device a call is from by the token that sent the device's key, so with every
+            // write allowed this Mac's key goes for this sign-in, as it does for a POINTMAN_TOKEN (`open_from`)
+            if writes == board::Writes::All {
+                match here.device_key(next_device::SERVICE) {
+                    Some(key) => live.register_device(key, &t, here.folder().join(crate::DEVICE_MARK)),
+                    None => {
+                        let why = next_device::Problem::NoEnclave.to_string();
+                        *live.shared.device.lock().unwrap() = Some(next_board::DeviceState::Problem(why));
+                    }
+                }
+            }
+            board::launch(live, url, &writes)
+        }
         None => fixture(format!("Not signed in to {host}"), Some(url.to_string())),
     }
 }
@@ -369,6 +384,8 @@ mod tests {
         vars: HashMap<String, String>,
         passwords: HashMap<(String, String), String>,
         asked: Mutex<Vec<String>>,
+        /// its device key; None: no Secure Enclave
+        key: Option<DeviceKey>,
     }
 
     impl Mac {
@@ -393,7 +410,7 @@ mod tests {
         }
         fn device_key(&self, service: &str) -> Option<DeviceKey> {
             self.asked.lock().unwrap().push(format!("device key {service}"));
-            None
+            self.key.clone()
         }
         fn trust(&self, service: &str) -> MachineTrust {
             self.asked.lock().unwrap().push(format!("trust {service}"));
@@ -463,5 +480,48 @@ mod tests {
 
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(decoy_seen.lock().unwrap().is_empty(), "with [board] set, nothing else is asked anything");
+    }
+
+    /// VEL-140: with every write allowed, this Mac's key goes to core for the sign-in Next has (CreateDevice with its
+    /// token), so core names a device for its calls; read-only or writing to one thread, no key is asked for or sent;
+    /// a Mac with no Secure Enclave sends none and says why.
+    #[test]
+    fn launch_with_every_write_sends_this_macs_key_for_its_sign_in() {
+        let (url, seen) = core(200, json!({"device": {"fingerprint": "AAAA-BBBB-CCCC-DDDD"}}));
+        let sent = |seen: &Seen| -> Vec<(String, Vec<(String, String)>, Value)> {
+            seen.lock().unwrap().iter().filter(|(line, _, _)| line.starts_with("POST /v1/me/devices")).cloned().collect()
+        };
+        let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
+        let mut m = Mac { key: Some(key.clone()), ..Default::default() };
+        m.passwords.insert((TOKEN_SERVICE.into(), "127.0.0.1".into()), "tok_next".into());
+
+        for writes in [None, Some("thr_42")] {
+            drop(crate::open_with(Some(&url), writes, None, &m));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!m.asked().iter().any(|a| a.starts_with("device key")), "{:?}", m.asked());
+        assert!(sent(&seen).is_empty(), "no key sent read-only or for one thread");
+
+        let l = crate::open_with(Some(&url), Some("all"), None, &m);
+        assert!(m.asked().contains(&format!("device key {}", next_device::SERVICE)), "Next's own key, never the Mac app's");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while sent(&seen).is_empty() {
+            assert!(std::time::Instant::now() < end, "timed out waiting for CreateDevice");
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let (_, headers, body) = sent(&seen).remove(0);
+        assert_eq!(body["device"]["key"], json!(key.public_key().unwrap()));
+        assert_eq!(body["device"]["kind"], json!("KIND_DESKTOP"));
+        assert!(headers.iter().any(|(k, v)| k == "authorization" && v.ends_with("tok_next")), "with the token Next has: {headers:?}");
+        drop(l);
+
+        // no Secure Enclave: nothing sent, and the board says why
+        let before = sent(&seen).len();
+        let mut m = Mac::default();
+        m.passwords.insert((TOKEN_SERVICE.into(), "127.0.0.1".into()), "tok_next".into());
+        let l = crate::open_with(Some(&url), Some("all"), None, &m);
+        assert!(matches!(l.board.borrow().device_state(), Some(next_board::DeviceState::Problem(_))));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(sent(&seen).len(), before);
     }
 }
