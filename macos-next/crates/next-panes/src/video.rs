@@ -687,13 +687,20 @@ mod tests {
         view.update_in(cx, |v, window, _| {
             assert!(v.controlling(window), "on, and the surface has the keys");
             assert!(v.control_line().is_some_and(|l| l.starts_with("Controlling mac-m4 · ")), "how to give them back");
-            // the 640 × 360 picture fills the 640 × 360 window: its middle is (0.5, 0.5)
-            v.remote_press(gpui::point(px(320.), px(180.)), Button::Left, 1, &Modifiers::default(), window);
+            // A press maps by the area the picture was last drawn in, not by draw()'s 640 × 360: the window is the
+            // test display's 1920 × 1080, and its own frame after draw() lays the view out at that size. The
+            // stream is 640 × 360 too, so an area of another width also shows the press isn't divided by the
+            // stream's size. Both are 16:9, so the picture fills the area: a quarter across, three quarters down.
+            let b = v.area.get().expect("drawn");
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            assert_ne!(w, 640., "the area isn't the stream's width, so the two can't be mixed up here");
+            let at = gpui::point(b.origin.x + px(w * 0.25), b.origin.y + px(h * 0.75));
+            v.remote_press(at, Button::Left, 1, &Modifiers::default(), window);
         });
         let sent = || fixture.borrow().screen.sent.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>();
         assert_eq!(
             sent().last(),
-            Some(&RemoteEvent::Pointer { x: 0.5, y: 0.5, phase: Phase::Down, button: Button::Left, clicks: 1, mods: vec![] })
+            Some(&RemoteEvent::Pointer { x: 0.25, y: 0.75, phase: Phase::Down, button: Button::Left, clicks: 1, mods: vec![] })
         );
         view.update_in(cx, |v, window, cx| {
             v.remote_key(&Keystroke::parse("escape").unwrap(), window, cx);
