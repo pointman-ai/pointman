@@ -2079,8 +2079,8 @@ impl FixtureBoard {
             if self.pane_answer(i as u64 + 1) != Some(PaneAnswer::Taken) {
                 continue;
             }
-            if let Some(items) = panes.iter_mut().find(|p| p["id"] == json!(pane)).and_then(|p| p.pointer_mut("/snapshot/board/items")).and_then(Value::as_array_mut) {
-                apply_board(items, input, i);
+            if let Some(board) = panes.iter_mut().find(|p| p["id"] == json!(pane)).and_then(|p| p.pointer_mut("/snapshot/board")) {
+                apply_board(board, input, i);
             }
             let Some(blocks) = panes.iter_mut().find(|p| p["id"] == json!(pane)).map(|p| &mut p["snapshot"]["blocks"]) else {
                 continue;
@@ -2132,13 +2132,22 @@ impl FixtureBoard {
     }
 }
 
-/// A board's input taken (the fixture's), on its items: a card to another state, before or after another, its fields
-/// changed, or a new one (`created-<n>`, n the input's number).
-fn apply_board(items: &mut Vec<Value>, input: &PaneInput, i: usize) {
+/// A board's input taken (the fixture's), on its items: a card to another state (and that state's category, as an
+/// extension's tracker.toml maps it), before or after another, its fields changed, or a new one (`created-<n>`, n the
+/// input's number).
+fn apply_board(board: &mut Value, input: &PaneInput, i: usize) {
+    let category = match input {
+        PaneInput::Move { to, .. } => board["states"].as_array().into_iter().flatten().find(|s| s["name"] == json!(to)).map(|s| s["category"].clone()),
+        _ => None,
+    };
+    let Some(items) = board.get_mut("items").and_then(Value::as_array_mut) else { return };
     match input {
         PaneInput::Move { item, to } => {
             for it in items.iter_mut().filter(|it| it["id"] == json!(item)) {
                 it["state"] = json!(to);
+                if let Some(c) = &category {
+                    it["category"] = c.clone();
+                }
             }
         }
         PaneInput::Rank { item, before, after } => move_row(items, item, before.as_deref(), after.as_deref()),
