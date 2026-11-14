@@ -15,6 +15,10 @@
 //!     has the focus (its key context is "Terminal": the app takes only ⌘ keys there, as keys.toml says).
 //!   - `cover()`: an element any overlay puts in itself so the terminal is masked out under it; `sweep()`: the window
 //!     puts it last in its frame, so a terminal not drawn this frame is hidden.
+//!   - an agent let read or type in a shell this Mac opened (Terminals.swift's TerminalDriver): Let an agent in's picker
+//!     over the terminal (`ask_agent`, ⌃⌘A; the app gives the agents, the thread's first), the strip "@x is typing ·
+//!     until 16:20 · Take back" while one is, and `terminal.take_back`. The control goes sealed; the node's word is the
+//!     strip's.
 //!   - an accessibility tree in 140000–149999.
 //!
 //! Without AppKit's main thread (GPUI's tests) there's no native view: the pane draws, focuses and keeps the board's
@@ -35,16 +39,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, MouseButton, Pixels, Render,
-    SharedString, Window, WindowId, canvas, deferred, div, prelude::*, rems,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, MouseButton, Pixels,
+    Render, SharedString, Window, WindowId, canvas, deferred, div, prelude::*, rems,
 };
 use next_actions::Action;
 use next_board::terminal_apps::Outside;
-use next_board::{SharedBoard, TermFrame, TermInput, Terminal, pb};
-use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
+use next_board::{DriverMode, SharedBoard, TermDriver, TermFrame, TermInput, Terminal, pb};
+use next_theme::tokens::{Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{icon, palette};
 use next_theme::settings::Settings;
 use next_ui::a11y::{self, Fragment, Screen};
@@ -61,12 +66,28 @@ pub const A_SCREEN: u64 = 140_002;
 pub const A_BUTTON0: u64 = 140_010;
 pub const A_CLOSED: u64 = 140_100;
 pub const A_CLOSED_BUTTON0: u64 = 140_110;
+/// the strip while an agent is let in, and its Take back
+pub const A_DRIVER: u64 = 140_200;
+pub const A_TAKE_BACK: u64 = 140_201;
+/// why Take back didn't go, under the strip while it says so
+pub const A_STRIP_NOTE: u64 = 140_202;
+/// Let an agent in's picker: the dialog, its field, its rows (up to 40)
+pub const A_LET: u64 = 140_300;
+pub const A_LET_FIELD: u64 = 140_301;
+pub const A_LET_ROW0: u64 = 140_310;
+const LET_ROWS: usize = 40;
 /// VEL-105 step 5b: the placeholder of a terminal open in your own app, and its buttons (at most 10). 140_200–140_399
 /// are the agent strip's and Let an agent in's (VEL-103).
 pub const A_OUTSIDE: u64 = 140_400;
 pub const A_OUTSIDE_BUTTON0: u64 = 140_410;
 pub const A_OUTSIDE_END: u64 = 140_420;
 pub const A_END: u64 = 150_000;
+
+/// Take Back's word where an agent is in but the control can't go now (the shell is reattaching): the strip says it
+/// under itself, and the app's status for the menu's and ⌃⌘'s Take Back
+pub const STILL_CONNECTING: &str = "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.";
+/// how long the strip says why Take back didn't go, unless a key or the node's word clears it first
+pub const STRIP_NOTE_FOR: Duration = Duration::from_secs(5);
 
 /// The header's buttons, in order: (action id, label).
 fn buttons(kind: Kind, keys_on: bool) -> Vec<(&'static str, &'static str)> {
@@ -117,6 +138,54 @@ pub enum Phase {
     Unavailable,
 }
 
+/// Let an agent into the terminal (⌃⌘A; TerminalPane.swift's LetAgentSheet): each agent the app offers, in its order (the
+/// thread's first), to type or to read for an hour, by keys as KeyPicker. `only`: one of the two (the panel menu's Let an
+/// Agent Read… or Type…, Swift's two menus).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LetAgent {
+    pub agents: Vec<String>,
+    pub only: Option<DriverMode>,
+    pub query: String,
+    pub at: usize,
+    /// why the last pick didn't let its agent in (the control couldn't go yet), until the next key
+    pub note: Option<String>,
+}
+
+impl LetAgent {
+    /// Its rows for what's typed: (who, how, "Let @x type"), each agent's type then read, as LetAgentSheet's.
+    pub fn rows(&self) -> Vec<(String, DriverMode, String)> {
+        let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
+        self.agents
+            .iter()
+            .flat_map(|a| [DriverMode::Type, DriverMode::Read].map(|m| (a.clone(), m)))
+            .filter(|(_, m)| self.only.is_none_or(|o| o == *m))
+            .map(|(a, m)| {
+                let title = format!("Let @{a} {}", m.word());
+                (a, m, title)
+            })
+            .filter(|(_, _, t)| words.iter().all(|w| t.to_lowercase().contains(w.as_str())))
+            .collect()
+    }
+}
+
+/// This Mac's offset from UTC at `secs`, in seconds east (the strip's "until 16:20").
+fn tz_offset(secs: i64) -> i64 {
+    // SAFETY: localtime_r writes only into the `tm` it's given
+    unsafe {
+        let t = secs as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            return 0;
+        }
+        tm.tm_gmtoff as i64
+    }
+}
+
+/// What the strip says: "@panels is typing · until 16:20".
+pub fn driver_words(d: &TermDriver) -> String {
+    format!("{} · until {}", d.words(), next_board::awake::clock(d.until, tz_offset(d.until)))
+}
+
 /// the inset between the terminal's edge and its text, in rems (the SwiftUI app's Space.s, 8 points)
 pub const INSET: f32 = 0.5;
 
@@ -159,17 +228,20 @@ impl host::Io for StreamIo {
 }
 
 /// Reads a stream's frames into `feed` in order: what's there already at once (so a test sees it), the rest on a
-/// thread of its own until the stream ends or `stop` says its terminal has gone. `closed` gets the exit code.
+/// thread of its own until the stream ends or `stop` says its terminal has gone. `closed` gets the exit code, `driver`
+/// the node's word on who may read or type.
 fn pump(
     frames: std::sync::mpsc::Receiver<TermFrame>,
     feed: impl Fn(Vec<u8>) + Send + 'static,
     stop: impl Fn() -> bool + Send + 'static,
     closed: impl FnOnce(i32) + Send + 'static,
+    driver: impl Fn(Option<TermDriver>) + Send + 'static,
 ) {
     let mut closed = Some(closed);
     for f in frames.try_iter() {
         match f {
             TermFrame::Bytes(b) => feed(b),
+            TermFrame::Driver(d) => driver(d),
             TermFrame::Closed(code) => {
                 if let Some(c) = closed.take() {
                     c(code);
@@ -185,6 +257,7 @@ fn pump(
             }
             match f {
                 TermFrame::Bytes(b) => feed(b),
+                TermFrame::Driver(d) => driver(d),
                 TermFrame::Closed(code) => {
                     if let Some(c) = closed.take() {
                         c(code);
@@ -227,6 +300,16 @@ pub struct TerminalPane {
     /// VEL-105 step 5b: open in your own terminal app (Settings › Terminals › Open terminals in), as the board has it
     /// at the last frame; the pane is its placeholder then (TerminalPane.swift's OutsideTerminalPlaceholder)
     outside: Option<Outside>,
+    /// the board's stream's way in, while it shows one: what's typed goes through Ghostty, the driver from here
+    input: Option<Arc<dyn TermInput>>,
+    /// the agent let read or type in it now: set once the control went, then as its node says
+    driver: Option<TermDriver>,
+    /// Let an agent in's picker, while it's up over the terminal
+    letting: Option<LetAgent>,
+    /// why the strip's Take back didn't go, under the strip until the next key, the node's word or STRIP_NOTE_FOR
+    strip_note: Option<&'static str>,
+    /// notes said on the strip so far: a note's timer clears only its own
+    strip_notes: u64,
     pub stats: Stats,
 }
 
@@ -344,6 +427,11 @@ impl TerminalPane {
             generation: 0,
             bare: false,
             outside: None,
+            input: None,
+            driver: None,
+            letting: None,
+            strip_note: None,
+            strip_notes: 0,
             stats: Stats::default(),
         }
     }
@@ -376,6 +464,156 @@ impl TerminalPane {
         // your own app has the keys of one open there (Swift shows no Take over then)
         (self.kind == Kind::Session && self.phase == Phase::Live && self.outside.is_none())
             .then_some(if self.keys_on { ("terminal.give_back", "Give back") } else { ("terminal.take_over", "Take over") })
+    }
+
+    /// the agent let read or type in it now, if one is
+    pub fn driver(&self) -> Option<&TermDriver> {
+        self.driver.as_ref()
+    }
+
+    /// Let an agent in's picker, while it's up
+    pub fn letting(&self) -> Option<&LetAgent> {
+        self.letting.as_ref()
+    }
+
+    /// why the strip's Take back didn't go, while the strip says it
+    pub fn strip_note(&self) -> Option<&'static str> {
+        self.strip_note
+    }
+
+    /// Whether it can be handed to an agent (Swift's canHandOver): a live shell on the board's stream that this Mac
+    /// opened, so signed, since the grant is a sealed control core can't make.
+    pub fn can_hand_over(&self) -> bool {
+        self.kind == Kind::Shell
+            && self.phase == Phase::Live
+            && self.input.is_some()
+            && self.board.borrow().holds_terminal(&self.terminal.id)
+    }
+
+    /// Let @handle read or type for an hour (Swift's hand(to:)). The strip says so only once the control went.
+    pub fn hand_to(&mut self, handle: &str, mode: DriverMode, cx: &mut Context<Self>) -> bool {
+        if !self.can_hand_over() {
+            return false;
+        }
+        let d = TermDriver::new(handle, mode, next_board::unix_now(), TermDriver::GRANT);
+        let went = self.input.as_ref().is_some_and(|i| i.driver(Some(&d)));
+        if went {
+            self.driver = Some(d);
+            self.strip_note = None;
+            cx.notify();
+        }
+        went
+    }
+
+    /// Take back: the agent stops reading or typing here at once (Swift's takeBack). One that can't go now, with the
+    /// agent still in (the shell is reattaching), says so under the strip, whichever way it was asked for.
+    pub fn take_back(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.driver.is_none() || self.phase != Phase::Live {
+            return false;
+        }
+        let went = self.input.as_ref().is_some_and(|i| i.driver(None));
+        if went {
+            self.driver = None;
+            self.strip_note = None;
+        } else {
+            self.say_on_strip(STILL_CONNECTING, cx);
+        }
+        cx.notify();
+        went
+    }
+
+    /// `note` under the strip, for STRIP_NOTE_FOR (a later note keeps its own time)
+    fn say_on_strip(&mut self, note: &'static str, cx: &mut Context<Self>) {
+        self.strip_note = Some(note);
+        self.strip_notes += 1;
+        let n = self.strip_notes;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STRIP_NOTE_FOR).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.strip_notes == n && p.strip_note.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Let an agent in's picker over the terminal (⌃⌘A), offering `agents` in that order; `only` one way in. False where
+    /// it can't be handed over, or there's nobody to offer.
+    pub fn ask_agent(&mut self, agents: Vec<String>, only: Option<DriverMode>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.can_hand_over() || agents.is_empty() {
+            return false;
+        }
+        self.letting = Some(LetAgent { agents, only, query: String::new(), at: 0, note: None });
+        // its keys are GPUI's while it's up: the pane keeps the focus, the terminal gives AppKit's back (render)
+        window.focus(&self.focus);
+        cx.notify();
+        true
+    }
+
+    /// A key while Let an agent in is up: ↑↓ (⌃P ⌃N) move, ↩ lets the row's agent in, its number does while nothing's
+    /// typed, typing finds, ⌫ takes a letter back, Esc clears what's typed, then puts it away. False: not its own (⌘ keys
+    /// go on to the window's).
+    pub fn let_key(&mut self, k: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(mut l) = self.letting.clone() else { return false };
+        if k.modifiers.platform || k.modifiers.alt || k.modifiers.function {
+            return false;
+        }
+        l.note = None;
+        let ctrl = k.modifiers.control;
+        let n = l.rows().len().max(1);
+        let mut pick = None;
+        match k.key.as_str() {
+            "down" if !ctrl => l.at = (l.at + 1) % n,
+            "n" if ctrl => l.at = (l.at + 1) % n,
+            "up" if !ctrl => l.at = (l.at + n - 1) % n,
+            "p" if ctrl => l.at = (l.at + n - 1) % n,
+            _ if ctrl => return false,
+            "enter" => pick = Some(l.at),
+            "escape" if l.query.is_empty() => {
+                self.letting = None;
+                cx.notify();
+                return true;
+            }
+            "escape" => {
+                l.query.clear();
+                l.at = 0;
+            }
+            "backspace" => {
+                l.query.pop();
+                l.at = 0;
+            }
+            _ => {
+                let typed = k.key_char.clone().unwrap_or_default();
+                match typed.parse::<usize>() {
+                    Ok(d) if (1..=9).contains(&d) && l.query.is_empty() => pick = Some(d - 1),
+                    _ if typed.is_empty() || typed.chars().any(char::is_control) => return false,
+                    _ => {
+                        l.query.push_str(&typed);
+                        l.at = 0;
+                    }
+                }
+            }
+        }
+        self.letting = Some(l);
+        if let Some(at) = pick {
+            self.let_pick(at, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// The picker's row `at`: that agent let in that way, and the picker gone. A row that isn't there does nothing. A
+    /// control that couldn't go (the node hasn't opened the shell yet, or it's reattaching) leaves the picker up, saying
+    /// so, rather than shutting it on nothing.
+    fn let_pick(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some((who, mode, _)) = self.letting.as_ref().and_then(|l| l.rows().into_iter().nth(at)) else { return };
+        if self.hand_to(&who, mode, cx) {
+            self.letting = None;
+        } else if let Some(l) = self.letting.as_mut() {
+            l.note = Some(format!("@{} wasn't let in: the shell is still connecting. Try again in a moment.", who.trim_start_matches('@')));
+        }
+        cx.notify();
     }
 
     /// where one of its accessibility nodes was drawn last frame (window points)
@@ -437,6 +675,9 @@ impl TerminalPane {
             h.exited(code as u32, 0);
         }
         self.phase = Phase::Closed(code);
+        self.driver = None;
+        self.strip_note = None;
+        self.letting = None;
         cx.notify();
     }
 
@@ -500,6 +741,10 @@ impl TerminalPane {
         self.had_focus.set(false);
         self.phase = Phase::Live;
         self.title = None;
+        self.driver = None;
+        self.strip_note = None;
+        self.letting = None;
+        self.input = None;
         self.generation += 1;
         let stream = self.board.borrow().terminal_stream(&self.terminal.id);
         self.streamed = stream.is_some();
@@ -513,11 +758,16 @@ impl TerminalPane {
                 });
             }
             Some(st) => {
+                self.input = Some(st.input.clone());
                 let io: Arc<dyn host::Io> = Arc::new(StreamIo { input: st.input.clone(), keys_on: self.keys_flag.clone() });
                 let count = self.bytes_in.clone();
                 let exit_tx = tx.clone();
                 let closed = move |code: i32| {
                     let _ = exit_tx.unbounded_send(Event::Exited(code));
+                };
+                let driver_tx = tx.clone();
+                let driver = move |d: Option<TermDriver>| {
+                    let _ = driver_tx.unbounded_send(Event::Driver(d));
                 };
                 if native {
                     let host = host::Host::new(io, tx.clone(), 0.0);
@@ -530,6 +780,7 @@ impl TerminalPane {
                         },
                         move || stop.is_gone(),
                         closed,
+                        driver,
                     );
                     self.host = Some(host);
                 } else {
@@ -542,6 +793,7 @@ impl TerminalPane {
                         },
                         || false,
                         closed,
+                        driver,
                     );
                 }
             }
@@ -592,9 +844,21 @@ impl TerminalPane {
                 // a click in the terminal: GPUI's focus follows; AppKit's moved elsewhere (another native view): GPUI's too
                 if on && has && !self.focus.is_focused(window) {
                     window.focus(&self.focus);
-                } else if !on && !has && self.focus.is_focused(window) {
+                } else if !on && !has && self.focus.is_focused(window) && self.letting.is_none() {
+                    // (Let an agent in's picker took AppKit's keys back for GPUI: the pane keeps the focus)
                     window.blur();
                 }
+                // a click in the terminal puts Let an agent in away, as one outside a sheet does
+                if on && has {
+                    self.letting = None;
+                }
+            }
+            Event::Driver(d) => {
+                // the node says someone else, or nobody: the note was about the one before
+                if d.as_ref().map(|d| &d.handle) != self.driver.as_ref().map(|d| &d.handle) {
+                    self.strip_note = None;
+                }
+                self.driver = d;
             }
             Event::Title(t) => self.title = Some(t),
             Event::Pwd(p) => self.pwd = Some(p.strip_prefix("file://").map(|s| s.to_string()).unwrap_or(p)),
@@ -675,8 +939,9 @@ impl TerminalPane {
                 self.phase = Phase::Done;
                 true
             }
-            // keys.toml's: the agent picker and taking the terminal back are the app's (they need the thread)
-            "terminal.let_agent" | "terminal.take_back" => false,
+            "terminal.take_back" => self.take_back(cx),
+            // keys.toml's: the agent picker is the app's (the thread's agents come first: `ask_agent`)
+            "terminal.let_agent" => false,
             _ => false,
         };
         cx.notify();
@@ -858,6 +1123,177 @@ impl TerminalPane {
     }
 }
 
+impl TerminalPane {
+    /// "@panels is typing · until 16:20 · Take back", over the shell at its top right while an agent is let in
+    /// (Terminals.swift's TerminalDriverLine): white on 72% black, in a capsule.
+    fn driver_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let Some(d) = &self.driver else { return div().into_any_element() };
+        let symbol = if d.mode == DriverMode::Type { "keyboard" } else { "eye" };
+        let strip = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(Space::S))
+            .pl(pt(Space::M))
+            .pr(pt(Space::S))
+            .py(pt(Space::XS))
+            .rounded_full()
+            .bg(gpui::rgba(0x000000b8))
+            .text_color(gpui::rgb(0xffffff))
+            .typed(TypeStyle::Callout, &p)
+            .child(cover())
+            .child(track(&self.rects, A_DRIVER))
+            .child(icon(symbol).size(TypeStyle::Callout.size()).color(gpui::rgb(0xffffff)))
+            .child(div().whitespace_nowrap().text_ellipsis().child(driver_words(d)))
+            .child(
+                div()
+                    .id("terminal-take-back")
+                    .relative()
+                    .px(pt(Space::S))
+                    .py(pt(2.))
+                    .rounded(pt(Radius::CHIP))
+                    .border_1()
+                    .border_color(gpui::rgba(0xffffff66))
+                    .bg(gpui::rgba(0xffffff1f))
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .child(track(&self.rects, A_TAKE_BACK))
+                    .child("Take back")
+                    .on_click(cx.listener(|v, _, window, cx| {
+                        v.run("terminal.take_back", window, cx);
+                    })),
+            );
+        // why Take back didn't go, under the strip, in its look
+        let note = self.strip_note.map(|note| {
+            div()
+                .relative()
+                .max_w(pt(320.))
+                .px(pt(Space::M))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .bg(gpui::rgba(0x000000b8))
+                .text_color(gpui::rgb(0xffffff))
+                .typed(TypeStyle::Callout, &p)
+                .child(cover())
+                .child(track(&self.rects, A_STRIP_NOTE))
+                .child(note)
+        });
+        div()
+            .absolute()
+            .top(pt(Space::S))
+            .right(pt(Space::S))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(pt(Space::XS))
+            .child(strip)
+            .children(note)
+            .into_any_element()
+    }
+
+    /// Let an agent into the terminal (⌃⌘A): KeyPicker's look over the terminal, its title, a field, then a row for each
+    /// agent's type and read, the first nine numbered while nothing's typed; the row Return picks in the accent.
+    fn let_agent_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let Some(l) = &self.letting else { return div().into_any_element() };
+        let rows = l.rows();
+        let mut list = div().flex().flex_col().gap(pt(Space::XS));
+        for (pos, (_, mode, title)) in rows.iter().enumerate() {
+            let on = pos == l.at;
+            let symbol = if *mode == DriverMode::Type { "keyboard" } else { "eye" };
+            list = list.child(
+                div()
+                    .id(("let-agent-row", pos))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .px(pt(Space::S))
+                    .min_h(pt(Parts::PANEL_STRIP))
+                    .rounded(pt(Radius::CHIP))
+                    .border_1()
+                    .border_color(alpha(p.accent, if on { 0.6 } else { 0. }))
+                    .bg(if on { alpha(p.accent, 0.22) } else { alpha(p.text, 0.05) })
+                    .cursor_pointer()
+                    .when(pos < LET_ROWS, |d| d.child(track(&self.rects, A_LET_ROW0 + pos as u64)))
+                    .when(pos < 9 && l.query.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(pt(18.))
+                                .rounded(pt(4.))
+                                .bg(alpha(p.text, 0.08))
+                                .typed(TypeStyle::Caption, &p)
+                                .text_color(p.dim)
+                                .child(format!("{}", pos + 1)),
+                        )
+                    })
+                    .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(symbol).color(p.text)))
+                    .child(div().flex_1().min_w_0().whitespace_nowrap().text_ellipsis().child(title.clone()))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.let_pick(pos, cx);
+                    })),
+            );
+        }
+        if rows.is_empty() {
+            list = list.child(div().px(pt(Space::S)).text_color(p.dim).child("No agent matches"));
+        }
+        let field = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .px(pt(Space::S))
+            .h(pt(Parts::PANEL_STRIP))
+            .rounded(pt(Radius::CHIP))
+            .bg(alpha(p.text, 0.05))
+            .child(track(&self.rects, A_LET_FIELD))
+            .child(icon("magnifyingglass").color(p.faint))
+            .child(if l.query.is_empty() {
+                div().text_color(p.dim).child("Find an agent")
+            } else {
+                div().text_color(p.text).child(l.query.clone())
+            });
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(pt(Space::L))
+            .bg(gpui::rgba(0x0000008c))
+            .child(cover())
+            .child(
+                div()
+                    .id("let-agent")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(pt(Space::M))
+                    .w_full()
+                    .max_w(pt(440.))
+                    .max_h_full()
+                    .p(pt(Space::L))
+                    .rounded(pt(Radius::CARD))
+                    .bg(p.surface)
+                    .text_color(p.text)
+                    .typed(TypeStyle::Body, &p)
+                    .occlude()
+                    .child(track(&self.rects, A_LET))
+                    .child(div().typed(TypeStyle::Headline, &p).child(format!("Let an agent into {}", self.title())))
+                    .child(field)
+                    .when_some(l.note.clone(), |d, note| d.child(div().text_color(p.alert).child(note)))
+                    .child(div().id("let-agent-rows").flex_shrink().min_h_0().overflow_y_scroll().child(list)),
+            )
+            .into_any_element()
+    }
+}
+
 impl Focusable for TerminalPane {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -894,6 +1330,8 @@ impl Render for TerminalPane {
         let host2 = self.host.clone();
         let wid = gpui::Window::window_handle(window).window_id();
         let focused = self.focus.is_focused(window);
+        // Let an agent in's picker up over it: its keys are GPUI's, so the terminal doesn't take AppKit's
+        let keys = focused && self.letting.is_none();
         let had_focus = self.had_focus.clone();
         let screen = div()
             .id("terminal-screen")
@@ -928,11 +1366,12 @@ impl Render for TerminalPane {
                         let Some(parent) = gpui_view(window) else { return };
                         let was_hidden = h.is_hidden();
                         h.place(parent, bounds, window.content_mask().bounds);
-                        // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left: GPUI's view has them.
-                        // Shown again with the focus (hiding gave the keys back): it takes them again.
-                        if focused != had_focus.get() || (focused && was_hidden) {
-                            had_focus.set(focused);
-                            if focused {
+                        // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left (or a picker is up over
+                        // it): GPUI's view has them. Shown again with the focus (hiding gave the keys back): it takes them
+                        // again.
+                        if keys != had_focus.get() || (keys && was_hidden) {
+                            had_focus.set(keys);
+                            if keys {
                                 h.take_keys();
                             } else {
                                 h.give_back();
@@ -969,6 +1408,18 @@ impl Render for TerminalPane {
                 Phase::Closed(code) => Some(code),
                 _ => None,
             }, |d, code| d.child(self.closed(code, cx)))
+            // an agent let in: the strip at its top right; Let an agent in's picker over it
+            .when(self.phase == Phase::Live && self.driver.is_some(), |d| d.child(self.driver_strip(cx)))
+            .when(self.phase == Phase::Live && self.letting.is_some(), |d| d.child(self.let_agent_picker(cx)))
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| {
+                // the next key puts the strip's note away (the key goes on as it would)
+                if v.strip_note.take().is_some() {
+                    cx.notify();
+                }
+                if v.letting.is_some() && v.let_key(&e.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .when(self.phase == Phase::Done, |d| {
                 d.child(div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).child("No terminal open"))
             })
@@ -1054,6 +1505,44 @@ impl Screen for TerminalPane {
                 add(A_CLOSED_BUTTON0 + ix as u64, b, &mut nodes);
             }
         }
+        // the strip while an agent is let in (Swift's "terminal-driver"), and its Take back
+        if let Some(d) = self.driver.as_ref().filter(|_| self.phase == Phase::Live) {
+            let mut g = Node::new(Role::Group);
+            g.set_label(driver_words(d));
+            add(A_DRIVER, g, &mut nodes);
+            let mut b = Node::new(Role::Button);
+            b.set_label("Take back");
+            b.add_action(A11yAction::Click);
+            if let Some(note) = self.strip_note {
+                b.set_description(note);
+            }
+            add(A_TAKE_BACK, b, &mut nodes);
+            if let Some(note) = self.strip_note {
+                let mut t = Node::new(Role::Label);
+                t.set_label(note);
+                add(A_STRIP_NOTE, t, &mut nodes);
+            }
+        }
+        // Let an agent in, while it's up: its field and its rows
+        if let Some(l) = self.letting.as_ref().filter(|_| self.phase == Phase::Live) {
+            let mut dialog = Node::new(Role::Dialog);
+            dialog.set_label(format!("Let an agent into {}", self.title()));
+            if let Some(note) = &l.note {
+                dialog.set_description(note.clone());
+            }
+            add(A_LET, dialog, &mut nodes);
+            let mut f = Node::new(Role::SearchInput);
+            f.set_label("Find an agent");
+            f.set_value(l.query.clone());
+            add(A_LET_FIELD, f, &mut nodes);
+            for (pos, (_, _, title)) in l.rows().into_iter().enumerate().take(LET_ROWS) {
+                let mut r = Node::new(Role::ListItem);
+                r.set_label(title);
+                r.set_selected(pos == l.at);
+                r.add_action(A11yAction::Click);
+                add(A_LET_ROW0 + pos as u64, r, &mut nodes);
+            }
+        }
         let mut pane = Node::new(Role::Pane);
         pane.set_label(self.name());
         pane.set_children(kids);
@@ -1064,9 +1553,10 @@ impl Screen for TerminalPane {
         Fragment { root: NodeId(A_PANE), nodes, focus: None }
     }
 
-    /// the terminal itself while it has the keyboard
+    /// the terminal itself while it has the keyboard; Let an agent in's field while that's up over it
     fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
-        (self.focus.is_focused(window) && self.rects.borrow().contains_key(&A_SCREEN)).then_some(NodeId(A_SCREEN))
+        let at = if self.letting.is_some() { A_LET_FIELD } else { A_SCREEN };
+        (self.focus.is_focused(window) && self.rects.borrow().contains_key(&at)).then_some(NodeId(at))
     }
 
     /// a Focus on the terminal from outside gives it the keyboard
@@ -1081,6 +1571,13 @@ impl Screen for TerminalPane {
         }
         if req.action != A11yAction::Click || !(A_PANE..A_END).contains(&id) {
             return false;
+        }
+        if id == A_TAKE_BACK {
+            return self.take_back(cx);
+        }
+        if (A_LET_ROW0..A_LET_ROW0 + LET_ROWS as u64).contains(&id) && self.letting.is_some() {
+            self.let_pick((id - A_LET_ROW0) as usize, cx);
+            return true;
         }
         let action = if (A_BUTTON0..A_CLOSED).contains(&id) {
             self.header_buttons().get((id - A_BUTTON0) as usize).map(|b| b.0)
@@ -1259,6 +1756,235 @@ mod tests {
         assert!(n.contains(&(A_OUTSIDE, why.into())) && n.contains(&(A_OUTSIDE_BUTTON0, "Done".into())), "{n:?}");
         run(cx, "terminal.done");
         pane.read_with(cx, |p, _| assert_eq!(p.phase(), &Phase::Done));
+    }
+
+    /// What a pane sends its node, in turn: each driver (as next-live's input for a shell this Mac opened, signed).
+    #[derive(Default)]
+    struct Sent(Mutex<Vec<Option<TermDriver>>>);
+
+    impl TermInput for Sent {
+        fn write(&self, _: &[u8]) {}
+        fn resize(&self, _: u16, _: u16) {}
+        fn driver(&self, to: Option<&TermDriver>) -> bool {
+            self.0.lock().unwrap().push(to.cloned());
+            true
+        }
+    }
+
+    /// An input that can't send a driver (an unsigned terminal, or one the node hasn't opened yet).
+    struct Refuses;
+
+    impl TermInput for Refuses {
+        fn write(&self, _: &[u8]) {}
+        fn resize(&self, _: u16, _: u16) {}
+    }
+
+    /// A pane drawn in a window over `t`, its stream started.
+    fn drawn(cx: &mut gpui::TestAppContext, board: SharedBoard, t: Terminal) -> (Entity<TerminalPane>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (v, cx) = cx.add_window_view(|_, cx| TerminalPane::new(board, t, cx));
+        v.update_in(cx, |v, window, _| window.focus(&v.focus));
+        cx.update(|window, cx| window.draw(cx).clear());
+        (v, cx)
+    }
+
+    /// A shell on the board's stream this Mac holds: the fixture's canned stream, as a shell, what's sent recorded.
+    fn shell(cx: &mut gpui::TestAppContext) -> (Entity<TerminalPane>, &mut gpui::VisualTestContext, Arc<Sent>) {
+        let board = next_board::fixture();
+        let mut t = board.borrow().terminals().into_iter().find(|t| t.id == "term_11").unwrap();
+        t.kind = pb::terminal::Kind::KIND_SHELL.into();
+        let (v, cx) = drawn(cx, board, t);
+        let sent = Arc::new(Sent::default());
+        v.update(cx, |p, _| {
+            assert!(p.streamed() && p.phase == Phase::Live);
+            p.input = Some(sent.clone() as Arc<dyn TermInput>);
+        });
+        (v, cx, sent)
+    }
+
+    #[gpui::test]
+    fn a_live_shell_this_mac_opened_is_let_to_an_agent_and_taken_back(cx: &mut gpui::TestAppContext) {
+        let (v, cx, sent) = shell(cx);
+        let now = next_board::unix_now();
+        assert!(v.read_with(cx, |p, _| p.can_hand_over()));
+        assert!(v.update(cx, |p, cx| p.hand_to("@velocity", DriverMode::Type, cx)));
+        let d = v.read_with(cx, |p, _| p.driver().cloned()).expect("the strip, once the control went");
+        assert_eq!((d.handle.as_str(), d.mode), ("velocity", DriverMode::Type));
+        assert!((now + 3600..=now + 3605).contains(&d.until), "an hour: {} from {now}", d.until);
+        assert!(driver_words(&d).starts_with("@velocity is typing · until "), "{}", driver_words(&d));
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |p, _| assert!(p.tracked(A_DRIVER).is_some() && p.tracked(A_TAKE_BACK).is_some(), "the strip is drawn"));
+
+        // the node's word is the truth: renewed for reading, then Take back
+        let read = TermDriver { handle: "velocity".into(), until: now + 600, mode: DriverMode::Read };
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), Some(read.clone()));
+        assert!(v.update_in(cx, |p, window, cx| p.run("terminal.take_back", window, cx)));
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), None, "taken back at once");
+        assert_eq!(*sent.0.lock().unwrap(), vec![Some(d), None]);
+        assert!(!v.update_in(cx, |p, window, cx| p.run("terminal.take_back", window, cx)), "nobody to take it from");
+        assert_eq!(sent.0.lock().unwrap().len(), 2);
+
+        // it ran out: the node says nobody
+        v.update_in(cx, |p, window, cx| {
+            p.on_event(Event::Driver(Some(read.clone())), window, cx);
+            p.on_event(Event::Driver(None), window, cx);
+        });
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), None);
+
+        // a control that didn't go (not signed, not opened yet) sets no strip
+        v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
+        assert!(!v.update(cx, |p, cx| p.hand_to("velocity", DriverMode::Read, cx)));
+        assert!(v.read_with(cx, |p, _| p.driver().is_none()));
+        // nor does a Take Back that couldn't go (mid-reattach): the strip keeps naming who's in, and says why under it
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        assert!(!v.update(cx, |p, cx| p.take_back(cx)));
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), Some(read.clone()));
+
+        // ended: no strip, and it can't be handed over
+        v.update(cx, |p, cx| {
+            p.driver = Some(read);
+            p.ended(0, cx);
+        });
+        v.read_with(cx, |p, _| assert!(p.driver().is_none() && !p.can_hand_over()));
+    }
+
+    #[gpui::test]
+    fn a_take_back_that_cant_go_says_why_under_the_strip_until_a_key_or_a_while(cx: &mut gpui::TestAppContext) {
+        let (v, cx, sent) = shell(cx);
+        let read = TermDriver { handle: "velocity".into(), until: next_board::unix_now() + 600, mode: DriverMode::Read };
+        let note = |v: &Entity<TerminalPane>, cx: &mut gpui::VisualTestContext| v.read_with(cx, |p, _| p.strip_note());
+        // an agent's in, and the shell is reattaching: the control can't go
+        v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        assert_eq!(note(&v, cx), None);
+
+        // the strip's chip (its click runs this): it says why, under the strip, and the strip keeps naming who's in
+        assert!(!v.update_in(cx, |p, window, cx| p.run("terminal.take_back", window, cx)));
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING));
+        assert_eq!(v.read_with(cx, |p, _| p.driver().cloned()), Some(read.clone()));
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |p, _| assert!(p.tracked(A_STRIP_NOTE).is_some(), "drawn under the strip"));
+        let f = v.read_with(cx, |p, cx| p.fragment(cx));
+        let node = |id: u64| f.nodes.iter().find(|(n, _)| *n == NodeId(id)).map(|(_, n)| n.clone()).expect("in the tree");
+        assert_eq!(node(A_STRIP_NOTE).label(), Some(STILL_CONNECTING));
+        assert_eq!(node(A_TAKE_BACK).description(), Some(STILL_CONNECTING), "VoiceOver hears it on Take back");
+        // the next key puts it away
+        v.update_in(cx, |p, window, _| window.focus(&p.focus));
+        cx.simulate_keystrokes("x");
+        assert_eq!(note(&v, cx), None, "a key clears it");
+
+        // its VoiceOver press says it too; a later frame puts it away
+        let press = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_TAKE_BACK), data: None };
+        assert!(!v.update(cx, |p, cx| p.act(&press, cx)));
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING));
+        cx.executor().advance_clock(STRIP_NOTE_FOR / 2);
+        cx.run_until_parked();
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING), "still saying it");
+        // a second try keeps its own time: the first's timer doesn't clear it
+        assert!(!v.update(cx, |p, cx| p.take_back(cx)));
+        cx.executor().advance_clock(STRIP_NOTE_FOR / 2);
+        cx.run_until_parked();
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING), "the first's time is up, not the second's");
+        cx.executor().advance_clock(STRIP_NOTE_FOR / 2);
+        cx.run_until_parked();
+        assert_eq!(note(&v, cx), None, "gone after a while");
+
+        // the node's word: the same agent renewed keeps it; nobody puts it away
+        assert!(!v.update(cx, |p, cx| p.take_back(cx)));
+        let renewed = TermDriver { until: read.until + 600, ..read.clone() };
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(renewed)), window, cx));
+        assert_eq!(note(&v, cx), Some(STILL_CONNECTING));
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(None), window, cx));
+        assert_eq!(note(&v, cx), None, "nobody's in now");
+
+        // once the control can go, Take back goes and nothing's said
+        v.update(cx, |p, _| p.input = Some(sent.clone() as Arc<dyn TermInput>));
+        v.update_in(cx, |p, window, cx| p.on_event(Event::Driver(Some(read.clone())), window, cx));
+        v.update(cx, |p, _| p.strip_note = Some(STILL_CONNECTING));
+        assert!(v.update_in(cx, |p, window, cx| p.run("terminal.take_back", window, cx)));
+        assert_eq!((note(&v, cx), v.read_with(cx, |p, _| p.driver().cloned())), (None, None));
+    }
+
+    #[gpui::test]
+    fn only_a_live_shell_on_this_macs_stream_can_be_handed_over(cx: &mut gpui::TestAppContext) {
+        let board = next_board::fixture();
+        // an agent's session: the node takes a driver only on a shell
+        let session = board.borrow().terminals().into_iter().find(|t| t.id == "term_11").unwrap();
+        let (s, cx) = drawn(cx, board.clone(), session);
+        s.read_with(cx, |s, _| assert!(s.streamed() && s.kind() == Kind::Session && !s.can_hand_over()));
+        assert!(!s.update_in(cx, |s, window, cx| s.ask_agent(vec!["velocity".into()], None, window, cx)));
+        assert!(!s.update(cx, |s, cx| s.hand_to("velocity", DriverMode::Type, cx)));
+        // a shell with no stream here: nothing sealed can go
+        let local = board.borrow().terminals().into_iter().find(|t| t.id == "term_12").unwrap();
+        let l = cx.update(|_, cx| cx.new(|cx| TerminalPane::new(board.clone(), local, cx)));
+        l.read_with(cx, |l, _| assert!(l.kind() == Kind::Shell && !l.can_hand_over()));
+    }
+
+    #[gpui::test]
+    fn let_an_agent_in_picks_by_keys_and_esc_puts_it_away(cx: &mut gpui::TestAppContext) {
+        let (v, cx, sent) = shell(cx);
+        let agents = vec!["velocity".to_string(), "airlane".into(), "vel29-reply".into()];
+        assert!(v.update_in(cx, |p, window, cx| p.ask_agent(agents.clone(), None, window, cx)));
+        let titles = |v: &Entity<TerminalPane>, cx: &mut gpui::VisualTestContext| {
+            v.read_with(cx, |p, _| p.letting().map(|l| l.rows().into_iter().map(|r| r.2).collect::<Vec<_>>()).unwrap_or_default())
+        };
+        assert_eq!(titles(&v, cx)[..4], ["Let @velocity type", "Let @velocity read", "Let @airlane type", "Let @airlane read"]);
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |p, _| assert!(p.tracked(A_LET_FIELD).is_some() && p.tracked(A_LET_ROW0 + 5).is_some(), "drawn over the terminal"));
+        // typing finds; ↓ moves; ↩ lets that one in, and the picker goes
+        cx.simulate_keystrokes("a i r");
+        assert_eq!(titles(&v, cx), ["Let @airlane type", "Let @airlane read"]);
+        cx.simulate_keystrokes("down enter");
+        assert!(v.read_with(cx, |p, _| p.letting().is_none()));
+        let d = v.read_with(cx, |p, _| p.driver().cloned()).expect("let in");
+        assert_eq!((d.handle.as_str(), d.mode), ("airlane", DriverMode::Read));
+
+        // a number picks while nothing's typed; Esc clears what's typed, then puts it away with nobody let in
+        v.update(cx, |p, _| p.driver = None);
+        assert!(v.update_in(cx, |p, window, cx| p.ask_agent(agents.clone(), Some(DriverMode::Type), window, cx)));
+        assert_eq!(titles(&v, cx), ["Let @velocity type", "Let @airlane type", "Let @vel29-reply type"], "Let an Agent Type…'s");
+        cx.simulate_keystrokes("3");
+        assert_eq!(v.read_with(cx, |p, _| p.driver().map(|d| d.handle.clone())).as_deref(), Some("vel29-reply"));
+        assert!(v.update_in(cx, |p, window, cx| p.ask_agent(agents.clone(), None, window, cx)));
+        cx.simulate_keystrokes("x escape");
+        assert!(v.read_with(cx, |p, _| p.letting().is_some_and(|l| l.query.is_empty())), "Esc cleared what's typed");
+        cx.simulate_keystrokes("escape");
+        assert!(v.read_with(cx, |p, _| p.letting().is_none()), "then put it away");
+        assert_eq!(sent.0.lock().unwrap().len(), 2, "nobody let in by Esc");
+        assert!(!v.update_in(cx, |p, window, cx| p.ask_agent(vec![], None, window, cx)), "nobody to offer");
+
+        // a pick whose control can't go yet (not opened, or reattaching): the picker stays up and says why; the next key
+        // clears the note
+        v.update(cx, |p, _| p.driver = None);
+        v.update(cx, |p, _| p.input = Some(Arc::new(Refuses) as Arc<dyn TermInput>));
+        assert!(v.update_in(cx, |p, window, cx| p.ask_agent(agents.clone(), None, window, cx)));
+        cx.simulate_keystrokes("enter");
+        let note = v.read_with(cx, |p, _| p.letting().and_then(|l| l.note.clone())).expect("still up, saying why");
+        assert_eq!(note, "@velocity wasn't let in: the shell is still connecting. Try again in a moment.");
+        assert!(v.read_with(cx, |p, _| p.driver().is_none()), "no strip for a control that didn't go");
+        cx.simulate_keystrokes("down");
+        assert!(v.read_with(cx, |p, _| p.letting().is_some_and(|l| l.note.is_none() && l.at == 1)), "a key clears it");
+    }
+
+    /// The node's word comes in the stream with the bytes, in order, and before it closes.
+    #[test]
+    fn the_stream_brings_the_nodes_word_on_who_drives() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = TermDriver { handle: "velocity".into(), until: 4_600, mode: DriverMode::Type };
+        for f in [TermFrame::Bytes(b"a".to_vec()), TermFrame::Driver(Some(d.clone())), TermFrame::Driver(None), TermFrame::Closed(0)] {
+            tx.send(f).unwrap();
+        }
+        let heard = Arc::new(Mutex::new(vec![]));
+        let (h1, h2, h3) = (heard.clone(), heard.clone(), heard.clone());
+        pump(
+            rx,
+            move |b| h1.lock().unwrap().push(format!("bytes {}", String::from_utf8_lossy(&b))),
+            || false,
+            move |c| h2.lock().unwrap().push(format!("closed {c}")),
+            move |d| h3.lock().unwrap().push(format!("driver {:?}", d.map(|d| d.words()))),
+        );
+        assert_eq!(*heard.lock().unwrap(), ["bytes a", "driver Some(\"@velocity is typing\")", "driver None", "closed 0"]);
     }
 
     #[gpui::test]

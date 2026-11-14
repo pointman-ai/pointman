@@ -4,7 +4,7 @@
 
 use gpui::{AnyElement, AnyView, App, EntityId, FocusHandle, Window, WindowId};
 use next_actions::Keys;
-use next_board::SharedBoard;
+use next_board::{DriverMode, Member, Post, SharedBoard, pb};
 use next_theme::settings::Settings;
 
 #[cfg(target_os = "macos")]
@@ -15,6 +15,19 @@ pub use next_terminal::{PanelEvent, TerminalPanelView as TerminalPanel};
 pub use elsewhere::{PanelEvent, TerminalPanel, Terminals};
 
 use serde_json::{Map, Value};
+
+/// Take Back's status where there's nobody let into the terminal
+pub const NOBODY_IN: &str = "No agent is in the terminal to take it back from";
+/// Take Back's status where an agent is in but the control can't go now (the shell is reattaching): the strip's words
+#[cfg(target_os = "macos")]
+pub use next_terminal::STILL_CONNECTING;
+#[cfg(not(target_os = "macos"))]
+pub const STILL_CONNECTING: &str = "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.";
+
+/// Why Take Back didn't go: an agent still named in the strip means the control couldn't go yet, else nobody's in.
+pub fn take_back_why(someone_in: bool) -> &'static str {
+    if someone_in { STILL_CONNECTING } else { NOBODY_IN }
+}
 
 /// What Root knows that Show Terminal needs.
 pub struct Here<'a> {
@@ -28,6 +41,35 @@ pub struct Here<'a> {
     pub authors: Vec<String>,
     /// the terminals the window's terminal panels show (each terminal is in one place at a time)
     pub in_panels: Vec<String>,
+}
+
+/// Agents a shell can be handed to (AppModel.handOverAgents): those who posted in the thread first, the latest to post
+/// first, then the rest by handle; agents only, never a session's own member (one with a parent agent).
+pub fn hand_over_agents(members: &[Member], posts: &[Post]) -> Vec<String> {
+    let mut order: Vec<&str> = vec![];
+    for p in posts.iter().rev() {
+        if let Some(a) = p.author.as_option()
+            && !order.contains(&a.name.as_str())
+        {
+            order.push(a.name.as_str());
+        }
+    }
+    let mut agents: Vec<&Member> = members
+        .iter()
+        .filter(|m| m.kind == pb::member::Kind::KIND_AGENT && !m.session.as_option().is_some_and(|s| s.parent.as_option().is_some()))
+        .collect();
+    let at = |m: &Member| order.iter().position(|h| *h == m.handle).unwrap_or(usize::MAX);
+    agents.sort_by(|a, b| at(*a).cmp(&at(*b)).then_with(|| a.handle.cmp(&b.handle)));
+    agents.into_iter().map(|m| m.handle.clone()).collect()
+}
+
+/// A terminal panel's ⋯ menu row for an agent in its shell (TerminalHandOverItems).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HandOver {
+    /// Take Back from @x
+    TakeBack,
+    /// Let an Agent Read… or Type…: Let an agent in's picker, that way only
+    Let(DriverMode),
 }
 
 /// What Show Terminal did.
@@ -122,6 +164,50 @@ mod mac {
                 window.focus(&p.focus_handle(cx));
             }
             Ok(Shown::Keys)
+        }
+
+        /// The terminal an action is for (Swift's focusedTerminal): `panel`'s (its ⋯ menu's, or the focused panel's when
+        /// no terminal has the keys), else the one with the keys, else the one on screen.
+        fn target(&self, panel: Option<&Entity<TerminalPanelView>>, on_screen: bool, other_view: bool, window: &Window, cx: &App) -> Option<Entity<TerminalPane>> {
+            panel
+                .and_then(|v| v.read(cx).pane().cloned())
+                .or_else(|| next_terminal::focused(window, cx))
+                .or_else(|| self.shown(on_screen, other_view, cx))
+        }
+
+        /// Let an Agent into the Terminal… (⌃⌘A): its picker over that terminal, offering `agents` (the thread's
+        /// first), `only` one way in. Err: why not (MacActions: only a shell that can be handed over).
+        #[allow(clippy::too_many_arguments)]
+        pub fn let_agent(
+            &self,
+            agents: Vec<String>,
+            only: Option<DriverMode>,
+            panel: Option<&Entity<TerminalPanelView>>,
+            on_screen: bool,
+            other_view: bool,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> Result<(), String> {
+            let pane = self.target(panel, on_screen, other_view, window, cx).ok_or("Open a shell to let an agent into it")?;
+            if !pane.read(cx).can_hand_over() {
+                return Err("Only a live shell this Mac opened can let an agent in".into());
+            }
+            if agents.is_empty() {
+                return Err("No agents to let in".into());
+            }
+            pane.update(cx, |p, cx| p.ask_agent(agents, only, window, cx));
+            Ok(())
+        }
+
+        /// Take Back the Terminal: from the agent let into that terminal. Err: why not (nobody's in it, or the control
+        /// can't go yet).
+        pub fn take_back(&self, panel: Option<&Entity<TerminalPanelView>>, on_screen: bool, other_view: bool, window: &mut Window, cx: &mut App) -> Result<(), String> {
+            let pane = self.target(panel, on_screen, other_view, window, cx).ok_or(NOBODY_IN)?;
+            if pane.update(cx, |p, cx| p.take_back(cx)) {
+                return Ok(());
+            }
+            // an agent is in, but the control can't go now (the shell is reattaching): say that, not that nobody's in
+            Err(take_back_why(pane.read(cx).driver().is_some()).into())
         }
 
         /// A terminal panel shows this terminal now: the terminal beside the thread lets it go, if it's that one.
@@ -245,10 +331,29 @@ mod mac {
         let Some(p) = v.read(cx).pane().cloned() else { return false };
         p.update(cx, |p, cx| p.run(id, window, cx))
     }
+
+    /// its ⋯ menu's rows for an agent in its shell (TerminalHandOverItems): Take Back from @x while one's in; else, on a
+    /// shell it can hand over, Let an Agent Read… and Let an Agent Type…
+    pub fn panel_hand_over(v: &Entity<TerminalPanelView>, cx: &App) -> Vec<(HandOver, String)> {
+        let Some(p) = v.read(cx).pane() else { return vec![] };
+        let p = p.read(cx);
+        if let Some(d) = p.driver() {
+            vec![(HandOver::TakeBack, format!("Take Back from @{}", d.handle))]
+        } else if p.can_hand_over() {
+            vec![(HandOver::Let(DriverMode::Read), "Let an Agent Read…".into()), (HandOver::Let(DriverMode::Type), "Let an Agent Type…".into())]
+        } else {
+            vec![]
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub use mac::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
+// dd-panes-term (VEL-103)
+#[cfg(target_os = "macos")]
+pub use mac::panel_hand_over;
+#[cfg(not(target_os = "macos"))]
+pub use elsewhere::panel_hand_over;
 // dd-panes
 #[cfg(target_os = "macos")]
 pub use mac::panel_wait_for;
@@ -283,6 +388,22 @@ mod elsewhere {
             Err("Terminals are on the Mac".into())
         }
         pub fn let_go(&mut self, _: &str, _: &App) {}
+        #[allow(clippy::too_many_arguments)]
+        pub fn let_agent(
+            &self,
+            _: Vec<String>,
+            _: Option<DriverMode>,
+            _: Option<&Entity<TerminalPanel>>,
+            _: bool,
+            _: bool,
+            _: &mut Window,
+            _: &mut App,
+        ) -> Result<(), String> {
+            Err("Terminals are on the Mac".into())
+        }
+        pub fn take_back(&self, _: Option<&Entity<TerminalPanel>>, _: bool, _: bool, _: &mut Window, _: &mut App) -> Result<(), String> {
+            Err(NOBODY_IN.into())
+        }
         pub fn screen(&mut self, _: &SharedBoard, _: WindowId, cx: &mut App) -> (AnyView, FocusHandle) {
             use gpui::AppContext;
             let v = cx.new(|_| Nothing);
@@ -372,6 +493,9 @@ mod elsewhere {
     pub fn panel_run(_: &Entity<TerminalPanel>, _: &str, _: &mut Window, _: &mut App) -> bool {
         false
     }
+    pub fn panel_hand_over(_: &Entity<TerminalPanel>, _: &App) -> Vec<(super::HandOver, String)> {
+        vec![]
+    }
 
     struct Nothing;
 
@@ -380,5 +504,41 @@ mod elsewhere {
             use gpui::{ParentElement, Styled};
             gpui::div().size_full().flex().items_center().justify_center().child("Terminals are on the Mac")
         }
+    }
+}
+
+#[cfg(test)]
+mod hand_over_tests {
+    use super::*;
+
+    #[test]
+    fn take_back_says_still_connecting_while_an_agent_is_in_and_nobody_in_otherwise() {
+        assert_eq!(take_back_why(true), "Can't take the terminal back yet: the shell is still connecting. Try again in a moment.");
+        assert_eq!(take_back_why(false), "No agent is in the terminal to take it back from");
+    }
+
+    #[test]
+    fn the_threads_agents_come_first_the_latest_to_post_first_then_the_rest_by_handle() {
+        let member = |handle: &str, kind: &str, parent: Option<&str>| -> Member {
+            let mut m = serde_json::json!({"id": format!("mem_{handle}"), "kind": kind, "handle": handle, "name": handle});
+            if let Some(p) = parent {
+                m["session"] = serde_json::json!({"parent": {"name": p}, "agent": {"name": handle}});
+            }
+            serde_json::from_value(m).unwrap()
+        };
+        let members = vec![
+            member("zed", "KIND_AGENT", None),
+            member("velocity", "KIND_AGENT", None),
+            member("james", "KIND_PERSON", None),
+            member("airlane", "KIND_AGENT", None),
+            member("board", "KIND_ROBOT", None),
+            member("dd-panes-term", "KIND_AGENT", Some("dd-panes")),
+            member("loupe", "KIND_AGENT", None),
+        ];
+        let post = |by: &str| -> Post { serde_json::from_value(serde_json::json!({"id": "post_1", "author": {"name": by}})).unwrap() };
+        let posts = vec![post("velocity"), post("james"), post("loupe"), post("velocity"), post("dd-panes-term")];
+        // velocity posted last of the agents, then loupe; airlane and zed never did; no person, robot or session
+        assert_eq!(hand_over_agents(&members, &posts), ["velocity", "loupe", "airlane", "zed"]);
+        assert_eq!(hand_over_agents(&members, &[]), ["airlane", "loupe", "velocity", "zed"], "no thread: by handle");
     }
 }

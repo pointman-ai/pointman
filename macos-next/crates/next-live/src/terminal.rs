@@ -13,6 +13,9 @@
 //! - **Up:** nothing is sent before the node says `opened` (a frame it hasn't the terminal for is dropped, and the
 //!   next one's seq would be wrong); what's typed waits. A signed terminal's keys carry a tag, and its controls go
 //!   sealed (terminals-signing.md), as attach sends them.
+//! - **Who drives:** an agent let read or type in a shell goes only sealed (`{op: "driver", handle, until, mode}`, or
+//!   `handle: null` to take it back), never in the clear; the node's word on it (`termCtl.driver`) is kept for every
+//!   view.
 //!
 //! The key never leaves this module but sealed, and nothing here logs what a frame holds.
 
@@ -26,7 +29,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use next_board::{TermFrame, TermInput, TerminalStream};
+use next_board::{DriverMode, TermDriver, TermFrame, TermInput, TerminalStream, pb};
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -101,6 +104,8 @@ pub enum Heard {
     Away,
     /// its node took it up again, in this epoch; `screen`: the screen is drawn again whole next (a reattach's)
     Resumed(u32, bool),
+    /// who may read or type in it now, as the node says: set, renewed, taken back or run out (`None`)
+    Driver(Option<TermDriver>),
     /// a frame out of turn, or one that doesn't open: the terminal can't go on
     Broken(String),
     /// another terminal's, a frame taken already, or an op that changes nothing here
@@ -119,6 +124,17 @@ fn terminal_frame(f: &Value) -> Option<(&str, &str, &Map<String, Value>)> {
 /// terminal's.
 pub fn frame_terminal(f: &Value) -> Option<&str> {
     terminal_frame(f).map(|(id, _, _)| id)
+}
+
+/// The node's word on who may read or type (`termCtl.driver`, stream.proto's TermCtlFrame.Driver, in proto JSON: the
+/// agent's name, `until` a timestamp, `mode` DRIVER_MODE_READ or _TYPE): an agent until a time, or nobody, as Swift reads
+/// it (no agent, or no `until`; a mode it doesn't know is typing). None: not a word at all.
+fn driver_word(op: &Value) -> Option<Option<TermDriver>> {
+    let d: pb::term_ctl_frame::Driver = serde_json::from_value(op.clone()).ok()?;
+    let handle = d.agent.as_option().map(|a| a.name.clone()).filter(|h| !h.is_empty());
+    let (Some(handle), Some(until)) = (handle, d.until.as_option().map(|t| t.seconds)) else { return Some(None) };
+    let mode = if d.mode.as_known() == Some(pb::terminal::DriverMode::DRIVER_MODE_READ) { DriverMode::Read } else { DriverMode::Type };
+    Some(Some(TermDriver { handle, until, mode }))
 }
 
 /// A number as the standard JSON gives it: an int64 is a string, and 0 may be left out.
@@ -184,6 +200,9 @@ impl Reader {
         }
         if body.contains_key("away") {
             return Heard::Away;
+        }
+        if let Some(op) = body.get("driver") {
+            return driver_word(op).map_or(Heard::Other, Heard::Driver);
         }
         if let Some(op) = body.get("resumed") {
             return match op.get("epoch").and_then(|e| e.as_u64()).and_then(|e| u32::try_from(e).ok()) {
@@ -314,6 +333,22 @@ impl Writer {
         (self.send)(json!({"termCtl": {"terminal": {"id": self.id}, op: fields}}));
     }
 
+    /// Lets an agent read or type until a time, or takes it back (`None`): only ever sealed, as the node takes it, since
+    /// core mustn't be able to make one (Swift's TermControl.driver has no clear form). An unsigned terminal sends
+    /// nothing; nor does one not opened yet, mid-reattach or closed. Whether it went, so the strip shows only a word the
+    /// node was sent.
+    pub fn driver(&mut self, to: Option<&TermDriver>) -> bool {
+        if !self.signed || !self.opened || self.closed || self.reattaching.is_some() {
+            return false;
+        }
+        let fields = match to {
+            Some(d) => json!({"handle": d.handle, "until": d.until, "mode": d.mode.word()}),
+            None => json!({"handle": null}),
+        };
+        self.control("driver", fields);
+        true
+    }
+
     /// The node said `opened`: what was typed before goes now.
     pub fn opened(&mut self) {
         self.opened = true;
@@ -353,6 +388,10 @@ impl TermInput for Input {
     fn resize(&self, cols: u16, rows: u16) {
         self.0.lock().unwrap().control("resize", json!({"cols": cols, "rows": rows}));
     }
+
+    fn driver(&self, to: Option<&TermDriver>) -> bool {
+        self.0.lock().unwrap().driver(to)
+    }
 }
 
 /// An exit code where the reason gives one (`the shell exited (0)`), else 0.
@@ -375,6 +414,8 @@ struct Out {
     overflowed: bool,
     viewed: bool,
     closed: Option<i32>,
+    /// the node's last word on who may read or type: each view hears it as it comes, and a later view at once
+    driver: Option<TermDriver>,
 }
 
 impl Out {
@@ -392,8 +433,18 @@ impl Out {
         }
     }
 
+    fn driver(&mut self, d: Option<TermDriver>) {
+        self.driver = d.clone();
+        if let Some(v) = &self.view
+            && v.send(TermFrame::Driver(d)).is_err()
+        {
+            self.view = None;
+        }
+    }
+
     fn close(&mut self, code: i32) {
         self.closed = Some(code);
+        self.driver = None;
         if let Some(v) = self.view.take() {
             let _ = v.send(TermFrame::Closed(code));
         }
@@ -421,7 +472,7 @@ impl Hub {
     /// [`Hub::new`], waiting `wait` for a reattach's `resumed`.
     pub fn with_wait(id: &str, key: &[u8; 32], epoch: u32, signed: bool, incoming: Receiver<Value>, send: Send, wait: Duration) -> Hub {
         let writer = Arc::new(Mutex::new(Writer::new(id, key, epoch, 0, signed, send)));
-        let out = Arc::new(Mutex::new(Out { view: None, backlog: vec![], overflowed: false, viewed: false, closed: None }));
+        let out = Arc::new(Mutex::new(Out { view: None, backlog: vec![], overflowed: false, viewed: false, closed: None, driver: None }));
         let mut reader = Reader::new(id, key, epoch);
         let (w, o) = (writer.clone(), out.clone());
         std::thread::Builder::new()
@@ -445,6 +496,7 @@ impl Hub {
                                 o.lock().unwrap().bytes(RESET.to_vec());
                             }
                         }
+                        Heard::Driver(d) => o.lock().unwrap().driver(d),
                         Heard::Closed(reason) => {
                             o.lock().unwrap().close(exit_code(&reason));
                             return;
@@ -489,6 +541,9 @@ impl Hub {
         } else {
             out.backlog = vec![];
             self.writer.lock().unwrap().reattach(Instant::now() + self.wait);
+        }
+        if out.driver.is_some() {
+            let _ = tx.send(TermFrame::Driver(out.driver.clone()));
         }
         out.view = Some(tx);
         TerminalStream { frames: rx, input }
@@ -630,6 +685,74 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Value>(&ctl[1..]).unwrap(), json!({"op": "resize", "cols": 80, "rows": 24}));
     }
 
+    /// The control a frame from here seals, unsealed: its tag, then its JSON.
+    fn sealed_control(f: &Value, seq: u64) -> Value {
+        let b = Sealer::new(&KEY).open(TO_NODE, seq, f["term"]["data"].as_str().unwrap()).unwrap();
+        assert_eq!(b[0], CONTROL_TAG, "a control, not keys");
+        serde_json::from_slice(&b[1..]).unwrap()
+    }
+
+    #[test]
+    fn a_driver_goes_only_sealed_and_only_once_the_node_can_take_it() {
+        let scene = TermDriver { handle: "scene".into(), until: 1_791_043_600, mode: DriverMode::Type };
+        let panels = TermDriver { handle: "panels".into(), until: 1_791_047_200, mode: DriverMode::Read };
+        let (send, sent) = collect();
+        let mut w = Writer::new("term_7", &KEY, 0, 0, true, send);
+        assert!(!w.driver(Some(&scene)), "not before the node has opened it: it would go nowhere");
+        w.opened();
+        assert!(w.driver(Some(&scene)) && w.driver(Some(&panels)) && w.driver(None));
+        let got = sent.lock().unwrap().clone();
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(got.iter().all(|f| f.get("termCtl").is_none()), "none in the clear");
+        // node/src/terminals.rs's driver_control takes these
+        assert_eq!(sealed_control(&got[0], 0), json!({"op": "driver", "handle": "scene", "until": 1_791_043_600, "mode": "type"}));
+        assert_eq!(sealed_control(&got[1], 1), json!({"op": "driver", "handle": "panels", "until": 1_791_047_200, "mode": "read"}));
+        assert_eq!(sealed_control(&got[2], 2), json!({"op": "driver", "handle": null}));
+        // mid-reattach, and after close: nothing
+        w.reattach(Instant::now() + Duration::from_secs(5));
+        assert!(!w.driver(None));
+        w.resume(1);
+        w.close("closed in the app");
+        let n = sent.lock().unwrap().len();
+        assert!(!w.driver(Some(&scene)));
+        assert_eq!(sent.lock().unwrap().len(), n);
+
+        // a terminal that isn't signed: core would relay a control in the clear, so a driver sends nothing at all
+        let (send, sent) = collect();
+        let mut w = Writer::new("term_7", &KEY, 0, 0, false, send);
+        w.opened();
+        assert!(!w.driver(Some(&scene)) && !w.driver(None));
+        assert!(sent.lock().unwrap().is_empty(), "no frame leaves");
+    }
+
+    #[test]
+    fn the_nodes_word_on_who_drives_is_read_and_kept_for_each_view() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../proto/fixtures/stream/term_ctl.json")).unwrap();
+        let by = |name: &str| fixture["frames"].as_array().unwrap().iter().find(|x| x["name"] == name).unwrap()["typed"].clone();
+        let scene = TermDriver { handle: "scene".into(), until: 1_791_043_600, mode: DriverMode::Type };
+        let mut r = Reader::new("term_7", &KEY, 0);
+        let now = Instant::now();
+        assert_eq!(r.take(&by("driver"), now), Heard::Driver(Some(scene.clone())), "2026-10-03T16:06:40Z, as the node said 1791043600");
+        assert_eq!(r.take(&by("driver: nobody"), now), Heard::Driver(None));
+        let read = ctl("driver", json!({"agent": {"name": "panels"}, "until": "2026-10-03T16:06:40Z", "mode": "DRIVER_MODE_READ"}));
+        assert_eq!(r.take(&read, now), Heard::Driver(Some(TermDriver { handle: "panels".into(), until: 1_791_043_600, mode: DriverMode::Read })));
+        assert_eq!(r.take(&ctl("driver", json!({"agent": {"name": "panels"}})), now), Heard::Driver(None), "no until: nobody, as Swift reads it");
+        assert_eq!(r.take(&ctl("driver", json!({"agent": {"name": ""}, "until": "2026-10-03T16:06:40Z"})), now), Heard::Driver(None));
+
+        // kept per terminal: the view showing it hears it as it comes, a later view at once
+        let (in_tx, in_rx) = channel();
+        let (send, _sent) = collect();
+        let hub = Hub::new("term_7", &KEY, 0, true, in_rx, send);
+        in_tx.send(ctl("opened", json!({}))).unwrap();
+        let first = hub.view();
+        in_tx.send(by("driver")).unwrap();
+        assert_eq!(first.frames.recv_timeout(Duration::from_secs(5)).unwrap(), TermFrame::Driver(Some(scene.clone())));
+        let second = hub.view();
+        assert_eq!(second.frames.recv_timeout(Duration::from_secs(1)).unwrap(), TermFrame::Driver(Some(scene)));
+        in_tx.send(by("driver: nobody")).unwrap();
+        assert_eq!(second.frames.recv_timeout(Duration::from_secs(5)).unwrap(), TermFrame::Driver(None), "taken back, or run out");
+    }
+
     /// The whole way: the recorded frames in, the Board's stream out, what's typed sent up once opened.
     #[test]
     fn the_board_stream_from_the_recorded_frames() {
@@ -649,6 +772,7 @@ mod tests {
                     code = Some(c);
                     break;
                 }
+                TermFrame::Driver(_) => {}
             }
         }
         let screen = String::from_utf8(screen).unwrap();
