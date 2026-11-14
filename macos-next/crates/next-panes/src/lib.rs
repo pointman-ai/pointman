@@ -5,35 +5,41 @@
 //!   - `content.rs`: a `Pane`'s snapshot as plain data to draw (a board's cards, blocks' lines).
 //!   - `blocks.rs`: a blocks pane's lines as elements: next-trace's charts, next-posts' lists, files and code.
 //!   - `inputs.rs`: its buttons, checklists and forms, which send to the pane's extension (`Board::pane_input`), and a
-//!     credential, read-only.
+//!     credential, read-only; and what tables, lists and tabs take (rows tapped, swipe actions in a row's menu, a tab
+//!     picked, more asked for at a list's end).
 //!   - `slot.rs`: where a native view (a web page) goes, and what its owner must do (`NativeHost`). Not built here.
 //!   - `video.rs`: a video pane's pictures, drawn by GPUI (dd-files).
+//!   - `board_edit.rs`: a board pane's gestures, as Swift's: cards moved, ranked, opened, edited, commented on and made.
+//!   - `traces.rs`: a pane's trace blocks (a `waterfall`, a `traces` list), drawn by next-trace's views held here; what
+//!     they ask (a span's words, older traces, a picked trace's pane) goes to the pane's extension (VEL-103).
 //!   - this file: the view, its actions and its accessibility tree (node ids 130_000 to 139_999).
 //!
 //! Terminal and call panes are later waves: a tile for one says so. Sizes are rems, colours `palette(cx)`, data `Board`.
 
 pub mod blocks;
+pub mod board_edit;
 pub mod content;
 pub mod inputs;
 pub mod one;
 pub mod slot;
 pub mod web;
 pub mod tiles;
+pub mod traces;
 pub mod video;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Render, Window, div, prelude::*,
-    px, relative, rems,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render, Window, anchored,
+    deferred, div, prelude::*, px, relative,
 };
 use next_actions::Action;
 use next_board::pb::{self, PaneFormat};
 use next_board::{Pane, PaneAnswer, PaneInput, SharedBoard};
-use next_posts::PostCtx;
+use next_posts::{PostCtx, PostEvent};
 use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt, sky};
 use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
@@ -41,7 +47,7 @@ use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use content::{Body, Line};
-use inputs::{Control, PaneState, Seen};
+use inputs::{Control, Gesture, PaneState, Seen};
 use slot::SharedHost;
 use tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles};
 
@@ -98,6 +104,10 @@ pub struct PanesView {
     text_basis: HashMap<(String, String, String), Option<String>>,
     /// the control the keys are on: its tile and which
     at: Option<(TileId, Control)>,
+    /// a row's menu, open: its tile, the row's control (a checklist's `Check`, a list's `Row`) and where it was asked for
+    menu: Option<(TileId, Control, Point<Pixels>)>,
+    /// the keys go back to the view at the next draw (a row's box left, a menu opened from a box)
+    keys_back: bool,
     /// each blocks tile's controls as last drawn, in order: Tab's order and their accessibility nodes
     seen: HashMap<TileId, Rc<RefCell<Vec<Seen>>>>,
     /// each blocks tile's scroll, so the control the keys are on can be brought into view
@@ -119,6 +129,12 @@ pub struct PanesView {
     /// dd-calls (VEL-109): a call's panel (a spec `{kind: call, call, machine}`, Swift's PaneLayout.Spec.call): the
     /// call's own view in place of a pane's
     call: Option<Entity<next_call::pane::CallView>>,
+    /// each board pane's gestures: the card open, what's out and waiting its turn, the keys (board_edit.rs, VEL-103)
+    boards: board_edit::Boards,
+    /// VEL-103: the views of the panes' trace blocks, by the pane's key and the block's name (traces.rs), and the next
+    /// one's place in the tree
+    held: RefCell<HashMap<(String, String), traces::Held>>,
+    next_embed: Cell<u64>,
 }
 
 /// What a pane panel asks of the window it's in.
@@ -126,6 +142,15 @@ pub struct PanesView {
 pub enum PanesEvent {
     /// close it (a call's Leave, its Close)
     Close,
+    /// VEL-103: a credential block's Add: the app's store sheet on `form` (`label` filled in if the block gives a good
+    /// one); once it's stored, the app calls `credential_added(pane, block)`
+    Credential { form: next_board::ext_forms::ExtensionForm, label: Option<String>, pane: String, block: String },
+    /// VEL-103: a pane's trace popped out of its navigator (⌥↩, its button): this spec (`{extension, open: "trace",
+    /// target: {thread}}`) in a panel of its own, as Swift's TraceNavigator.popOut
+    Panel(serde_json::Map<String, serde_json::Value>),
+    /// VEL-103: what a pane's lists and files say, as a post's: a row's link (`Open`), a file tile (`OpenFile`). The
+    /// window opens it as it opens a post's
+    Post(PostEvent),
 }
 
 impl gpui::EventEmitter<PanesEvent> for PanesView {}
@@ -154,6 +179,15 @@ impl PanesView {
         posts.refresh = Rc::new(move |_, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
+        // VEL-103: a row's link, a file tile: up to the window, which opens it as a post's (PanesEvent::Post); after the
+        // update it came in, as a row pressed by keys says it from inside this view's
+        let weak = cx.entity().downgrade();
+        posts.on_event = Rc::new(move |e, cx| {
+            let weak = weak.clone();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |_, cx| cx.emit(PanesEvent::Post(e)));
+            });
+        });
         PanesView {
             board,
             tiles,
@@ -168,6 +202,8 @@ impl PanesView {
             texts: HashMap::new(),
             text_basis: HashMap::new(),
             at: None,
+            menu: None,
+            keys_back: false,
             seen: HashMap::new(),
             scrolls: Default::default(),
             videos: Default::default(),
@@ -178,6 +214,9 @@ impl PanesView {
             asked: None,
             before: vec![],
             call: None,
+            boards: Default::default(),
+            held: Default::default(),
+            next_embed: Cell::new(0),
         }
     }
 }
@@ -655,35 +694,86 @@ impl PanesView {
                 let _ = key;
             }
             Some((key, Body::Blocks(lines), away)) => {
-                let none_state = PaneState::default();
-                let none_texts = HashMap::new();
-                let seen = self.seen.get(&id).cloned().unwrap_or_default();
-                let weak = cx.entity().downgrade();
-                let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
-                let inp = inputs::InputDraw {
-                    state: self.inputs.get(&key).unwrap_or(&none_state),
-                    at: self.at.as_ref().filter(|(t, _)| *t == id).map(|(_, c)| c),
-                    texts: self.texts.get(&key).unwrap_or(&none_texts),
-                    seen: &seen,
-                    rects: &self.rects,
-                    node: A_CARD0 + s * 100,
-                    act: Rc::new(move |c, window, cx| {
-                        let _ = weak.update(cx, |v, cx| v.press(id, c, Some(window), cx));
-                    }),
-                    live: !away,
-                    vault: &vault,
+                // VEL-103: a pane's trace blocks have views of their own, given their blocks (traces.rs): one trace or
+                // the navigator fills the tile; compact traces alone are the Live pane; else they sit among the blocks
+                let shape = traces::whole(&lines);
+                let live: Vec<&pb::WaterfallView> = match &shape {
+                    Some(traces::Whole::Navigator { live, .. }) => live.clone(),
+                    _ => vec![],
                 };
-                let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
-                let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp };
-                main = main.child(
-                    div()
-                        .id(("tile-blocks", id as usize))
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .when(away, |d| d.opacity(0.55))
-                        .child(blocks::lines(&lines, &d)),
-                );
+                let views = self.trace_views(&key, &lines, &live, cx);
+                match shape {
+                    Some(traces::Whole::Trace(_, name) | traces::Whole::Navigator { name, .. }) => {
+                        main = main.p_0().children(views.get(name).cloned().map(|v| div().size_full().when(away, |d| d.opacity(0.55)).child(v)));
+                    }
+                    Some(traces::Whole::Live(list)) => {
+                        let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
+                        let rows: Vec<AnyElement> = list
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (w, _))| {
+                                let w = w.clone();
+                                let compact = traces::compact(&p, &w);
+                                div()
+                                    .id(("trace-live", id as usize * 1000 + i))
+                                    .cursor_pointer()
+                                    .child(compact)
+                                    .on_click(cx.listener(move |v, _, _, _| v.open_whole(&w)))
+                                    .into_any_element()
+                            })
+                            .collect();
+                        main = main.child(
+                            div()
+                                .id(("tile-live", id as usize))
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .when(away, |d| d.opacity(0.55))
+                                .child(div().flex().flex_col().gap(pt(Space::M)).children(rows)),
+                        );
+                    }
+                    None => {
+                        let none_state = PaneState::default();
+                        let none_texts = HashMap::new();
+                        let seen = self.seen.get(&id).cloned().unwrap_or_default();
+                        let weak = cx.entity().downgrade();
+                        let weak_g = cx.entity().downgrade();
+                        let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
+                        let forms = self.board.borrow().extension_forms();
+                        let (ext, machine) = self.source(id);
+                        let inp = inputs::InputDraw {
+                            state: self.inputs.get(&key).unwrap_or(&none_state),
+                            at: self.at.as_ref().filter(|(t, _)| *t == id).map(|(_, c)| c),
+                            texts: self.texts.get(&key).unwrap_or(&none_texts),
+                            seen: &seen,
+                            rects: &self.rects,
+                            node: A_CARD0 + s * 100,
+                            act: Rc::new(move |c, window, cx| {
+                                let _ = weak.update(cx, |v, cx| v.press(id, c, Some(window), cx));
+                            }),
+                            live: !away,
+                            vault: &vault,
+                            forms: &forms,
+                            source: (!ext.is_empty()).then_some((ext.as_str(), machine.as_deref())),
+                            gesture: Rc::new(move |g, window, cx| {
+                                let _ = weak_g.update(cx, |v, cx| v.gesture(id, g, window, cx));
+                            }),
+                        };
+                        let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
+                        let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp, views: &views };
+                        main = main.child(
+                            div()
+                                .id(("tile-blocks", id as usize))
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .when(away, |d| d.opacity(0.55))
+                                .child(blocks::lines(&lines, &d)),
+                        );
+                        // a row's menu, over the tile (its items are its last controls)
+                        main = main.children(self.menu_el(id, &p, &inp, cx));
+                    }
+                }
             }
             Some((key, Body::Native(fmt), _)) => {
                 shown.insert(key.clone());
@@ -748,52 +838,9 @@ impl PanesView {
             .into_any_element()
     }
 
+    /// A board's columns and cards, each card dragged, dropped on, opened and edited as Swift's (board_edit.rs).
     fn board(&self, tile: TileId, b: &content::BoardView, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx).clone();
-        let s = place(tile);
-        let mut n = 0u64;
-        let mut cols = div().id(("board", tile as usize)).flex().flex_row().gap_2().size_full().overflow_x_scroll();
-        for (ci, c) in b.columns.iter().enumerate() {
-            let mut col = div()
-                .id(("column", tile as usize * 100 + ci))
-                .flex_none()
-                .w(rems(13.))
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.dim)
-                        .child(format!("{} · {}", c.name, c.cards.len())),
-                );
-            for card in &c.cards {
-                let node = A_CARD0 + s * 100 + n.min(99);
-                n += 1;
-                col = col.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(p.edge)
-                        .child(track(&self.rects, node))
-                        .child(div().text_xs().text_color(p.dim).child(card.reference.clone()))
-                        .child(div().text_sm().child(card.title.clone()))
-                        .child(div().text_xs().text_color(p.dim).child(
-                            [card.owner.clone(), card.priority.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · "),
-                        )),
-                );
-            }
-            cols = cols.child(col);
-        }
-        cols.into_any_element()
+        self.board_draw(tile, b, cx)
     }
 }
 
@@ -824,6 +871,28 @@ impl PanesView {
             let Body::Blocks(lines) = content::body(&pane) else { continue };
             self.seen.entry(tile).or_default().borrow_mut().clear();
             let key = tiles::pane_key(&pane);
+            // a checklist's add field, and the text in its boxes as it's drawn
+            let mut found = vec![];
+            inputs::each_input(&lines, &mut found);
+            let adds: Vec<(String, String)> = found
+                .iter()
+                .filter_map(|(b, i)| match &i.kind {
+                    Some(pb::__buffa::oneof::input::Kind::Checklist(c)) if c.add => {
+                        Some((b.to_string(), c.placeholder.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "Add…".into())))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (block, words) in adds {
+                self.add_box(&key, &block, &words, cx);
+            }
+            if let Some(m) = self.texts.get_mut(&key) {
+                for ((_, field), slot) in m.iter_mut() {
+                    if field == inputs::ADD_BOX || field == inputs::EDIT_BOX {
+                        slot.1 = slot.0.read(cx).value().to_string();
+                    }
+                }
+            }
             for (block, f) in forms(&lines) {
                 for x in f.fields.iter().filter(|x| inputs::typed(x)) {
                     let k = (block.clone(), x.id.clone());
@@ -909,7 +978,9 @@ impl PanesView {
     }
 
     /// Does what a control does, clicked or with Space or ↩ on it: a button taps (asking its `confirm` first), a row
-    /// ticks, a toggle switches, a choice steps on, a text box takes the keys, Submit sends.
+    /// ticks, a toggle switches, a choice steps on, a text box takes the keys (a row's text into its own box first),
+    /// Submit sends; a table's or list's row opens its link, taps, or opens its menu; a tab is picked; a menu's item does
+    /// what it says; a list's end asks for more (by itself, the keys staying where they are).
     pub fn press(&mut self, tile: TileId, c: Control, window: Option<&mut Window>, cx: &mut Context<Self>) {
         use pb::__buffa::oneof::input::Kind as K;
         let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return };
@@ -918,13 +989,24 @@ impl PanesView {
         }
         let Body::Blocks(lines) = content::body(&pane) else { return };
         let key = tiles::pane_key(&pane);
-        let mut found = vec![];
-        inputs::each_input(&lines, &mut found);
-        let Some(input) = found.iter().find(|(b, _)| *b == c.block()).map(|(_, i)| (*i).clone()) else { return };
+        let Some(line) = inputs::find_block(&lines, c.block()).cloned() else { return };
+        if let (Control::More { block }, Line::List(_, l, _)) = (&c, &line) {
+            if l.more && self.ask_more(&key, &pane, block, l.items.len(), cx) {
+                cx.notify();
+            }
+            return;
+        }
+        let input = match &line {
+            Line::Input(_, i, _) => i.kind.clone(),
+            _ => None,
+        };
         self.tiles.focus(tile);
         self.at = Some((tile, c.clone()));
+        if !matches!(c, Control::Menu { .. }) {
+            self.menu = None;
+        }
         let mut text_box = None;
-        match (&c, &input.kind) {
+        match (&c, &input) {
             (Control::Button { block, button }, Some(K::Actions(a))) => {
                 let st = self.inputs.entry(key.clone()).or_default();
                 let Some(b) = a.buttons.iter().find(|b| &b.id == button) else { return };
@@ -947,24 +1029,45 @@ impl PanesView {
                     self.send(&key, &pane, PaneInput::Tap { block: block.clone(), value: button.clone() }, cx);
                 }
             }
-            (Control::Check { block, item }, Some(K::Checklist(list))) => {
-                let Some(it) = list.items.iter().find(|i| &i.id == item) else { return };
-                let st = self.inputs.entry(key.clone()).or_default();
-                if st.busy(block) {
-                    return; // one at a time per block, so a refusal is about the tick that's out
-                }
-                let tick = st.tick(block, it);
-                self.send(&key, &pane, tick, cx);
-            }
+            (Control::Check { block, item }, Some(K::Checklist(list))) => self.tick(&key, &pane, block, item, list, cx),
             (Control::Field { block, field }, Some(K::Form(f))) => {
                 let Some(x) = f.fields.iter().find(|x| &x.id == field) else { return };
                 if inputs::typed(x) {
-                    text_box = self.texts.get(&key).and_then(|m| m.get(&(block.clone(), field.clone()))).map(|t| t.0.clone());
+                    text_box = self.text_box(&key, block, field);
                 } else {
                     self.change(&key, block, x, 1);
                 }
             }
             (Control::Submit { block }, Some(K::Form(_))) => self.submit(&key, block, cx),
+            (Control::Credential { block }, Some(K::Credential(c))) => {
+                let forms = self.board.borrow().extension_forms();
+                let (ext, machine) = self.source(tile);
+                let source = (!ext.is_empty()).then_some((ext.as_str(), machine.as_deref()));
+                if let (Some(f), Some(id)) = (inputs::credential_form(c, &forms, source), pane.id.clone())
+                    && !self.inputs.get(&key).is_some_and(|st| st.busy(block))
+                {
+                    let label = Some(c.label.clone()).filter(|l| f.form.label_ok(l) && !l.is_empty());
+                    cx.emit(PanesEvent::Credential { form: f.clone(), label, pane: id, block: block.clone() });
+                }
+            }
+            (Control::Add { block }, Some(K::Checklist(_))) => text_box = self.text_box(&key, block, inputs::ADD_BOX),
+            (Control::Edit { block, item }, Some(K::Checklist(list))) => text_box = self.start_edit(tile, &key, block, item, list, cx),
+            (Control::Menu { block, item, run }, _) => {
+                self.menu = None;
+                text_box = self.run_menu(tile, &key, &pane, &line, block, item, run, cx);
+            }
+            (Control::Row { block, item }, _) => self.press_row(tile, &key, &pane, &line, block, item, cx),
+            (Control::Tab { block, tab }, _) => {
+                if let Line::Tabs { tabs, selected, .. } = &line {
+                    let ids: Vec<String> = tabs.iter().map(|t| t.id.clone()).collect();
+                    let st = self.inputs.entry(key.clone()).or_default();
+                    // the one shown already: nothing (Swift's `guard !on`); one at a time
+                    if st.tab(block, selected.as_deref(), &ids).as_deref() != Some(tab.as_str()) && ids.contains(tab) && !st.busy(block) {
+                        let pick = st.pick_tab(block, tab, selected.as_deref(), &ids);
+                        self.send(&key, &pane, pick, cx);
+                    }
+                }
+            }
             _ => {}
         }
         if let Some(w) = window {
@@ -977,6 +1080,458 @@ impl PanesView {
             }
         }
         cx.notify();
+    }
+
+    /// The pane in tile `tile`: its extension's id and its machine's name, as a credential's form is found by.
+    fn source(&self, tile: TileId) -> (String, Option<String>) {
+        match self.tiles.tile(tile).map(|t| &t.content) {
+            Some(Content::Extension(p)) => (
+                p.extension.as_option().map(|e| e.id.clone()).unwrap_or_default(),
+                p.machine.as_option().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).filter(|m| !m.is_empty()),
+            ),
+            _ => (String::new(), None),
+        }
+    }
+
+    /// VEL-103: a credential the app's store sheet stored for pane `pane`'s block `block`: the extension hears
+    /// `tap {block, value: "added"}`, as Swift's `onStored`.
+    pub fn credential_added(&mut self, pane: &str, block: &str, cx: &mut Context<Self>) {
+        let found = self.tiles.leaves().iter().find_map(|t| match &t.content {
+            Content::Extension(p) if p.id.as_deref() == Some(pane) => Some(p.clone()),
+            _ => None,
+        });
+        if let Some(p) = found {
+            let key = tiles::pane_key(&p);
+            self.send(&key, &p, PaneInput::Tap { block: block.to_string(), value: "added".into() }, cx);
+            cx.notify();
+        }
+    }
+
+    /// a pane's text box by (block, field): a form's field's, or a checklist's (`inputs::ADD_BOX`, `inputs::EDIT_BOX`)
+    fn text_box(&self, key: &str, block: &str, field: &str) -> Option<Entity<TextInput>> {
+        self.texts.get(key).and_then(|m| m.get(&(block.to_string(), field.to_string()))).map(|t| t.0.clone())
+    }
+
+    /// the box a control types into, if it's one that does (a form's text or number field, a checklist's add field, a
+    /// row's text being changed)
+    fn box_for(&self, tile: TileId, c: &Control) -> Option<Entity<TextInput>> {
+        let Some(Content::Extension(p)) = self.tiles.tile(tile).map(|t| &t.content) else { return None };
+        let (block, field) = match c {
+            Control::Field { block, field } => (block, field.as_str()),
+            Control::Add { block } => (block, inputs::ADD_BOX),
+            Control::Edit { block, .. } => (block, inputs::EDIT_BOX),
+            _ => return None,
+        };
+        self.text_box(&tiles::pane_key(p), block, field)
+    }
+
+    /// the tile showing the pane with this key
+    fn tile_of(&self, key: &str) -> Option<TileId> {
+        self.tiles.leaves().iter().find(|t| matches!(&t.content, Content::Extension(p) if tiles::pane_key(p) == key)).map(|t| t.id)
+    }
+
+    /// The pane a tile shows, if it can take input now: its key, the pane and its lines.
+    fn live_blocks(&self, tile: TileId) -> Option<(String, Pane, Vec<Line>)> {
+        let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return None };
+        if content::is_still(&pane) {
+            return None;
+        }
+        let Body::Blocks(lines) = content::body(&pane) else { return None };
+        Some((tiles::pane_key(&pane), pane, lines))
+    }
+
+    /// A checklist's row ticked or unticked: at once, and `check` or `uncheck` sent (one at a time per block, so a
+    /// refusal is about the tick that's out).
+    fn tick(&mut self, key: &str, pane: &Pane, block: &str, item: &str, list: &pb::input::Checklist, cx: &mut Context<Self>) {
+        let Some(it) = list.items.iter().find(|i| i.id == item) else { return };
+        let st = self.inputs.entry(key.to_string()).or_default();
+        if st.busy(block) {
+            return;
+        }
+        let tick = st.tick(block, it);
+        self.send(key, pane, tick, cx);
+    }
+
+    /// A checklist's row added, changed, moved or deleted: shown at once and sent, unless the block's last input is still
+    /// out (one at a time, as the board takes them). Whether it went.
+    fn change_rows(&mut self, key: &str, pane: &Pane, block: &str, content: &[pb::input::checklist::Item], input: PaneInput, cx: &mut Context<Self>) -> bool {
+        let st = self.inputs.entry(key.to_string()).or_default();
+        if st.busy(block) {
+            return false;
+        }
+        st.change_rows(block, content, &input);
+        self.send(key, pane, input, cx);
+        true
+    }
+
+    /// A row's text into its own box to change (↩ on it, a click on its words, Edit in its menu): the box starts from the
+    /// text as it shows, and has the keys.
+    fn start_edit(&mut self, tile: TileId, key: &str, block: &str, item: &str, list: &pb::input::Checklist, cx: &mut Context<Self>) -> Option<Entity<TextInput>> {
+        let st = self.inputs.entry(key.to_string()).or_default();
+        let it = st.items(block, &list.items).into_iter().find(|i| i.id == item)?;
+        let again = st.editing.as_ref().is_some_and(|(b, i)| b == block && i == item);
+        st.editing = Some((block.to_string(), item.to_string()));
+        let e = self.edit_box(key, block, cx);
+        if !again {
+            e.update(cx, |t, cx| t.set_text(&it.text, cx));
+        }
+        self.at = Some((tile, Control::Edit { block: block.into(), item: item.into() }));
+        Some(e)
+    }
+
+    /// a checklist's box a row's text is changed in, made the first time it's wanted: ↩ sends, Esc leaves it
+    fn edit_box(&mut self, key: &str, block: &str, cx: &mut Context<Self>) -> Entity<TextInput> {
+        if let Some(e) = self.text_box(key, block, inputs::EDIT_BOX) {
+            return e;
+        }
+        // one line; multiline's Submitted keeps the text, so a refusal can't lose it
+        let e = cx.new(|cx| TextInput::multiline(cx, "", 1));
+        let (pk, b) = (key.to_string(), block.to_string());
+        cx.subscribe(&e, move |v, _, s: &Submitted, cx| v.commit_edit(&pk, &b, &s.0, cx)).detach();
+        let (pk, b) = (key.to_string(), block.to_string());
+        cx.subscribe(&e, move |v, _, _: &next_ui::text_input::Escaped, cx| v.leave_edit(&pk, &b, cx)).detach();
+        cx.subscribe(&e, |_, _, _: &next_ui::text_input::Changed, cx| cx.notify()).detach();
+        self.texts.entry(key.to_string()).or_default().insert((block.to_string(), inputs::EDIT_BOX.to_string()), (e.clone(), String::new()));
+        e
+    }
+
+    /// a checklist's field that adds a row, made once for each checklist with `add`: ↩ adds, Esc gives the keys back
+    fn add_box(&mut self, key: &str, block: &str, placeholder: &str, cx: &mut Context<Self>) {
+        if self.text_box(key, block, inputs::ADD_BOX).is_some() {
+            return;
+        }
+        let e = cx.new(|cx| TextInput::multiline(cx, placeholder, 1));
+        let (pk, b) = (key.to_string(), block.to_string());
+        cx.subscribe(&e, move |v, _, s: &Submitted, cx| v.add_row(&pk, &b, &s.0, cx)).detach();
+        let (pk, b) = (key.to_string(), block.to_string());
+        cx.subscribe(&e, move |v, _, _: &next_ui::text_input::Escaped, cx| {
+            if let Some(t) = v.tile_of(&pk) {
+                v.at = Some((t, Control::Add { block: b.clone() }));
+                v.keys_back = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&e, |_, _, _: &next_ui::text_input::Changed, cx| cx.notify()).detach();
+        self.texts.entry(key.to_string()).or_default().insert((block.to_string(), inputs::ADD_BOX.to_string()), (e, String::new()));
+    }
+
+    /// The pane with this key, if it takes input now, and its checklist block named `block`.
+    fn checklist_in(&self, key: &str, block: &str) -> Option<(TileId, Pane, pb::input::Checklist)> {
+        let tile = self.tile_of(key)?;
+        let (_, pane, lines) = self.live_blocks(tile)?;
+        let list = inputs::find_block(&lines, block).and_then(inputs::checklist_of)?.clone();
+        Some((tile, pane, list))
+    }
+
+    /// ↩ in a row's box: its text as typed goes as `edit` (trimmed, at most 500 characters) unless it's empty or as it
+    /// was; the box goes and the keys go back to the row (Swift's `commit`).
+    fn commit_edit(&mut self, key: &str, block: &str, typed: &str, cx: &mut Context<Self>) {
+        let Some((tile, pane, list)) = self.checklist_in(key, block) else { return };
+        let st = self.inputs.entry(key.to_string()).or_default();
+        let Some(item) = st.editing.as_ref().filter(|(b, _)| b == block).map(|(_, i)| i.clone()) else { return };
+        st.editing = None;
+        let was = st.items(block, &list.items).into_iter().find(|i| i.id == item).map(|i| i.text);
+        self.at = Some((tile, Control::Check { block: block.into(), item: item.clone() }));
+        self.keys_back = true;
+        if let (Some(text), Some(was)) = (inputs::row_text(typed), was)
+            && text != was
+        {
+            self.change_rows(key, &pane, block, &list.items, PaneInput::EditText { block: block.into(), item, text }, cx);
+        }
+        cx.notify();
+    }
+
+    /// Esc in a row's box: nothing sent, the keys back on the row.
+    fn leave_edit(&mut self, key: &str, block: &str, cx: &mut Context<Self>) {
+        let st = self.inputs.entry(key.to_string()).or_default();
+        let Some(item) = st.editing.as_ref().filter(|(b, _)| b == block).map(|(_, i)| i.clone()) else { return };
+        st.editing = None;
+        if let Some(t) = self.tile_of(key) {
+            self.at = Some((t, Control::Check { block: block.into(), item }));
+        }
+        self.keys_back = true;
+        cx.notify();
+    }
+
+    /// ↩ in a checklist's add field: a row with what's typed (trimmed, at most 500 characters), at once; the field
+    /// empties for the next (Swift's `add`). Nothing typed, or the block's last input still out: nothing.
+    fn add_row(&mut self, key: &str, block: &str, typed: &str, cx: &mut Context<Self>) {
+        let Some((_, pane, list)) = self.checklist_in(key, block) else { return };
+        let Some(text) = inputs::row_text(typed) else { return };
+        if self.change_rows(key, &pane, block, &list.items, PaneInput::Add { block: block.into(), text, after: None }, cx)
+            && let Some(e) = self.text_box(key, block, inputs::ADD_BOX)
+        {
+            e.update(cx, |t, cx| t.set_text("", cx));
+        }
+        cx.notify();
+    }
+
+    /// ⌘⌫ on a row, Delete in its menu: it goes at once; the keys go to the row after it, else before, else the add field.
+    fn delete_row(&mut self, tile: TileId, key: &str, pane: &Pane, block: &str, item: &str, list: &pb::input::Checklist, cx: &mut Context<Self>) {
+        let shown = self.inputs.entry(key.to_string()).or_default().items(block, &list.items);
+        let Some(i) = shown.iter().position(|x| x.id == item) else { return };
+        let next = shown
+            .get(i + 1)
+            .or(i.checked_sub(1).and_then(|j| shown.get(j)))
+            .map(|x| Control::Check { block: block.into(), item: x.id.clone() })
+            .or(list.add.then(|| Control::Add { block: block.into() }));
+        if self.change_rows(key, pane, block, &list.items, PaneInput::Delete { block: block.into(), item: item.into() }, cx) {
+            self.at = next.map(|c| (tile, c));
+        }
+    }
+
+    /// ⌥⌘↑ ⌥⌘↓ on a row, Move up or down in its menu (with `reorder`): one place, at once; the keys stay on it.
+    fn move_row(&mut self, key: &str, pane: &Pane, block: &str, item: &str, by: i32, list: &pb::input::Checklist, cx: &mut Context<Self>) {
+        if !list.reorder {
+            return;
+        }
+        let shown = self.inputs.entry(key.to_string()).or_default().items(block, &list.items);
+        if let Some(input) = inputs::step_row(block, &shown, item, by) {
+            self.change_rows(key, pane, block, &list.items, input, cx);
+        }
+    }
+
+    /// A checklist's row dragged onto another (with `reorder`): just before it, at once (Swift's `place`).
+    fn drop_row(&mut self, tile: TileId, block: &str, item: &str, on: &str, cx: &mut Context<Self>) {
+        let Some((key, pane, lines)) = self.live_blocks(tile) else { return };
+        let Some(list) = inputs::find_block(&lines, block).and_then(inputs::checklist_of).cloned() else { return };
+        let shown = self.inputs.entry(key.clone()).or_default().items(block, &list.items);
+        if !list.reorder || item == on || !shown.iter().any(|x| x.id == item) || !shown.iter().any(|x| x.id == on) {
+            return;
+        }
+        let input = PaneInput::Reorder { block: block.into(), item: item.into(), before: Some(on.into()), after: None };
+        if self.change_rows(&key, &pane, block, &list.items, input, cx) {
+            self.tiles.focus(tile);
+            self.at = Some((tile, Control::Check { block: block.into(), item: item.into() }));
+        }
+        cx.notify();
+    }
+
+    /// An item of a row's menu (or the key that does the same): a list row's swipe action goes as `swipe`; a checklist
+    /// row is ticked, edited (its box, returned to take the keys), moved or deleted. The keys go back to the row.
+    #[allow(clippy::too_many_arguments)]
+    fn run_menu(&mut self, tile: TileId, key: &str, pane: &Pane, line: &Line, block: &str, item: &str, run: &str, cx: &mut Context<Self>) -> Option<Entity<TextInput>> {
+        if let Line::List(_, l, _) = line {
+            self.at = Some((tile, Control::Row { block: block.into(), item: item.into() }));
+            let offered = l.items.iter().find(|i| i.id == item).is_some_and(|i| i.swipe.iter().any(|b| b.id == run));
+            if offered && !self.inputs.entry(key.to_string()).or_default().busy(block) {
+                self.send(key, pane, PaneInput::Swipe { block: block.into(), item: item.into(), action: run.into() }, cx);
+            }
+            return None;
+        }
+        let list = inputs::checklist_of(line)?.clone();
+        self.at = Some((tile, Control::Check { block: block.into(), item: item.into() }));
+        match run {
+            "tick" => self.tick(key, pane, block, item, &list, cx),
+            "edit" => return self.start_edit(tile, key, block, item, &list, cx),
+            "up" => self.move_row(key, pane, block, item, -1, &list, cx),
+            "down" => self.move_row(key, pane, block, item, 1, &list, cx),
+            "delete" => self.delete_row(tile, key, pane, block, item, &list, cx),
+            _ => {}
+        }
+        None
+    }
+
+    /// A table's or list's row pressed: its link opened (as a click on it does), else `tap` with its id where the block
+    /// takes taps, else (it offers `swipe` actions) its menu, beside it.
+    #[allow(clippy::too_many_arguments)]
+    fn press_row(&mut self, tile: TileId, key: &str, pane: &Pane, line: &Line, block: &str, item: &str, cx: &mut Context<Self>) {
+        let tap = match line {
+            Line::List(_, l, _) => {
+                let Some(it) = l.items.iter().find(|i| i.id == item) else { return };
+                if let Some(link) = &it.link {
+                    self.posts.emit(PostEvent::Open(link.clone()), cx);
+                    return;
+                }
+                if !l.tap {
+                    if !it.swipe.is_empty() {
+                        let at = self.at_node().and_then(|n| self.rects.borrow().get(&n).map(|b| gpui::point(b.origin.x + px(60.), b.origin.y + b.size.height / 2.)));
+                        self.open_menu(tile, Control::Row { block: block.into(), item: item.into() }, at.unwrap_or_default(), cx);
+                    }
+                    return;
+                }
+                true
+            }
+            Line::Chart(_, c, _) => c.tap,
+            _ => false,
+        };
+        if tap && !self.inputs.entry(key.to_string()).or_default().busy(block) {
+            self.send(key, pane, PaneInput::Tap { block: block.into(), value: item.into() }, cx);
+        }
+    }
+
+    /// A list with `more` seen to its end: `scroll_end`, once for each length it has, and not while its last input is
+    /// out. Whether it asked.
+    fn ask_more(&mut self, key: &str, pane: &Pane, block: &str, len: usize, cx: &mut Context<Self>) -> bool {
+        let st = self.inputs.entry(key.to_string()).or_default();
+        if !st.wants_more(block, len) {
+            return false;
+        }
+        st.more_at.insert(block.to_string(), len);
+        self.send(key, pane, PaneInput::ScrollEnd { block: block.into() }, cx);
+        true
+    }
+
+    /// A row's menu, there (a right-click, VoiceOver's Show Menu, Space or ↩ on a row that only offers it): the keys on
+    /// its first item it can do.
+    fn open_menu(&mut self, tile: TileId, row: Control, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let items = self.menu_items(tile, &row);
+        let Some(item) = row_item(&row).map(str::to_string) else { return };
+        if items.is_empty() {
+            return;
+        }
+        self.tiles.focus(tile);
+        let first = items.iter().find(|i| i.2).map(|i| Control::Menu { block: row.block().into(), item: item.clone(), run: i.1.clone() });
+        self.at = Some((tile, first.unwrap_or_else(|| row.clone())));
+        self.menu = Some((tile, row, at));
+        self.keys_back = true;
+        cx.notify();
+    }
+
+    /// What a row's menu offers: (words, its `run`, usable, a line over it). A list's row: its swipe actions; a
+    /// checklist's: Swift's Done, Edit, Move up, Move down, Delete (`inputs::check_menu`).
+    fn menu_items(&self, tile: TileId, row: &Control) -> Vec<(String, String, bool, bool)> {
+        let Some((key, _, lines)) = self.live_blocks(tile) else { return vec![] };
+        let Some(line) = inputs::find_block(&lines, row.block()) else { return vec![] };
+        match (row, line) {
+            (Control::Row { item, .. }, Line::List(_, l, _)) => {
+                l.items.iter().find(|i| &i.id == item).map(|i| i.swipe.iter().map(|b| (b.title.clone(), b.id.clone(), true, false)).collect()).unwrap_or_default()
+            }
+            (Control::Check { block, item }, _) => {
+                let Some(list) = inputs::checklist_of(line) else { return vec![] };
+                let none = PaneState::default();
+                let st = self.inputs.get(&key).unwrap_or(&none);
+                let shown = st.items(block, &list.items);
+                let Some(it) = shown.iter().find(|i| &i.id == item) else { return vec![] };
+                inputs::check_menu(&shown, item, st.done(block, it), list.reorder)
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The open menu, if it's this tile's: its items as the tile's last controls, where it was asked for, kept inside the
+    /// window; a click outside it closes it (as Today's todo menu).
+    fn menu_el(&self, tile: TileId, p: &Palette, d: &inputs::InputDraw, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (t, row, at) = self.menu.clone().filter(|(t, ..)| *t == tile)?;
+        let item = row_item(&row)?.to_string();
+        let mut rows = vec![];
+        for (i, (words, run, usable, line)) in self.menu_items(t, &row).into_iter().enumerate() {
+            if line {
+                rows.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+            }
+            let c = Control::Menu { block: row.block().into(), item: item.clone(), run: run.clone() };
+            let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::MenuItem, label: words.clone(), value: None, toggled: None, disabled: !usable, selected: None, menu: false });
+            let hi = alpha(p.accent, Fill::CHIP);
+            rows.push(
+                div()
+                    .id(("pane-menu-item", i))
+                    .relative()
+                    .children(node)
+                    .px(pt(Space::S))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CHIP))
+                    .whitespace_nowrap()
+                    .when(run == "delete", |e| e.text_color(p.alert))
+                    .when(!usable, |e| e.opacity(0.45))
+                    .when(d.on(&c), |e| e.bg(hi))
+                    .when(usable, |e| e.cursor_pointer().hover(move |s| s.bg(hi)).on_click(d.click(c.clone())))
+                    .child(words)
+                    .into_any_element(),
+            );
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .id("pane-menu-away")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(MouseButton::Left, cx.listener(|v, _, _, cx| {
+                    v.menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    deferred(
+                        anchored().position(at).snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(
+                            div()
+                                .id("pane-menu")
+                                .occlude()
+                                .min_w(pt(160.))
+                                .p(pt(Space::XS))
+                                .rounded(pt(Radius::CONTROL))
+                                .border_1()
+                                .border_color(p.edge)
+                                .bg(p.surface)
+                                .shadow_md()
+                                .text_color(p.text)
+                                .typed(TypeStyle::Callout, p)
+                                .children(rows),
+                        ),
+                    )
+                    .with_priority(1),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// What's done to a control besides pressing it: its menu opened, a row dropped on another, a row's own link opened.
+    fn gesture(&mut self, tile: TileId, g: Gesture, _window: &mut Window, cx: &mut Context<Self>) {
+        match g {
+            Gesture::Menu(row, at) => self.open_menu(tile, row, at, cx),
+            Gesture::Drop { block, item, on } => self.drop_row(tile, &block, &item, &on, cx),
+            Gesture::Open(link) => self.posts.emit(PostEvent::Open(link), cx),
+        }
+    }
+
+    /// ⌘⌫ and ⌥⌘↑ ⌥⌘↓ on a checklist's row (Swift's PaneChecklist on the Mac): delete it, move it. False: not one of them.
+    fn row_key(&mut self, tile: TileId, block: &str, item: &str, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(run) = row_key_run(ks) else { return false };
+        self.press(tile, Control::Menu { block: block.into(), item: item.into(), run: run.into() }, None, cx);
+        true
+    }
+
+    /// ↑ and ↓: between a checklist's rows and on to its add field (Swift's), or between an open menu's items. False:
+    /// the keys aren't on one.
+    fn arrow(&mut self, by: i32) -> bool {
+        let Some((tile, c)) = self.at.clone() else { return false };
+        let next = match &c {
+            Control::Menu { block, item, .. } => {
+                let Some((_, row, _)) = self.menu.clone() else { return false };
+                let items: Vec<String> = self.menu_items(tile, &row).into_iter().filter(|i| i.2).map(|i| i.1).collect();
+                let now = items.iter().position(|r| matches!(&c, Control::Menu { run, .. } if run == r));
+                let to = now.and_then(|i| i.checked_add_signed(by as isize)).filter(|j| *j < items.len());
+                to.map(|j| Control::Menu { block: block.clone(), item: item.clone(), run: items[j].clone() })
+            }
+            Control::Check { block, .. } | Control::Add { block } => {
+                if matches!(c, Control::Add { .. }) && by > 0 {
+                    return false;
+                }
+                let Some((key, _, lines)) = self.live_blocks(tile) else { return false };
+                let Some(list) = inputs::find_block(&lines, block).and_then(inputs::checklist_of) else { return false };
+                let none = PaneState::default();
+                let shown = self.inputs.get(&key).unwrap_or(&none).items(block, &list.items);
+                let row = |i: usize| shown.get(i).map(|x| Control::Check { block: block.clone(), item: x.id.clone() });
+                let here = match &c {
+                    Control::Check { item, .. } => shown.iter().position(|x| &x.id == item),
+                    _ => None,
+                };
+                match (&c, here) {
+                    (Control::Add { .. }, _) => shown.len().checked_sub(1).and_then(row),
+                    (_, Some(i)) if by < 0 => i.checked_sub(1).and_then(row),
+                    (_, Some(i)) => row(i + 1).or_else(|| list.add.then(|| Control::Add { block: block.clone() })),
+                    _ => None,
+                }
+            }
+            _ => return false,
+        };
+        let Some(next) = next else { return false };
+        self.at = Some((tile, next));
+        self.reveal_at();
+        true
     }
 
     /// A toggle switched, or a choice stepped by `by` (a secret-ref with no choices of its own: the vault's names).
@@ -1067,6 +1622,8 @@ impl PanesView {
             self.refresh_content();
             cx.notify();
         }
+        // a board's next input goes once the last is answered (board_edit.rs)
+        self.board_answers(cx);
         self.inputs.values().any(|s| s.waiting())
     }
 
@@ -1117,12 +1674,7 @@ impl PanesView {
         let c = stops[next].clone();
         self.at = Some((tile, c.clone()));
         self.reveal_at();
-        let text_box = match (&c, self.tiles.tile(tile).map(|t| &t.content)) {
-            (Control::Field { block, field }, Some(Content::Extension(p))) => {
-                self.texts.get(&tiles::pane_key(p)).and_then(|m| m.get(&(block.clone(), field.clone()))).map(|t| t.0.clone())
-            }
-            _ => None,
-        };
+        let text_box = self.box_for(tile, &c);
         match text_box {
             Some(e) => {
                 let h = e.read(cx).focus_handle(cx);
@@ -1151,14 +1703,26 @@ impl PanesView {
         true
     }
 
-    /// Esc: a button's question goes unanswered, else the keys leave the controls for the pane.
+    /// Esc: a row's menu closes (the keys back on the row), a button's question goes unanswered, a row's box goes, else
+    /// the keys leave the controls for the pane.
     fn escape(&mut self, window: &mut Window) -> bool {
+        if let Some((tile, row, _)) = self.menu.take() {
+            self.at = Some((tile, row));
+            window.focus(&self.focus);
+            return true;
+        }
         let Some((tile, c)) = self.at.clone() else { return false };
         if let Control::Confirm { block, button, .. } = &c {
             if let Some(Content::Extension(p)) = self.tiles.tile(tile).map(|t| &t.content) {
                 self.inputs.entry(tiles::pane_key(p)).or_default().confirming = None;
             }
             self.at = Some((tile, Control::Button { block: block.clone(), button: button.clone() }));
+        } else if let Control::Edit { block, item } = &c {
+            // a row's box the keys had left: it goes, nothing sent, the keys back on the row
+            if let Some(Content::Extension(p)) = self.tiles.tile(tile).map(|t| &t.content) {
+                self.inputs.entry(tiles::pane_key(p)).or_default().editing = None;
+            }
+            self.at = Some((tile, Control::Check { block: block.clone(), item: item.clone() }));
         } else {
             self.at = None;
         }
@@ -1166,15 +1730,72 @@ impl PanesView {
         true
     }
 
+    /// Whether a key is the panes' own while the keys are on a checklist's row in the focused tile: ⌘⌫ and ⌥⌘↑ ⌥⌘↓
+    /// (Swift's), which the window's keys would take first (⌥⌘↑ selects a post), so the window can let them through as
+    /// it does Today's (`next_today::owns`).
+    pub fn takes_key(&self, ks: &gpui::Keystroke) -> bool {
+        matches!(&self.at, Some((t, Control::Check { .. })) if *t == self.tiles.focused) && row_key_run(ks).is_some()
+    }
+
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &e.keystroke;
         let m = ks.modifiers;
+        // VEL-103: a pane's trace or navigator has the keys: its own came first; Esc it let through gives them back
+        if self.held_has_keys(window, cx) {
+            if ks.key == "escape" && !m.modified() {
+                window.focus(&self.focus);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        // ↩ on a pane that's one trace or the navigator gives it the keys
+        if ks.key == "enter"
+            && !m.modified()
+            && self.focus.is_focused(window)
+            && let Some(h) = self.focused_whole(cx)
+        {
+            window.focus(&h);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let typing = self.typing(window, cx);
+        // on a checklist's row, ⌘⌫ deletes it and ⌥⌘↑ ⌥⌘↓ move it (Swift's PaneChecklist on the Mac)
+        if !typing
+            && let Some((tile, Control::Check { block, item })) = self.at.clone()
+            && self.row_key(tile, &block, &item, ks, cx)
+        {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // a card's description box: ⌘↩ saves it (its Return is a new line: board_edit.rs)
+        if m.platform && !(m.shift || m.control || m.alt || m.function) && ks.key == "enter" && self.board_body_save(window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if m.platform || m.control || m.alt || m.function {
             return; // the app's keys
         }
-        let typing = self.typing(window, cx);
+        // a board's own keys first (board_edit.rs)
+        if self.board_key(e, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let typing = self.typing(window, cx) || self.board_typing(window, cx);
         let done = match ks.key.as_str() {
             "tab" => self.step(if m.shift { -1 } else { 1 }, window, cx),
+            // ↩ on a checklist's row changes its text (Swift's: Space ticks it)
+            "enter" if !typing && matches!(self.at, Some((_, Control::Check { .. }))) => match self.at.clone() {
+                Some((t, Control::Check { block, item })) => {
+                    self.press(t, Control::Edit { block, item }, Some(window), cx);
+                    true
+                }
+                _ => false,
+            },
             "space" | "enter" if !typing => match self.at.clone() {
                 Some((t, c)) => {
                     self.press(t, c, Some(window), cx);
@@ -1182,6 +1803,7 @@ impl PanesView {
                 }
                 None => false,
             },
+            "up" | "down" if !typing => self.arrow(if ks.key == "up" { -1 } else { 1 }),
             "left" | "right" if !typing => self.change_at(if ks.key == "left" { -1 } else { 1 }),
             "escape" => self.escape(window),
             _ => false,
@@ -1205,6 +1827,28 @@ fn forms(lines: &[Line]) -> Vec<(String, pb::input::Form)> {
             _ => None,
         })
         .collect()
+}
+
+/// the row a row's control is on (or its menu's item, or its box)
+fn row_item(c: &Control) -> Option<&str> {
+    match c {
+        Control::Row { item, .. } | Control::Check { item, .. } | Control::Edit { item, .. } | Control::Menu { item, .. } => Some(item),
+        _ => None,
+    }
+}
+
+/// what ⌘⌫ and ⌥⌘↑ ⌥⌘↓ do on a checklist's row (Swift's PaneChecklist on the Mac): its menu's `run`
+fn row_key_run(ks: &gpui::Keystroke) -> Option<&'static str> {
+    let m = ks.modifiers;
+    if !m.platform || m.shift || m.control || m.function {
+        return None;
+    }
+    match (ks.key.as_str(), m.alt) {
+        ("backspace" | "delete", false) => Some("delete"),
+        ("up", true) => Some("up"),
+        ("down", true) => Some("down"),
+        _ => None,
+    }
 }
 
 fn dir(f: impl FnOnce()) -> bool {
@@ -1233,6 +1877,11 @@ impl Render for PanesView {
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         self.prepare_inputs(cx);
+        if std::mem::take(&mut self.keys_back) {
+            window.focus(&self.focus);
+        }
+        self.board_focus(window);
+        self.held_frame(cx);
         self.videos_drawn.borrow_mut().clear();
         let mut shown = HashSet::new();
         let area = match (self.call.clone(), self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned())) {
@@ -1271,16 +1920,25 @@ impl Screen for PanesView {
     }
 
     fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        // VEL-103: a pane's trace or navigator has the keys: its own answer, at its place (traces.rs)
+        if let Some(n) = self.held_focus(window, cx) {
+            return Some(n);
+        }
         // on a control (a box of its own has the keys while it's typed in): that control's node
         if self.focus.contains_focused(window, cx) {
-            if let Some(n) = self.at_node() {
+            if let Some(n) = self.board_at_node().or_else(|| self.at_node()) {
                 return Some(NodeId(n));
             }
         }
         self.focus.is_focused(window).then_some(NodeId(A_TILE0 + place(self.tiles.focused) * 10 + T_TILE))
     }
 
-    fn fragment(&self, _cx: &App) -> Fragment {
+    fn focus_handles(&self, cx: &App) -> Vec<(NodeId, FocusHandle)> {
+        // VEL-103: the held trace views' filters and searches
+        self.held_handles(cx)
+    }
+
+    fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
         let mut root_children: Vec<NodeId> = vec![];
@@ -1353,20 +2011,26 @@ impl Screen for PanesView {
                     if let Some(on) = sn.toggled {
                         node.set_toggled(if on { accesskit::Toggled::True } else { accesskit::Toggled::False });
                     }
+                    if let Some(on) = sn.selected {
+                        node.set_selected(on);
+                    }
                     if sn.disabled {
                         node.set_disabled();
                     } else if sn.control.is_some() {
                         node.add_action(A11yAction::Click);
+                    }
+                    if sn.menu {
+                        node.add_action(A11yAction::ShowContextMenu);
                     }
                     node.set_bounds(arect(*b));
                     nodes.push((NodeId(id), node));
                     kids.push(NodeId(id));
                 }
             } else {
-                let mut c = 0;
-                while let Some(n) = put(&mut nodes, A_CARD0 + s * 100 + c, Role::ListItem, String::new(), false) {
+                // a board's cards and controls, each a node of its own (board_edit.rs)
+                for (n, node) in self.board_nodes(t.id, &rects) {
                     kids.push(n);
-                    c += 1;
+                    nodes.push((n, node));
                 }
             }
             if let Content::Extension(p) = &t.content {
@@ -1377,6 +2041,11 @@ impl Screen for PanesView {
                             kids.push(n);
                         }
                     }
+                }
+                // VEL-103: its trace views drawn now, each its own nodes at its place (traces.rs)
+                for f in self.held_nodes(&tile_ident, cx) {
+                    kids.push(f.root);
+                    nodes.extend(f.nodes);
                 }
             }
             tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused, tile_ident));
@@ -1394,15 +2063,6 @@ impl Screen for PanesView {
                 root_children.push(NodeId(id));
             }
         }
-        // cards carry their words: the label of a card node is its reference and title
-        let labels = self.card_labels();
-        for (id, n) in nodes.iter_mut() {
-            if (A_CARD0..A_END).contains(&id.0) {
-                if let Some(l) = labels.get(&id.0) {
-                    n.set_label(l.clone());
-                }
-            }
-        }
         let mut root = Node::new(Role::Group);
         root.set_label("Panes");
         if let Some(b) = rects.get(&A_ROOT) {
@@ -1414,7 +2074,21 @@ impl Screen for PanesView {
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        // VEL-103: a node of a pane's trace or navigator: that view's (traces.rs)
+        if let Some(done) = self.held_act(req, cx) {
+            return done;
+        }
         let id = req.target_node.0;
+        if req.action == A11yAction::ShowContextMenu && (A_CARD0..A_BLOCK0).contains(&id) {
+            // a row's menu (a checklist's, a list row's that offers swipe actions), beside it
+            let (s, n) = ((id - A_CARD0) / 100, ((id - A_CARD0) % 100) as usize);
+            let Some(tile) = self.tile_with_place(s) else { return false };
+            let c = self.seen.get(&tile).and_then(|v| v.borrow().get(n).filter(|x| x.menu).and_then(|x| x.control.clone()));
+            let Some(c) = c else { return false };
+            let at = self.rects.borrow().get(&id).map(|b| gpui::point(b.origin.x + px(60.), b.origin.y + b.size.height / 2.)).unwrap_or_default();
+            self.open_menu(tile, c, at, cx);
+            return true;
+        }
         if req.action != A11yAction::Click || !(A_ROOT..A_END).contains(&id) {
             return false;
         }
@@ -1431,6 +2105,10 @@ impl Screen for PanesView {
             // a blocks tile's control: what a click on it does
             let (s, n) = ((id - A_CARD0) / 100, ((id - A_CARD0) % 100) as usize);
             let Some(tile) = self.tile_with_place(s) else { return false };
+            // a board's control (board_edit.rs)
+            if let Some(done) = self.board_act(tile, n, cx) {
+                return done;
+            }
             let c = self.seen.get(&tile).and_then(|v| v.borrow().get(n).filter(|x| !x.disabled).and_then(|x| x.control.clone()));
             let Some(c) = c else { return false };
             self.press(tile, c, None, cx);
@@ -1480,27 +2158,6 @@ fn block_role(name: &str) -> Role {
         "tabs" => Role::TabList,
         "form" => Role::Form,
         _ => Role::Group,
-    }
-}
-
-impl PanesView {
-    /// "VEL-29 Rewrite…, james, high" by a card's node id, for the tiles showing a board
-    fn card_labels(&self) -> std::collections::HashMap<u64, String> {
-        let mut out = std::collections::HashMap::new();
-        for t in self.tiles.leaves() {
-            if let Content::Extension(p) = &t.content {
-                if let Body::Board(b) = content::body(p) {
-                    let mut n = 0;
-                    for c in b.columns.iter().flat_map(|c| c.cards.iter().map(move |card| (c, card))) {
-                        let (col, card) = c;
-                        let owner = card.owner.clone().map(|o| format!(", {o}")).unwrap_or_default();
-                        out.insert(A_CARD0 + place(t.id) * 100 + n.min(99), format!("{} {}, {}{owner}", card.reference, card.title, col.name));
-                        n += 1;
-                    }
-                }
-            }
-        }
-        out
     }
 }
 
@@ -1730,6 +2387,8 @@ mod tests {
         clicks: bool,
         value: Option<String>,
         ident: String,
+        selected: Option<bool>,
+        menu: bool,
     }
 
     /// Release 18 (every kind) alone and zoomed, on a fixture whose extension doesn't answer until told; the keys in
@@ -1771,6 +2430,8 @@ mod tests {
                     clicks: n.supports_action(A11yAction::Click),
                     value: n.value().map(str::to_string),
                     ident: n.author_id().unwrap_or_default().to_string(),
+                    selected: n.is_selected(),
+                    menu: n.supports_action(A11yAction::ShowContextMenu),
                 })
             })
             .collect();
@@ -1927,28 +2588,65 @@ mod tests {
         assert_eq!(values["note"], serde_json::json!("ship it, now"));
     }
 
+    /// A credential whose extension no node has a form for (the fixture's release pane): why it can't be added here, and
+    /// nothing to press (VEL-103's form is below)
     #[gpui::test]
-    fn a_credential_shows_its_name_and_kind_only_and_takes_nothing(cx: &mut TestAppContext) {
+    fn a_credential_with_no_form_here_says_why_and_takes_nothing(cx: &mut TestAppContext) {
         let (v, fx, cx) = release(cx);
         let all = ctls(&v, cx);
-        let cred = ctl(&all, "Add a GitHub token. github credential");
+        let cred = ctl(&all, "Add a GitHub token. Its machine hasn't said what release needs yet.");
         assert_eq!((cred.role, cred.clicks, cred.value.clone()), (Role::Label, false, None), "read-only, no value");
         assert!(!all.iter().any(|c| c.role == Role::TextInput && c.label.to_lowercase().contains("github")), "no box for a value");
         // Tab goes round every control and never stops on it
         let mut stops = vec![];
-        for _ in 0..12 {
+        for _ in 0..16 {
             cx.simulate_keystrokes("tab");
             stops.push(at(&v, cx).unwrap());
         }
         assert!(stops.iter().all(|c| c.block() != "token"), "{stops:?}");
-        let distinct: HashSet<_> = stops[..8].iter().cloned().collect();
-        assert_eq!(distinct.len(), 8, "2 rows, 2 buttons, 3 fields and Save: {stops:?}");
-        assert_eq!(stops[0], stops[8], "then round to the first again");
+        let distinct: HashSet<_> = stops[..11].iter().cloned().collect();
+        assert_eq!(distinct.len(), 11, "2 rows and the add field, 2 tabs, 2 buttons, 3 fields and Save: {stops:?}");
+        assert_eq!(stops[0], stops[11], "then round to the first again");
         let n = v.read_with(cx, |v, _| v.seen[&v.tiles.focused].borrow().iter().position(|s| s.label.starts_with("Add a GitHub")).unwrap());
         let id = v.read_with(cx, |v, _| A_CARD0 + place(v.tiles.focused) * 100 + n as u64);
         let req = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
         assert!(!v.update(cx, |v, cx| v.act(&req, cx)), "a click on it does nothing");
         assert!(fx.borrow().pane_inputs.is_empty());
+    }
+
+    /// VEL-103: with its extension's form known, a credential is Add a GitHub token: a button the keys reach; pressed,
+    /// it asks the app for the form's sheet (the block's label filled in), and only once the app says it's stored does
+    /// the extension hear `tap "added"`.
+    #[gpui::test]
+    fn a_credentials_add_asks_the_app_for_its_form_and_once_stored_says_added(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let form = next_board::ext_forms::ExtensionForm {
+            ext: "release".into(),
+            machine: "mac-m4".into(),
+            form: next_board::ext_forms::CredentialForm {
+                id: "github".into(),
+                title: "GitHub token".into(),
+                item: "github.{label}".into(),
+                value: Some("gh[pousr]_[A-Za-z0-9]+".into()),
+                placeholder: Some("ghp_…".into()),
+                needed: 1,
+                ..Default::default()
+            },
+        };
+        fx.borrow_mut().extension_forms.push(form.clone());
+        let events: Rc<RefCell<Vec<PanesEvent>>> = Rc::new(RefCell::new(vec![]));
+        let got = events.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &PanesEvent, _| got.borrow_mut().push(e.clone())).detach());
+        let all = ctls(&v, cx);
+        let add = ctl(&all, "Add a GitHub token");
+        assert_eq!((add.role, add.clicks, add.ident.as_str()), (Role::Button, true, "pane-credential-token"));
+        tab_to(&v, Control::Credential { block: "token".into() }, cx);
+        cx.simulate_keystrokes("enter");
+        let want = PanesEvent::Credential { form, label: Some("work".into()), pane: "pane_6".into(), block: "token".into() };
+        assert_eq!(events.borrow().as_slice(), [want], "the app's sheet, on its form, with the block's label");
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to the extension before it's stored");
+        v.update(cx, |v, cx| v.credential_added("pane_6", "token", cx));
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Tap { block: "token".into(), value: "added".into() })]);
     }
 
     #[gpui::test]
@@ -1959,13 +2657,16 @@ mod tests {
         let want = [
             ("Release notes", "pane-check-todo-n"),
             ("Screenshots", "pane-check-todo-s"),
+            ("Add a step", "pane-add-todo"),
+            ("Notes", "pane-tab-tabs-notes"),
+            ("Raw", "pane-tab-tabs-raw"),
             ("Ship", "pane-button-go-ship"),
             ("Hold", "pane-button-go-hold"),
             ("Channel", "pane-field-form-channel"),
             ("Tell testers", "pane-field-form-notify"),
             ("Note", "pane-field-form-note"),
             ("Save", "pane-submit-form"),
-            ("Add a GitHub token. github credential", "pane-credential-token"),
+            ("Add a GitHub token. Its machine hasn't said what release needs yet.", "pane-credential-token"),
         ];
         for (label, id) in want {
             assert!(all.contains(&(label.to_string(), id.to_string())), "{label} as {id}: {all:?}");
@@ -2055,6 +2756,300 @@ mod tests {
         assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a machine that's away");
     }
 
+    // ---- what tables, lists and tabs take, and a checklist's edits (VEL-103)
+
+    /// Triage (a table whose rows tap, a list whose rows tap and offer swipe actions, one with more at its end) alone
+    /// and zoomed, as `release`; drawn once, so the list's end has been seen.
+    fn triage(cx: &mut TestAppContext) -> (Entity<PanesView>, Rc<RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().pane_delay = Duration::from_secs(3600);
+        let board: SharedBoard = fx.clone();
+        let (v, cx) = cx.add_window_view(|_, cx| PanesView::new(board, cx));
+        let n = v.read_with(cx, |v, _| v.available.iter().position(|p| p.id.as_deref() == Some("pane_7")).expect("Triage is in the fixture"));
+        v.update(cx, |v, cx| {
+            v.tiles.close(None);
+            v.open_nth(n, cx);
+            v.run("panels.zoom", cx);
+        });
+        draw(&v, cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus(&v.focus_handle(cx)));
+        (v, fx, cx)
+    }
+
+    /// what went to the extension, the list's own asks for more left out
+    fn sent_but_more(fx: &Rc<RefCell<next_board::FixtureBoard>>) -> Vec<PaneInput> {
+        fx.borrow().pane_inputs.iter().map(|(_, i)| i.clone()).filter(|i| !matches!(i, PaneInput::ScrollEnd { .. })).collect()
+    }
+
+    /// a screen reader's action on a control's node
+    fn act_on(v: &Entity<PanesView>, c: &Control, action: A11yAction, cx: &mut gpui::VisualTestContext) -> bool {
+        draw(v, cx);
+        let id = v.read_with(cx, |v, _| {
+            let t = v.tiles.focused;
+            let n = v.seen[&t].borrow().iter().position(|s| s.control.as_ref() == Some(c)).unwrap_or_else(|| panic!("no node for {c:?}"));
+            A_CARD0 + place(t) * 100 + n as u64
+        });
+        let req = accesskit::ActionRequest { action, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
+        v.update(cx, |v, cx| v.act(&req, cx))
+    }
+
+    /// Release 18's checklist rows as shown, in order
+    fn steps(v: &Entity<PanesView>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+        ctls(v, cx).into_iter().filter(|c| c.ident.starts_with("pane-check-todo-")).map(|c| c.label).collect()
+    }
+
+    fn row(block: &str, item: &str) -> Control {
+        Control::Row { block: block.into(), item: item.into() }
+    }
+
+    fn check(item: &str) -> Control {
+        Control::Check { block: "todo".into(), item: item.into() }
+    }
+
+    #[gpui::test]
+    fn a_tables_row_taps_with_its_id_from_the_keys_or_a_screen_reader(cx: &mut TestAppContext) {
+        let (v, fx, cx) = triage(cx);
+        let all = ctls(&v, cx);
+        let mb41 = ctl(&all, "MB-41 Slow sync, vel23");
+        assert_eq!((mb41.role, mb41.clicks, mb41.ident.as_str()), (Role::Button, true, "pane-row-queue-mb41"), "a row is a button, its cells its words");
+        tab_to(&v, row("queue", "mb40"), cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(sent_but_more(&fx), vec![PaneInput::Tap { block: "queue".into(), value: "mb40".into() }], "its id, from data.row_ids");
+        answer(&fx, cx);
+        assert!(act_on(&v, &row("queue", "mb41"), A11yAction::Click, cx));
+        assert_eq!(sent_but_more(&fx)[1], PaneInput::Tap { block: "queue".into(), value: "mb41".into() });
+    }
+
+    #[gpui::test]
+    fn a_lists_row_taps_and_one_with_a_link_opens_that_instead(cx: &mut TestAppContext) {
+        let (v, fx, cx) = triage(cx);
+        let all = ctls(&v, cx);
+        let m1 = ctl(&all, "Review the release notes. from velocity");
+        assert_eq!((m1.role, m1.ident.as_str()), (Role::Button, "pane-row-inbox-m1"));
+        assert_eq!(ctl(&all, "Read the plan").role, Role::Button, "a row with a link opens it");
+        assert!(!all.iter().any(|c| c.label == "Last week's notes"), "a row that does nothing isn't a control");
+        tab_to(&v, row("inbox", "m1"), cx);
+        cx.simulate_keystrokes("space");
+        assert_eq!(sent_but_more(&fx), vec![PaneInput::Tap { block: "inbox".into(), value: "m1".into() }]);
+        cx.simulate_keystrokes("space");
+        assert_eq!(sent_but_more(&fx).len(), 1, "not sent again while it's out");
+        answer(&fx, cx);
+        let heard = Rc::new(RefCell::new(Vec::<PanesEvent>::new()));
+        let h = heard.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &PanesEvent, _| h.borrow_mut().push(e.clone())).detach());
+        tab_to(&v, row("inbox", "m2"), cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(sent_but_more(&fx).len(), 1, "its link opens; nothing goes to the extension");
+        // VEL-103: up to the window, which opens it as a post's link (it went nowhere before)
+        assert_eq!(*heard.borrow(), vec![PanesEvent::Post(PostEvent::Open("https://example.com/plan".into()))]);
+    }
+
+    #[gpui::test]
+    fn a_list_rows_menu_offers_its_swipe_actions_and_one_goes_as_swipe(cx: &mut TestAppContext) {
+        let (v, fx, cx) = triage(cx);
+        let all = ctls(&v, cx);
+        assert!(ctl(&all, "Review the release notes. from velocity").menu, "VoiceOver can show its menu");
+        assert!(!ctl(&all, "Read the plan").menu, "a row offering nothing has none");
+        assert!(act_on(&v, &row("inbox", "m1"), A11yAction::ShowContextMenu, cx));
+        let all = ctls(&v, cx);
+        let (done, archive) = (ctl(&all, "Done"), ctl(&all, "Archive"));
+        assert_eq!((done.role, done.ident.as_str()), (Role::MenuItem, "pane-menu-inbox-m1-done"));
+        assert_eq!(archive.ident, "pane-menu-inbox-m1-archive");
+        assert_eq!(at(&v, cx), Some(Control::Menu { block: "inbox".into(), item: "m1".into(), run: "done".into() }), "the keys on its first");
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(sent_but_more(&fx), vec![PaneInput::Swipe { block: "inbox".into(), item: "m1".into(), action: "archive".into() }]);
+        assert!(!ctls(&v, cx).iter().any(|c| c.role == Role::MenuItem), "the menu closes");
+        assert_eq!(at(&v, cx), Some(row("inbox", "m1")), "the keys back on the row");
+        // Esc closes it, nothing sent
+        answer(&fx, cx);
+        assert!(act_on(&v, &row("inbox", "m1"), A11yAction::ShowContextMenu, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!ctls(&v, cx).iter().any(|c| c.role == Role::MenuItem));
+        assert_eq!(sent_but_more(&fx).len(), 1);
+    }
+
+    #[gpui::test]
+    fn a_list_with_more_asks_once_for_each_length_when_its_end_is_seen(cx: &mut TestAppContext) {
+        let (v, fx, cx) = triage(cx);
+        let asks = |fx: &Rc<RefCell<next_board::FixtureBoard>>| fx.borrow().pane_inputs.iter().filter(|(_, i)| matches!(i, PaneInput::ScrollEnd { .. })).cloned().collect::<Vec<_>>();
+        assert_eq!(asks(&fx), vec![("pane_7".to_string(), PaneInput::ScrollEnd { block: "older".into() })], "asked once its end was drawn in sight");
+        let loader = ctl(&ctls(&v, cx), "Loading more");
+        assert_eq!((loader.role, loader.ident.as_str(), loader.clicks), (Role::ProgressIndicator, "pane-more-older", false), "Swift's loader: not a control");
+        answer(&fx, cx);
+        for _ in 0..3 {
+            draw(&v, cx);
+            cx.run_until_parked();
+        }
+        assert_eq!(asks(&fx).len(), 1, "not again while the list is as long as when it asked");
+        assert!(!v.read_with(cx, |v, _| v.at.as_ref().is_some_and(|(_, c)| matches!(c, Control::More { .. }))), "the keys never go to it");
+    }
+
+    #[gpui::test]
+    fn a_tab_shows_at_once_goes_as_select_and_a_refusal_puts_the_content_back(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let all = ctls(&v, cx);
+        let (notes, raw) = (ctl(&all, "Notes"), ctl(&all, "Raw"));
+        assert_eq!((notes.role, notes.selected, notes.ident.as_str()), (Role::Tab, Some(true), "pane-tab-tabs-notes"), "`selected`'s in front");
+        assert_eq!(raw.selected, Some(false));
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Tab { block: "tabs".into(), tab: "notes".into() }, None, cx));
+        assert!(fx.borrow().pane_inputs.is_empty(), "the one in front: nothing");
+        // refused: shown at once, then the content's again, and why
+        fx.borrow_mut().pane_refuse = Some("Raw is for admins.".into());
+        tab_to(&v, Control::Tab { block: "tabs".into(), tab: "raw".into() }, cx);
+        cx.simulate_keystrokes("space");
+        assert_eq!(ctl(&ctls(&v, cx), "Raw").selected, Some(true), "in front before any answer");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Select { block: "tabs".into(), value: "raw".into() })]);
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert_eq!((ctl(&all, "Notes").selected, ctl(&all, "Raw").selected), (Some(true), Some(false)), "taken back: {all:?}");
+        assert_eq!(ctl(&all, "⚠ Raw is for admins.").ident, "pane-refused-tabs", "said under the block, as Swift's");
+        // taken: it stays in front while the block is as it was picked on
+        fx.borrow_mut().pane_refuse = None;
+        cx.simulate_keystrokes("enter");
+        answer(&fx, cx);
+        assert_eq!(ctl(&ctls(&v, cx), "Raw").selected, Some(true));
+        assert_eq!(fx.borrow().pane_inputs.len(), 2);
+    }
+
+    #[gpui::test]
+    fn a_checklists_field_adds_a_row_at_once_and_empties_for_the_next(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let add = ctl(&ctls(&v, cx), "Add a step");
+        assert_eq!((add.role, add.disabled), (Role::TextInput, false));
+        tab_to(&v, Control::Add { block: "todo".into() }, cx);
+        assert!(cx.update(|window, cx| v.read(cx).typing(window, cx)), "its box has the keys");
+        cx.simulate_input("  Changelog  ");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Add { block: "todo".into(), text: "Changelog".into(), after: None })], "trimmed");
+        assert_eq!(steps(&v, cx), ["Release notes", "Screenshots", "Changelog"], "shown at once, after the last open row");
+        assert_eq!(ctl(&ctls(&v, cx), "Add a step").value.as_deref(), Some(""), "the field empties for the next");
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert_eq!(ctl(&all, "Changelog").ident, "pane-check-todo-added-1", "the extension's row now");
+        // at most 500 characters
+        cx.simulate_input(&"x".repeat(600));
+        cx.simulate_keystrokes("enter");
+        let PaneInput::Add { text, .. } = &fx.borrow().pane_inputs[1].1 else { panic!("an add") };
+        assert_eq!(text.chars().count(), 500);
+        // nothing typed: nothing
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs.len(), 2);
+    }
+
+    #[gpui::test]
+    fn return_on_a_row_changes_its_text_in_a_box_and_esc_leaves_it_as_it_was(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        tab_to(&v, check("s"), cx);
+        cx.simulate_keystrokes("enter");
+        let edit = Control::Edit { block: "todo".into(), item: "s".into() };
+        assert_eq!(at(&v, cx), Some(edit.clone()));
+        assert!(cx.update(|window, cx| v.read(cx).typing(window, cx)), "its box has the keys");
+        let boxed = ctls(&v, cx).into_iter().find(|c| c.ident == "pane-edit-todo-s").expect("its box");
+        assert_eq!((boxed.role, boxed.value.as_deref()), (Role::TextInput, Some("Screenshots")), "starting from its text");
+        assert!(fx.borrow().pane_inputs.is_empty(), "↩ didn't tick it");
+        cx.simulate_input(" for iPad");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::EditText { block: "todo".into(), item: "s".into(), text: "Screenshots for iPad".into() })]);
+        assert_eq!(steps(&v, cx), ["Release notes", "Screenshots for iPad"], "shown at once");
+        assert_eq!(at(&v, cx), Some(check("s")), "the keys back on the row");
+        assert!(!cx.update(|window, cx| v.read(cx).typing(window, cx)));
+        answer(&fx, cx);
+        // a click on its words does what ↩ does; Esc leaves it, nothing sent
+        v.update(cx, |v, cx| v.press(v.tiles.focused, edit.clone(), None, cx));
+        let focus = v.read_with(cx, |v, cx| v.text_box("pane_6", "todo", inputs::EDIT_BOX).unwrap().read(cx).focus_handle(cx));
+        cx.update(|window, _| window.focus(&focus));
+        cx.simulate_input(" and Mac");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(fx.borrow().pane_inputs.len(), 1, "Esc sends nothing");
+        assert!(!ctls(&v, cx).iter().any(|c| c.ident.starts_with("pane-edit-")), "its box goes");
+        assert_eq!(steps(&v, cx), ["Release notes", "Screenshots for iPad"]);
+        // as it was: nothing sent either (its box drawn before the second ↩ reaches it)
+        cx.simulate_keystrokes("enter");
+        assert!(ctls(&v, cx).iter().any(|c| c.ident == "pane-edit-todo-s"));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs.len(), 1, "unchanged text isn't sent");
+        assert_eq!(at(&v, cx), Some(check("s")));
+    }
+
+    #[gpui::test]
+    fn cmd_backspace_deletes_a_row_at_once_a_refusal_brings_it_back_and_the_keys_go_on(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        fx.borrow_mut().pane_refuse = Some("Steps are kept.".into());
+        tab_to(&v, check("n"), cx);
+        cx.simulate_keystrokes("cmd-backspace");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Delete { block: "todo".into(), item: "n".into() })]);
+        assert_eq!(steps(&v, cx), ["Screenshots"], "gone at once");
+        assert_eq!(at(&v, cx), Some(check("s")), "the keys on the row after it");
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert_eq!(steps(&v, cx), ["Release notes", "Screenshots"], "back");
+        assert_eq!(ctl(&all, "⚠ Steps are kept.").ident, "pane-refused-todo");
+        fx.borrow_mut().pane_refuse = None;
+        cx.simulate_keystrokes("cmd-backspace");
+        answer(&fx, cx);
+        assert_eq!(steps(&v, cx), ["Release notes"]);
+        assert_eq!(at(&v, cx), Some(check("n")), "none after it: the one before");
+    }
+
+    #[gpui::test]
+    fn a_row_moves_a_place_with_opt_cmd_arrows_its_menu_or_a_drag(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let moved = |item: &str, before: Option<&str>, after: Option<&str>| PaneInput::Reorder {
+            block: "todo".into(),
+            item: item.into(),
+            before: before.map(str::to_string),
+            after: after.map(str::to_string),
+        };
+        tab_to(&v, check("n"), cx);
+        cx.simulate_keystrokes("alt-cmd-down");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), moved("n", None, Some("s")))], "just after the one below");
+        assert_eq!(steps(&v, cx), ["Screenshots", "Release notes"], "at once");
+        assert_eq!(at(&v, cx), Some(check("n")), "the keys stay on it");
+        cx.simulate_keystrokes("alt-cmd-up");
+        assert_eq!(fx.borrow().pane_inputs.len(), 1, "one at a time: the first is still out");
+        answer(&fx, cx);
+        // its menu: Swift's, Move down greyed at the end
+        assert!(ctl(&ctls(&v, cx), "Release notes").menu);
+        assert!(act_on(&v, &check("n"), A11yAction::ShowContextMenu, cx));
+        let all = ctls(&v, cx);
+        let menu: Vec<(String, bool)> = all.iter().filter(|c| c.role == Role::MenuItem).map(|c| (c.label.clone(), c.disabled)).collect();
+        let want: Vec<(String, bool)> = [("Not done", false), ("Edit", false), ("Move up", false), ("Move down", true), ("Delete", false)].iter().map(|(w, d)| (w.to_string(), *d)).collect();
+        assert_eq!(menu, want);
+        assert!(act_on(&v, &Control::Menu { block: "todo".into(), item: "n".into(), run: "up".into() }, A11yAction::Click, cx));
+        assert_eq!(fx.borrow().pane_inputs[1].1, moved("n", Some("s"), None), "just before the one above");
+        answer(&fx, cx);
+        assert_eq!(steps(&v, cx), ["Release notes", "Screenshots"]);
+        // dragged onto another: just before it (Swift's drop)
+        v.update(cx, |v, cx| v.drop_row(v.tiles.focused, "todo", "s", "n", cx));
+        assert_eq!(fx.borrow().pane_inputs[2].1, moved("s", Some("n"), None));
+        assert_eq!(steps(&v, cx), ["Screenshots", "Release notes"]);
+        v.update(cx, |v, cx| v.drop_row(v.tiles.focused, "todo", "s", "s", cx));
+        assert_eq!(fx.borrow().pane_inputs.len(), 3, "onto itself: nothing");
+    }
+
+    #[test]
+    fn a_checklists_rows_change_as_swifts_applying_does() {
+        let item = |id: &str, done: bool| pb::input::checklist::Item { id: id.into(), text: id.into(), done, ..Default::default() };
+        let ids = |v: &[pb::input::checklist::Item]| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        let rows = vec![item("a", false), item("b", false), item("c", true)];
+        let add = |after: Option<&str>| PaneInput::Add { block: "t".into(), text: "new".into(), after: after.map(str::to_string) };
+        assert_eq!(ids(&inputs::applying(&rows, &add(None))), ["a", "b", "new:new", "c"], "after the last open row");
+        assert_eq!(ids(&inputs::applying(&rows, &add(Some("a")))), ["a", "new:new", "b", "c"]);
+        let edit = PaneInput::EditText { block: "t".into(), item: "b".into(), text: "B".into() };
+        assert_eq!(inputs::applying(&rows, &edit)[1].text, "B");
+        assert_eq!(inputs::step_row("t", &rows, "a", -1), None, "not past the top");
+        assert_eq!(ids(&inputs::applying(&rows, &inputs::step_row("t", &rows, "a", 1).unwrap())), ["b", "a", "c"]);
+        assert_eq!(ids(&inputs::applying(&rows, &PaneInput::Delete { block: "t".into(), item: "zz".into() })), ["a", "b", "c"], "a row that isn't there");
+        assert_eq!(inputs::row_text("   "), None);
+        assert_eq!(inputs::row_text(&"é".repeat(501)).map(|t| t.chars().count()), Some(500));
+    }
+
     fn lone(spec: serde_json::Value, cx: &mut TestAppContext) -> (Entity<PanesView>, Rc<RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
@@ -2062,6 +3057,60 @@ mod tests {
         let spec = spec.as_object().cloned().unwrap();
         let (v, cx) = cx.add_window_view(move |_, cx| PanesView::one(board, spec, cx));
         (v, fx, cx)
+    }
+
+    /// VEL-103: Trace's navigator pane fills its panel with the pane's list; a picked trace opens Trace's `trace` pane for
+    /// its thread, whose trace shows on the right; a span's card there asks that pane for its words, "Older traces" asks
+    /// the navigator's pane; and both views are in the panes' tree, at their places.
+    #[gpui::test]
+    fn trace_panes_are_the_navigator_and_its_picked_trace_and_ask_their_extension(cx: &mut TestAppContext) {
+        let (v, fx, cx) = lone(serde_json::json!({"extension": "trace", "open": "traces", "target": {}}), cx);
+        for _ in 0..3 {
+            draw(&v, cx);
+        }
+        let nav = v
+            .read_with(cx, |v, _| {
+                v.held.borrow().values().find_map(|h| match &h.view {
+                    traces::HeldView::Nav(n) => Some(n.clone()),
+                    traces::HeldView::Trace(_) => None,
+                })
+            })
+            .expect("the navigator fills the panel");
+        nav.read_with(cx, |n, _| {
+            assert!(n.is_pane());
+            assert_eq!(n.listed().len(), 14, "the pane's list");
+        });
+        nav.update(cx, |n, cx| n.open_selected(false, cx));
+        let asked = fx.borrow().panes_asked.last().cloned().expect("the picked trace's pane asked for");
+        assert_eq!(serde_json::Value::Object(asked), serde_json::json!({"extension": "trace", "open": "trace", "target": {"thread": 28818}}));
+        for _ in 0..2 {
+            draw(&v, cx);
+        }
+        let trace = nav.read_with(cx, |n, _| n.trace().clone());
+        trace.read_with(cx, |t, _| {
+            assert_eq!(t.block(), Some("fall"), "the trace pane's trace, on the right");
+            assert!(t.tree().is_some());
+        });
+        trace.update(cx, |t, cx| {
+            t.right(cx);
+            t.right(cx);
+            t.enter(cx);
+        });
+        let span = trace.read_with(cx, |t, _| t.card().map(str::to_string)).expect("a span's card");
+        let oldest = nav.read_with(cx, |n, _| n.oldest_end()).expect("ended traces listed");
+        // drawn to its end, the list may have asked already; asked again for the same, it's once
+        nav.update(cx, |n, cx| {
+            n.older(cx);
+        });
+        cx.run_until_parked();
+        let sent = fx.borrow().pane_inputs.clone();
+        assert!(sent.contains(&("pane_102".to_string(), PaneInput::OpenSpan { block: "fall".into(), span })), "its words, of the trace's pane: {sent:?}");
+        assert!(sent.contains(&("pane_101".to_string(), PaneInput::More { block: "traces".into(), before: traces::iso_ms(oldest) })), "{sent:?}");
+        draw(&v, cx);
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        let held: Vec<String> = frag.nodes.iter().filter(|(i, _)| i.0 >= traces::EMBED0).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert!(held.iter().any(|l| l == "Trace navigator"), "{held:?}");
+        assert!(held.iter().any(|l| l.starts_with("Trace: ")), "the trace on its right: {held:?}");
     }
 
     #[gpui::test]

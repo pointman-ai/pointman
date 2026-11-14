@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, Bounds, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Task, Window, canvas, deferred, div, prelude::*};
+use gpui::{AnyView, App, Bounds, Context, Corner, Edges, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Task, Window, anchored, canvas, deferred, div, point, prelude::*, px};
 use next_ui::a11y::{Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, track};
@@ -26,18 +26,36 @@ pub const A_PAGE: u64 = 146_000;
 pub const A_PAGE_BACK: u64 = 146_001;
 pub const A_PAGE_RELOAD: u64 = 146_002;
 pub const A_PAGE_BROWSER: u64 = 146_003;
+/// a held page's Load Page (`web::loads`)
+pub const A_PAGE_LOAD: u64 = 146_004;
+/// Reload under "Couldn't open …", when a page's first load failed (`web::failed_why`)
+pub const A_PAGE_RETRY: u64 = 146_005;
 pub const A_PAGE_END: u64 = 146_010;
 
 /// The bar's buttons, their names in the tree and their help: Back (⌘[), Reload (⌘R), Open in Browser.
 pub const BACK: &str = "Back";
 pub const RELOAD: &str = "Reload";
 pub const BROWSER: &str = "Open in Browser";
+/// Back's and Reload's names on hover, with their keys (Open in Browser's is its name: it has no key)
+pub const BACK_TIP: &str = "The page before this one (⌘[)";
+pub const RELOAD_TIP: &str = "Reload (⌘R)";
+/// A held page's button, and why it waits (Swift's HeldPage).
+pub const LOAD: &str = "Load Page";
+pub const HELD_WHY: &str = "Not loaded yet: last time the app stopped responding while pages loaded.";
+
+/// What a page panel says when its page couldn't open: its host, else where it was asked to go.
+pub fn couldnt_open(url: &str) -> String {
+    format!("Couldn't open {}.", host(url).unwrap_or_else(|| url.to_string()))
+}
 
 /// What a page panel tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageEvent {
     /// the person clicked in the page: its panel takes the focus
     Clicked,
+    /// Add to Chat, from the page's right-click menu: the element picked, and the page it's on, for the reply of the
+    /// thread the page was opened from (Swift's PageAddition)
+    AddToChat { pick: web::Pick, page: String },
 }
 
 pub struct PagePanel {
@@ -76,6 +94,22 @@ pub const PAGE_PANES: bool = false;
 thread_local! {
     /// a test's own choice, whatever the launch's (`force_panes`)
     static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// a test's own choice of whether pages wait for Load (`force_held`)
+    static HELD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Pages opened on this thread wait for Load, or don't, whatever the last launch left (tests of the held page).
+pub fn force_held(on: Option<bool>) {
+    HELD.with(|h| h.set(on));
+}
+
+/// Whether a page opened now waits for Load: after a launch that stopped responding while its pages loaded
+/// (`web::loads`, Swift's PageLoads). Never in a test, unless it says (`force_held`): the Mac's own mark isn't a test's.
+fn held_now() -> bool {
+    if let Some(on) = HELD.with(|h| h.get()) {
+        return on;
+    }
+    !cfg!(test) && !web::loads::automatic()
 }
 
 /// Page panels on or off on this thread, whatever the switch says (tests of the panel, and of the fallback).
@@ -107,6 +141,18 @@ pub fn web_link(url: &str) -> Option<String> {
     let lower = u.to_ascii_lowercase();
     let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
     (!rest.is_empty() && !rest.starts_with('/') && !u.chars().any(char::is_whitespace)).then(|| u.to_string())
+}
+
+/// the console's host: its links open in the browser, where its sign-in is (Swift's `AccountsConfig.browserOnly`)
+const BROWSER_ONLY: &str = "console.pointman.ai";
+
+/// A link clicked in a post that may open in a page panel (VEL-103), as the Mac app's `Navigator.handle` lets one:
+/// https only (an http page goes to the browser) and never the console's.
+pub fn panel_link(url: &str) -> Option<String> {
+    let u = web_link(url)?;
+    let https = u.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    let console = host(&u).is_some_and(|h| h.eq_ignore_ascii_case(BROWSER_ONLY));
+    (https && !console).then_some(u)
 }
 
 /// A link's host, for a bar before its page has a title: `github.com` of `https://github.com/pointman-ai/…`.
@@ -157,7 +203,7 @@ impl PagePanel {
             }
         });
         PagePanel {
-            page: Page::new(&url),
+            page: Page::new(&url, held_now()),
             url,
             thread,
             named,
@@ -178,6 +224,9 @@ impl PagePanel {
         }
         if self.page.take_clicked() {
             cx.emit(PageEvent::Clicked);
+        }
+        for (pick, page) in self.page.take_added() {
+            cx.emit(PageEvent::AddToChat { pick, page });
         }
     }
 
@@ -223,8 +272,48 @@ impl PagePanel {
         cx.notify();
     }
 
+    /// Another page in this panel (Swift's OpenPage.show): a link clicked in its thread while it's open. What it was
+    /// named goes with the page it was on, and the bar shows the new one's host until it has a title.
+    pub fn show(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.url = url.to_string();
+        self.named = None;
+        self.shown = Shown::default();
+        self.page.navigate(url);
+        cx.notify();
+    }
+
+    /// The page its view was last asked for: where it opened, or the link `show` sent it to.
+    pub fn asked(&self) -> String {
+        self.page.asked()
+    }
+
+    /// The page again; a held one, loaded (Swift's bar: Reload is Load while the page waits).
     pub fn reload(&mut self) {
+        // asked again: "Opening…" until it paints, not "Couldn't open" (the page clears its own as the load starts)
+        self.shown.failed = None;
         self.page.reload();
+    }
+
+    /// why its first load failed (`web::failed_why`: "" when the panel says only that it couldn't open), while it says so
+    pub fn failed(&self) -> Option<&'static str> {
+        self.shown.failed
+    }
+
+    /// its first load failed, as WebKit would say (for the window's tests, which have no web view)
+    #[cfg(test)]
+    pub(crate) fn fail_for_test(&mut self, why: &'static str) {
+        self.shown.failed = Some(why);
+    }
+
+    /// waiting for Load (`web::loads`)
+    pub fn is_held(&self) -> bool {
+        self.page.is_held()
+    }
+
+    /// A held page, asked for (Load Page, Return, the bar's Reload): it loads as it's next drawn.
+    pub fn load_now(&mut self, cx: &mut Context<Self>) {
+        self.page.load_now();
+        cx.notify();
     }
 
     pub fn back(&mut self) {
@@ -235,7 +324,8 @@ impl PagePanel {
         self.page.open_in_browser();
     }
 
-    fn button(&self, id: &'static str, node: u64, symbol: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
+    /// One of the bar's icon buttons, with its name on hover (Swift's `.help`), and its key when it has one.
+    fn button(&self, id: &'static str, node: u64, symbol: &'static str, tip: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
         let p = palette(cx).clone();
         div()
             .id(id)
@@ -251,7 +341,26 @@ impl PagePanel {
             .cursor_pointer()
             .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .child(icon(symbol).color(p.dim))
+            .tooltip(tip_above(tip))
             .on_click(cx.listener(move |v, _, _, cx| f(v, cx)))
+    }
+}
+
+/// A bar button's help tag (the app's one look, next_ui's), above the pointer: below it is the page, a web view GPUI
+/// can't draw over, which would hide most of a tag in GPUI's place under the pointer. Kept in the window by its edges.
+struct TipAbove(AnyView);
+
+impl Render for TipAbove {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        anchored().anchor(Corner::BottomLeft).offset(point(px(0.), px(-4.))).snap_to_window_with_margin(Edges::all(px(4.))).child(self.0.clone())
+    }
+}
+
+fn tip_above(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let tip = next_ui::tip(text);
+    move |window, cx| {
+        let words = tip(window, cx);
+        cx.new(|_| TipAbove(words)).into()
     }
 }
 
@@ -281,16 +390,85 @@ impl Render for PagePanel {
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(title))
             .children(self.shown.loading.then(|| div().flex_none().text_color(p.dim).child("Loading…")))
             .child(div().flex_1().min_w(pt(Space::S)))
-            .children(self.shown.back.then(|| self.button("page-back", A_PAGE_BACK, "chevron.backward", cx, |v, _| v.back())))
-            .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", cx, |v, _| v.reload()))
-            .child(self.button("page-browser", A_PAGE_BROWSER, "safari", cx, |v, _| v.open_in_browser()));
+            .children(self.shown.back.then(|| self.button("page-back", A_PAGE_BACK, "chevron.backward", BACK_TIP, cx, |v, _| v.back())))
+            .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", if self.page.is_held() { "Load" } else { RELOAD_TIP }, cx, |v, _| v.reload()))
+            .child(self.button("page-browser", A_PAGE_BROWSER, "safari", BROWSER, cx, |v, _| v.open_in_browser()));
         let focused = self.focus.is_focused(window);
         let (page, had, visible) = (self.page.clone(), self.had_focus.clone(), self.visible.clone());
         let (page2, visible2) = (self.page.clone(), self.visible.clone());
         // what the page says before it's drawn (a test window has no page at all): over the slot, not in its flow, and the
         // page's canvas with explicit insets, as next-terminal's: after a full-height line in the flow, an absolute child
         // with none starts where that line ends, a slot's height down, and none of the page shows (VEL-92)
-        let under = div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())));
+        let under = if self.page.is_held() {
+            // Swift's HeldPage: where it is, why it waits, and Load Page (Return, while the panel has the keys)
+            let name = self.named.clone().unwrap_or_else(|| host(&self.url).unwrap_or_else(|| self.url.clone()));
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(pt(Space::S))
+                .px(pt(Space::L))
+                .child(icon("pause.circle").size(TypeStyle::Title2.size()).color(p.dim))
+                .child(div().typed(TypeStyle::Headline, &p).child(name))
+                .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).text_center().child(HELD_WHY))
+                .child(
+                    div()
+                        .id("page-load")
+                        .relative()
+                        .child(track(&self.rects, A_PAGE_LOAD))
+                        .px(pt(Space::M))
+                        .py(pt(Space::XS))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(p.top)
+                        .border_1()
+                        .border_color(p.edge)
+                        .typed(TypeStyle::Callout, &p)
+                        .text_color(p.text)
+                        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+                        .cursor_pointer()
+                        .child(LOAD)
+                        .on_click(cx.listener(|v, _, _, cx| v.load_now(cx))),
+                )
+        } else if let Some(why) = self.shown.failed {
+            // it couldn't open: that, why in plain words when WebKit gave a reason worth saying, and Reload (⌘R too)
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(pt(Space::S))
+                .px(pt(Space::L))
+                .child(div().typed(TypeStyle::Headline, &p).text_center().child(couldnt_open(&self.page.asked())))
+                .children((!why.is_empty()).then(|| div().typed(TypeStyle::Callout, &p).text_color(p.dim).text_center().child(why)))
+                .child(
+                    div()
+                        .id("page-retry")
+                        .relative()
+                        .child(track(&self.rects, A_PAGE_RETRY))
+                        .px(pt(Space::M))
+                        .py(pt(Space::XS))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(p.top)
+                        .border_1()
+                        .border_color(p.edge)
+                        .typed(TypeStyle::Callout, &p)
+                        .text_color(p.text)
+                        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+                        .cursor_pointer()
+                        .child(RELOAD)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.reload();
+                            cx.notify();
+                        })),
+                )
+        } else {
+            div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())))
+        };
         let slot = div()
             .id("page-slot")
             .relative()
@@ -349,6 +527,12 @@ impl Render for PagePanel {
             .id("page-panel")
             .track_focus(&self.focus)
             .key_context("Page")
+            .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
+                if v.page.is_held() && e.keystroke.key == "enter" && e.keystroke.modifiers.number_of_modifiers() == 0 {
+                    v.load_now(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -375,10 +559,18 @@ impl Screen for PagePanel {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
         let mut kids = vec![];
-        let buttons: [(u64, &str, &str, bool); 3] = [
-            (A_PAGE_BACK, BACK, "The page before this one (⌘[)", self.shown.back),
-            (A_PAGE_RELOAD, RELOAD, "Load this page again (⌘R)", true),
+        let held = self.page.is_held();
+        // under "Couldn't open …": its words, and why when there's a reason worth saying
+        let failed = self.shown.failed.map(|why| {
+            let line = couldnt_open(&self.page.asked());
+            if why.is_empty() { line } else { format!("{line} {why}") }
+        });
+        let buttons: [(u64, &str, &str, bool); 5] = [
+            (A_PAGE_BACK, BACK, BACK_TIP, self.shown.back),
+            (A_PAGE_RELOAD, if held { "Load" } else { RELOAD }, if held { "Load this page" } else { "Load this page again (⌘R)" }, true),
             (A_PAGE_BROWSER, BROWSER, "Open this page in your browser", true),
+            (A_PAGE_LOAD, LOAD, HELD_WHY, held),
+            (A_PAGE_RETRY, RELOAD, failed.as_deref().unwrap_or_default(), failed.is_some()),
         ];
         for (id, name, help, shown) in buttons {
             let Some(b) = rects.get(&id).filter(|_| shown) else { continue };
@@ -409,6 +601,8 @@ impl Screen for PagePanel {
             A_PAGE_BACK => self.back(),
             A_PAGE_RELOAD => self.reload(),
             A_PAGE_BROWSER => self.open_in_browser(),
+            A_PAGE_LOAD if self.page.is_held() => self.load_now(cx),
+            A_PAGE_RETRY if self.shown.failed.is_some() => self.reload(),
             _ => return false,
         }
         cx.notify();
@@ -428,6 +622,18 @@ mod tests {
         for no in ["file:///etc/passwd", "javascript:alert(1)", "pointman://asset/2610", "https://", "https:///x", "ftp://a.test", "https://a b.test", ""] {
             assert_eq!(web_link(no), None, "{no:?}");
         }
+    }
+
+    /// The bar's help tags sit above the pointer, where GPUI draws: below it the page would hide them.
+    #[gpui::test]
+    fn the_bars_help_tags_sit_above_the_pointer(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            for words in [BACK_TIP, RELOAD_TIP, BROWSER] {
+                let view = tip_above(words)(window, cx);
+                assert!(view.downcast::<TipAbove>().is_ok(), "{words}: above the pointer");
+            }
+        });
     }
 
     /// The bar in the window's tree: the panel named for its page, Reload and Open in Browser as labelled buttons (Back
@@ -451,12 +657,96 @@ mod tests {
         assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_END + 1), cx)), "not its node");
     }
 
+    /// After a launch that froze loading pages, a page waits: why, and Load Page in the window's tree; pressing it (or the
+    /// bar's Reload, or Return) loads it, and the button goes.
+    #[gpui::test]
+    fn a_held_page_waits_for_load_page(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        force_held(Some(true));
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/"}).as_object().unwrap()).unwrap();
+        let (v, cx) = cx.add_window_view(|_, cx| PagePanel::new(s, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(v.read_with(cx, |v, _| v.is_held()));
+        let labels = |v: &gpui::Entity<PagePanel>, cx: &mut gpui::VisualTestContext| {
+            let f = v.read_with(cx, |v, cx| v.fragment(cx));
+            let root = f.nodes.iter().find(|(n, _)| n.0 == A_PAGE).map(|(_, n)| n.clone()).expect("the panel");
+            root.children().iter().filter_map(|c| f.nodes.iter().find(|(n, _)| n == c)).filter_map(|(_, n)| n.label().map(str::to_string)).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&v, cx), ["Load", BROWSER, LOAD], "Reload is Load while it waits, and Load Page is there");
+        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_LOAD), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(!v.read_with(cx, |v, _| v.is_held()), "asked for: it loads");
+        assert_eq!(labels(&v, cx), [RELOAD, BROWSER]);
+        assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_LOAD), cx)), "no Load Page once it's loading");
+        // the bar's Reload loads a held page too
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/b"}).as_object().unwrap()).unwrap();
+        let w = cx.new(|cx| PagePanel::new(s, cx));
+        assert!(w.read_with(cx, |w, _| w.is_held()));
+        w.update(cx, |w, _| w.reload());
+        assert!(!w.read_with(cx, |w, _| w.is_held()));
+        force_held(None);
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/c"}).as_object().unwrap()).unwrap();
+        let n = cx.new(|cx| PagePanel::new(s, cx));
+        assert!(!n.read_with(cx, |n, _| n.is_held()), "a test's pages never wait on the Mac's own mark");
+    }
+
+    /// A page whose first load failed says it couldn't open, why in plain words, and Reload, in the window's tree too;
+    /// Reload asks for it again and the line goes; with no reason worth saying, the line alone.
+    #[gpui::test]
+    fn a_page_that_couldnt_open_says_so_and_reloads(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/a"}).as_object().unwrap()).unwrap();
+        let (v, cx) = cx.add_window_view(|_, cx| PagePanel::new(s, cx));
+        cx.run_until_parked();
+        let node = |v: &gpui::Entity<PagePanel>, cx: &mut gpui::VisualTestContext, id: u64| {
+            let f = v.read_with(cx, |v, cx| v.fragment(cx));
+            f.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone())
+        };
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(node(&v, cx, A_PAGE_RETRY).is_none(), "loading: no Reload under the line");
+        v.update(cx, |v, cx| {
+            v.shown.failed = web::failed_why("NSURLErrorDomain", -1003);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let retry = node(&v, cx, A_PAGE_RETRY).expect("Reload under the line");
+        assert_eq!(retry.label(), Some(RELOAD));
+        assert_eq!(retry.description(), Some("Couldn't open example.com. The address wasn't found."));
+        assert!(retry.supports_action(A11yAction::Click));
+        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_RETRY), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(v.read_with(cx, |v, _| v.failed()), None, "asked again: Opening… until it paints");
+        assert!(node(&v, cx, A_PAGE_RETRY).is_none());
+        assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_RETRY), cx)), "no Reload there once it's asked again");
+        // a reason not worth saying: the line alone
+        v.update(cx, |v, cx| {
+            v.shown.failed = Some("");
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(node(&v, cx, A_PAGE_RETRY).and_then(|n| n.description().map(str::to_string)).as_deref(), Some("Couldn't open example.com."));
+        assert_eq!(couldnt_open("not a link"), "Couldn't open not a link.", "no host: where it was asked to go");
+    }
+
     #[test]
     fn page_panels_turn_off_by_their_switch() {
         assert_eq!(panes_on_from(None), PAGE_PANES);
         assert!(!panes_on_from(Some("0")) && !panes_on_from(Some(" Off ")) && !panes_on_from(Some("false")));
         assert!(panes_on_from(Some("1")) && panes_on_from(Some("on")));
         assert_eq!(panes_on_from(Some("maybe")), PAGE_PANES, "not a word it knows: the default");
+    }
+
+    #[test]
+    fn a_clicked_link_opens_in_a_panel_when_swifts_would() {
+        assert_eq!(panel_link("https://github.com/pointman-ai/pointman/pull/42").as_deref(), Some("https://github.com/pointman-ai/pointman/pull/42"));
+        assert_eq!(panel_link("HTTPS://Example.com/a").as_deref(), Some("HTTPS://Example.com/a"));
+        assert_eq!(panel_link("http://example.com/"), None, "http: the browser");
+        assert_eq!(panel_link("https://console.pointman.ai/keys"), None, "the console: the browser, where its sign-in is");
+        assert_eq!(panel_link("https://Console.Pointman.ai"), None);
+        assert_eq!(panel_link("pointman://thread/1"), None);
     }
 
     #[test]

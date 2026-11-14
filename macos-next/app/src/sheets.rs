@@ -93,6 +93,9 @@ pub enum Kind {
     /// dd-files (VEL-102): a secret's store form (secret_form.rs), as Swift's SecretSheet: its value, drawn as dots, and
     /// who else may use it; the secret in `Sheet::secret`
     Secret,
+    /// VEL-103: an extension's credential form (secret_form.rs), as SecretSheet's form mode: a label when its item has
+    /// one, the value (dots) checked against its pattern, who else may use it; the form in `Sheet::secret`'s `form`
+    Credential,
 }
 
 impl Kind {
@@ -114,6 +117,7 @@ impl Kind {
             Kind::SignIn => "Sign in",
             Kind::Rename => "Rename thread",
             Kind::Secret => "Add a secret",
+            Kind::Credential => "Add a credential",
         }
     }
 }
@@ -241,6 +245,8 @@ impl Root {
             Kind::Rename => vec![field(cx, "Title", 1)],
             // dd-files: its value drawn as dots (a SecureField), then who else may use it
             Kind::Secret => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
+            // VEL-103: its form's own fields replace these as it opens (secret_form.rs)
+            Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
         };
         let channel = match kind {
             Kind::Thread => self.sheet_channel(),
@@ -412,6 +418,11 @@ impl Root {
                     (Kind::Secret, _) if s.secret.as_ref().is_some_and(|a| a.by.is_some()) => {
                         format!("For @{}", s.secret.as_ref().and_then(|a| a.by.clone()).unwrap_or_default())
                     }
+                    // VEL-103: the form it is (Swift's credential button: Add a Claude account)
+                    (Kind::Credential, _) => match s.secret.as_ref().and_then(|a| a.form.as_ref()) {
+                        Some(f) => format!("Add a {}", f.form.title),
+                        None => s.kind.title().to_string(),
+                    },
                     _ => s.kind.title().to_string(),
                 })
                 .unwrap_or_default(),
@@ -511,6 +522,7 @@ impl Root {
             Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
             Kind::Rename => !v[0].trim().is_empty(),
             Kind::Secret => !v[0].is_empty() && !s.secret.as_ref().is_some_and(|a| a.busy),
+            Kind::Credential => self.credential_ready(&v),
         }
     }
 
@@ -557,6 +569,9 @@ impl Root {
         if kind == Kind::Secret {
             return self.secret_go(window, cx);
         }
+        if kind == Kind::Credential {
+            return self.credential_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -579,7 +594,7 @@ impl Root {
                 let made = self.board.borrow_mut().open_dm(&handle);
                 made.map(|c| (c.id, None))
             }
-            Kind::SignIn | Kind::Rename | Kind::Secret => return,
+            Kind::SignIn | Kind::Rename | Kind::Secret | Kind::Credential => return,
         };
         match made {
             Ok((channel, thread)) => {
@@ -633,6 +648,8 @@ impl Root {
     pub(super) fn sheet_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let s = self.sheet.as_ref()?;
         let (kind, at, n, picking) = (s.kind, s.at, s.fields.len(), s.picking);
+        // VEL-103: a credential whose label comes first: Return there goes on to the value, as Swift's label field does
+        let label_first = s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label());
         let field = s.fields.get(at).cloned()?;
         // Return and Esc belong to the input method while it composes
         if field.read(cx).is_composing() {
@@ -656,6 +673,7 @@ impl Root {
             "enter" if cmd && kind == Kind::Thread => self.sheet_go(window, cx),
             "enter" if plain => match (kind, at) {
                 (Kind::Thread, 0) => self.sheet_field(1, window, cx),
+                (Kind::Credential, 0) if label_first => self.sheet_field(1, window, cx),
                 (Kind::Thread, _) => {
                     let sel = field.read(cx).selection();
                     field.update(cx, |f, cx| f.replace_range(sel, "\n", cx));
@@ -697,6 +715,8 @@ impl Root {
             Kind::Rename => Some("Save"),
             Kind::Secret if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Storing\u{2026}"),
             Kind::Secret => Some("Store"),
+            Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Adding\u{2026}"),
+            Kind::Credential => Some("Add"),
             Kind::Dm => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
@@ -980,6 +1000,38 @@ impl Root {
                     .child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1))
                     .child(caption("Who else may use it".into()));
             }
+            // VEL-103: how to get it, the label (when its item has one), the value (dots) and what's wrong with either,
+            // what it's stored as, then who else may use it (secret_form.rs)
+            Kind::Credential => {
+                if let Some(f) = s.secret.as_ref().and_then(|a| a.form.clone()) {
+                    let (label_ix, value_ix, who_ix) = super::secret_form::credential_fields(&f);
+                    let v = self.sheet_values(cx);
+                    let given = s.secret.as_ref().and_then(|a| a.label.clone()).unwrap_or_default();
+                    let label = label_ix.and_then(|i| v.get(i)).map(|l| l.trim().to_lowercase()).unwrap_or(given);
+                    let value = v.get(value_ix).cloned().unwrap_or_default();
+                    let warn = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.alert).child(text);
+                    if let Some(help) = f.form.help.clone() {
+                        body = body.child(div().text_size(TypeStyle::Callout.rems()).child(help));
+                    }
+                    if let Some(li) = label_ix {
+                        body = body.child(boxed(A_SHEET_FIELD0 + li as u64, &s.fields[li], s.at == li));
+                        if !label.is_empty() && !f.form.label_ok(&label) {
+                            body = body.child(warn(f.form.label_rule().to_string()));
+                        }
+                    }
+                    body = body.child(boxed(A_SHEET_FIELD0 + value_ix as u64, &s.fields[value_ix], s.at == value_ix));
+                    if let Some(why) = f.form.value_problem(&value) {
+                        body = body.child(warn(why));
+                    }
+                    if label_ix.is_none() && !label.is_empty() && !f.form.label_ok(&label) {
+                        body = body.child(warn(f.form.label_rule().to_string()));
+                    }
+                    body = body
+                        .child(caption(super::secret_form::credential_footnote(&f, &label)))
+                        .child(boxed(A_SHEET_FIELD0 + who_ix as u64, &s.fields[who_ix], s.at == who_ix))
+                        .child(caption("Who else may use it".into()));
+                }
+            }
             Kind::SignIn => {
                 body = body
                     .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::WHERE))))
@@ -1034,7 +1086,7 @@ impl Root {
                 Kind::Dm => pt(460.),
                 Kind::SignIn => rems(32.),
                 Kind::Rename => pt(420.),
-                Kind::Secret => pt(460.),
+                Kind::Secret | Kind::Credential => pt(460.),
             })
             .child(track(&self.rects, A_SHEET))
             // New Thread takes files dropped anywhere on it, its edge the accent while they're over it (Swift's
@@ -1069,6 +1121,8 @@ impl Root {
             Kind::SignIn => &["Pairing link"],
             Kind::Rename => &["Title"],
             Kind::Secret => &["Value", "Who else may use it"],
+            Kind::Credential if s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label()) => &["Label", "Value", "Who else may use it"],
+            Kind::Credential => &["Value", "Who else may use it"],
         };
         // what each field draws: a masked one's dots, never a secret's words (dd-files)
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();

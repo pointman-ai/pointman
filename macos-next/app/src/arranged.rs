@@ -125,6 +125,12 @@ impl Root {
         cx.default_global::<Opened>().0.entry(self.window_id).or_default()
     }
 
+    /// VEL-103: the agent's pane panel `panel` was opened for, as the layout had it (who opened it with it), so this
+    /// device's saves keep it and core doesn't read the agent's pane as gone.
+    pub(super) fn arranged_spec(&self, panel: &str, cx: &gpui::App) -> Option<Map<String, Value>> {
+        cx.try_global::<Opened>()?.0.get(&self.window_id)?.iter().find(|e| e.panel == panel).map(|e| e.spec.clone())
+    }
+
     /// Every poll, with the window (main.rs): a panel an agent opened that you closed since goes from core's layout;
     /// what agents changed on this Mac's screen, followed.
     pub fn sync_arranged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -181,7 +187,7 @@ impl Root {
     }
 
     /// A panel showing thread `thread`: the window's own thread panel while it's on it, or one of its own.
-    fn thread_tile(&self, thread: &str) -> Option<TileId> {
+    pub(super) fn thread_tile(&self, thread: &str) -> Option<TileId> {
         let window_on = self.current_thread().as_deref() == Some(thread);
         self.panels.tiles.leaves().iter().find_map(|t| {
             let on = match t.content.key().and_then(|k| self.panels.held.get(&k)) {
@@ -194,7 +200,7 @@ impl Root {
     }
 
     /// `panel` in a new tile beside the focused one, on its roomier side: its tile and key.
-    fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
+    pub(super) fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
         let axis = self.room_for_new();
         let tile = self.panels.tiles.split(axis);
         let key = self.panels.fresh_key();
@@ -210,6 +216,11 @@ impl Root {
         let v: Entity<PagePanel> = cx.new(|cx| PagePanel::new(s, cx));
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         cx.subscribe_in(&v, window, |r: &mut Root, v, e: &PageEvent, window, cx| match e {
+            // into the reply of the thread it was opened from, else the window's (page_links.rs)
+            PageEvent::AddToChat { pick, page } => {
+                let thread = v.read(cx).thread().map(str::to_string).or_else(|| r.current_thread());
+                r.add_to_reply(thread, pick, page, window, cx);
+            }
             PageEvent::Clicked => {
                 let tile = r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(p)) if p == v)).map(|t| t.id);
                 if let Some(tile) = tile
@@ -254,6 +265,8 @@ impl Root {
             What::Extensions => self.make_panel(Kind::Extensions, window, cx)?,
             What::Pinned => self.make_panel(Kind::Pinned, window, cx)?,
             What::Machines => self.make_panel(Kind::Machines, window, cx)?,
+            What::Telemetry => self.make_panel(Kind::Usage, window, cx)?,
+            What::Rota(src) => self.pane_panel(super::rota_spec(src.as_deref()), None, window, cx),
             What::Inbox => self.make_panel(Kind::Inbox, window, cx)?,
             What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx)?,
             What::Terminal(_) => self.terminal_panel(Some(content), window, cx)?,

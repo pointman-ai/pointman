@@ -27,6 +27,8 @@ pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
 pub mod controlled;
 pub mod create;
+/// VEL-103: what an extension needs from a person, from each node's report (its credential forms)
+pub mod ext_forms;
 pub mod file_writes;
 pub mod files;
 pub mod machines;
@@ -1154,6 +1156,11 @@ pub trait Board {
     fn take_secret_stored(&mut self) -> Option<vault::SecretStored> {
         None
     }
+    /// VEL-103: what extensions need from a person, from each node's report (ext_forms.rs). A pane's credential block,
+    /// and Machines' Fix, open the store sheet on one of these; its draft goes to `store_secret`.
+    fn extension_forms(&self) -> Vec<ext_forms::ExtensionForm> {
+        ext_forms::all(&self.nodes())
+    }
     /// Changes some of your settings (`UpdateConfig {version, values, on}`, as Swift's `setConfig`): `links_open`,
     /// `today_sections`, `terminal_config`, `mac_updates` and `your_keys` read the new values at once, and core is told
     /// after. A value of null takes the key off (back to its default). One core turns down is put back unless it's been
@@ -1361,6 +1368,12 @@ pub trait Board {
     /// A panel an agent opened (`spec`, as `take_arranged` gave it) was closed here: it goes from this device's layout
     /// in core too (UpdatePaneLayout), so the agent's read_pane_layout doesn't list it.
     fn arranged_closed(&mut self, _spec: &serde_json::Map<String, Value>) {}
+    /// VEL-103: this device's own panels as core's layout (`root`, the front tab's tree: the app's layout_bridge), saved
+    /// to core as Swift's LayoutSync saves, at the version read. False: not taken (core's layout not read yet, writes
+    /// held, or a board with no layouts), so the app tries again.
+    fn save_layout(&mut self, _root: Value) -> bool {
+        false
+    }
     // dd-panes implements (the live board's CreatePane, under the client's write guard)
     /// Asks core to open an extension's pane as a layout says it (Swift's PaneLayout.Spec: `{extension, open, target}`),
     /// for a panel that shows one no pane the board lists matches yet, as Swift's pane panel asks once it's shown. The
@@ -1907,6 +1920,10 @@ pub struct FixtureBoard {
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
     pub pane_delay: std::time::Duration,
+    /// VEL-103: the forms its extensions ask for besides its nodes' (ext_forms.rs's fixture: rota's and grok's)
+    pub extension_forms: Vec<ext_forms::ExtensionForm>,
+    /// VEL-103: each layout the app saved to core (`save_layout`), in order
+    pub layout_saves: Vec<Value>,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
     /// the panes `open_pane` was asked for, in order (VEL-89): each is listed after the fixture's own, open, until
@@ -2197,7 +2214,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
@@ -2224,12 +2241,16 @@ impl FixtureBoard {
         self.loads.get(key).cloned().unwrap_or(ListLoad::Loaded)
     }
 
-    /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
-    /// values kept as its fields' values. (A tap changes nothing the fixture shows.)
+    /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, added,
+    /// changed, moved or deleted; a form's values kept as its fields' values; a board's card moved, ranked, edited or
+    /// made. (A tap, a select, an open, a comment and the rest change nothing the fixture shows.)
     fn apply_taken(&self, panes: &mut [Value]) {
         for (i, (pane, input)) in self.pane_inputs.iter().enumerate() {
             if self.pane_answer(i as u64 + 1) != Some(PaneAnswer::Taken) {
                 continue;
+            }
+            if let Some(items) = panes.iter_mut().find(|p| p["id"] == json!(pane)).and_then(|p| p.pointer_mut("/snapshot/board/items")).and_then(Value::as_array_mut) {
+                apply_board(items, input, i);
             }
             let Some(blocks) = panes.iter_mut().find(|p| p["id"] == json!(pane)).map(|p| &mut p["snapshot"]["blocks"]) else {
                 continue;
@@ -2251,10 +2272,74 @@ impl FixtureBoard {
                         }
                     }
                 }
-                PaneInput::Tap { .. } => {}
+                PaneInput::Add { text, after, .. } => {
+                    if let Some(items) = block["input"]["checklist"]["items"].as_array_mut() {
+                        let row = json!({"id": format!("added-{}", i + 1), "text": text, "done": false});
+                        let at = after.as_ref().and_then(|a| items.iter().position(|it| it["id"] == json!(a))).map_or(items.len(), |p| p + 1);
+                        items.insert(at, row);
+                    }
+                }
+                PaneInput::EditText { item, text, .. } => {
+                    for it in block["input"]["checklist"]["items"].as_array_mut().into_iter().flatten() {
+                        if it["id"] == json!(item) {
+                            it["text"] = json!(text);
+                        }
+                    }
+                }
+                PaneInput::Delete { item, .. } => {
+                    if let Some(items) = block["input"]["checklist"]["items"].as_array_mut() {
+                        items.retain(|it| it["id"] != json!(item));
+                    }
+                }
+                PaneInput::Reorder { item, before, after, .. } => {
+                    if let Some(items) = block["input"]["checklist"]["items"].as_array_mut() {
+                        move_row(items, item, before.as_deref(), after.as_deref());
+                    }
+                }
+                _ => {}
             }
         }
     }
+}
+
+/// A board's input taken (the fixture's), on its items: a card to another state, before or after another, its fields
+/// changed, or a new one (`created-<n>`, n the input's number).
+fn apply_board(items: &mut Vec<Value>, input: &PaneInput, i: usize) {
+    match input {
+        PaneInput::Move { item, to } => {
+            for it in items.iter_mut().filter(|it| it["id"] == json!(item)) {
+                it["state"] = json!(to);
+            }
+        }
+        PaneInput::Rank { item, before, after } => move_row(items, item, before.as_deref(), after.as_deref()),
+        PaneInput::Edit { item, fields } => {
+            for it in items.iter_mut().filter(|it| it["id"] == json!(item)) {
+                for (k, v) in fields {
+                    it[k.as_str()] = v.clone();
+                }
+            }
+        }
+        PaneInput::Create { fields } => {
+            let mut card = json!({"id": format!("created-{}", i + 1)});
+            for (k, v) in fields {
+                card[k.as_str()] = v.clone();
+            }
+            items.push(card);
+        }
+        _ => {}
+    }
+}
+
+/// `item` moved just before `before`, else just after `after` (a list's rows, a board's cards, by id).
+fn move_row(items: &mut Vec<Value>, item: &str, before: Option<&str>, after: Option<&str>) {
+    let Some(from) = items.iter().position(|it| it["id"] == json!(item)) else { return };
+    let moving = items.remove(from);
+    let at = match (before, after) {
+        (Some(b), _) => items.iter().position(|it| it["id"] == json!(b)),
+        (None, Some(a)) => items.iter().position(|it| it["id"] == json!(a)).map(|p| p + 1),
+        (None, None) => None,
+    };
+    items.insert(at.unwrap_or(from).min(items.len()), moving);
 }
 
 /// Where a block is by its name, among blocks and inside their stacks and tabs (the fixture's JSON), as a JSON
@@ -2680,7 +2765,7 @@ impl Board for FixtureBoard {
                     {"id": "t1", "title": "Tagged v18", "at": "2026-11-07T09:00:00Z"},
                     {"id": "t2", "title": "Notarised", "at": "2026-11-07T09:20:00Z", "tone": "TONE_GOOD"}]}})),
                 b("todo", json!({"input": {"checklist": {"items": [{"id": "n", "text": "Release notes", "done": true},
-                    {"id": "s", "text": "Screenshots"}], "add": true, "placeholder": "Add a step"}}})),
+                    {"id": "s", "text": "Screenshots"}], "add": true, "reorder": true, "placeholder": "Add a step"}}})),
                 b("code", json!({"code": {"source": {"text": "fn main() {\n    ship();\n}", "language": "rust", "path": "src/main.rs", "firstLine": 1}}})),
                 b("diff", json!({"code": {"diff": {"files": [{"path": "Cargo.toml", "status": "modified", "additions": 1, "deletions": 1,
                     "patch": "@@ -1 +1 @@\n-version = \"17.0.0\"\n+version = \"18.0.0\""}]}}})),
@@ -2696,14 +2781,43 @@ impl Board for FixtureBoard {
                     {"id": "note", "kind": "KIND_TEXT", "label": "Note"}]}}})),
                 b("token", json!({"input": {"credential": {"form": "github", "title": "Add a GitHub token", "label": "work"}}})),
                 b("crashes", json!({"empty": {"title": "No crashes", "note": "Nothing in the last 24 hours."}}))]}});
-        let mut panes = vec![linear, github, page, video, away, release];
+        // what a pane's rows, tabs and lists take besides buttons, ticks and forms (VEL-103): a table whose rows tap, a list
+        // whose rows tap and offer swipe actions (one opening its link instead), and one with more to load at its end
+        let triage = json!({"id": "pane_7", "extension": {"id": "triage"}, "open": "triage", "title": "Triage", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": "Triage", "blocks": [
+                b("queue", json!({"chart": {"type": "TYPE_TABLE", "title": "Queue", "tap": true, "data": {"columns": ["Issue", "Owner"],
+                    "rows": [["MB-40 Crash on launch", "airlane"], ["MB-41 Slow sync", "vel23"]], "rowIds": ["mb40", "mb41"]}}})),
+                b("inbox", json!({"list": {"style": "STYLE_ROWS", "tap": true, "items": [
+                    {"id": "m1", "title": "Review the release notes", "subtitle": "from velocity",
+                     "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}, {"id": "archive", "title": "Archive"}]},
+                    {"id": "m2", "title": "Read the plan", "link": "https://example.com/plan"}]}})),
+                b("older", json!({"list": {"style": "STYLE_ROWS", "more": true, "items": [{"id": "o1", "title": "Last week's notes"}]}}))]}});
+        let mut panes = vec![linear, github, page, video, away, triage, release];
         self.apply_taken(&mut panes);
-        // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on
+        // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on. Trace's have its blocks
+        // (VEL-103): `traces`, the navigator's list (the fixture's traces, more older) and the running one's compact
+        // trace; `trace`, the planning thread's trace
+        let planning = || -> Value {
+            let mut v: Value = serde_json::from_str(TRACE_PLANNING).expect("the planning trace is JSON");
+            v["thread"] = json!({"id": "thr_28818"});
+            v
+        };
         for (i, a) in self.panes_asked.iter().enumerate() {
             let (ext, open) = (a.get("extension").and_then(Value::as_str).unwrap_or_default(), a.get("open").and_then(Value::as_str).unwrap_or_default());
+            let blocks = match (ext, open) {
+                ("trace", "traces") => {
+                    let mut list: Value = serde_json::from_str(TRACES).expect("the traces fixture is JSON");
+                    list["more"] = json!(true);
+                    let mut live = planning();
+                    live["compact"] = json!(true);
+                    vec![json!({"name": "traces", "view": {"traces": list}}), json!({"name": "live", "view": {"waterfall": live}})]
+                }
+                ("trace", "trace") => vec![json!({"name": "fall", "view": {"waterfall": planning()}})],
+                _ => vec![text(&format!("block_{}", 900 + i), &format!("{ext}'s {open} pane"), None)],
+            };
             panes.push(json!({"id": format!("pane_{}", 101 + i), "extension": {"id": ext}, "open": open, "title": format!("{ext} {open}"),
                 "state": "STATE_OPEN", "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": format!("{ext} {open}"),
-                    "blocks": [text(&format!("block_{}", 900 + i), &format!("{ext}'s {open} pane"), None)]}}));
+                    "blocks": blocks}}));
         }
         panes.into_iter().map(from).collect()
     }
@@ -3167,6 +3281,13 @@ impl Board for FixtureBoard {
         self.fixture_take_secret()
     }
 
+    /// its nodes' forms, and its own (`extension_forms`: rota's and grok's to start with)
+    fn extension_forms(&self) -> Vec<ext_forms::ExtensionForm> {
+        let mut forms = ext_forms::all(&self.nodes());
+        forms.extend(self.extension_forms.iter().cloned());
+        forms
+    }
+
     fn take_refused(&mut self) -> Vec<String> {
         // a keep-awake change's refusal shows on its page (awake_phase), not as a line
         if self.awake.take_turned_down() {
@@ -3533,6 +3654,12 @@ impl Board for FixtureBoard {
 
     fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
         arranged::fixture_closed_now(spec);
+    }
+
+    /// kept as sent (`layout_saves`), each taken
+    fn save_layout(&mut self, root: Value) -> bool {
+        self.layout_saves.push(root);
+        true
     }
 
     fn panes_agents(&self) -> bool {
@@ -4080,17 +4207,18 @@ mod tests {
     #[test]
     fn the_panes_carry_what_they_last_showed() {
         let panes = FixtureBoard::new().panes();
-        assert_eq!(panes.len(), 6);
+        assert_eq!(panes.len(), 7);
         let board = serde_json::to_value(panes[0].snapshot.as_option().unwrap().board.as_option().unwrap()).unwrap();
         assert_eq!(board["items"].as_array().unwrap().len(), 6);
         assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
         assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY);
-        assert_eq!(panes[5].snapshot.as_option().unwrap().blocks.len(), 16, "every kind of block, at the end");
+        assert_eq!(panes[5].snapshot.as_option().unwrap().blocks.len(), 3, "a table and lists that take taps, swipes and more");
+        assert_eq!(panes[6].snapshot.as_option().unwrap().blocks.len(), 16, "every kind of block, at the end");
     }
 
     /// the Release 18 pane's block named `name`, as JSON
     fn release_block(b: &FixtureBoard, name: &str) -> Value {
-        let blocks = serde_json::to_value(&b.panes()[5].snapshot.as_option().unwrap().blocks).unwrap();
+        let blocks = serde_json::to_value(&b.panes()[6].snapshot.as_option().unwrap().blocks).unwrap();
         blocks.as_array().unwrap().iter().find(|x| x["name"] == json!(name)).cloned().unwrap()
     }
 

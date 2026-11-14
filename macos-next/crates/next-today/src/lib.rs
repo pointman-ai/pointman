@@ -707,7 +707,7 @@ pub fn summary_charts(s: &pb::TodaySection) -> Vec<pb::Chart> {
     fn walk(lines: &[Line], out: &mut Vec<pb::Chart>) {
         for l in lines {
             match l {
-                Line::Chart(_, c) => out.push(c.clone()),
+                Line::Chart(_, c, _) => out.push(c.clone()),
                 Line::Stack { children, .. } => walk(children, out),
                 _ => {}
             }
@@ -1168,6 +1168,10 @@ impl Render for TodayView {
             act,
             live: true,
             vault: &[],
+            forms: &[],
+            source: None,
+            // a pane's row menus, drags and links aren't Today's: its own todos and cards have theirs
+            gesture: Rc::new(|_, _, _| {}),
         };
         let _ = &empty_state;
         for (si, s) in page.sections.iter().enumerate().take(20) {
@@ -1189,7 +1193,9 @@ impl Render for TodayView {
             } else {
                 let lines = content::blocks_view(&s.blocks);
                 let key = format!("today-{}", s.id);
-                let d = Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + 30 * si as u64, inputs: &inputs };
+                // VEL-103: Today holds no trace views: a pane's trace in it is drawn as its summary
+                let views = std::collections::HashMap::new();
+                let d = Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + 30 * si as u64, inputs: &inputs, views: &views };
                 sec = sec.child(pane_blocks::lines(&lines, &d));
             }
             if let Some(r) = self.refusal.as_ref().filter(|r| r.section == s.id) {

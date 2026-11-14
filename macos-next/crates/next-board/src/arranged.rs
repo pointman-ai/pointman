@@ -9,7 +9,7 @@
 //! The layout is the API's (proto JSON): `{version, windows: [{tabs: [{title, root}], tab}], updatedBy: {id}}`, a
 //! node `{"split": {"axis", "ratio", "children"}}` or `{"pane": {…}}`.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// Settings › Agents & Extensions › "Let agents arrange my panes" (PaneSettings.swift): unset is on.
 pub const AGENTS_KEY: &str = "app.panes.agents";
@@ -190,6 +190,33 @@ pub fn windows(layout: &Value) -> Value {
     layout.get("windows").cloned().unwrap_or_else(|| Value::Array(vec![]))
 }
 
+/// VEL-103: the tree of the tab in front of the first window (Swift's `front.root`): what this device's panels save as.
+pub fn front_root(layout: &Value) -> Option<&Value> {
+    let w = layout.get("windows")?.get(0)?;
+    let tab = w.get("tab").and_then(Value::as_u64).unwrap_or(0) as usize;
+    w.get("tabs")?.get(tab)?.get("root")
+}
+
+/// The windows with `root` as the front tab's tree (a first window and tab made when there are none), for
+/// UpdatePaneLayout: what this device's own panels say, the other tabs and windows as they were.
+pub fn with_front_root(layout: &Value, root: &Value) -> Value {
+    let mut windows = windows(layout);
+    if windows.as_array().is_none_or(|w| w.is_empty()) {
+        return json!([{"tab": 0, "tabs": [{"title": "Panes", "root": root}]}]);
+    }
+    let tab = windows[0].get("tab").and_then(Value::as_u64).unwrap_or(0) as usize;
+    match windows[0].get_mut("tabs").and_then(Value::as_array_mut) {
+        Some(tabs) if tab < tabs.len() => tabs[tab]["root"] = root.clone(),
+        Some(tabs) => {
+            tabs.push(json!({"title": "Panes", "root": root}));
+            let n = tabs.len() - 1;
+            windows[0]["tab"] = json!(n);
+        }
+        None => windows[0]["tabs"] = json!([{"title": "Panes", "root": root}]),
+    }
+    windows
+}
+
 // ---------------------------------------------------------------- the fixture's
 
 thread_local! {
@@ -280,6 +307,17 @@ mod tests {
                     {"pane": page("https://github.com/pointman-ai/pointman/pull/42")},
                     {"pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1", "opened_by": "velocity"}}]}}]}}},
             {"title": "Spark", "root": {"pane": {"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "opened_by": "cairn"}}}]}]})
+    }
+
+    #[test]
+    fn this_devices_panels_save_as_the_front_tab_keeping_the_rest() {
+        let l = layout(4);
+        assert_eq!(front_root(&l).and_then(|r| r.pointer("/split/axis")), Some(&json!("AXIS_H")), "tab 0's tree");
+        let mine = json!({"pane": {"kind": "inbox"}});
+        let w = with_front_root(&l, &mine);
+        assert_eq!(w[0]["tabs"][0]["root"], mine);
+        assert_eq!(w[0]["tabs"][1], l["windows"][0]["tabs"][1], "the other tab as it was");
+        assert_eq!(with_front_root(&json!({"version": 0}), &mine), json!([{"tab": 0, "tabs": [{"title": "Panes", "root": mine}]}]), "none yet: one made");
     }
 
     #[test]

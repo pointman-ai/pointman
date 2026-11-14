@@ -572,6 +572,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Terminal(..)) => "terminal",
         Some(Panel::Pinned(_)) => "pinned",
         Some(Panel::Machines(_)) => "machines",
+        Some(Panel::Telemetry(_)) => "telemetry",
         Some(Panel::Inbox) => "inbox",
         Some(Panel::NeedsYou) => "needs_you",
         Some(Panel::Side(_)) => "side",
@@ -4480,20 +4481,21 @@ fn g_panes_submit_a_form(cx: &mut TestAppContext) {
     assert_eq!(said.as_deref(), Some("Sending…"), "↩ in the box sent the form");
 }
 
-/// panes: Tab goes round a pane's 8 controls and never stops on its credential
+/// panes: Tab goes round a pane's 11 controls (a checklist's add field and two tabs among them) and never stops on its
+/// credential
 #[gpui::test]
 fn g_panes_tab_skips_the_credential(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     to_release_18(&mut s);
     assert!(node_named(&mut s, "pane-credential-token").is_some(), "the credential is shown");
     let mut stops = vec![];
-    for _ in 0..9 {
+    for _ in 0..12 {
         s.press("tab");
         stops.push(focused_ident(&mut s));
     }
     assert!(stops.iter().all(|i| i.starts_with("pane-") && i != "pane-credential-token"), "{stops:?}");
-    assert_eq!(stops[..8].iter().collect::<std::collections::HashSet<_>>().len(), 8, "{stops:?}");
-    assert_eq!(stops[0], stops[8], "and round to the first again: {stops:?}");
+    assert_eq!(stops[..11].iter().collect::<std::collections::HashSet<_>>().len(), 11, "{stops:?}");
+    assert_eq!(stops[0], stops[11], "and round to the first again: {stops:?}");
 }
 
 /// tracefocus: a trace panel below a thread takes ↓ and j (its list moves, the thread's posts don't); ⌥⌘↑ gives the

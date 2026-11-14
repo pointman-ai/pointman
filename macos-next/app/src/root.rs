@@ -181,6 +181,8 @@ pub struct Root {
     secret_wanted: Option<secret_form::Asked>,
     /// VEL-105: the secrets this window's form is storing, by name: it takes only their answers (Settings takes its own)
     secrets_storing: Vec<String>,
+    /// VEL-103: the pane a credential sheet is for (its view, the pane's id, the block's): told once it's stored
+    credential_for: Option<(gpui::WeakEntity<next_panes::PanesView>, String, String)>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
@@ -312,6 +314,8 @@ pub struct Root {
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
     refs_deferred: Option<refs::Ref>,
+    /// VEL-103: a web link clicked, and the thread it was clicked in: its page panel opens as the frame draws
+    page_deferred: Option<(String, Option<String>)>,
     /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
     pub side_wanted: Option<(String, String, Option<String>)>,
     /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
@@ -410,6 +414,7 @@ impl Root {
             chart_windows: vec![],
             secret_wanted: None,
             secrets_storing: vec![],
+            credential_for: None,
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,
@@ -482,6 +487,7 @@ impl Root {
             settings_asked: None,
             refs: None,
             refs_deferred: None,
+            page_deferred: None,
             side_wanted: None,
             bar_in_list: false,
             bar_folded: false,
@@ -921,10 +927,16 @@ impl Root {
         self.status.clear();
         match links::parse(link) {
             Link::Web(url) => {
-                cx.open_url(&url);
-                if self.board.borrow().links_open() == next_board::LinksOpen::Pane {
-                    // the Mac app's page beside the thread: Pointman Next has none yet, so the browser it is
-                    self.status = "Opened in your browser: pages beside the thread aren't in Pointman Next yet".into();
+                let pane = self.board.borrow().links_open() == next_board::LinksOpen::Pane;
+                match crate::page::panel_link(&url) {
+                    // the Mac app's page beside the thread (page_links.rs), as the frame draws (it needs the window)
+                    Some(page) if pane && crate::page::panes_on() => self.page_deferred = Some((page, self.link_thread())),
+                    _ => {
+                        cx.open_url(&url);
+                        if pane && !crate::page::panes_on() {
+                            self.status = "Opened in your browser: page panels are switched off".into();
+                        }
+                    }
                 }
             }
             Link::Thread { thread, post } => {
@@ -1316,6 +1328,14 @@ impl Root {
         if self.today_shown() && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
         }
+        // VEL-103: an extension's pane has the keys on a checklist's row: ⌘⌫ and ⌥⌘↑↓ are its own (Swift's PaneChecklist),
+        // not the window's (⌥⌘↑ selects a post)
+        if let Some(panels::Panel::Panes(v) | panels::Panel::Pane(v, _)) = self.panels.focused_panel()
+            && v.focus_handle(cx).contains_focused(window, cx)
+            && v.read(cx).takes_key(ks)
+        {
+            return false;
+        }
         // the search field, or its results in the middle column, have the keys (search.rs)
         if let Some(done) = self.search_key(ks, window, cx) {
             return done;
@@ -1462,6 +1482,19 @@ impl Root {
         // a side thread inside the focused panel: across its halves, ⌘W, ⇧⌘O
         if let Some(done) = self.side_run(id, window, cx) {
             return done;
+        }
+        // a page panel with the keys while its page hasn't them (it couldn't open, it waits, nothing has come yet): ⌘R
+        // is its page's Reload, not the board's, as it is once the page has the keys (next-panes' key_goes)
+        if id == "view.refresh"
+            && let Some(panels::Panel::Page(v)) = self.panels.focused_panel()
+            && v.focus_handle(cx).contains_focused(window, cx)
+        {
+            let v = v.clone();
+            v.update(cx, |v, cx| {
+                v.reload();
+                cx.notify();
+            });
+            return true;
         }
         // with Files' image, PDF or video open and the screen holding the keys, the zoom keys are its own (MediaZoom.swift)
         if matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size")
@@ -2636,6 +2669,10 @@ impl Render for Root {
         self.sheet_deferred(window, cx);
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
+        }
+        // VEL-103: a web link clicked, in a page panel beside its thread (page_links.rs)
+        if let Some((url, thread)) = self.page_deferred.take() {
+            self.open_page_beside(&url, thread, window, cx);
         }
         // dd-files: a file link's panel
         self.open_asset_waiting(window, cx);
@@ -5532,13 +5569,56 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_web_link_with_open_in_a_pane_opens_in_the_browser_and_says_why(cx: &mut TestAppContext) {
-        // app.toml's default, "A pane beside the thread": Next has no page pane, so the browser, and the status says so
+    fn a_web_link_with_open_in_a_pane_and_page_panels_off_opens_in_the_browser_and_says_why(cx: &mut TestAppContext) {
+        // app.toml's default, "A pane beside the thread", with page panels switched off (page.rs's PAGE_PANES): the
+        // browser, and the status says so
+        crate::page::force_panes(Some(false));
         let url = "https://spacesheep.dev/s/abc";
         let (root, vcx) = planning(next_board::fixture(), cx);
         tap(&root, vcx, url);
         assert_eq!(vcx.opened_url().as_deref(), Some(url));
-        assert!(status(&root, vcx).contains("aren't in Pointman Next yet"), "{}", status(&root, vcx));
+        assert_eq!(status(&root, vcx), "Opened in your browser: page panels are switched off");
+    }
+
+    /// VEL-103: with page panels on, a web link tapped in a post opens in a page panel beside its thread, which takes
+    /// the focus (page_links.rs has the rest)
+    #[gpui::test]
+    fn a_web_link_tapped_in_a_post_opens_a_page_panel_beside_its_thread(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let url = "https://spacesheep.dev/s/abc";
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, url);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(vcx.opened_url(), None, "not the browser");
+        let page = root.read_with(vcx, |r, cx| match r.panels.focused_panel() {
+            Some(panels::Panel::Page(v)) => Some((v.read(cx).url().to_string(), v.read(cx).thread().map(str::to_string))),
+            _ => None,
+        });
+        assert_eq!(page, Some((url.to_string(), Some("thr_28818".to_string()))), "the focused panel is the page, from the open thread");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays open");
+        assert_eq!(status(&root, vcx), "");
+    }
+
+    /// ⌘R while a page panel has the keys and its page hasn't (it couldn't open): its page's Reload, not the board's.
+    #[gpui::test]
+    fn cmd_r_with_a_page_panels_keys_reloads_its_page(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, "https://example.com/");
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let page = root
+            .read_with(vcx, |r, _| match r.panels.focused_panel() {
+                Some(panels::Panel::Page(v)) => Some(v.clone()),
+                _ => None,
+            })
+            .expect("the page panel");
+        page.update(vcx, |p, _| p.fail_for_test(next_panes::web::NOT_FOUND));
+        vcx.update(|window, cx| window.focus(&page.focus_handle(cx)));
+        let done = vcx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse("cmd-r").unwrap(), window, cx)));
+        assert!(done, "⌘R is taken");
+        assert_eq!(page.read_with(vcx, |p, _| p.failed()), None, "its page asked for again");
     }
 
     #[gpui::test]
