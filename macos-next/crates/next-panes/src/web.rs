@@ -59,20 +59,42 @@ pub fn key_goes(chars: &str, key_code: u16, cmd: bool, ctrl: bool, opt: bool) ->
     }
 }
 
-/// Where a page sits, as AppKit wants it: GPUI's bounds and clip (window points, top-left), and the height of GPUI's
-/// view (AppKit counts up from its bottom unless it's flipped).
+/// Where a page sits, as AppKit wants it: GPUI's bounds and clip (window points, top-left), the height of GPUI's
+/// view (AppKit counts up from its bottom unless it's flipped), and its bottom corners' radius (points).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub bounds: Bounds<Pixels>,
     pub clip: Bounds<Pixels>,
     pub parent_h: f64,
+    pub radius: f32,
 }
 
 fn f(p: Pixels) -> f64 {
     f32::from(p) as f64
 }
 
+/// A panel's slot less its edge: the page sits inside the panel's border on the left, right and bottom (its bar is
+/// above it), since the web view covers whatever GPUI draws where it is.
+pub fn inside_edge(slot: Bounds<Pixels>, edge: f32) -> Bounds<Pixels> {
+    let e = px(edge);
+    Bounds::new(
+        gpui::point(slot.origin.x + e, slot.origin.y),
+        gpui::size((slot.size.width - e - e).max(px(0.)), (slot.size.height - e).max(px(0.))),
+    )
+}
+
 impl Placed {
+    /// the radius its clip rounds its bottom corners with: none unless its bottom and both sides show (cut off
+    /// there, a corner would round somewhere inside the page), and never more than half the part that shows
+    pub fn corner(&self) -> f64 {
+        let (v, b) = (self.visible(), self.bounds);
+        let near = |a: Pixels, b: Pixels| (f(a) - f(b)).abs() < 0.01;
+        if !self.shows() || !near(v.bottom(), b.bottom()) || !near(v.left(), b.left()) || !near(v.right(), b.right()) {
+            return 0.;
+        }
+        (self.radius as f64).min(f(v.size.width) / 2.).min(f(v.size.height) / 2.).max(0.)
+    }
+
     /// the part of it that shows
     pub fn visible(&self) -> Bounds<Pixels> {
         self.bounds.intersect(&self.clip)
@@ -372,6 +394,25 @@ mod mac {
         NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
     }
 
+    /// The page's clip rounds its two bottom corners by `radius` (0: square), through its layer, which clips the web
+    /// view WebKit draws in its own process (Swift's PageHost.round). An unflipped view's layer counts y up, so the
+    /// bottom two are the MinY ones. Left alone when it's already so.
+    fn round(clip: &NSView, radius: f64) {
+        // SAFETY: an NSView's `layer` and CALayer's corner setters, on the main thread (as every frame's place is)
+        unsafe {
+            let layer: Option<Retained<AnyObject>> = msg_send![clip, layer];
+            let Some(layer) = layer else { return };
+            let now: f64 = msg_send![&*layer, cornerRadius];
+            if now == radius {
+                return;
+            }
+            // kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner
+            let _: () = msg_send![&*layer, setMaskedCorners: 3usize];
+            let _: () = msg_send![&*layer, setCornerRadius: radius];
+            let _: () = msg_send![&*layer, setMasksToBounds: radius > 0.];
+        }
+    }
+
     /// whether the window's first responder is `v` or a view inside it
     fn is_responder(w: &NSWindow, v: &NSView) -> bool {
         w.firstResponder().is_some_and(|r: Retained<NSResponder>| {
@@ -407,7 +448,9 @@ mod mac {
                 let app_scheme = scheme.as_ref().is_some_and(|s| !unsafe { WKWebView::handlesURLScheme(s, self.mtm()) });
                 let new_window = unsafe { action.targetFrame() }.is_none();
                 let tapped = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
-                match link_goes(app_scheme, new_window, tapped) {
+                let goes = link_goes(app_scheme, new_window, tapped);
+                note(|| format!("{goes:?} for {}", url.as_ref().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default()));
+                match goes {
                     LinkGoes::App => {
                         handler.call((WKNavigationActionPolicy::Cancel,));
                         if let Some(u) = url {
@@ -426,6 +469,7 @@ mod mac {
             /// A load starts (Reload, a link): a failure before it is no longer what the panel says.
             #[unsafe(method(webView:didStartProvisionalNavigation:))]
             fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                note(|| "load started".into());
                 if let Some(p) = page_of(web) {
                     p.failed.set(None);
                 }
@@ -434,6 +478,7 @@ mod mac {
             /// The page's content has started to come: from now it draws the page, not a blank white view.
             #[unsafe(method(webView:didCommitNavigation:))]
             fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                note(|| format!("committed: it draws from now ({})", window_words(web)));
                 if let Some(p) = page_of(web) {
                     p.painted.set(true);
                 }
@@ -441,16 +486,19 @@ mod mac {
 
             #[unsafe(method(webView:didFinishNavigation:))]
             fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                note(|| "finished".into());
                 loaded(web, true);
             }
 
             #[unsafe(method(webView:didFailNavigation:withError:))]
-            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
+            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+                note(|| format!("failed after it came: {}", error_words(error)));
                 loaded(web, false);
             }
 
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
             fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+                note(|| format!("failed before anything came: {}", error_words(error)));
                 // before anything came: the panel would go on saying "Opening…", so it says it couldn't
                 if let Some(p) = page_of(web).filter(|p| !p.painted.get())
                     && let Some(why) = failed_why(&error.domain().to_string(), error.code())
@@ -458,6 +506,16 @@ mod mac {
                     p.failed.set(Some(why));
                 }
                 loaded(web, false);
+            }
+
+            /// WebKit's process for the page stopped (it crashed, or macOS ended it). Before anything came the panel
+            /// would say "Opening…" for good, so it says it couldn't open, with Reload.
+            #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+            fn process_ended(&self, web: &WKWebView) {
+                note(|| "its web process stopped".into());
+                if let Some(p) = page_of(web).filter(|p| !p.painted.get()) {
+                    p.failed.set(Some(""));
+                }
             }
         }
 
@@ -496,6 +554,27 @@ mod mac {
         if ok && page_of(web).is_some() {
             loads::clear();
         }
+    }
+
+    /// For POINTMAN_NEXT_AX_TRACE: each step of a page's loading, so a page that never draws says where it stopped.
+    fn note(line: impl FnOnce() -> String) {
+        if tracing() {
+            eprintln!("page: {}", line());
+        }
+    }
+
+    /// For the trace: whether `web`'s window shows. GPUI draws no frames in a window that's covered (its display link
+    /// stops), so a page that commits there stays hidden behind "Opening…" until the window shows and draws again.
+    fn window_words(web: &WKWebView) -> &'static str {
+        let Some(w) = web.window() else { return "no window yet" };
+        // SAFETY: NSWindow's occlusionState (an NSUInteger of flags), on the main thread, as WebKit's delegate calls are
+        let state: usize = unsafe { msg_send![&*w, occlusionState] };
+        // NSWindowOcclusionStateVisible
+        if state & (1 << 1) != 0 { "its window shows" } else { "its window is covered: nothing draws until it shows" }
+    }
+
+    fn error_words(error: &NSError) -> String {
+        format!("{} {}", error.domain(), error.code())
     }
 
     define_class!(
@@ -710,10 +789,13 @@ mod mac {
                 web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 if !self.held.get() {
                     let url = self.url.borrow().clone();
+                    note(|| format!("made, loading {url}"));
                     load(&web, &url);
                 }
                 let clip = NSView::initWithFrame(NSView::alloc(mtm), rect((0., 0., 1., 1.)));
                 clip.setClipsToBounds(true);
+                // a layer of its own, so it can round the panel's bottom corners (`round`)
+                clip.setWantsLayer(true);
                 clip.setHidden(true);
                 clip.addSubview(&web);
                 gpui.addSubview(&clip);
@@ -722,8 +804,9 @@ mod mac {
             }
         }
 
-        /// At `bounds` (window points, top-left), clipped to `clip`, over `gpui`: the panel's paint, each frame.
-        pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        /// At `bounds` (window points, top-left), clipped to `clip`, over `gpui`, its bottom corners rounded by `radius`
+        /// (points): the panel's paint, each frame.
+        pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, radius: f32) {
             if self.held.get() {
                 return;
             }
@@ -732,7 +815,7 @@ mod mac {
                 *self.views.borrow_mut() = made;
             }
             self.drawn.set(FRAME.with(|f| f.get()));
-            self.placed.set(Some(Placed { bounds, clip, parent_h: gpui.bounds().size.height }));
+            self.placed.set(Some(Placed { bounds, clip, parent_h: gpui.bounds().size.height, radius }));
             self.apply();
         }
 
@@ -768,7 +851,11 @@ mod mac {
             let flipped = v.gpui.isFlipped();
             v.clip.setFrame(rect(now.clip_frame(flipped)));
             v.web.setFrame(rect(now.page_frame(flipped)));
+            round(&v.clip, now.corner());
             v.clip.setHidden(false);
+            if self.shown_n.get() == 0 {
+                note(|| "on screen".into());
+            }
             self.set.set(Some(now));
             self.hidden.set(false);
             self.shown_n.set(self.shown_n.get().wrapping_add(1));
@@ -827,6 +914,7 @@ mod mac {
                 return; // the page Load loads
             }
             let Some(w) = self.web() else { return };
+            note(|| format!("sent to {url}"));
             unsafe { w.stopLoading() };
             load(&w, url);
         }
@@ -1008,6 +1096,7 @@ mod mac {
                 {
                     w.makeFirstResponder(Some(&v.gpui));
                 }
+                note(|| format!("gone (drawn: {})", self.painted.get()));
                 unsafe { v.web.stopLoading() };
                 v.clip.removeFromSuperview();
             }
@@ -1395,15 +1484,39 @@ mod tests {
     #[test]
     fn a_page_sits_in_its_clip_counted_from_the_bottom_unless_flipped() {
         // a 400×300 page at (100, 50), its top 20 under the panel's strip: 280 of it shows, in an 800-high window
-        let p = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 70., 800., 730.), parent_h: 800. };
+        let p = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 70., 800., 730.), parent_h: 800., radius: 0. };
         assert!(p.shows());
         assert_eq!(p.visible(), b(100., 70., 400., 280.));
         assert_eq!(p.clip_frame(false), (100., 800. - 350., 400., 280.), "AppKit counts up from the bottom");
         assert_eq!(p.page_frame(false), (0., 0., 400., 300.), "the whole page, its top past the clip's");
         assert_eq!(p.clip_frame(true), (100., 70., 400., 280.));
         assert_eq!(p.page_frame(true), (0., -20., 400., 300.));
-        let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800. };
+        let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800., radius: 0. };
         assert!(!gone.shows(), "scrolled out of its clip");
+    }
+
+    #[test]
+    fn a_page_sits_inside_its_panels_edge_with_its_bottom_corners_rounded() {
+        // a 400×300 slot under the bar, a 1.5 pt edge (the keys'): in by that on the left, right and bottom, not the top
+        let page = super::inside_edge(b(100., 50., 400., 300.), 1.5);
+        assert_eq!(page, b(101.5, 50., 397., 298.5));
+        // all of it shows: its bottom corners take the panel's inner radius
+        let whole = Placed { bounds: page, clip: b(0., 0., 800., 800.), parent_h: 800., radius: 10.5 };
+        assert_eq!(whole.corner(), 10.5);
+        // its top under something: still its own bottom, so still rounded
+        let top_cut = Placed { clip: b(0., 70., 800., 730.), ..whole };
+        assert_eq!(top_cut.corner(), 10.5);
+        // its bottom or a side cut off: square, or the corner would round inside the page
+        assert_eq!(Placed { clip: b(0., 0., 800., 200.), ..whole }.corner(), 0., "bottom cut");
+        assert_eq!(Placed { clip: b(200., 0., 600., 800.), ..whole }.corner(), 0., "left cut");
+        assert_eq!(Placed { clip: b(0., 0., 300., 800.), ..whole }.corner(), 0., "right cut");
+        // a sliver: never more than half of it
+        let thin = Placed { bounds: super::inside_edge(b(0., 0., 12., 300.), 1.), clip: b(0., 0., 800., 800.), parent_h: 800., radius: 11. };
+        assert_eq!(thin.corner(), 5.);
+        // nothing left inside the edge: no size below zero, nothing shows, no corner
+        let none = super::inside_edge(b(0., 0., 2., 1.), 1.5);
+        assert_eq!((f32::from(none.size.width), f32::from(none.size.height)), (0., 0.));
+        assert_eq!(Placed { bounds: none, clip: b(0., 0., 800., 800.), parent_h: 800., radius: 10.5 }.corner(), 0.);
     }
 
     #[test]

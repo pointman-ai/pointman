@@ -5628,6 +5628,36 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_page_panel_sits_inside_its_panels_edge_as_drawn(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, "https://example.com/");
+        vcx.run_until_parked();
+        let (page, tile, other) = root
+            .read_with(vcx, |r, _| {
+                let page = match r.panels.focused_panel() {
+                    Some(panels::Panel::Page(v)) => Some(v.clone()),
+                    _ => None,
+                };
+                let other = r.panels.tiles.leaves().iter().map(|t| t.id).find(|id| *id != r.panels.tiles.focused);
+                page.map(|p| (p, r.panels.tiles.focused, other))
+            })
+            .expect("the page panel");
+        let other = other.expect("the thread's panel beside it");
+        // each frame, the edge the panels drew round it: the keys' while it has them, else the hairline
+        let mut seen = vec![];
+        for focused in [tile, other, tile] {
+            root.update(vcx, |r, _| r.panels.tiles.focus(focused));
+            vcx.update(|window, cx| window.draw(cx).clear());
+            let marked = root.read_with(vcx, |r, _| r.marked_panel() == Some(tile));
+            let edge = page.read_with(vcx, |p, _| p.edge());
+            assert_eq!(edge, if marked { Parts::KEYS_EDGE } else { 1. }, "focused {focused}, marked {marked}");
+            seen.push(marked);
+        }
+        assert_eq!(seen, [true, false, true], "the keys' edge came and went with the focus");
+    }
+
+    #[gpui::test]
     fn a_thread_link_in_a_post_opens_that_thread_in_next(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // core's reference (pm:thread:…)

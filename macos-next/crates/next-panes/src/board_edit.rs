@@ -451,18 +451,7 @@ pub fn estimate_text(e: f64) -> String {
 
 /// a category as core's columns name it (Swift's ProjectColumn.title)
 fn column_title(category: &str) -> Option<String> {
-    Some(
-        match category {
-            "triage" => "Triage",
-            "backlog" => "Backlog",
-            "todo" => "Todo",
-            "active" => "In progress",
-            "review" => "In review",
-            "done" => "Done",
-            _ => return None,
-        }
-        .into(),
-    )
+    content::column_title(category).map(str::to_string)
 }
 
 /// the first `n` characters
@@ -481,7 +470,8 @@ fn day_after(n: i64) -> String {
     next_posts::fmt::date_of(next_posts::fmt::now() + n * 86_400).map(|d| d.to_string()).unwrap_or_default()
 }
 
-/// A card as a screen reader says it: "VEL-29 Rewrite the Mac app on GPUI, In Progress, velocity".
+/// A card as a screen reader says it: "VEL-29 Rewrite the Mac app on GPUI, In progress, velocity", with its own state
+/// where its column's title doesn't say it ("…, In QA, james").
 fn card_words(card: &Card, column: &str) -> String {
     let owner = card.owner.clone().map(|o| format!(", {o}")).unwrap_or_default();
     format!("{} {}, {column}{owner}", card.reference, card.title).trim_start().to_string()
@@ -545,8 +535,12 @@ pub fn lay(b: &BoardView, st: &BoardState, order: &HashMap<String, usize>) -> Ve
     for input in st.pending() {
         match input {
             PaneInput::Move { item, to } => {
-                let Some(ci) = cols.iter().position(|c| &c.name == to) else { continue };
-                let Some(card) = take(&mut cols, item) else { continue };
+                // the column of the state's category: a board's columns are categories, not the tool's states
+                let Some(category) = b.category_of(to) else { continue };
+                let Some(ci) = cols.iter().position(|c| c.category == category) else { continue };
+                let Some(mut card) = take(&mut cols, item) else { continue };
+                card.state = to.clone();
+                card.category = category.to_string();
                 let n = at(item.as_str());
                 let list = &mut cols[ci].cards;
                 let pos = list.iter().position(|c| at(c.id.as_str()) > n).unwrap_or(list.len());
@@ -572,9 +566,18 @@ pub fn lay(b: &BoardView, st: &BoardState, order: &HashMap<String, usize>) -> Ve
                 adding += 1;
                 let title = fields.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
                 let state = fields.get("state").and_then(Value::as_str);
-                let ci = cols.iter().position(|c| Some(c.name.as_str()) == state).unwrap_or(0);
+                let category = state.and_then(|s| b.category_of(s));
+                let ci = cols.iter().position(|c| Some(c.category.as_str()) == category).unwrap_or(0);
                 if let Some(c) = cols.get_mut(ci) {
-                    let card = Card { id: format!("adding:{adding}"), reference: String::new(), title, owner: None, priority: None, category: c.category.clone() };
+                    let card = Card {
+                        id: format!("adding:{adding}"),
+                        reference: String::new(),
+                        title,
+                        owner: None,
+                        priority: None,
+                        category: c.category.clone(),
+                        state: state.unwrap_or_default().to_string(),
+                    };
                     // after the cards on their way before it, above the board's own
                     let pos = c.cards.iter().take_while(|x| x.id.starts_with("adding:")).count();
                     c.cards.insert(pos, card);
@@ -721,9 +724,9 @@ impl PanesView {
         }
     }
 
-    /// A card dropped on a column (`before` None) or on a card in it (Swift's `drop`): another column, a `move` to its
-    /// state; on a card, a `rank` just before it as well. Dropped where it already is, or on a state the board doesn't
-    /// list: nothing. Whether it was taken.
+    /// A card dropped on a column (`before` None) or on a card in it (Swift's `drop`): another column, a `move` to `to`,
+    /// the first of the tool's states in that column's category; on a card, a `rank` just before it as well. Dropped
+    /// where it already is, or on a state the board doesn't list: nothing. Whether it was taken.
     pub(crate) fn board_drop(&mut self, tile: TileId, id: &str, to: &str, before: Option<&str>, cx: &mut Context<Self>) -> bool {
         let Some((key, pane)) = self.board_pane(tile) else { return false };
         let Body::Board(b) = content::body(&pane) else { return false };
@@ -733,9 +736,10 @@ impl PanesView {
         }
         let st = self.boards.by.entry(key).or_default();
         let shown = lay(&b, st, &order_of(&raw));
-        let from = shown.iter().find(|c| c.cards.iter().any(|x| x.id == id)).map(|c| c.name.clone());
+        // a drop in the column it's in moves nothing, even if its own state there is another (Swift's drop)
+        let from = shown.iter().find(|c| c.cards.iter().any(|x| x.id == id)).map(|c| c.category.clone());
         let mut inputs = vec![];
-        if from.as_deref() != Some(to) {
+        if from.as_deref() != b.category_of(to) {
             inputs.push(PaneInput::Move { item: id.into(), to: to.into() });
         }
         if let Some(other) = before.filter(|o| !o.starts_with("adding:")) {
@@ -750,8 +754,8 @@ impl PanesView {
         true
     }
 
-    /// ⇧ and an arrow on a card: ← → move it to the column that way (one the board lists), ↑ puts it just before the
-    /// card above, ↓ just after the one below.
+    /// ⇧ and an arrow on a card: ← → move it to the column that way (one a state of the tool's maps onto), ↑ puts it
+    /// just before the card above, ↓ just after the one below.
     fn board_shift(&mut self, tile: TileId, dx: i32, dy: i32, cx: &mut Context<Self>) {
         let Some(id) = (match &self.boards.at {
             Some((t, Spot::Card(id))) if *t == tile && !id.starts_with("adding:") => Some(id.clone()),
@@ -766,12 +770,10 @@ impl PanesView {
         let cols = lay(&b, self.boards.by.get(&key).unwrap_or(&none), &order_of(&raw));
         let Some((c, r)) = position(&cols, &id) else { return };
         if dx != 0 {
-            let listed = states_of(&raw);
             let mut i = c as i32 + dx;
             while i >= 0 && (i as usize) < cols.len() {
-                let name = cols[i as usize].name.clone();
-                if listed.iter().any(|(n, _)| *n == name) {
-                    self.board_drop(tile, &id, &name, None, cx);
+                if let Some(to) = cols[i as usize].to.clone() {
+                    self.board_drop(tile, &id, &to, None, cx);
                     return;
                 }
                 i += dx;
@@ -828,12 +830,11 @@ impl PanesView {
         }
     }
 
-    /// N: the column of the keys' card, else the first the board lists.
+    /// N: the state a new card in the keys' card's column goes to, else the first column's that has one.
     fn board_column_of_keys(&self, tile: TileId) -> Option<String> {
         let (key, pane) = self.board_pane(tile)?;
         let Body::Board(b) = content::body(&pane) else { return None };
         let raw = board_json(&pane);
-        let listed: Vec<String> = states_of(&raw).into_iter().map(|(n, _)| n).collect();
         let none = BoardState::default();
         let st = self.boards.by.get(&key).unwrap_or(&none);
         let cols = lay(&b, st, &order_of(&raw));
@@ -841,9 +842,8 @@ impl PanesView {
             Some((t, Spot::Card(id))) if *t == tile => Some(id.clone()),
             _ => st.selected.clone(),
         };
-        sel.and_then(|id| cols.iter().find(|c| c.cards.iter().any(|x| x.id == id)).map(|c| c.name.clone()))
-            .filter(|n| listed.contains(n))
-            .or_else(|| listed.first().cloned())
+        sel.and_then(|id| cols.iter().find(|c| c.cards.iter().any(|x| x.id == id)).and_then(|c| c.to.clone()))
+            .or_else(|| cols.iter().find_map(|c| c.to.clone()))
     }
 
     /// A card opened (Swift's `open`): shown in full beside the board at once, with `open {item}` asking the tool for
@@ -1497,11 +1497,11 @@ impl PanesView {
         self.boards.seen.borrow_mut().insert(tile, vec![]);
         let at = self.boards.at.as_ref().filter(|(t, _)| *t == tile).map(|(_, s)| s.clone());
         let cols = lay(b, st, &order_of(&raw));
-        let listed: Vec<String> = states_of(&raw).into_iter().map(|(n, _)| n).collect();
         let tool = tool_name(raw.pointer("/project/leading_tool").and_then(Value::as_str));
         let mut board = div().id(("board", tile as usize)).flex().flex_row().gap_2().flex_1().min_w_0().h_full().overflow_x_scroll();
         for (ci, c) in cols.iter().enumerate() {
-            let takes = live && listed.contains(&c.name);
+            // a column a state of the tool's maps onto: cards move and are made there
+            let takes = live && c.to.is_some();
             board = board.child(self.board_column(tile, ci, c, st, at.as_ref(), takes, &tool, &p, cx));
         }
         let panel = match &st.opened {
@@ -1529,8 +1529,8 @@ impl PanesView {
         div().relative().size_full().flex().flex_row().gap_2().child(board).children(panel).children(refused).into_any_element()
     }
 
-    /// A column: its name and count, its "+" (a state the board lists, its machine there), the new card being named
-    /// in it, its cards, and room to drop one on.
+    /// A column: its title and count, its "+" (where a state of the tool's maps onto it, its machine there), the new
+    /// card being named in it, its cards, and room to drop one on.
     #[allow(clippy::too_many_arguments)]
     fn board_column(&self, tile: TileId, ci: usize, c: &Column, st: &BoardState, at: Option<&Spot>, takes: bool, tool: &str, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut head = div()
@@ -1542,9 +1542,10 @@ impl PanesView {
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(p.dim)
             .child(div().flex_1().min_w_0().child(format!("{} · {}", c.name, c.cards.len())));
+        let to = c.to.clone().unwrap_or_default();
         if takes {
-            let spot = Spot::New(c.name.clone());
-            let ident = format!("board-new-{}", if c.category.is_empty() { &c.name } else { &c.category });
+            let spot = Spot::New(to.clone());
+            let ident = format!("board-new-{}", c.category);
             let node = self.board_put(tile, Seen { ident, ..Seen::control(spot.clone(), Role::Button, format!("New card in {}", c.name)) });
             let on = at == Some(&spot);
             let on_click = click(tile, spot, cx);
@@ -1565,7 +1566,7 @@ impl PanesView {
         }
         let mut col = div().id(("column", tile as usize * 100 + ci)).flex_none().w(rems(13.)).h_full().flex().flex_col().gap_1().overflow_y_scroll().rounded(pt(Radius::CHIP)).child(head);
         // a new card being named here (Swift's PaneNewCard sheet)
-        if let (Some(e), true) = (&st.new_title, st.new_in.as_deref() == Some(c.name.as_str())) {
+        if let (Some(e), true) = (&st.new_title, takes && st.new_in.as_deref() == Some(to.as_str())) {
             let words = format!("New card in {}", c.name);
             col = col.child(
                 div()
@@ -1583,7 +1584,7 @@ impl PanesView {
             );
         }
         for card in &c.cards {
-            col = col.child(self.board_card_tile(tile, card, &c.name, at, takes, p, cx));
+            col = col.child(self.board_card_tile(tile, card, &c.name, &to, at, takes, p, cx));
         }
         if c.cards.is_empty() {
             let words = if c.category == "done" {
@@ -1596,7 +1597,6 @@ impl PanesView {
             col = col.child(div().flex().items_center().justify_center().min_h(pt(64.)).rounded_md().border_1().border_color(p.edge).text_xs().text_color(p.faint).child(words));
         }
         if takes {
-            let to = c.name.clone();
             let hi = alpha(p.accent, Fill::CHIP);
             col = col.drag_over::<DragCard>(move |s, _, _, _| s.bg(hi)).on_drop(cx.listener(move |v, d: &DragCard, _, cx| {
                 v.board_drop(tile, &d.id, &to, None, cx);
@@ -1608,14 +1608,14 @@ impl PanesView {
     /// A card on the board: a click opens it; dragged, it moves; a card dropped on it goes just before it. One on its
     /// way says so, dimmed, and takes nothing.
     #[allow(clippy::too_many_arguments)]
-    fn board_card_tile(&self, tile: TileId, card: &Card, column: &str, at: Option<&Spot>, takes: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn board_card_tile(&self, tile: TileId, card: &Card, column: &str, to: &str, at: Option<&Spot>, takes: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let adding = card.id.starts_with("adding:");
         let spot = Spot::Card(card.id.clone());
         let on = at == Some(&spot);
         let node = if adding {
             self.board_put(tile, Seen::read(format!("board-{}", card.id.replace(':', "-")), Role::ListItem, format!("{}, adding…", card.title)))
         } else {
-            self.board_put(tile, Seen::control(spot.clone(), Role::Button, card_words(card, column)))
+            self.board_put(tile, Seen::control(spot.clone(), Role::Button, card_words(card, card.own_state().unwrap_or(column))))
         };
         let mut el = div()
             .id(SharedString::from(format!("board-card-{tile}-{}", card.id)))
@@ -1631,11 +1631,17 @@ impl PanesView {
             .children(node)
             .child(div().text_xs().text_color(p.dim).child(if adding { "Adding…".to_string() } else { card.reference.clone() }))
             .child(div().text_sm().child(card.title.clone()))
-            .child(div().text_xs().text_color(p.dim).child([card.owner.clone(), card.priority.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")));
+            // its own state where its column's title doesn't say it (Swift's `state(of:)`): "In QA" in In review
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child([card.own_state().filter(|_| !adding).map(str::to_string), card.owner.clone(), card.priority.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+            );
         if !adding {
             el = el.cursor_pointer().on_click(click(tile, spot, cx));
             if takes {
-                let (id, to) = (card.id.clone(), column.to_string());
+                let (id, to) = (card.id.clone(), to.to_string());
                 let drag = DragCard { id: card.id.clone(), label: format!("{} {}", card.reference, card.title).trim().to_string() };
                 let hi = p.accent;
                 el = el
@@ -1843,7 +1849,8 @@ impl PanesView {
         let id = o.id.clone();
         let it = item_of(raw, &id).cloned().unwrap_or(Value::Null);
         let text = |name: &str| st.text(raw, &id, name);
-        let column = cols.iter().find(|c| c.cards.iter().any(|x| x.id == id)).map(|c| c.name.clone()).or_else(|| str_of(&it, "state")).unwrap_or_default();
+        // its State row: the tool's state it's in (or is moving to), not its column's title
+        let column = cols.iter().flat_map(|c| &c.cards).find(|x| x.id == id).map(|x| x.state.clone()).filter(|s| !s.is_empty()).or_else(|| str_of(&it, "state")).unwrap_or_default();
         let title = text("title").unwrap_or_default();
         // the boxes follow the node's title and parent while they aren't typed in (Swift's onChange)
         {
@@ -2206,11 +2213,11 @@ mod tests {
         // VEL-31, Todo, dropped on In Progress
         assert!(v.update(cx, |v, cx| v.board_drop(t, "lin_2", "In Progress", None, cx)), "taken");
         assert_eq!(sent(&fx), [PaneInput::Move { item: "lin_2".into(), to: "In Progress".into() }], "as Swift's move");
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_0", "lin_1", "lin_2"], "there before any answer");
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_0", "lin_1", "lin_2"], "there before any answer");
         assert_eq!(cards_in(&v, "Todo", cx), ["lin_3"]);
-        assert_eq!(by_ident(&ctls(&v, cx), "board-card-lin_2").label, "VEL-31 Themes and zoom, In Progress, james", "and said there");
+        assert_eq!(by_ident(&ctls(&v, cx), "board-card-lin_2").label, "VEL-31 Themes and zoom, In progress, james", "and said there: its column, which says its state");
         answer(&fx, cx);
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_0", "lin_1", "lin_2"], "where the node put it");
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_0", "lin_1", "lin_2"], "where the node put it");
         assert!(v.read_with(cx, |v, _| v.boards.by["pane_1"].out.is_none()), "nothing out");
         // where it is already, or a state the board doesn't list: nothing goes
         assert!(!v.update(cx, |v, cx| v.board_drop(t, "lin_2", "In Progress", None, cx)));
@@ -2222,7 +2229,7 @@ mod tests {
         assert_eq!(at(&v, cx), Some(Spot::Card("lin_3".into())));
         keys(&v, "shift-right", cx);
         assert_eq!(sent(&fx)[1], PaneInput::Move { item: "lin_3".into(), to: "In Progress".into() });
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_0", "lin_1", "lin_2", "lin_3"]);
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_0", "lin_1", "lin_2", "lin_3"]);
         assert_eq!(at(&v, cx), Some(Spot::Card("lin_3".into())), "the keys go with it");
         keys(&v, "shift-left", cx);
         assert_eq!(sent(&fx).len(), 2, "waits its turn behind the move out");
@@ -2238,34 +2245,34 @@ mod tests {
         // VEL-30 onto VEL-29, the same column: a rank alone
         assert!(v.update(cx, |v, cx| v.board_drop(t, "lin_1", "In Progress", Some("lin_0"), cx)));
         assert_eq!(sent(&fx), [PaneInput::Rank { item: "lin_1".into(), before: Some("lin_0".into()), after: None }]);
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_1", "lin_0"], "before it at once");
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_1", "lin_0"], "before it at once");
         answer(&fx, cx);
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_1", "lin_0"], "where the node put it");
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_1", "lin_0"], "where the node put it");
         assert!(!v.update(cx, |v, cx| v.board_drop(t, "lin_1", "In Progress", Some("lin_1"), cx)), "on itself: nothing");
         // ⇧↓: just after the card below
         hold(&fx);
         v.update(cx, |v, _| v.boards.at = Some((t, Spot::Card("lin_1".into()))));
         keys(&v, "shift-down", cx);
         assert_eq!(sent(&fx)[1], PaneInput::Rank { item: "lin_1".into(), before: None, after: Some("lin_0".into()) });
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_0", "lin_1"]);
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_0", "lin_1"]);
         // ⇧↑ while that's out: it waits its turn, shown meanwhile
         keys(&v, "shift-up", cx);
         assert_eq!(sent(&fx).len(), 2, "a board takes one at a time");
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_1", "lin_0"]);
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_1", "lin_0"]);
         answer(&fx, cx);
         assert_eq!(sent(&fx)[2], PaneInput::Rank { item: "lin_1".into(), before: Some("lin_0".into()), after: None }, "its turn");
         answer(&fx, cx);
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_1", "lin_0"]);
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_1", "lin_0"]);
         // onto a card in another column: the move, then the rank behind it
         hold(&fx);
         assert!(v.update(cx, |v, cx| v.board_drop(t, "lin_2", "In Progress", Some("lin_0"), cx)));
         assert_eq!(sent(&fx)[3], PaneInput::Move { item: "lin_2".into(), to: "In Progress".into() });
         assert_eq!(sent(&fx).len(), 4, "the rank waits for the move");
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_1", "lin_2", "lin_0"], "both shown at once");
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_1", "lin_2", "lin_0"], "both shown at once");
         answer(&fx, cx);
         assert_eq!(sent(&fx)[4], PaneInput::Rank { item: "lin_2".into(), before: Some("lin_0".into()), after: None });
         answer(&fx, cx);
-        assert_eq!(cards_in(&v, "In Progress", cx), ["lin_1", "lin_2", "lin_0"], "settled");
+        assert_eq!(cards_in(&v, "In progress", cx), ["lin_1", "lin_2", "lin_0"], "settled");
         assert_eq!(cards_in(&v, "Todo", cx), ["lin_3"]);
     }
 
@@ -2451,7 +2458,7 @@ mod tests {
         assert_eq!(at(&v, cx), Some(Spot::NewTitle));
         let all = ctls(&v, cx);
         assert_eq!(by_ident(&all, "board-new-title").label, "New card in Todo");
-        assert_eq!(by_ident(&all, "board-new-unstarted").label, "New card in Todo", "its column's + as Swift names it");
+        assert_eq!(by_ident(&all, "board-new-todo").label, "New card in Todo", "its column's + as Swift names it");
         typed(&v, "Ship it", cx);
         keys(&v, "enter", cx);
         let mut fields = Map::new();
@@ -2467,7 +2474,7 @@ mod tests {
         assert_eq!(cards_in(&v, "Todo", cx), ["lin_2", "lin_3", "created-1"], "the node's card in its place");
         // Done's + through its node; Esc puts the box away
         hold(&fx);
-        assert!(click_node(&v, "board-new-completed", cx));
+        assert!(click_node(&v, "board-new-done", cx));
         assert!(ctls(&v, cx).iter().any(|c| c.ident == "board-new-title" && c.label == "New card in Done"));
         cx.update(|window, cx| {
             let e = v.read(cx).boards.by["pane_1"].new_title.clone().unwrap();
@@ -2524,6 +2531,32 @@ mod tests {
         assert_eq!(by_ident(&all, "card-asking").label, "Linear didn't send this card's description.");
         keys(&v, "p t m", cx);
         assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a machine that's away");
+    }
+
+    #[test]
+    fn a_column_holds_every_state_of_its_category_and_a_move_shows_the_cards_own_state() {
+        let raw = json!({"states": [{"name": "Todo", "category": "todo"}, {"name": "In QA", "category": "review"},
+                                    {"name": "Code review", "category": "review"}],
+            "items": [{"id": "a", "ref": "ALA-1", "title": "One", "state": "Todo", "category": "todo"},
+                      {"id": "b", "ref": "ALA-2", "title": "Two", "state": "In QA", "category": "review"}]});
+        let b = content::board_view(&raw);
+        let names = |cols: &[Column]| cols.iter().map(|c| (c.name.clone(), c.cards.iter().map(|x| x.id.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let mut st = BoardState::default();
+        // moved to the second of In review's states: in that column, saying its own state
+        st.queue.push_back(PaneInput::Move { item: "a".into(), to: "Code review".into() });
+        let mut fields = Map::new();
+        fields.insert("title".into(), json!("Three"));
+        fields.insert("state".into(), json!("In QA"));
+        st.queue.push_back(PaneInput::Create { fields });
+        let cols = lay(&b, &st, &order_of(&raw));
+        assert_eq!(names(&cols), [("Todo".to_string(), vec![]), ("In review".to_string(), vec!["adding:1".to_string(), "a".into(), "b".into()])]);
+        let a = &cols[1].cards[1];
+        assert_eq!((a.state.as_str(), a.category.as_str(), a.own_state()), ("Code review", "review", Some("Code review")));
+        assert_eq!(card_words(a, a.own_state().unwrap_or(&cols[1].name)), "ALA-1 One, Code review");
+        // a move to a state the board doesn't list stays where it was
+        let mut st = BoardState::default();
+        st.queue.push_back(PaneInput::Move { item: "a".into(), to: "Shipped".into() });
+        assert_eq!(names(&lay(&b, &st, &order_of(&raw)))[0].1, ["a"]);
     }
 
     #[test]
