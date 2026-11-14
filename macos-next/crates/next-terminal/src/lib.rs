@@ -753,9 +753,16 @@ impl TerminalPane {
         match stream {
             Some(st) if self.outside.is_some() => {
                 let exit_tx = tx.clone();
-                pump(st.frames, |_| {}, || false, move |code: i32| {
-                    let _ = exit_tx.unbounded_send(Event::Exited(code));
-                });
+                // no driver here: its keys are the app's, so this pane has no input for an agent's strip
+                pump(
+                    st.frames,
+                    |_| {},
+                    || false,
+                    move |code: i32| {
+                        let _ = exit_tx.unbounded_send(Event::Exited(code));
+                    },
+                    |_| {},
+                );
             }
             Some(st) => {
                 self.input = Some(st.input.clone());
