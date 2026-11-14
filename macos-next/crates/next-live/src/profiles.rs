@@ -2,17 +2,59 @@
 //! first time a profile panel shows them, kept by handle. A refusal or no such member leaves none, and the panel says
 //! it can't load.
 
+use std::sync::Arc;
+
 use next_board::pb;
+use next_board::profiles::{DESCRIPTION_REFUSED, add_older, description_request, older_page, older_request};
 use pointman_client::Client;
 use serde_json::json;
 
-use crate::{Shared, call};
+use crate::writes::{Job, send, words};
+use crate::{Shared, Want, call};
 
 pub(crate) fn profile_of(shared: &Shared, client: &Client, handle: &str) -> Result<(), String> {
     let got: pb::GetProfileResponse = call(client, "GetProfile", json!({"member": {"name": handle}, "page": {"limit": 30}}))?;
     shared.state.lock().unwrap().profiles.insert(handle.to_string(), got);
     shared.changed();
     Ok(())
+}
+
+// ---- VEL-105 step 6, dd-notify: your description and Older posts (ProfileView.swift)
+
+/// Older posts: GetProfile's page after the ones shown, put under them (Swift's loadMore). Nothing when core said there
+/// are no more. Asked again once this one is in (or refused).
+pub(crate) fn older_of(shared: &Shared, client: &Client, handle: &str) -> Result<(), String> {
+    let after = shared.state.lock().unwrap().profiles.get(handle).and_then(older_page);
+    let got = match after {
+        Some(after) => call::<pb::GetProfileResponse>(client, "GetProfile", older_request(handle, &after)).map(Some),
+        None => Ok(None),
+    };
+    let mut st = shared.state.lock().unwrap();
+    st.asked.remove(&Want::Older(handle.to_string()));
+    let more = got?;
+    if let (Some(more), Some(shown)) = (more, st.profiles.get_mut(handle)) {
+        add_older(shown, more);
+    }
+    drop(st);
+    shared.changed();
+    Ok(())
+}
+
+/// Your description (UpdateMe, the mask naming it alone): then your profile is read again, as Swift's save() loads it.
+/// A refusal comes as a line.
+pub(crate) fn set_description(shared: &Arc<Shared>, client: &Client, text: &str) {
+    let s2 = shared.clone();
+    send(shared, client, Job {
+        method: "UpdateMe",
+        req: description_request(text),
+        late: None,
+        back: Box::new(|_, e| Some(format!("{DESCRIPTION_REFUSED}: {}", words(e)))),
+        took: Box::new(move |st, _| {
+            let me = Want::Profile(st.me.clone());
+            st.asked.insert(me.clone());
+            s2.want(me);
+        }),
+    });
 }
 
 #[cfg(test)]
@@ -63,5 +105,56 @@ mod tests {
         b.member_profile("velocity");
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(asked(&seen), 1, "kept");
+    }
+
+    /// VEL-105 step 6: Older posts asks for the page after the one shown (`page.after`) and puts it under, a post on
+    /// both pages once; with no page after it, nothing more is asked. Your description goes as UpdateMe naming it
+    /// alone, then your profile is read again; held writes send nothing and say so.
+    #[test]
+    fn older_posts_ask_the_next_page_and_a_description_goes_as_update_me() {
+        let (url, seen) = next_device::stand_in::core(|method, path, _| {
+            let route = path.split('?').next().unwrap_or(path);
+            let post = |id: &str| json!({"id": id, "thread": {"id": "thr_1"}, "author": {"id": "mem_5", "name": "velocity"},
+                                         "blocks": [{"text": {"markdown": "On it."}}]});
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                (_, r) if r.contains("/members/velocity") && path.contains("after=c2") => {
+                    (200, json!({"member": {"id": "mem_5", "handle": "velocity"}, "posts": [post("post_8"), post("post_7")]}))
+                }
+                (_, r) if r.contains("/members/velocity") => (200, json!({
+                    "member": {"id": "mem_5", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity"},
+                    "posts": [post("post_9"), post("post_8")], "page": {"next": "c2"}})),
+                (_, r) if r.contains("/members/james") => (200, json!({"member": {"id": "mem_1", "handle": "james", "name": "James"}})),
+                _ => (200, json!({})),
+            }
+        });
+        let mut b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        b.member_profile("velocity");
+        until("velocity's profile", || b.member_profile("velocity").is_some());
+        b.older_posts("@velocity").unwrap();
+        let ids = |b: &LiveBoard| b.member_profile("velocity").unwrap().posts.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        until("the older page", || ids(&b).len() == 3);
+        assert_eq!(ids(&b), ["post_9", "post_8", "post_7"]);
+        let pages = |seen: &next_device::stand_in::Seen| seen.lock().unwrap().iter().filter(|(_, p, _)| p.contains("after=")).count();
+        assert_eq!(pages(&seen), 1);
+        b.older_posts("velocity").unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(pages(&seen), 1, "no page after the last: nothing asked");
+
+        b.set_description("Leads the Next work.").unwrap();
+        let sent = |seen: &next_device::stand_in::Seen| {
+            seen.lock().unwrap().iter().filter(|(m, _, body)| m != "GET" && body["updateMask"] == json!("description")).map(|(_, _, body)| body.clone()).collect::<Vec<_>>()
+        };
+        until("UpdateMe", || !sent(&seen).is_empty());
+        assert_eq!(sent(&seen)[0]["changes"], json!({"description": "Leads the Next work."}));
+        until("your profile read again", || seen.lock().unwrap().iter().any(|(_, p, _)| p.contains("/members/james")));
+        assert!(b.set_description(&"x".repeat(601)).is_err(), "too long: refused here");
+
+        let mut held = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        until("the first load", || held.loaded());
+        assert!(held.set_description("x").unwrap_err().starts_with("Not sent"));
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(sent(&seen).len(), 1, "held: nothing sent");
     }
 }

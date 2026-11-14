@@ -164,6 +164,8 @@ enum Want {
     TaskPosts(String),
     /// dd-posts (VEL-101): core's tasks for a post's Link to Task… (SuggestTasks; post_tasks.rs)
     Suggest(String),
+    /// VEL-105 step 6: their next page of posts on their profile, by handle (GetProfile {page: {after}}; profiles.rs)
+    Older(String),
     Stop,
 }
 
@@ -948,6 +950,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Profile(h) => profiles::profile_of(shared, client, h),
         Want::TaskPosts(t) => tasks::posts_about(shared, client, t),
         Want::Suggest(p) => post_tasks::suggest_of(shared, client, p),
+        Want::Older(h) => profiles::older_of(shared, client, h),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -2460,6 +2463,24 @@ impl Board for LiveBoard {
         // the downloads are looked for on disk at each ask; only the copies are counted here
         self.shared.media.copies.forget();
         self.shared.changed();
+    }
+
+    // VEL-105 step 6: your description (UpdateMe), your profile read again once core has it (profiles.rs)
+    fn set_description(&mut self, text: &str) -> Result<(), String> {
+        if !next_board::profiles::description_fits(text) {
+            return Err(format!("{}: a description is at most {} characters", next_board::profiles::DESCRIPTION_REFUSED, next_board::profiles::DESCRIPTION_LIMIT));
+        }
+        if let Some(why) = self.withheld("changing your description", None) {
+            return Err(why);
+        }
+        profiles::set_description(&self.shared, &self.client, text);
+        Ok(())
+    }
+
+    // VEL-105 step 6: Older posts on a profile, a page at a time, one on its way at most (a read)
+    fn older_posts(&mut self, handle: &str) -> Result<(), String> {
+        self.shared.want_once(Want::Older(handle.trim_start_matches('@').to_string()));
+        Ok(())
     }
 
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {

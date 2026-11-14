@@ -96,6 +96,9 @@ pub enum Kind {
     /// VEL-103: an extension's credential form (secret_form.rs), as SecretSheet's form mode: a label when its item has
     /// one, the value (dots) checked against its pattern, who else may use it; the form in `Sheet::secret`'s `form`
     Credential,
+    /// VEL-105 step 6: words a profile keeps (profile_sheets.rs), as ProfileView's Description editor: one text, its
+    /// count under it, Save; what it changes in `Sheet::words`
+    Words,
 }
 
 impl Kind {
@@ -118,6 +121,7 @@ impl Kind {
             Kind::Rename => "Rename thread",
             Kind::Secret => "Add a secret",
             Kind::Credential => "Add a credential",
+            Kind::Words => "Description",
         }
     }
 }
@@ -176,6 +180,8 @@ pub struct Sheet {
     pub files: Vec<SheetFile>,
     /// dd-files: a secret's store form: the secret it stores (secret_form.rs)
     pub secret: Option<super::secret_form::Asked>,
+    /// VEL-105 step 6: a words sheet: what it changes and what was there (profile_sheets.rs)
+    pub words: Option<super::profile_sheets::Wanted>,
     /// a timer draws the chips again while one goes up
     pub watching: bool,
 }
@@ -247,6 +253,8 @@ impl Root {
             Kind::Secret => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
             // VEL-103: its form's own fields replace these as it opens (secret_form.rs)
             Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
+            // VEL-105 step 6: Swift's TextEditor has no placeholder; what's there now is put in as it opens
+            Kind::Words => vec![field(cx, "", 8)],
         };
         let channel = match kind {
             Kind::Thread => self.sheet_channel(),
@@ -280,7 +288,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None });
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -418,6 +426,8 @@ impl Root {
                     (Kind::Secret, _) if s.secret.as_ref().is_some_and(|a| a.by.is_some()) => {
                         format!("For @{}", s.secret.as_ref().and_then(|a| a.by.clone()).unwrap_or_default())
                     }
+                    // VEL-105 step 6: what it changes (profile_sheets.rs)
+                    (Kind::Words, _) => self.words_title(),
                     // VEL-103: the form it is (Swift's credential button: Add a Claude account)
                     (Kind::Credential, _) => match s.secret.as_ref().and_then(|a| a.form.as_ref()) {
                         Some(f) => format!("Add a {}", f.form.title),
@@ -523,6 +533,7 @@ impl Root {
             Kind::Rename => !v[0].trim().is_empty(),
             Kind::Secret => !v[0].is_empty() && !s.secret.as_ref().is_some_and(|a| a.busy),
             Kind::Credential => self.credential_ready(&v),
+            Kind::Words => self.words_ready(&v),
         }
     }
 
@@ -572,6 +583,9 @@ impl Root {
         if kind == Kind::Credential {
             return self.credential_go(window, cx);
         }
+        if kind == Kind::Words {
+            return self.words_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -594,7 +608,7 @@ impl Root {
                 let made = self.board.borrow_mut().open_dm(&handle);
                 made.map(|c| (c.id, None))
             }
-            Kind::SignIn | Kind::Rename | Kind::Secret | Kind::Credential => return,
+            Kind::SignIn | Kind::Rename | Kind::Secret | Kind::Credential | Kind::Words => return,
         };
         match made {
             Ok((channel, thread)) => {
@@ -670,11 +684,12 @@ impl Root {
             "escape" if plain => self.close_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
-            "enter" if cmd && kind == Kind::Thread => self.sheet_go(window, cx),
+            "enter" if cmd && matches!(kind, Kind::Thread | Kind::Words) => self.sheet_go(window, cx),
             "enter" if plain => match (kind, at) {
                 (Kind::Thread, 0) => self.sheet_field(1, window, cx),
                 (Kind::Credential, 0) if label_first => self.sheet_field(1, window, cx),
-                (Kind::Thread, _) => {
+                // VEL-105 step 6: a words sheet's Return breaks the line too (⌘↩ saves, as Swift's Save)
+                (Kind::Thread, _) | (Kind::Words, _) => {
                     let sel = field.read(cx).selection();
                     field.update(cx, |f, cx| f.replace_range(sel, "\n", cx));
                 }
@@ -717,6 +732,7 @@ impl Root {
             Kind::Secret => Some("Store"),
             Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Adding\u{2026}"),
             Kind::Credential => Some("Add"),
+            Kind::Words => Some("Save"),
             Kind::Dm => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
@@ -990,6 +1006,20 @@ impl Root {
             Kind::Rename => {
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
             }
+            // VEL-105 step 6: the text, then what it's for with its count, in the alert colour once it's too long
+            // (profile_sheets.rs)
+            Kind::Words => {
+                let (footer, fits) = self.words_footer(cx);
+                body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(
+                    div()
+                        .relative()
+                        .text_size(TypeStyle::Caption.rems())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if fits { p.dim } else { p.alert })
+                        .child(track(&self.rects, A_SHEET_NOTE))
+                        .child(footer),
+                );
+            }
             // dd-files: the name asked for, its value (dots), the footnote, then who else may use it (secret_form.rs)
             Kind::Secret => {
                 let a = s.secret.clone().unwrap_or_default();
@@ -1087,6 +1117,7 @@ impl Root {
                 Kind::SignIn => rems(32.),
                 Kind::Rename => pt(420.),
                 Kind::Secret | Kind::Credential => pt(460.),
+                Kind::Words => pt(460.),
             })
             .child(track(&self.rects, A_SHEET))
             // New Thread takes files dropped anywhere on it, its edge the accent while they're over it (Swift's
@@ -1123,6 +1154,7 @@ impl Root {
             Kind::Secret => &["Value", "Who else may use it"],
             Kind::Credential if s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label()) => &["Label", "Value", "Who else may use it"],
             Kind::Credential => &["Value", "Who else may use it"],
+            Kind::Words => &["Description"],
         };
         // what each field draws: a masked one's dots, never a secret's words (dd-files)
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
@@ -1158,7 +1190,7 @@ impl Root {
         }
         for (i, name) in names.iter().enumerate() {
             let masked = s.fields.get(i).is_some_and(|f| f.read(cx).is_masked());
-            let mut n = Node::new(if s.kind == Kind::Thread && i == 1 {
+            let mut n = Node::new(if (s.kind == Kind::Thread && i == 1) || s.kind == Kind::Words {
                 Role::MultilineTextInput
             } else if masked {
                 Role::PasswordInput
@@ -1197,6 +1229,12 @@ impl Root {
         if let Some(note) = self.sign_in_note() {
             let mut n = Node::new(Role::Label);
             n.set_label(note);
+            add(A_SHEET_NOTE, n, nodes);
+        }
+        // VEL-105 step 6: a words sheet's footer, with its count (profile_sheets.rs)
+        if s.kind == Kind::Words {
+            let mut n = Node::new(Role::Label);
+            n.set_label(self.words_footer(cx).0);
             add(A_SHEET_NOTE, n, nodes);
         }
         if s.kind == Kind::Dm {

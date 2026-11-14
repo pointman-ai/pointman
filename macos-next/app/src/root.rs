@@ -107,6 +107,9 @@ pub mod calls;
 // VEL-105: Needs you's approvals and waiting devices
 #[path = "approval_cards.rs"]
 pub mod approval_cards;
+// VEL-105 step 6: the words a profile keeps, in a sheet (Description)
+#[path = "profile_sheets.rs"]
+pub mod profile_sheets;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -183,6 +186,8 @@ pub struct Root {
     secrets_storing: Vec<String>,
     /// VEL-103: the pane a credential sheet is for (its view, the pane's id, the block's): told once it's stored
     credential_for: Option<(gpui::WeakEntity<next_panes::PanesView>, String, String)>,
+    /// VEL-105 step 6: a profile's Edit description, its sheet waiting for the frame (profile_sheets.rs)
+    words_wanted: Option<profile_sheets::Wanted>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
@@ -415,6 +420,7 @@ impl Root {
             secret_wanted: None,
             secrets_storing: vec![],
             credential_for: None,
+            words_wanted: None,
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,

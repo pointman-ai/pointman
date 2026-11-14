@@ -13,7 +13,7 @@ use next_board::SharedBoard;
 use next_ui::a11y::{Fragment, Screen};
 use next_ui::accesskit::{Action as A11yAction, ActionRequest, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
-use next_board::profiles::{activity_line, kind_line};
+use next_board::profiles::{self as pr, activity_line, kind_line};
 use next_posts::ctx::{PostCtx, PostEvent, PostItem};
 use next_theme::palette;
 use next_theme::tokens::{Space, TypeStyle, Typed, label, pt};
@@ -23,13 +23,19 @@ pub const A_PROFILE: u64 = 70_000;
 pub const A_NAME: u64 = 70_001;
 pub const A_ABOUT: u64 = 70_002;
 pub const A_POSTS: u64 = 70_003;
+/// VEL-105 step 6: your own profile's Add a description / Edit description
+pub const A_DESCRIBE: u64 = 70_004;
+/// VEL-105 step 6: Older posts, under their posts while core has more
+pub const A_OLDER: u64 = 70_005;
 pub const A_POST0: u64 = 70_100;
 const A_END: u64 = 71_000;
 
-/// What a profile asks of the window: a post's link or reaction, or a post opened where it is.
+/// What a profile asks of the window: a post's link or reaction, or a post opened where it is; or (VEL-105) your
+/// description's sheet, holding what it says now.
 pub enum ProfileEvent {
     Post(PostEvent),
     Open(String),
+    Describe(String),
 }
 
 pub struct ProfileView {
@@ -41,6 +47,8 @@ pub struct ProfileView {
     rects: Rects,
     /// what the tree says, as last drawn: their name and kind, About, and each post's words and id
     spoken: (String, String, Vec<(String, String)>),
+    /// VEL-105 step 6: the buttons as last drawn: your description's (its title, and what it says now), Older posts
+    buttons: (Option<(&'static str, String)>, bool),
 }
 
 impl EventEmitter<ProfileEvent> for ProfileView {}
@@ -54,6 +62,7 @@ impl ProfileView {
             ctxs: HashMap::new(),
             rects: Rects::default(),
             spoken: Default::default(),
+            buttons: (None, false),
         }
     }
 
@@ -117,7 +126,7 @@ impl Render for ProfileView {
         };
         self.spoken = (
             [name.clone(), format!("@{}", self.handle), kind.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
-            about.clone().unwrap_or_else(|| "No description yet.".into()),
+            about.clone().unwrap_or_else(|| pr::NO_DESCRIPTION.into()),
             vec![],
         );
         col = col.child(
@@ -148,7 +157,13 @@ impl Render for ProfileView {
                 ),
         );
 
-        // About
+        // About; on your own, the line asking for one and its button (VEL-105 step 6, ProfileView's isMe)
+        let mine = !self.handle.is_empty() && self.board.borrow().me() == self.handle;
+        let describe = mine.then(|| (pr::describe_button(about.is_some()), about.clone().unwrap_or_default()));
+        if mine && about.is_none() {
+            self.spoken.1 = pr::DESCRIBE_YOURSELF.into();
+        }
+        self.buttons = (describe.clone(), false);
         col = col.child(
             div()
                 .relative()
@@ -159,7 +174,14 @@ impl Render for ProfileView {
                 .child(div().typed(TypeStyle::Label, &p).text_color(p.dim).child(label("About")))
                 .child(match about {
                     Some(text) => div().typed(TypeStyle::Body, &p).child(text),
-                    None => div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child("No description yet."),
+                    None => div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(if mine { pr::DESCRIBE_YOURSELF } else { pr::NO_DESCRIPTION }),
+                })
+                .when_some(describe, |d, (title, now)| {
+                    d.child(
+                        text_button("profile-describe", title, &p)
+                            .child(track(&self.rects, A_DESCRIBE))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ProfileEvent::Describe(now.clone())))),
+                    )
                 }),
         );
 
@@ -216,8 +238,31 @@ impl Render for ProfileView {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(ProfileEvent::Open(link.clone())))),
             );
         }
+        // VEL-105 step 6: posts they have that you can't see say so (none at all is the line above); Older posts while
+        // core has more, as Swift's hasMore
+        if got.posts.is_empty() && activity_line(&got) != pr::NO_POSTS {
+            posts = posts.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(pr::NO_POSTS));
+        }
+        let older = pr::older_page(&got).is_some();
+        self.buttons.1 = older;
+        if older {
+            posts = posts.child(
+                text_button("profile-older", pr::OLDER_POSTS, &p)
+                    .child(track(&self.rects, A_OLDER))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        let handle = v.handle.clone();
+                        let _ = v.board.borrow_mut().older_posts(&handle);
+                        cx.notify();
+                    })),
+            );
+        }
         col.child(posts)
     }
+}
+
+/// VEL-105 step 6: a button in a profile's list as the Mac's List draws one: its words in the accent, no box.
+fn text_button(id: &'static str, title: &'static str, p: &next_theme::Palette) -> gpui::Stateful<gpui::Div> {
+    div().id(id).relative().cursor_pointer().typed(TypeStyle::Body, p).text_color(p.accent).child(title)
 }
 
 impl Screen for ProfileView {
@@ -258,6 +303,20 @@ impl Screen for ProfileView {
         list.set_label("Posts");
         list.set_children(rows);
         kids.extend(put(&mut nodes, A_POSTS, list));
+        // VEL-105 step 6: your description's button and Older posts
+        let (describe, older) = &self.buttons;
+        if let Some((title, _)) = describe {
+            let mut n = Node::new(Role::Button);
+            n.set_label(*title);
+            n.add_action(A11yAction::Click);
+            kids.extend(put(&mut nodes, A_DESCRIBE, n));
+        }
+        if *older {
+            let mut n = Node::new(Role::Button);
+            n.set_label(pr::OLDER_POSTS);
+            n.add_action(A11yAction::Click);
+            kids.extend(put(&mut nodes, A_OLDER, n));
+        }
         let mut root = Node::new(Role::Group);
         root.set_label(format!("Profile: {}", who.split(", ").next().unwrap_or_default()));
         root.set_children(kids);
@@ -270,7 +329,25 @@ impl Screen for ProfileView {
 
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
-        if !(A_POST0..A_END).contains(&id) || req.action != A11yAction::Click {
+        if req.action != A11yAction::Click {
+            return false;
+        }
+        // VEL-105 step 6: your description's button and Older posts, as their clicks
+        match id {
+            A_DESCRIBE => {
+                let Some((_, now)) = self.buttons.0.clone() else { return false };
+                cx.emit(ProfileEvent::Describe(now));
+                return true;
+            }
+            A_OLDER if self.buttons.1 => {
+                let handle = self.handle.clone();
+                let _ = self.board.borrow_mut().older_posts(&handle);
+                cx.notify();
+                return true;
+            }
+            _ => {}
+        }
+        if !(A_POST0..A_END).contains(&id) {
             return false;
         }
         let Some((_, post)) = self.spoken.2.get((id - A_POST0) as usize).cloned() else { return false };
@@ -310,5 +387,53 @@ mod tests {
         let name = view.read_with(cx, |v, _| v.rects.borrow().get(&A_NAME).copied()).expect("the name column");
         assert!(name.size.width > gpui::px(300.), "the row's rest beside the face: {name:?}");
         assert!(name.size.height > gpui::px(40.), "name, @handle and kind, one under another: {name:?}");
+    }
+
+    /// VEL-105 step 6: your own profile asks for a description with its button (Add, then Edit once there's one, holding
+    /// what it says), someone else's has none; Older posts shows while core has more of theirs, and a page more is drawn.
+    #[gpui::test]
+    fn your_profile_has_a_description_button_and_older_posts(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let me = board.borrow().me();
+        for i in 0..31 {
+            assert!(board.borrow_mut().reply("thr_30003", &format!("Note {i}")).is_some(), "a post of mine");
+        }
+        let b2 = board.clone();
+        let m2 = me.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| ProfileView::new(b2, &m2, cx));
+        cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(700.)));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        draw(cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.buttons.0.as_ref().map(|(t, now)| (*t, now.as_str())), Some(("Add a description", "")));
+            assert_eq!(v.spoken.1, pr::DESCRIBE_YOURSELF);
+            assert!(v.buttons.1, "more than a page of mine: Older posts");
+            assert_eq!(v.spoken.2.len(), pr::FIXTURE_PAGE);
+            assert!(v.rects.borrow().contains_key(&A_DESCRIBE) && v.rects.borrow().contains_key(&A_OLDER));
+        });
+        board.borrow_mut().set_description("Reviews looks.").unwrap();
+        board.borrow_mut().older_posts(&me).unwrap();
+        draw(cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.buttons.0.as_ref().map(|(t, now)| (*t, now.as_str())), Some(("Edit description", "Reviews looks.")));
+            assert!(v.spoken.2.len() > pr::FIXTURE_PAGE, "a page more: {}", v.spoken.2.len());
+        });
+    }
+
+    /// VEL-105 step 6: someone else's profile has no description button, and says "No description yet." when they
+    /// have none.
+    #[gpui::test]
+    fn someone_elses_profile_has_no_description_button(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        assert_ne!(board.borrow().me(), "velocity");
+        let (view, cx) = cx.add_window_view(|_, cx| ProfileView::new(board, "velocity", cx));
+        cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, _| {
+            assert!(v.buttons.0.is_none(), "someone else's: no button");
+            assert!(!v.rects.borrow().contains_key(&A_DESCRIBE));
+        });
     }
 }

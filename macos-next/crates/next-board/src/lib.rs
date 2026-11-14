@@ -1879,6 +1879,19 @@ pub trait Board {
     /// Settings › Storage emptied the images' folder (and with `offline`, the downloads'): what this board knew of
     /// them goes too, so the next ask fetches again.
     fn forget_media(&mut self, _offline: bool) {}
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify)
+    /// Your own description (UpdateMe {changes: {description}, updateMask: "description"}; ProfileView's editor): empty
+    /// clears it; more than 600 characters is refused here. Your profile is read again once core has it; a refusal
+    /// comes as a line (`profiles::DESCRIPTION_REFUSED`: …).
+    fn set_description(&mut self, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Their next page of posts under the ones shown (GetProfile {page: {after}}; ProfileView's Older posts): nothing
+    /// when core said there are no more, or a page is on its way.
+    fn older_posts(&mut self, _handle: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// VEL-105 step 5: Settings › Storage's clearing (Swift's `MediaCache.clear`): every file in `dir` goes, not its folders
@@ -2052,6 +2065,9 @@ pub struct FixtureBoard {
     /// the Security page's machine keys and writes (security.rs)
     pub security: security::FixtureSecurity,
     // ---- end of step 3
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify): Older posts' pages (profiles.rs)
+    pub profiles: profiles::FixtureProfiles,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -2271,6 +2287,8 @@ impl FixtureBoard {
             // ---- VEL-105 step 3, dd-security (dd/security-parity): machine keys and the vault
             security: Default::default(),
             // ---- end of step 3
+            // ---- VEL-105 step 6: Profiles (dd-notify)
+            profiles: Default::default(),
             }
             // dd-tasks: VEL-37's comments (tasks.rs)
             .with_task_comments()
@@ -4068,6 +4086,14 @@ impl Board for FixtureBoard {
     }
     fn media_folders(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         self.media_folders.clone()
+    }
+    //
+    // ---- VEL-105 step 6: Profiles (dd-notify)
+    fn set_description(&mut self, text: &str) -> Result<(), String> {
+        self.fixture_describe(text)
+    }
+    fn older_posts(&mut self, handle: &str) -> Result<(), String> {
+        self.fixture_older(handle)
     }
 }
 
