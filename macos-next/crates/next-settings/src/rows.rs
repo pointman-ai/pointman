@@ -205,6 +205,8 @@ pub enum ButtonRole {
     Plain,
     Default,
     Destructive,
+    /// VEL-105: the same answer as a card's in Needs you, in the same blue (Account's Let in; loupe)
+    Primary,
 }
 
 #[derive(Clone, Debug, PartialEq)]

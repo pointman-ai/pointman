@@ -160,6 +160,8 @@ pub struct SettingsView {
     focus_pages: bool,
     /// Extensions' MCP server form, GitHub's sheet, a server's removal (mcp_form.rs)
     mcp: mcp_form::Mcp,
+    /// VEL-105: what the launch asked to open over the first page, until it has (`then_at_launch`)
+    opens_then: Option<Then>,
     /// the choice row whose pop-up menu is open (a Picker's menu), by its row
     menu: Option<usize>,
     /// the Mac's own window greys in the theme's light or dark, read as it draws: Swift's Settings is a grouped Form on
@@ -215,6 +217,21 @@ pub fn open_on(page: Page, cx: &mut App) {
 /// The page a new window opens on: the one asked for (once), else the Account.
 fn first_page(cx: &mut App) -> Page {
     if cx.has_global::<OpensOn>() { cx.remove_global::<OpensOn>().0 } else { Page::Account }
+}
+
+/// VEL-105: what the next Settings window opens over its page, for a still with no keys pressed (POINTMAN_NEXT_OPEN):
+/// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account). Used once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    VaultItem,
+    Pair,
+}
+struct OpensThen(Then);
+impl gpui::Global for OpensThen {}
+
+/// The next Settings window opens `then` over the page `open_on` gave it.
+pub fn open_then(then: Then, cx: &mut App) {
+    cx.set_global(OpensThen(then));
 }
 
 /// The brand's mark (Brand.mark): white by night, black by day; an avatar with no photo is its colour, its initials the
@@ -303,10 +320,12 @@ impl SettingsView {
             focus: cx.focus_handle(),
             focus_pages: false,
             mcp,
+            opens_then: if cx.has_global::<OpensThen>() { Some(cx.remove_global::<OpensThen>().0) } else { None },
             _subs: subs,
         };
         v.rebuild(true);
         v.measure(cx);
+        v.then_at_launch(cx);
         SettingsView::follow(cx);
         v
     }
@@ -328,6 +347,8 @@ impl SettingsView {
                     v.agents_follow(cx);
                     // and what New Secret…'s store came to (mcp_form.rs)
                     v.follow_new_secret(cx);
+                    // a launch's vault item, once a live board's vault is in
+                    v.then_at_launch(cx);
                 });
                 if followed.is_err() {
                     return;
@@ -335,6 +356,19 @@ impl SettingsView {
             }
         })
         .detach();
+    }
+
+    /// VEL-105: what the launch asked to open over the page (`open_then`), once it can: the vault's first item once
+    /// the vault's listed, Pair a Device's sheet at once (on the fixture: a live board makes a real code).
+    fn then_at_launch(&mut self, cx: &mut Context<Self>) {
+        let Some(then) = self.opens_then else { return };
+        let done = match then {
+            Then::VaultItem => !self.data.secrets.is_empty() && self.security_activate("security.vault", cx),
+            Then::Pair => self.account_activate(account::PAIR, cx),
+        };
+        if done {
+            self.opens_then = None;
+        }
     }
 
     /// Measures Pointman Next's own folder (the settings file's) on the background executor; Storage's row shows it

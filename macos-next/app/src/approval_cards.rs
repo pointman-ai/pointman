@@ -206,6 +206,17 @@ impl Root {
         waiting.iter().map(|d| self.device_card(key, d, p, cx)).collect()
     }
 
+    /// VEL-105: `POINTMAN_NEXT_OPEN=needs-you-card`, for a still: Needs you open (not brought forward), its first
+    /// approval's card picked, as a banner's click picks it. False: no approval to pick.
+    pub(crate) fn pick_first_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.open_side_panel(crate::sidebar::SidePanel::NeedsYou, window, cx);
+        let first = self.board.borrow().approvals().first().map(|a| a.id.clone());
+        let (Some(k), Some(row)) = (self.panels.focused_key(), first) else { return false };
+        self.list_panels.entry(k).or_default().picked = Some(row);
+        cx.notify();
+        true
+    }
+
     /// The cards' clocks once a second while any is shown.
     fn tick_cards(&mut self, cx: &mut Context<Self>) {
         if self.cards_tick.is_some() {
@@ -303,14 +314,17 @@ impl Root {
                 buttons = buttons.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).whitespace_nowrap().child(KEYS_LINE));
             }
             if let Some(why) = why_not {
+                // only a card that isn't core's is a problem (red, its triangle); "approve it in the Pointman app" and
+                // "update the app" are notes, secondary grey (loupe, VEL-105)
+                let alarm = why == rules::NOT_THIS_CARD;
                 body = body.child(
                     div()
                         .flex()
                         .items_start()
                         .gap(pt(Space::XS))
                         .typed(TypeStyle::Caption, p)
-                        .text_color(p.alert)
-                        .child(icon("exclamationmark.triangle.fill").size(TypeStyle::Caption.size()).color(p.alert))
+                        .text_color(if alarm { p.alert } else { p.dim })
+                        .when(alarm, |d| d.child(icon("exclamationmark.triangle.fill").size(TypeStyle::Caption.size()).color(p.alert)))
                         .child(div().min_w_0().child(why)),
                 );
             }

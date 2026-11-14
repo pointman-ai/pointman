@@ -1091,6 +1091,8 @@ impl SettingsView {
         // on it), Remove Server… the destructive one, the rest the system's bordered buttons
         let (bg, fg) = match role {
             ButtonRole::Default if enabled => (p.highlight, p.top),
+            // a card's answer in Needs you (approval_cards.rs's Look::Ink): the accent, the ink on it
+            ButtonRole::Primary if enabled => (p.accent, p.ink),
             ButtonRole::Destructive => (p.quaternary, p.alert),
             _ => (p.quaternary, if enabled { p.text } else { p.dim }),
         };
@@ -1105,7 +1107,7 @@ impl SettingsView {
                     .bg(bg)
                     .text_color(fg)
                     .typed(TypeStyle::Callout, p)
-                    .when(role == ButtonRole::Default, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(matches!(role, ButtonRole::Default | ButtonRole::Primary), |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(title),
             )
             .on_click(cx.listener(move |v, _, _, cx| {
