@@ -74,6 +74,8 @@ pub const P_KEYS: u64 = 33;
 /// Read… and Let an Agent Type… (terminals::panel_hand_over), in order
 pub const P_MENU_HAND0: u64 = 37;
 pub const P_MENU_HAND1: u64 = 38;
+/// a terminal's link this app can't show (Swift's AppModel.showTerminal notice)
+pub const TERMINAL_NOT_HERE: &str = "This app can't show that terminal: only the app that opened it holds its key.";
 /// the panel's bar (VEL-75's panel headers, a: one bar)
 pub const P_BAR: u64 = 34;
 /// with the bar shown on hover (`app.panes.bar`), the band at the panel's top where the pointer shows it
@@ -3433,6 +3435,49 @@ impl Root {
         })
         .detach();
         Some(Panel::Terminal(v, came))
+    }
+
+    /// dd-panes-term (VEL-103): a terminal's link (`pointman://terminal/term_42`), as the Mac app's Navigator.show(terminal:):
+    /// the panel showing it takes the keys, else a new terminal panel beside the focused one shows it. Only a terminal
+    /// this app opened can show here, as only it holds the key: for another the status says so, as Swift's notice.
+    pub(super) fn open_terminal_link(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (listed, held) = {
+            let b = self.board.borrow();
+            (b.terminals().iter().any(|t| t.id == id), b.holds_terminal(id))
+        };
+        if !held {
+            self.status = TERMINAL_NOT_HERE.into();
+            return false;
+        }
+        if !listed {
+            self.status = "Couldn't find that terminal on this board".into();
+            return false;
+        }
+        let shown = self
+            .panels
+            .tiles
+            .leaves()
+            .iter()
+            .find(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                Some(Panel::Terminal(v, _)) => terminals::panel_shows(v, cx).as_deref() == Some(id),
+                _ => false,
+            })
+            .map(|t| t.id);
+        let tile = match shown {
+            Some(tile) => tile,
+            None => {
+                let Some(panel) = self.terminal_panel(None, window, cx) else { return false };
+                let Panel::Terminal(v, _) = &panel else { return false };
+                // it shows once the panel draws (Open a terminal's waiting: at once, as the board lists it and holds it)
+                terminals::panel_wait_for(v, id, cx);
+                self.put_beside(panel).0
+            }
+        };
+        self.panels.tiles.focus(tile);
+        self.status.clear();
+        self.enter_panel(false, window, cx);
+        cx.notify();
+        true
     }
 
     /// the tile a terminal panel is in

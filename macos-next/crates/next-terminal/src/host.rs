@@ -366,8 +366,7 @@ define_class!(
             let s = self.surface();
             if !s.is_null()
                 && unsafe { g::ghostty_surface_has_selection(s) }
-                && let Some(text) = read_selection(s)
-                && text.chars().any(|c| !c.is_whitespace())
+                && copies_on_select(read_selection(s).as_deref())
             {
                 // SAFETY: the view's own surface, checked not null above
                 unsafe { binding(s, "copy_to_clipboard") };
@@ -811,6 +810,13 @@ fn contains(r: &CGRect, p: CGPoint) -> bool {
 /// `s` is a live surface: not null, and not yet freed.
 pub unsafe fn binding(s: g::Surface, action: &str) -> bool {
     unsafe { g::ghostty_surface_binding_action(s, action.as_ptr() as *const c_char, action.len()) }
+}
+
+/// Copy on select's rule (keys-smoke's TermCopy, MB-861): what the mouse selected goes on the clipboard as the button
+/// comes up (a drag's text, a double-click's word), unless it's only blank cells; nothing selected (a click) copies
+/// nothing. A selection made by keys (⌘A) has no mouse-up, so it never copies.
+fn copies_on_select(selection: Option<&str>) -> bool {
+    selection.is_some_and(|t| t.chars().any(|c| !c.is_whitespace()))
 }
 
 fn read_selection(s: g::Surface) -> Option<String> {
@@ -1301,6 +1307,16 @@ fn _assert_main_thread_types(_: &NSObject) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_selection_copies_as_the_mouse_comes_up_unless_its_blank() {
+        assert!(copies_on_select(Some("hello copy")), "a drag across a line");
+        assert!(copies_on_select(Some("copy")), "a double-click's word");
+        assert!(copies_on_select(Some("  x\n")));
+        assert!(!copies_on_select(None), "a click: nothing selected");
+        assert!(!copies_on_select(Some("")));
+        assert!(!copies_on_select(Some("   \n  \t")), "a drag over blank cells");
+    }
 
     #[test]
     fn function_keys_send_no_text_and_control_keys_their_letter() {
