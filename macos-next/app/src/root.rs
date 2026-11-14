@@ -6081,8 +6081,9 @@ mod tests {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // (a member's link opens their profile now: someones_profile_opens_beside_the_thread)
         // (a project's, an epic's, a workflow's, a run's and Settings' open now: thread_writes.rs)
-        tap(&root, vcx, "pm:terminal:term_42");
-        assert_eq!(status(&root, vcx), "Terminals from a link: not in Pointman Next yet");
+        // (a terminal's opens its panel now: a_terminals_link_opens_its_panel)
+        tap(&root, vcx, "pm:job:job_42");
+        assert_eq!(status(&root, vcx), "Pointman Next can't open a job link yet");
         tap(&root, vcx, "file:///etc/passwd");
         assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
