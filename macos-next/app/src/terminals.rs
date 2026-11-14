@@ -46,7 +46,7 @@ pub fn hand_over_agents(members: &[Member], posts: &[Post]) -> Vec<String> {
         .filter(|m| m.kind == pb::member::Kind::KIND_AGENT && !m.session.as_option().is_some_and(|s| s.parent.as_option().is_some()))
         .collect();
     let at = |m: &Member| order.iter().position(|h| *h == m.handle).unwrap_or(usize::MAX);
-    agents.sort_by(|a, b| at(a).cmp(&at(b)).then_with(|| a.handle.cmp(&b.handle)));
+    agents.sort_by(|a, b| at(*a).cmp(&at(*b)).then_with(|| a.handle.cmp(&b.handle)));
     agents.into_iter().map(|m| m.handle.clone()).collect()
 }
 
