@@ -74,6 +74,8 @@ pub struct PagePanel {
     visible: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// where its tracked parts (the panel, its buttons) were drawn
     rects: Rects,
+    /// its panel's edge (points), as the panels last drew it: the page sits inside it (`set_edge`)
+    edge: f32,
     _poll: Task<()>,
 }
 
@@ -211,6 +213,7 @@ impl PagePanel {
             focus: cx.focus_handle(),
             had_focus: Rc::new(Cell::new(false)),
             visible: Rc::new(Cell::new(None)),
+            edge: 1.,
             rects: Rects::default(),
             _poll: poll,
         }
@@ -297,6 +300,18 @@ impl PagePanel {
     /// why its first load failed (`web::failed_why`: "" when the panel says only that it couldn't open), while it says so
     pub fn failed(&self) -> Option<&'static str> {
         self.shown.failed
+    }
+
+    /// The width of its panel's edge (points: thicker while the panel has the keys). The web view covers whatever GPUI
+    /// draws under it, so the page sits inside that edge, its bottom corners rounded to the edge's inside, as Swift's
+    /// page has the panel's corners (PageHost.round) with its edge drawn over it.
+    pub fn set_edge(&mut self, points: f32) {
+        self.edge = points;
+    }
+
+    /// its panel's edge, as last set
+    pub fn edge(&self) -> f32 {
+        self.edge
     }
 
     /// its first load failed, as WebKit would say (for the window's tests, which have no web view)
@@ -394,6 +409,9 @@ impl Render for PagePanel {
             .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", if self.page.is_held() { "Load" } else { RELOAD_TIP }, cx, |v, _| v.reload()))
             .child(self.button("page-browser", A_PAGE_BROWSER, "safari", BROWSER, cx, |v, _| v.open_in_browser()));
         let focused = self.focus.is_focused(window);
+        // inside its panel's edge, its bottom corners concentric with the edge's: the panel's radius less the edge
+        let edge = self.edge;
+        let radius = (f32::from(pt(Radius::CARD).to_pixels(window.rem_size())) - edge).max(0.);
         let (page, had, visible) = (self.page.clone(), self.had_focus.clone(), self.visible.clone());
         let (page2, visible2) = (self.page.clone(), self.visible.clone());
         // what the page says before it's drawn (a test window has no page at all): over the slot, not in its flow, and the
@@ -483,12 +501,13 @@ impl Render for PagePanel {
                     |_, window, _| next_terminal::clear_covers(window.window_handle().window_id()),
                     move |bounds, _, window, _| {
                         // what of it shows: kept in a test window too, which has no page
+                        let bounds = web::inside_edge(bounds, edge);
                         let clip = window.content_mask().bounds;
                         visible.set(Some(bounds.intersect(&clip)));
                         #[cfg(target_os = "macos")]
                         if let Some(gv) = web::gpui_view(window) {
                             let was_hidden = page.is_hidden();
-                            page.place(gv, bounds, clip);
+                            page.place(gv, bounds, clip, radius);
                             // GPUI's focus came to the panel: the page takes AppKit's keys; it left: GPUI's view has them.
                             // Shown again with the focus (hiding gave the keys back): it takes them again.
                             if focused != had.get() || (focused && was_hidden) {
@@ -501,7 +520,7 @@ impl Render for PagePanel {
                             }
                         }
                         #[cfg(not(target_os = "macos"))]
-                        let _ = (&page, &had, focused);
+                        let _ = (&page, &had, focused, radius);
                     },
                 )
                 .absolute()
