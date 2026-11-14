@@ -70,7 +70,7 @@ pub mod calls_fixture;
 pub use call_room::{CallFeed, CallPane, FeedNow, MakeFeed};
 pub use calls::CallStore;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
-pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+pub use terminal_stream::{DriverMode, TermDriver, TermFrame, TermInput, TerminalStream};
 pub use video_feed::{VideoFeed, VideoHint, VideoPhase, VideoPicture};
 pub use today::TodayAnswer;
 pub use search::{SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread};
