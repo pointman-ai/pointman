@@ -303,7 +303,8 @@ impl Root {
         }
         if open {
             let why_not = a.refusal(t);
-            let mut buttons = div().flex().items_center().gap(pt(Space::S));
+            // at the largest text the keys' line goes under the buttons rather than past the card's edge (loupe)
+            let mut buttons = div().flex().flex_wrap().items_center().gap(pt(Space::S));
             if why_not.is_none() {
                 let i = id.clone();
                 buttons = buttons.child(button(format!("approval-approve-{id}"), "Approve", Look::Ink, node(P_FIRST), p, cx, move |r, _, _| r.approve_card(&i)));
