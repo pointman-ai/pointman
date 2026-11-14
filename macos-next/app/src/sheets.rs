@@ -60,6 +60,31 @@ pub fn field_of(id: u64) -> Option<usize> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod field_ids {
+    use super::*;
+
+    /// VEL-105 step 6b: twelve fields (Edit how it runs has nine) take none of the sheet's own ids, none twice, all
+    /// below the chips'; each reads back as its field, and the sheet's own ids as none.
+    #[test]
+    fn fields_take_none_of_the_sheets_own_ids() {
+        let own = [A_SHEET, A_SHEET_WHERE, A_SHEET_NOTE, A_SHEET_ERROR, A_SHEET_CANCEL, A_SHEET_GO, A_SHEET_ROBOTS];
+        let ids: Vec<u64> = (0..12).map(field_node).collect();
+        assert_eq!((ids[0], ids[1], ids[2]), (A_SHEET_FIELD0, A_SHEET_FIELD0 + 1, A_SHEET_FIELD2), "the first two kept theirs");
+        let mut once = ids.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), ids.len(), "none twice: {ids:?}");
+        for (i, id) in ids.iter().enumerate() {
+            assert!(!own.contains(id) && *id < A_SHEET_CHIP0, "field {i}: {id}");
+            assert_eq!(field_of(*id), Some(i));
+        }
+        for id in own {
+            assert_eq!(field_of(id), None, "{id}");
+        }
+    }
+}
 /// New Thread's "Post in #channel"
 pub const A_SHEET_WHERE: u64 = 68_003;
 /// New Thread's Attach Files… (Sign in's word under its field)

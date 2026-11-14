@@ -237,29 +237,42 @@ mod tests {
     #[test]
     fn an_agents_settings_are_read_once_and_its_notes_and_extensions_written() {
         use next_board::agent_profiles::AgentRead;
+        // an agent asked for by its name goes by its twin route (`…/agents:get?agent=velocity`, TYPES-20), so the name
+        // is looked for anywhere in the path and its query
         let (url, seen) = next_device::stand_in::core(|method, path, body| {
             let route = path.split('?').next().unwrap_or(path);
             let agent = |notes: &str| json!({"agent": {"id": "mem_5", "handle": "velocity", "machine": {"name": "mac-m4"}, "notes": notes, "source": "SOURCE_CORE"}});
-            match (method, route) {
-                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", r) if r.ends_with("/agents/velocity") => (200, agent("Leads the Next work.")),
-                ("GET", r) if r.ends_with("/agents/nobody") => (404, json!({"message": "no agent called nobody"})),
-                ("GET", r) if r.ends_with("/agents/locked") => (403, json!({"message": "owners and admins only"})),
-                (m, r) if m != "GET" && body["updateMask"] == json!("notes") && r.contains("velocity") => (200, agent("Reviews looks.")),
-                (m, _) if m != "GET" && (path.contains("linear") || body.to_string().contains("linear")) => (200, json!({})),
+            let about = |name: &str| route.contains("agents") && path.contains(name);
+            match method {
+                "GET" if route == "/v1/me" => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                "GET" if about("velocity") => (200, agent("Leads the Next work.")),
+                "GET" if about("nobody") => (404, json!({"message": "no agent called nobody"})),
+                "GET" if about("locked") => (403, json!({"message": "owners and admins only"})),
+                m if m != "GET" && body["updateMask"] == json!("notes") => (200, agent("Reviews looks.")),
+                m if m != "GET" && (path.contains("linear") || body.to_string().contains("linear")) => (200, json!({})),
                 _ => (200, json!({})),
             }
         });
         let mut b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         assert_eq!(b.agent_settings("velocity"), None, "asked, not here yet");
-        until("velocity's settings", || b.agent_settings("velocity").is_some());
-        assert!(matches!(b.agent_settings("velocity"), Some(AgentRead::Loaded(a)) if a.notes.as_deref() == Some("Leads the Next work.")));
+        // Loaded, else what came instead
+        let end = Instant::now() + Duration::from_secs(20);
+        let a = loop {
+            if let Some(AgentRead::Loaded(a)) = b.agent_settings("velocity") {
+                break a;
+            }
+            assert!(Instant::now() < end, "velocity's settings: {:?}", b.agent_settings("velocity"));
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(a.notes.as_deref(), Some("Leads the Next work."));
         b.agent_settings("nobody");
         until("nobody's 404", || b.agent_settings("nobody") == Some(AgentRead::Missing));
         b.agent_settings("locked");
         until("locked's refusal", || b.agent_settings("locked") == Some(AgentRead::Failed("owners and admins only".into())));
-        let reads = |seen: &next_device::stand_in::Seen| seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("/agents/velocity")).count();
+        let reads = |seen: &next_device::stand_in::Seen| {
+            seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("agents") && p.contains("velocity")).count()
+        };
         assert_eq!(reads(&seen), 1, "read once");
 
         b.set_agent_notes("velocity", "  Reviews looks. ").unwrap();
