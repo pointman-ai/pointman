@@ -1620,3 +1620,39 @@ fn appearance_has_the_vignette_and_the_panes_bar_and_opacity_as_the_macs(cx: &mu
         }
     });
 }
+
+/// VEL-105 (velocity's stills): `settings-awake` opens on the machine kept awake on a schedule with its time's editor
+/// in sight, Times at the list's top (a reveal right after a rebuild can't scroll there: those rows have no height
+/// until they're drawn). The page keeps its place as it's drawn again: Storage measured as it opens, a day turned on.
+#[gpui::test]
+fn the_keep_awake_launch_shows_the_times_editor_and_a_change_keeps_the_place(cx: &mut TestAppContext) {
+    let f = std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()));
+    let board: SharedBoard = f.clone();
+    // the Air on a schedule with no times yet, as POINTMAN_NEXT_SCHEDULE=1 gives the stills one with a time
+    let schedule = next_board::awake::Edit::Mode(next_board::awake::Mode::MODE_SCHEDULE);
+    board.borrow_mut().keep_awake("jamess-macbook-air", schedule).unwrap();
+    cx.update(|cx| {
+        crate::open_on(Page::Machines, cx);
+        crate::open_then(crate::Then::AwakeTime, cx);
+    });
+    let (v, cx) = windowed(cx, "awake-launch", board);
+    cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(600.)));
+    let monday_in_sight = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, when: &str| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |v, _| {
+            let ix = stop_of(v, "machines.edit.day.1");
+            let b = v.rects.borrow().get(&(A_ROW0 + ix as u64)).copied();
+            assert!(b.is_some_and(|b| b.origin.y < gpui::px(540.)), "{when}: Monday's row is {b:?}, not in sight");
+        });
+    };
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("machines.edit.day.1"), "a new time's editor, the keys on Monday");
+    monday_in_sight(&v, cx, "as it opens");
+    go_to(&v, cx, "machines.edit.day.6");
+    press(cx, "enter");
+    v.read_with(cx, |v, _| {
+        assert!(matches!(&v.rows()[stop_of(v, "machines.edit.day.6")].kind, Kind::Toggle { on: true, .. }), "Saturday on");
+    });
+    monday_in_sight(&v, cx, "after Saturday's turned on");
+}

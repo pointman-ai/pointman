@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
-    ListAlignment, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
+    ListAlignment, ListOffset, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
     list, prelude::*, px, relative, rems,
 };
 use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
@@ -483,14 +483,22 @@ impl SettingsView {
     /// Builds the page's rows again from what it has; `fresh`: a new page, from its top.
     fn rebuild(&mut self, fresh: bool) {
         let stop_id = self.stop_id().map(str::to_string);
+        let head = self.rows.first().cloned();
         self.rows = self.mcp_rows().unwrap_or_else(|| rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text()));
         if fresh {
             self.list.reset(self.rows.len());
             self.stop = None;
             self.menu = None;
         } else {
+            // VEL-105: the same page drawn again keeps its place (a splice puts the list back at its top): a switch
+            // turned at the foot of a long page, Storage measured, a board change while you read. Another page in its
+            // place (a machine's, a vault item's, a form) starts at its top, as before.
+            let top = self.list.logical_scroll_top();
             let n = self.list.item_count();
             self.list.splice(0..n, self.rows.len());
+            if self.rows.first() == head.as_ref() && top.item_ix < self.rows.len() {
+                self.list.scroll_to(top);
+            }
             self.stop = stop_id.and_then(|id| self.rows.iter().position(|r| r.id.as_deref() == Some(&id)));
         }
     }
@@ -706,6 +714,11 @@ impl SettingsView {
             self.awake_activate(&id, cx);
         }
         let _ = self.awake_activate("machines.time.0", cx) || self.awake_activate("machines.time.add", cx);
+        // the editor is under Times, below a window's fold: Times at the top, as if scrolled there. A reveal can't do
+        // it yet: rows a rebuild made have no height until they're drawn, so it leaves the page at its top.
+        if let Some(ix) = self.rows.iter().position(|r| matches!(&r.kind, Kind::Section(t) if t == "Times")) {
+            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
         true
     }
 
@@ -1813,58 +1826,62 @@ impl SettingsView {
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
                 .into_any_element(),
             // LabeledContent (SettingsPageContent.swift:80-85): its name on the left, what it is on the right in the
-            // secondary
-            Kind::Info { title, lines, badge, mono } => self
-                .card(ix, &p)
-                .items_start()
-                .gap(pt(Space::M))
-                .child(div().flex_1().min_w_0().child(title))
-                // VEL-105: at most 60% of the row, wrapping, so a long line (a key's note, a vault item's last use)
-                // leaves the name its width rather than squeezing it to a letter a line
-                .when(!lines.is_empty(), |d| {
-                    d.child(div().flex().flex_col().flex_shrink().min_w_0().max_w(relative(0.6)).items_end().gap(pt(2.)).children(lines.into_iter().map(
-                        |l| {
-                            let line = div().text_color(p.dim).text_right();
-                            if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)
-                        },
-                    )))
-                })
-                // a plain value is words in the secondary; a state (live, waiting, failed) has its dot in its colour
-                .children(badge.map(|(text, t)| {
-                    let c = tone(&p, t);
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(pt(6.))
-                        .text_color(if t == Tone::Plain { p.dim } else { c })
-                        .when(t != Tone::Plain, |d| d.child(div().size(pt(7.)).rounded_full().bg(c)))
-                        .child(text)
-                }))
-                // a row that opens something has its button: Today's sections' "Edit…" (TodaySectionsRow.swift:19-24)
-                .when(row.id.as_deref().is_some_and(rows::opens), |d| {
-                    d.child(
+            // secondary; an extension's row (rows::stacked) has its lines under its name instead, as ExtensionRow
+            Kind::Info { title, lines, badge, mono } => {
+                let (under, lines) = if row.id.as_deref().is_some_and(rows::stacked) { (lines, vec![]) } else { (vec![], lines) };
+                self.card(ix, &p)
+                    .items_start()
+                    .gap(pt(Space::M))
+                    .child(div().flex().flex_col().flex_1().min_w_0().gap(pt(2.)).child(title).children(
+                        under.into_iter().map(|l| div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(l)),
+                    ))
+                    // VEL-105: at most 60% of the row, wrapping, so a long line (a key's note, a vault item's last use)
+                    // leaves the name its width rather than squeezing it to a letter a line
+                    .when(!lines.is_empty(), |d| {
+                        d.child(div().flex().flex_col().flex_shrink().min_w_0().max_w(relative(0.6)).items_end().gap(pt(2.)).children(lines.into_iter().map(
+                            |l| {
+                                let line = div().text_color(p.dim).text_right();
+                                if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)
+                            },
+                        )))
+                    })
+                    // a plain value is words in the secondary; a state (live, waiting, failed) has its dot in its colour
+                    .children(badge.map(|(text, t)| {
+                        let c = tone(&p, t);
                         div()
+                            .flex()
                             .flex_none()
-                            .px(pt(Space::S))
-                            .py(pt(2.))
-                            .rounded(pt(Radius::CHIP))
-                            .bg(p.quaternary)
-                            .typed(TypeStyle::Callout, &p)
-                            .font_weight(FontWeight::NORMAL)
-                            .child("Edit…"),
-                    )
-                })
-                .when(row.id.is_some(), |d| {
-                    let opens = row.id.as_deref().is_some_and(|i| rows::opens(i) || security::opens(&self.data, i));
-                    d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {
-                        v.select(ix, cx);
-                        if opens {
-                            v.activate(Some(window), cx);
-                        }
+                            .items_center()
+                            .gap(pt(6.))
+                            .text_color(if t == Tone::Plain { p.dim } else { c })
+                            .when(t != Tone::Plain, |d| d.child(div().size(pt(7.)).rounded_full().bg(c)))
+                            .child(text)
                     }))
-                })
-                .into_any_element(),
+                    // a row that opens something has its button: Today's sections' "Edit…" (TodaySectionsRow.swift:19-24)
+                    .when(row.id.as_deref().is_some_and(rows::opens), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .px(pt(Space::S))
+                                .py(pt(2.))
+                                .rounded(pt(Radius::CHIP))
+                                .bg(p.quaternary)
+                                .typed(TypeStyle::Callout, &p)
+                                .font_weight(FontWeight::NORMAL)
+                                .child("Edit…"),
+                        )
+                    })
+                    .when(row.id.is_some(), |d| {
+                        let opens = row.id.as_deref().is_some_and(|i| rows::opens(i) || security::opens(&self.data, i));
+                        d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {
+                            v.select(ix, cx);
+                            if opens {
+                                v.activate(Some(window), cx);
+                            }
+                        }))
+                    })
+                    .into_any_element()
+            }
             // the system's switch in the accent (Looks.swift:292 AccentToggle), its knob white
             Kind::Toggle { title, on } => self
                 .card(ix, &p)
