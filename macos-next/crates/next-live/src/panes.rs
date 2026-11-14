@@ -100,6 +100,21 @@ pub(crate) fn send(shared: &Arc<Shared>, pane: &str, input: PaneInput) -> Result
     Ok(ticket)
 }
 
+/// An input nothing answers (a controlled Mac's pointer and keys: pane_control.rs), as the pane's next `seq`, so the
+/// pane's inputs stay in the order they went. A screen pane has no blocks, so no input of its waits for its answer.
+pub(crate) fn send_unanswered(shared: &Arc<Shared>, pane: &str, input: Value) -> Result<(), String> {
+    if shared.stream_gone.load(Ordering::Relaxed) {
+        return Err(NO_STREAM.into());
+    }
+    let mut ins = shared.inputs.lock().unwrap();
+    let seq = ins.seq.get(pane).copied().unwrap_or(0);
+    if !shared.up.send(&json!({"pane": {"input": input, "pane": {"id": pane}, "seq": seq.to_string()}})) {
+        return Err(NO_STREAM.into());
+    }
+    ins.seq.insert(pane.to_string(), seq + 1);
+    Ok(())
+}
+
 pub(crate) fn answer(shared: &Shared, ticket: u64) -> Option<PaneAnswer> {
     shared.inputs.lock().unwrap().answers.get(&ticket).cloned()
 }
@@ -201,6 +216,12 @@ fn ctl_frame(shared: &Shared, f: &Value) {
     crate::video::ctl(shared, id, f);
     // this device's call pane: its feed made from the node's `opened`, its `direct` and `closed` (calls.rs)
     crate::calls::ctl(shared, id, f);
+    // a screen pane's control from here: the grant its node holds now, or none and why (pane_control.rs)
+    crate::pane_control::ctl(shared, id, f);
+    if f.get("controlled").is_some() {
+        shared.changed();
+        return;
+    }
     if let Some(closed) = f.get("closed") {
         let code = closed["reason"].as_str();
         let why = pane_closed(code);
@@ -731,6 +752,68 @@ mod tests {
         core.next_up();
         core.close("pane_8", json!({"reason": "the extension stopped"}));
         until("pane_8's", || b.pane_answer(t) == Some(PaneAnswer::Refused("The extension stopped.".into())));
+    }
+
+    /// dd-panes (VEL-103): a screen pane's control from here (pane_control.rs). Nothing goes before the node says it
+    /// holds a grant; then each input goes up as the pane's next frame, unanswered; the node's word with no `until`
+    /// turns it off and says why; given back, it's off at once; a close ends it. With no device key, on is refused.
+    #[test]
+    fn a_screen_panes_inputs_go_only_while_its_node_holds_a_grant() {
+        let core = Core::new(false);
+        core.listed.lock().unwrap()["panes"].as_array_mut().unwrap().push(json!({"id": "pane_9", "extension": {"id": "screen"},
+            "open": "live", "state": "STATE_OPEN", "format": "PANE_FORMAT_VIDEO", "machine": {"id": "machine_1", "name": "mac-m4"}}));
+        let mut b = LiveBoard::open(&core.url, "tok");
+        until("the panes", || b.panes().len() == 4);
+        let key = |down| next_board::RemoteEvent::Key { code: 0x0F, chars: "r".into(), mods: vec!["cmd"], down };
+        assert_eq!(b.pane_remote("pane_9", key(true)), Err("control is off".into()));
+        core.nothing_up();
+
+        let until_at = next_board::controlled::rfc3339(next_board::unix_now() + 3600);
+        core.say(json!({"paneCtl": {"pane": {"id": "pane_9"}, "controlled": {"until": until_at,
+            "by": {"person": {"name": "james"}, "device": {"name": "James's iPad"}}}}}));
+        until("the grant", || b.pane_control("pane_9").on(next_board::unix_now()));
+        let click = next_board::RemoteEvent::Pointer { x: 0.25, y: 0.75, phase: next_board::pane_control::Phase::Down,
+            button: next_board::pane_control::Button::Left, clicks: 1, mods: vec![] };
+        b.pane_remote("pane_9", click).unwrap();
+        b.pane_remote("pane_9", key(true)).unwrap();
+        assert_eq!(core.next_up(), json!({"pane": {"pane": {"id": "pane_9"}, "seq": "0", "input": {"kind": "pointer",
+            "fields": {"x": 0.25, "y": 0.75, "phase": "down", "button": "left", "clicks": 1}}}}));
+        assert_eq!(core.next_up(), json!({"pane": {"pane": {"id": "pane_9"}, "seq": "1", "input": {"kind": "key",
+            "fields": {"code": 15, "chars": "r", "mods": ["cmd"], "phase": "down"}}}}));
+        assert_eq!(b.pane_answer(1), None, "nothing waits on them");
+
+        core.say(json!({"paneCtl": {"pane": {"id": "pane_9"}, "controlled": {"reason": "Allow pointman-node in Accessibility"}}}));
+        until("off, and why", || !b.pane_control("pane_9").on(next_board::unix_now()));
+        assert_eq!(b.pane_control("pane_9").problem(next_board::unix_now()).as_deref(), Some("Allow pointman-node in Accessibility"));
+        assert_eq!(b.pane_remote("pane_9", key(false)), Err("control is off".into()));
+
+        core.say(json!({"paneCtl": {"pane": {"id": "pane_9"}, "controlled": {"until": until_at}}}));
+        until("on again", || b.pane_control("pane_9").on(next_board::unix_now()));
+        b.set_pane_control("pane_9", false).unwrap();
+        assert!(!b.pane_control("pane_9").on(next_board::unix_now()), "given back here at once");
+        assert_eq!(b.pane_remote("pane_9", key(false)), Err("control is off".into()));
+
+        core.say(json!({"paneCtl": {"pane": {"id": "pane_9"}, "controlled": {"until": until_at}}}));
+        until("on once more", || b.pane_control("pane_9").on(next_board::unix_now()));
+        core.close("pane_9", json!({"reason": "closed"}));
+        until("ended by the close", || !b.pane_control("pane_9").on(next_board::unix_now()));
+
+        assert_eq!(b.set_pane_control("pane_6", true), Err("That pane's Mac can't be controlled from here.".into()));
+    }
+
+    /// No device key (a board that never paired): on is asked, then refused in words, and nothing is signed.
+    #[test]
+    fn control_with_no_device_key_is_refused_in_words() {
+        let core = Core::new(false);
+        core.listed.lock().unwrap()["panes"].as_array_mut().unwrap().push(json!({"id": "pane_9", "extension": {"id": "screen"},
+            "open": "live", "state": "STATE_OPEN", "format": "PANE_FORMAT_VIDEO", "machine": {"name": "mac-m4"}}));
+        let mut b = LiveBoard::open(&core.url, "tok");
+        until("the panes", || b.panes().len() == 4);
+        b.set_pane_control("pane_9", true).unwrap();
+        until("the refusal", || b.pane_control("pane_9").problem(next_board::unix_now()).is_some());
+        let c = b.pane_control("pane_9");
+        assert!(!c.on(next_board::unix_now()) && !c.asking(next_board::unix_now()));
+        assert!(c.problem(next_board::unix_now()).unwrap().contains("no key of its own"), "{c:?}");
     }
 
     #[test]

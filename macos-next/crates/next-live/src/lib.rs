@@ -51,6 +51,8 @@ pub mod terminal;
 mod traces;
 mod workflow_writes;
 mod writes;
+// dd-panes (VEL-103): a screen pane's Mac controlled from here
+mod pane_control;
 // dd-files: a secret stored from the app (VaultWrite)
 mod vault_write;
 // dd-files
@@ -238,6 +240,8 @@ struct State {
     config: Option<config_writes::Config>,
     /// who controls a machine's panes from another device, as `pane.controlled` said (the banner's, EXT-60)
     controlled: next_board::controlled::Controlled,
+    /// dd-panes (VEL-103): each screen pane's control from here, by pane: asked for, held, or why not (pane_control.rs)
+    controls: HashMap<String, next_board::PaneControl>,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
@@ -2033,6 +2037,22 @@ impl Board for LiveBoard {
             return Err(why);
         }
         writes::stop(&self.shared, &self.client, pane)
+    }
+
+    fn pane_control(&self, pane: &str) -> next_board::PaneControl {
+        pane_control::control(&self.shared, pane)
+    }
+
+    fn set_pane_control(&mut self, pane: &str, on: bool) -> Result<(), String> {
+        // giving the keys back is never held back
+        if on && let Some(why) = self.withheld("controlling a Mac", None) {
+            return Err(why);
+        }
+        pane_control::set(&self.shared, &self.client, pane, on)
+    }
+
+    fn pane_remote(&mut self, pane: &str, event: next_board::RemoteEvent) -> Result<(), String> {
+        pane_control::send(&self.shared, pane, event)
     }
 
     fn extensions(&self) -> Vec<pb::Extension> {
