@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.17"    # A client's vault key reaches its run as the key, not the vault's whole record (AGC-80)
+version = "0.4.18"    # A client key form with fields gives its run each value by name (AGC-88)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

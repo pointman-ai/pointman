@@ -284,6 +284,12 @@ pub trait ClientSpec: Sync {
         &[]
     }
 
+    /// The vendor keys its manifest names (`api_keys`): beside its key's own env, the only names a key record with
+    /// several values may set for a run (AGC-88), never what the node strips to keep a run apart.
+    fn api_keys(&self) -> &[String] {
+        &[]
+    }
+
     /// Whether the node runs its agents (spawns and wakes them); else it's only installed.
     fn runs(&self) -> bool {
         true
