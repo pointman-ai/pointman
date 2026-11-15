@@ -121,6 +121,11 @@ const THREAD_MORE_W: f32 = 47.5;
 const THREAD_MORE_H: f32 = 32.;
 /// how long a link waits for the board to find what it names
 const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
+/// VEL-142: how long a thread link waits before the status line says it's opening (one that opens sooner says nothing)
+const OPENING_SHOWN: std::time::Duration = std::time::Duration::from_millis(400);
+/// VEL-142: what the status line says while a thread link waits, and when its thread never comes
+const OPENING: &str = "Opening\u{2026}";
+const NOT_OPENED: &str = "Couldn't open the thread";
 /// how long a link from outside the app waits for the board's first load (offline, or signed out: it never comes)
 const UNLOADED_LINK: std::time::Duration = std::time::Duration::from_secs(60);
 pub const A_SIDE: u64 = 100;
@@ -691,8 +696,16 @@ impl Root {
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
-                self.status = format!("Couldn't find {} on this board", links::words(&link));
+                self.status = match links::parse(&link) {
+                    // VEL-142: a thread that never came may only have been slow, so it isn't put down to the board
+                    links::Link::Thread { thread, .. } if self.current_thread().as_deref() != Some(thread.as_str()) => {
+                        NOT_OPENED.into()
+                    }
+                    _ => format!("Couldn't find {} on this board", links::words(&link)),
+                };
                 cx.notify();
+            } else {
+                self.say_opening(&link, since, cx);
             }
         }
         // links from outside the app: once the board's first load is in, and a thread's while the board finds it
@@ -703,6 +716,7 @@ impl Root {
         }
         if let Some((link, since)) = self.pending_link.take() {
             if !self.open_link(&link, cx) {
+                self.say_opening(&link, since, cx);
                 self.pending_link = Some((link, since));
             }
         }
@@ -961,11 +975,15 @@ impl Root {
                     // threads once asked): it waits as a post's thread does, up to PENDING_LINK
                     if self.threads_coming() {
                         self.pending_link = Some((link.to_string(), Instant::now()));
-                        self.status = format!("Opening {}…", links::words(link));
                         cx.notify();
                         return false;
                     }
-                    self.status = format!("Couldn't find {} on this board", links::words(link));
+                    // the thread a panel was kept on: in the words of one that never came (VEL-142)
+                    self.status = if self.panels.reopen.as_ref().is_some_and(|(_, t)| *t == thread) {
+                        NOT_OPENED.into()
+                    } else {
+                        format!("Couldn't find {} on this board", links::words(link))
+                    };
                     return true;
                 }
                 if let Some(post) = post
@@ -1030,6 +1048,15 @@ impl Root {
         }
         cx.notify();
         true
+    }
+
+    /// VEL-142: a thread link still waiting says so on the status line once it's waited OPENING_SHOWN, unless something
+    /// else is being said (a post link's wait says its own words).
+    fn say_opening(&mut self, link: &str, since: Instant, cx: &mut Context<Self>) {
+        if since.elapsed() >= OPENING_SHOWN && self.status.is_empty() && matches!(links::parse(link), links::Link::Thread { .. }) {
+            self.status = OPENING.into();
+            cx.notify();
+        }
     }
 
     /// VEL-142: the board may still find a thread no channel here lists: its first load isn't in, or a channel's threads

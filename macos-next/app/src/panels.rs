@@ -5186,16 +5186,17 @@ mod tests {
         let _ = std::fs::remove_file(&f);
     }
 
-    /// VEL-142: a launch whose kept panels are one thread panel on 28818, nothing open yet as the window opens (a live
-    /// board has nothing for Today then), saving to core on; and the file they're kept in.
-    fn launch_kept_on_28818<'a>(
+    /// VEL-142: a launch whose kept panels are one thread panel on thread `n`, nothing open yet as the window opens (a
+    /// live board has nothing for Today then), saving to core on; and the file they're kept in.
+    fn launch_kept_on<'a>(
         cx: &'a mut TestAppContext,
         fx: std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>,
         name: &str,
+        n: i64,
     ) -> (Entity<Root>, &'a mut VisualTestContext, std::path::PathBuf) {
         crate::layout_bridge::force_save(Some(true));
         let kept = serde_json::json!({
-            "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": 28818}}}},
+            "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": n}}}},
             "focused": "A1111111-1111-4111-8111-111111111111",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
                          "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
@@ -5228,14 +5229,22 @@ mod tests {
     fn a_kept_thread_that_comes_late_reopens_and_core_never_gets_its_panel_empty(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         fx.borrow_mut().threads_later = vec!["thr_28818".into()];
-        let (root, cx, f) = launch_kept_on_28818(cx, fx.clone(), "reopen-late");
+        let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-late", 28818);
         let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
         assert_eq!(thread(&root, cx), None, "its channel's threads haven't come");
         assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("thr_28818"));
-        // the board moves on, the channel's threads still loading: it waits, saying so, and doesn't give up
+        // the board moves on, the channel's threads still loading: it waits, and doesn't give up; nothing's said for
+        // 400 ms, then that it's opening (no number: nobody knows a thread by it)
         assert!(!root.update(cx, |r, cx| r.open_link("pointman://thread/28818", cx)), "it waits");
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "", "nothing said yet");
+        root.update(cx, |r, cx| {
+            if let Some((_, since)) = r.pending_link.as_mut() {
+                *since -= crate::root::OPENING_SHOWN;
+            }
+            r.sync_board(cx);
+        });
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening…");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})), "kept as it was");
         keep(&root, cx);
         settle();
@@ -5265,7 +5274,7 @@ mod tests {
     fn a_kept_thread_that_never_comes_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         fx.borrow_mut().threads_later = vec!["thr_28818".into()];
-        let (root, cx, f) = launch_kept_on_28818(cx, fx.clone(), "reopen-never");
+        let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-never", 28818);
         let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
         keep(&root, cx);
@@ -5279,7 +5288,7 @@ mod tests {
             r.sync_board(cx);
         });
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 28818 on this board");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread", "not put down to the board");
         assert_eq!(thread(&root, cx), None, "nothing opened in its place");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})), "still kept on it");
         // another panel beside it: kept here and saved to core, the first panel still on its thread
@@ -5295,6 +5304,23 @@ mod tests {
         let here = std::fs::read_to_string(&f).expect("kept on this Mac");
         assert!(here.contains(r#""thread":28818"#), "kept on this Mac with its thread: {here}");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})));
+        crate::layout_bridge::force_save(None);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// VEL-142: a kept thread no channel has once they've all loaded (gone, or older than the threads a channel keeps)
+    /// is said in the same words as one that never came, and its panel still names it in what's saved.
+    #[gpui::test]
+    fn a_kept_thread_no_channel_has_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-gone", 999999);
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)), "every channel's threads are in: no wait");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread");
+        assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 999999})), "still kept on it");
+        // a link to it from a post, with no panel kept on it, says so as before
+        root.update(cx, |r, _| r.panels.reopen = None);
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
     }
