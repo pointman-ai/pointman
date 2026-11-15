@@ -674,6 +674,10 @@ pub struct Panels {
     /// VEL-103: the layout last saved to core (`keep_panels`), and one waiting to settle with when it was first seen
     pub core_sent: Option<Value>,
     pub core_due: Option<(Value, std::time::Instant)>,
+    /// VEL-142: the thread a kept panel was on that hasn't opened in it yet (its channel's threads still coming, or they
+    /// didn't come in time), with the panel's key: the panel keeps it in what's saved, here and to core, until it shows
+    /// a thread, so a launch that couldn't reopen it doesn't save it away
+    pub reopen: Option<(String, String)>,
     /// Save Layout's name field, while it's open (⇧⌘S)
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
     /// the layout whose menu is open (a right-click on its button)
@@ -726,6 +730,7 @@ impl Panels {
             kept: vec![],
             core_sent: None,
             core_due: None,
+            reopen: None,
             naming: None,
             layout_menu: None,
             panel_menu: None,
@@ -3930,8 +3935,8 @@ impl Root {
     fn panel_content(&self, t: &Tile, cx: &gpui::App) -> Option<Map<String, Value>> {
         let key = t.content.key()?;
         let what = match self.panels.held.get(&key)? {
-            Panel::Thread(None) => What::Thread(self.current_thread()),
-            Panel::Thread(Some(slot)) => What::Thread(slot.thread.clone()),
+            Panel::Thread(None) => What::Thread(self.current_thread().or_else(|| self.reopening(&key))),
+            Panel::Thread(Some(slot)) => What::Thread(slot.thread.clone().or_else(|| self.reopening(&key))),
             // dd-tasks (VEL-104)
             Panel::Project(v) if v.read(cx).on_roadmap() => What::Roadmap,
             Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
@@ -3978,6 +3983,25 @@ impl Root {
         Some(c)
     }
 
+    /// VEL-142: the thread the panel `key` was kept on and hasn't opened yet (`Panels::reopen`).
+    fn reopening(&self, key: &str) -> Option<String> {
+        self.panels.reopen.as_ref().filter(|(k, _)| k == key).map(|(_, t)| t.clone())
+    }
+
+    /// VEL-142: the kept thread waiting to reopen is let go once its panel shows a thread (it opened, or you put one
+    /// there) or isn't a thread panel any more.
+    fn settle_reopen(&mut self) {
+        let Some((key, _)) = &self.panels.reopen else { return };
+        let waiting = match self.panels.held.get(key) {
+            Some(Panel::Thread(None)) => self.current_thread().is_none(),
+            Some(Panel::Thread(Some(slot))) => slot.thread.is_none(),
+            _ => false,
+        };
+        if !waiting {
+            self.panels.reopen = None;
+        }
+    }
+
     fn kept_node(&self, n: &TreeNode, cx: &gpui::App) -> SNode {
         match n {
             TreeNode::Leaf(t) => SNode::Leaf { panel: SPanel { id: self.panels.ids.get(&t.id).cloned().unwrap_or_default(), content: self.panel_content(t, cx) } },
@@ -4006,8 +4030,11 @@ impl Root {
     /// on the window's 500 ms tick; not while something's dragged, so a divider is written once, where it's let go).
     /// VEL-103: and, with saving to core switched on (layout_bridge's `CORE_SAVE`, on), saves them to core as this
     /// device's layout once they've settled (`CORE_SETTLE`, Swift's LayoutSync), trying again while the board doesn't
-    /// take it yet. What an agent opens still opens beside (VEL-85): core's layout isn't followed here.
+    /// take it yet. What an agent opens still opens beside (VEL-85): core's layout isn't followed here. VEL-142: nothing
+    /// goes to core while a link is still opening (the thread the window's panel was kept on, its channel's threads
+    /// loading), so a launch's save never has that panel empty before it's had its chance to open.
     pub fn keep_panels(&mut self, cx: &gpui::App) {
+        self.settle_reopen();
         if self.panels.store == Store::None || cx.has_active_drag() {
             return;
         }
@@ -4017,7 +4044,7 @@ impl Root {
             self.panels.store.write(&bytes);
             self.panels.kept = bytes;
         }
-        if !crate::layout_bridge::save_on() {
+        if !crate::layout_bridge::save_on() || self.pending_link.is_some() {
             return;
         }
         let node = crate::layout_bridge::node(&saved.tree);
@@ -4173,6 +4200,8 @@ impl Root {
                 if !self.open_thread_found(&t) {
                     if let Some(n) = kept::thread_number(&t) {
                         self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
+                        // VEL-142: kept in what's saved while it opens, and if it doesn't come in time
+                        self.panels.reopen = self.panels.active.clone().map(|k| (k, t.clone()));
                     }
                 }
                 self.open_unasked(); // the panels coming back aren't an open: no mark unless something's new
@@ -5153,6 +5182,119 @@ mod tests {
         cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
         assert!(fx.borrow().layout_saves.is_empty(), "nothing saved to core: {:?}", fx.borrow().layout_saves);
         assert!(std::fs::metadata(&f).is_ok_and(|m| m.len() > 0), "still kept on this Mac");
+        crate::layout_bridge::force_save(None);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// VEL-142: a launch whose kept panels are one thread panel on 28818, nothing open yet as the window opens (a live
+    /// board has nothing for Today then), saving to core on; and the file they're kept in.
+    fn launch_kept_on_28818<'a>(
+        cx: &'a mut TestAppContext,
+        fx: std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>,
+        name: &str,
+    ) -> (Entity<Root>, &'a mut VisualTestContext, std::path::PathBuf) {
+        crate::layout_bridge::force_save(Some(true));
+        let kept = serde_json::json!({
+            "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": 28818}}}},
+            "focused": "A1111111-1111-4111-8111-111111111111",
+            "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
+                         "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
+            "current": 0
+        });
+        let file = temp(name);
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let (root, cx) = open_on(cx, fx);
+        root.update(cx, |r, _| {
+            r.item_ix = None;
+            r.kept = None;
+            r.posts.clear();
+            r.post_ix = None;
+        });
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        (root, cx, file)
+    }
+
+    /// The window's panel as it'd be kept now: its content.
+    fn first_panel_kept(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Value> {
+        root.update(cx, |r, cx| r.saved_panels(cx).tree.leaves()[0].content.clone().map(Value::Object))
+    }
+
+    /// VEL-142: a panel kept on a thread whose channel's threads come late (a live board lists a channel's threads once
+    /// they're asked for) waits for them and opens on it. Nothing goes to core while it waits, so no save has that panel
+    /// empty; the save after names the thread.
+    #[gpui::test]
+    fn a_kept_thread_that_comes_late_reopens_and_core_never_gets_its_panel_empty(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().threads_later = vec!["thr_28818".into()];
+        let (root, cx, f) = launch_kept_on_28818(cx, fx.clone(), "reopen-late");
+        let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
+        assert_eq!(thread(&root, cx), None, "its channel's threads haven't come");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("thr_28818"));
+        // the board moves on, the channel's threads still loading: it waits, saying so, and doesn't give up
+        assert!(!root.update(cx, |r, cx| r.open_link("pointman://thread/28818", cx)), "it waits");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})), "kept as it was");
+        keep(&root, cx);
+        settle();
+        keep(&root, cx);
+        assert!(fx.borrow().layout_saves.is_empty(), "nothing to core while it opens: {:?}", fx.borrow().layout_saves);
+        // the threads come: the panel opens on it
+        fx.borrow_mut().threads_come();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "reopened");
+        assert!(root.read_with(cx, |r, _| r.pending_link.is_none() && r.status.is_empty()), "{:?}", root.read_with(cx, |r, _| r.status.clone()));
+        keep(&root, cx);
+        settle();
+        keep(&root, cx);
+        let saves = fx.borrow().layout_saves.clone();
+        assert_eq!(saves.len(), 1, "{saves:?}");
+        assert_eq!(saves[0].pointer("/pane/thread"), Some(&serde_json::json!("thr_28818")), "the save names the thread");
+        assert!(root.read_with(cx, |r, _| r.panels.reopen.is_none()), "let go once open");
+        crate::layout_bridge::force_save(None);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// VEL-142: a kept thread that doesn't come in time (PENDING_LINK) says so, and its panel still names it in what's
+    /// saved, on this Mac and to core: no save has it empty, so the next launch tries again; another panel's change
+    /// still goes out.
+    #[gpui::test]
+    fn a_kept_thread_that_never_comes_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().threads_later = vec!["thr_28818".into()];
+        let (root, cx, f) = launch_kept_on_28818(cx, fx.clone(), "reopen-never");
+        let keep = |root: &Entity<Root>, cx: &mut VisualTestContext| cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        let settle = || std::thread::sleep(CORE_SETTLE + std::time::Duration::from_millis(50));
+        keep(&root, cx);
+        settle();
+        keep(&root, cx);
+        assert!(fx.borrow().layout_saves.is_empty(), "nothing to core while it waits");
+        root.update(cx, |r, cx| {
+            if let Some((_, since)) = r.pending_link.as_mut() {
+                *since -= crate::root::PENDING_LINK + std::time::Duration::from_millis(1);
+            }
+            r.sync_board(cx);
+        });
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 28818 on this board");
+        assert_eq!(thread(&root, cx), None, "nothing opened in its place");
+        assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})), "still kept on it");
+        // another panel beside it: kept here and saved to core, the first panel still on its thread
+        act(&root, cx, "panels.split_right");
+        keep(&root, cx);
+        settle();
+        keep(&root, cx);
+        let saves = fx.borrow().layout_saves.clone();
+        assert!(!saves.is_empty(), "another panel's change goes to core");
+        for s in &saves {
+            assert!(s.to_string().contains(r#""thread":"thr_28818""#), "no save has that panel empty: {s}");
+        }
+        let here = std::fs::read_to_string(&f).expect("kept on this Mac");
+        assert!(here.contains(r#""thread":28818"#), "kept on this Mac with its thread: {here}");
+        assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 28818})));
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);
     }

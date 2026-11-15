@@ -2072,6 +2072,9 @@ pub struct FixtureBoard {
     /// a test's: side threads show their first post alone until `sides_come`, as a live board's do while it loads them
     /// (it asks as one opens: VEL-95); where a reply is (`post_side_of`) is known meanwhile, as GetPost says it
     pub sides_later: bool,
+    /// a test's: these threads aren't in their channel's list, and its threads are loading, until `threads_come`, as a live
+    /// board's channel whose threads haven't been asked for or answered yet (VEL-142)
+    pub threads_later: Vec<String>,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -2385,7 +2388,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false, threads_later: vec![],
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2643,6 +2646,12 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// The threads held back by `threads_later` come into their channels' lists, as a live board's ListThreads answers.
+    pub fn threads_come(&mut self) {
+        self.threads_later.clear();
+        self.changes += 1;
+    }
+
     /// A post edited in place (its words, its ask answered), as the stream would bring it: the post with its id.
     pub fn edit(&mut self, post: Post) {
         for (_, posts) in self.posts.iter_mut() {
@@ -2845,7 +2854,7 @@ impl Board for FixtureBoard {
     }
 
     fn threads(&self, channel: &str) -> Vec<Thread> {
-        self.threads.iter().filter(|(c, _)| c == channel).map(|(_, t)| t.clone()).collect()
+        self.threads.iter().filter(|(c, t)| c == channel && !self.threads_later.contains(&t.id)).map(|(_, t)| t.clone()).collect()
     }
 
     fn inbox(&self) -> Vec<Thread> {
@@ -3130,6 +3139,9 @@ impl Board for FixtureBoard {
     }
 
     fn threads_load(&self, channel: &str) -> ListLoad {
+        if self.threads.iter().any(|(c, t)| c == channel && self.threads_later.contains(&t.id)) {
+            return ListLoad::Loading;
+        }
         self.load(&format!("threads:{channel}"))
     }
 

@@ -957,6 +957,14 @@ impl Root {
             }
             Link::Thread { thread, post } => {
                 if !self.show_thread(&thread, cx) {
+                    // VEL-142: a channel whose threads are still coming may have it (a live board lists a channel's
+                    // threads once asked): it waits as a post's thread does, up to PENDING_LINK
+                    if self.threads_coming() {
+                        self.pending_link = Some((link.to_string(), Instant::now()));
+                        self.status = format!("Opening {}…", links::words(link));
+                        cx.notify();
+                        return false;
+                    }
                     self.status = format!("Couldn't find {} on this board", links::words(link));
                     return true;
                 }
@@ -1022,6 +1030,13 @@ impl Root {
         }
         cx.notify();
         true
+    }
+
+    /// VEL-142: the board may still find a thread no channel here lists: its first load isn't in, or a channel's threads
+    /// are still loading.
+    fn threads_coming(&self) -> bool {
+        let b = self.board.borrow();
+        !b.loaded() || b.channels().iter().any(|c| b.threads_load(&c.id) == next_board::ListLoad::Loading)
     }
 
     /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn (the posts view
