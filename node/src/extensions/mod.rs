@@ -3021,8 +3021,9 @@ impl Extensions {
 }
 
 /// A client key's record that sets several values, as a form with fields seals them (MB-912), for its run's environment
-/// (AGC-88): only a key given by env takes them, and only by names the client lists in api_keys, so a record never sets
-/// PATH or the like. None for a record of one value, which goes in the key's own env name. Errors hold no value.
+/// (AGC-88): only a key given by env takes them, the key's own env among them, and otherwise only names the client lists
+/// in api_keys, so a record never sets PATH or what keeps a run apart. None for a record of one value, which goes in the
+/// key's own env name. Errors hold no value.
 fn key_fields(
     spec: &dyn crate::clientspec::ClientSpec,
     record: &[u8],
@@ -3031,14 +3032,17 @@ fn key_fields(
     if vars.len() < 2 {
         return Ok(None);
     }
-    if spec.client_key().is_none_or(|k| k.env.is_none()) {
+    let Some(env) = spec.client_key().and_then(|k| k.env.as_deref()) else {
         return Err("it holds several values, and only a key given by env takes them".into());
+    };
+    if !vars.iter().any(|(name, _)| name == env) {
+        return Err(format!("it doesn't set {env}, the client's key"));
     }
     for (name, value) in &vars {
-        if !spec.not_inherited().contains(&name.as_str()) {
+        if name != env && !spec.api_keys().contains(name) {
             return Err(format!("it sets {name}, which isn't one of the client's api_keys"));
         }
-        if value.is_empty() || value.contains(['\n', '\r', '\0']) {
+        if value.trim().is_empty() || value.contains(['\n', '\r', '\0']) {
             return Err(format!("its {name} is empty or has a line break in it"));
         }
     }
@@ -3803,7 +3807,7 @@ env = "VAULT_FIXTURE_KEY"
         let file = dir.join("ext/vaultform/0.1.0/extension.toml");
         let text = std::fs::read_to_string(&file)
             .unwrap()
-            .replace(r#"["VAULT_FIXTURE_KEY"]"#, r#"["VAULT_FIXTURE_URL", "VAULT_FIXTURE_KEY"]"#);
+            .replace(r#"["VAULT_FIXTURE_KEY"]"#, r#"["VAULT_FIXTURE_URL", "VAULT_FIXTURE_ORG"]"#);
         std::fs::write(&file, &text).unwrap();
         let form = crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap();
         let x = demo_node(&dir, "/nowhere/python3");
@@ -3814,9 +3818,13 @@ env = "VAULT_FIXTURE_KEY"
             pointman_vault::seal(record.as_bytes(), &key, 17, false).unwrap()
         };
         let both = seal(json!({"VAULT_FIXTURE_URL": "https://h.example/r", "VAULT_FIXTURE_KEY": "fields-fixture-key"}));
-        // A name the client doesn't take never reaches the run's environment, nor does the value beside it.
+        // A name the client doesn't take never reaches the run's environment, nor does the value beside it; nor does a
+        // record without the key, or with a value of only spaces.
         let stray = seal(json!({"VAULT_FIXTURE_KEY": "fields-fixture-key", "PATH": "/elsewhere"}));
-        for (sealed, ok) in [(both, true), (stray, false)] {
+        let keyless = seal(json!({"VAULT_FIXTURE_URL": "https://h.example/r", "VAULT_FIXTURE_ORG": "o"}));
+        let spaces = seal(json!({"VAULT_FIXTURE_URL": "  ", "VAULT_FIXTURE_KEY": "fields-fixture-key"}));
+        let cases = [(both, None), (stray, Some("PATH")), (keyless, Some("VAULT_FIXTURE_KEY")), (spaces, Some("URL"))];
+        for (sealed, refused) in cases {
             let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&form, "fields", None));
             let answer = async {
                 let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
@@ -3826,14 +3834,14 @@ env = "VAULT_FIXTURE_KEY"
             };
             let (got, ()) = tokio::join!(delivery, answer);
             let got = got.expect("key delivery must finish after core's reply");
-            if ok {
+            if let Some(named) = refused {
+                let error = got.unwrap_err();
+                assert!(error.contains(named) && !error.contains("fields-fixture-key"), "{error}");
+            } else {
                 let env: BTreeMap<_, _> = got.unwrap().into_iter().collect();
                 assert_eq!(env["VAULT_FIXTURE_URL"], "https://h.example/r");
                 assert_eq!(env["VAULT_FIXTURE_KEY"], "fields-fixture-key");
                 assert_eq!(env.len(), 2);
-            } else {
-                let error = got.unwrap_err();
-                assert!(error.contains("PATH") && !error.contains("fields-fixture-key"), "{error}");
             }
         }
         std::fs::remove_dir_all(dir).unwrap();

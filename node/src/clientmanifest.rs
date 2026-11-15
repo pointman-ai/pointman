@@ -903,6 +903,10 @@ impl ClientSpec for ManifestClient {
         self.keys
     }
 
+    fn api_keys(&self) -> &[String] {
+        &self.m.api_keys
+    }
+
     fn runs(&self) -> bool {
         matches!(
             self.m.protocol,
