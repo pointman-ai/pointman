@@ -259,8 +259,6 @@ impl Root {
             }
             Target::Thread(id) => {
                 if self.open_thread_found(id) {
-                    // VEL-144: with no panel showing the window's thread, it gets one
-                    self.show_parked();
                     self.area = Area::Thread;
                     self.reply.update(cx, |b, cx| b.focus(cx));
                 } else {
