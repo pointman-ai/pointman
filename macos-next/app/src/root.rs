@@ -1789,9 +1789,13 @@ impl Root {
             // none, the status line says there's nothing to fold (the Mac's StatusPills, MB-629)
             "thread.status" => {
                 let Some(t) = self.current_thread() else { return false };
-                let lines = self.board.borrow().status(&t);
-                if !next_posts::status::toggle_pill(cx, &t, &lines) {
-                    self.status = next_posts::status::nothing_to_fold(&lines).into();
+                // VEL-145: its runs beside its lines, as the rows above the reply box are
+                let set = {
+                    let b = self.board.borrow();
+                    next_posts::status::Set::new(b.status(&t), b.thread_runs(&t))
+                };
+                if !next_posts::status::toggle_pill(cx, &t, &set) {
+                    self.status = next_posts::status::nothing_to_fold(&set).into();
                 }
                 true
             }
@@ -2548,6 +2552,7 @@ impl Root {
                     div()
                         .id("new-menu")
                         .occlude()
+                        .children(crate::terminals::Terminals::cover())
                         .absolute()
                         .top(pt(Shell::TOOLBAR - Space::S))
                         .left(pt(Shell::SIDEBAR_INSET + Shell::SIDEBAR - Space::M - width))
@@ -3020,6 +3025,11 @@ impl Render for Root {
             .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false))
             .child(self.band_meter(band_fits, self.band_room, cx))
             .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
+        // VEL-147: the focused file panel's keys for its Mac view, for the status line (it needs the window's focus)
+        self.panels.view_hints = match self.panels.focused_panel() {
+            Some(panels::Panel::Card(panels::task_panels::Card::File(v, _))) => v.read(cx).hints(window),
+            _ => vec![],
+        };
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
             .relative()
@@ -3142,6 +3152,8 @@ impl Render for Root {
             .children(Terminals::sweep())
             // and a web page (VEL-85)
             .child(next_panes::web::sweep())
+            // and a file's Mac view (a video's player): a closed panel's stops (VEL-147)
+            .child(next_files::native::sweep())
     }
 }
 
@@ -3360,6 +3372,10 @@ impl Root {
                         }
                         next_posts::ctx::PostEvent::OpenCall { call } => {
                             let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
+                        }
+                        // VEL-145: a run's Stop above the reply box (thread_writes.rs)
+                        next_posts::ctx::PostEvent::StopRun { thread, run } => {
+                            let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));

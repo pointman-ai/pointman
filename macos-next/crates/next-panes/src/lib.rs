@@ -1572,6 +1572,8 @@ impl PanesView {
                             div()
                                 .id("pane-menu")
                                 .occlude()
+                                // a file's Mac view under it comes off while it's up (VEL-147)
+                                .child(next_ui::cover())
                                 .min_w(pt(160.))
                                 .p(pt(Space::XS))
                                 .rounded(pt(Radius::CONTROL))

@@ -61,6 +61,8 @@ pub enum PostEvent {
     /// where you're in it; else its card's post)
     JoinCall { call: String },
     OpenCall { call: String },
+    /// VEL-145: a run's Stop above the reply box (status.rs): StopRun on that run, in that thread
+    StopRun { thread: String, run: String },
 }
 
 /// dd-chips (VEL-102): what a press on a secret's chip asks.

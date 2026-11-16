@@ -22,6 +22,8 @@ mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
 pub mod arranged;
+/// VEL-145: who's in a thread, and the runs and lines at work in it, as the Mac's thread view shows them
+pub mod at_work;
 pub mod awake;
 pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
@@ -173,7 +175,34 @@ pub fn bench_fixture(n: usize) -> SharedBoard {
 
 pub fn fixture() -> SharedBoard {
     let mode = FixtureMode::from_env(std::env::var("POINTMAN_NEXT_FIXTURE").ok().as_deref());
-    std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new().with_mode(mode)))
+    let terminals = TerminalsLook::from_env(std::env::var("POINTMAN_NEXT_TERMINALS").ok().as_deref());
+    std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new().with_mode(mode).with_terminals(terminals)))
+}
+
+/// What `POINTMAN_NEXT_TERMINALS` makes of the fixture, for stills of Open a terminal: `shells`: no terminal open, so only
+/// the machines' new shells. With no rows (no terminals and no machines' nodes), the load as named: `loading`: still
+/// coming; `none`: loaded, no machine has a node; `failed`: core refused (with Retry). Unset or anything else: the
+/// fixture's terminals and nodes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TerminalsLook {
+    #[default]
+    Listed,
+    Shells,
+    Loading,
+    None,
+    Failed,
+}
+
+impl TerminalsLook {
+    pub fn from_env(value: Option<&str>) -> TerminalsLook {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("shells") => TerminalsLook::Shells,
+            Some("loading") => TerminalsLook::Loading,
+            Some("none") => TerminalsLook::None,
+            Some("failed") => TerminalsLook::Failed,
+            _ => TerminalsLook::Listed,
+        }
+    }
 }
 
 /// What `POINTMAN_NEXT_FIXTURE` makes of the fixture, for stills of a screen's empty and loading looks: only its data,
@@ -720,6 +749,13 @@ pub trait Board {
     fn terminals(&self) -> Vec<Terminal> {
         Vec::new()
     }
+    /// how far your terminals and the machines' nodes have come (Open a terminal says it while it has no rows): a board
+    /// with nothing to load has them
+    fn terminals_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// Retry after they failed: Loading until core answers
+    fn reload_terminals(&mut self) {}
     /// a terminal's bytes (the stream's `term` frames for it) and where what you type in it goes; None: the board has
     /// no stream for it (not open, or a board that doesn't carry terminals yet)
     fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {
@@ -812,6 +848,15 @@ pub trait Board {
     }
     /// who's at work in a thread, one line each (thread.status): working, quiet, waiting, overdue, offline
     fn status(&self, _thread: &str) -> Vec<StatusLine> {
+        Vec::new()
+    }
+    /// VEL-145: who's in a thread now (GetThread's `present`, then thread.present): faces at its top
+    fn present(&self, _thread: &str) -> Vec<pb::Presence> {
+        Vec::new()
+    }
+    /// VEL-145: the agents' runs going on in a thread (GetThread {include_runs}, then run.updated), oldest first: a
+    /// row each above the reply box, with Stop
+    fn thread_runs(&self, _thread: &str) -> Vec<pb::Run> {
         Vec::new()
     }
     /// an image file's bytes (PNG, JPEG, WebP…), once the board has them; a live one starts the download and answers
@@ -1671,6 +1716,10 @@ pub trait Board {
     fn stop_agent(&mut self, _thread: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// VEL-145: one run's Stop (StopRun {run}), its row saying "Stopping…" at once
+    fn stop_run(&mut self, _thread: &str, _run: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
     /// A Needs you record off it at the version shown (Mark Complete or Dismiss on its row): a done one seen
     /// (AcknowledgeNeedRecord), else dismissed (DismissNeedRecord); off `need_records` at once
     fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
@@ -2123,6 +2172,9 @@ pub struct FixtureBoard {
     pub screen: pane_control::FixtureScreen,
     /// a thread's status lines as a test sets them (`set_status`), over the fixture's own
     status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
+    /// VEL-145: who's in a thread and the runs going on in it, as a test sets them (`set_present`, `set_runs`)
+    presence: std::collections::HashMap<String, Vec<pb::Presence>>,
+    thread_runs: std::collections::HashMap<String, Vec<pb::Run>>,
     /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
     changes: u64,
     /// side threads' replies, by (thread, root post), oldest first: never in the main stream (core's side threads)
@@ -2148,8 +2200,11 @@ pub struct FixtureBoard {
     pub wf: workflow_writes::WorkflowsFixture,
     /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
     pub extensions: Vec<Extension>,
-    /// lists' loads as a test sets them, keyed `threads:<channel>`, `today`, `projects`, `search`; any other is Loaded
+    /// lists' loads as a test sets them, keyed `threads:<channel>`, `today`, `projects`, `search`, `terminals`; any other
+    /// is Loaded
     pub loads: std::collections::HashMap<String, ListLoad>,
+    /// no terminals listed (`with_terminals`: Open a terminal's stills with no rows)
+    pub terminals_off: bool,
     /// the words searched for, in order (`search`)
     pub searched: Vec<String>,
     /// the calls (calls_fixture.rs): a live one with a busy agent, an ended one, and this device's once joined
@@ -2276,6 +2331,25 @@ impl FixtureBoard {
         self
     }
 
+    /// Open a terminal as `look` has it (POINTMAN_NEXT_TERMINALS, read by `fixture()`): Shells, no terminals; Loading,
+    /// None and Failed, no terminals and no nodes, so the panel says why it has no rows.
+    pub fn with_terminals(mut self, look: TerminalsLook) -> FixtureBoard {
+        let load = match look {
+            TerminalsLook::Listed => return self,
+            TerminalsLook::Shells => {
+                self.terminals_off = true;
+                return self;
+            }
+            TerminalsLook::Loading => ListLoad::Loading,
+            TerminalsLook::None => ListLoad::Loaded,
+            TerminalsLook::Failed => ListLoad::Failed { why: "the board answered 503".into(), offline: false },
+        };
+        self.terminals_off = true;
+        self.awake.nodes = Some(vec![]);
+        self.loads.insert("terminals".into(), load);
+        self
+    }
+
     pub fn new() -> FixtureBoard {
         let ch = |id: &str, name: &str, unread: i32, mentions: i32, threads: i32, at: &str| -> Channel {
             from(json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "unread": unread, "mentions": mentions,
@@ -2394,7 +2468,7 @@ impl FixtureBoard {
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
             lists: Default::default(), sidebar: Default::default(),
-            machines: Default::default(), controlled: controlled_from_env(), screen: pane_control::FixtureScreen::from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
+            machines: Default::default(), controlled: controlled_from_env(), screen: pane_control::FixtureScreen::from_env(), today_unread: false, status_lines: Default::default(), presence: Default::default(), thread_runs: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), terminals_off: false, searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
             reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
             // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
@@ -2598,6 +2672,19 @@ impl FixtureBoard {
     /// A thread's status lines from now on, as core's thread.status would bring them (an empty list: none).
     pub fn set_status(&mut self, thread: &str, lines: Vec<StatusLine>) {
         self.status_lines.insert(thread.to_string(), lines);
+        self.changes += 1;
+    }
+
+    /// VEL-145: who's in a thread from now on, as thread.present would bring them
+    pub fn set_present(&mut self, thread: &str, present: Vec<pb::Presence>) {
+        self.presence.insert(thread.to_string(), present);
+        self.changes += 1;
+    }
+
+    /// VEL-145: the runs going on in a thread from now on (each as run.updated would bring it: a finished one goes)
+    pub fn set_runs(&mut self, thread: &str, runs: Vec<pb::Run>) {
+        let now = at_work::merged(&[], &runs);
+        self.thread_runs.insert(thread.to_string(), now);
         self.changes += 1;
     }
 
@@ -3065,7 +3152,14 @@ impl Board for FixtureBoard {
         Some(answer.clone())
     }
 
+    fn terminals_load(&self) -> ListLoad {
+        self.load("terminals")
+    }
+
     fn terminals(&self) -> Vec<Terminal> {
+        if self.terminals_off {
+            return vec![];
+        }
         vec![
             from(json!({"id": "term_12", "machine": {"id": "machine_4", "name": "mac-m4"}, "kind": "KIND_SHELL",
                         "folder": "~/vel29", "openedAt": "2026-11-07T08:40:00Z",
@@ -3259,6 +3353,14 @@ impl Board for FixtureBoard {
             ],
             _ => vec![],
         }
+    }
+
+    fn present(&self, thread: &str) -> Vec<pb::Presence> {
+        self.presence.get(thread).cloned().unwrap_or_default()
+    }
+
+    fn thread_runs(&self, thread: &str) -> Vec<pb::Run> {
+        self.thread_runs.get(thread).cloned().unwrap_or_default()
     }
 
     fn image(&self, file: &str) -> Option<Vec<u8>> {
@@ -3914,6 +4016,9 @@ impl Board for FixtureBoard {
     fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
         self.write_stop_agent(thread)
     }
+    fn stop_run(&mut self, thread: &str, run: &str) -> Result<(), String> {
+        self.write_stop_run(thread, run)
+    }
     fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
         self.write_clear_needs(post, dismissed)
     }
@@ -4407,6 +4512,29 @@ mod tests {
         assert_eq!(FixtureMode::from_env(Some(" Loading ")), FixtureMode::Loading);
         assert_eq!(FixtureMode::from_env(Some("")), FixtureMode::Full);
         assert_eq!(FixtureMode::from_env(Some("nope")), FixtureMode::Full);
+    }
+
+    /// POINTMAN_NEXT_TERMINALS (Open a terminal's stills): shells has no terminals; loading, none or failed has no
+    /// terminals and no nodes, and the load named; unset, the fixture's own.
+    #[test]
+    fn the_terminals_switch_empties_open_a_terminal_with_the_load_named() {
+        assert_eq!(TerminalsLook::from_env(None), TerminalsLook::Listed);
+        assert_eq!(TerminalsLook::from_env(Some(" Failed ")), TerminalsLook::Failed);
+        assert_eq!(TerminalsLook::from_env(Some("nope")), TerminalsLook::Listed);
+        let listed = FixtureBoard::new().with_terminals(TerminalsLook::Listed);
+        assert!(!listed.terminals().is_empty() && !listed.nodes().is_empty());
+        assert_eq!(listed.terminals_load(), ListLoad::Loaded);
+        let shells = FixtureBoard::new().with_terminals(TerminalsLook::from_env(Some("shells")));
+        assert!(shells.terminals().is_empty() && !shells.nodes().is_empty(), "shells: the machines, no terminal open");
+        for (look, load) in [
+            (TerminalsLook::Loading, ListLoad::Loading),
+            (TerminalsLook::None, ListLoad::Loaded),
+            (TerminalsLook::Failed, ListLoad::Failed { why: "the board answered 503".into(), offline: false }),
+        ] {
+            let b = FixtureBoard::new().with_terminals(look);
+            assert!(b.terminals().is_empty() && b.nodes().is_empty(), "{look:?}: nothing to list");
+            assert_eq!(b.terminals_load(), load, "{look:?}");
+        }
     }
 
     /// POINTMAN_NEXT_FIXTURE=empty: no pins, no projects, no channel with a thread (none counted or unread), and every Today section but the rings

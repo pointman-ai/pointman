@@ -286,6 +286,17 @@ impl FixtureBoard {
         Ok(())
     }
 
+    /// VEL-145: one run's Stop: "Stopping…" on its row at once (cancelling), as core's run.updated would say
+    pub(crate) fn write_stop_run(&mut self, thread: &str, run: &str) -> Result<(), String> {
+        let runs = self.thread_runs.get_mut(thread).ok_or(NO_AGENT)?;
+        let r = runs.iter_mut().find(|r| r.id == run && crate::at_work::run_running(r)).ok_or(NO_AGENT)?;
+        r.state = pb::run::State::STATE_CANCELLING.into();
+        self.lists.stopped.push(run.to_string());
+        self.changes += 1;
+        self.answer(format!("StopRun {run}"), Some(Back::Request), STOP_REFUSED);
+        Ok(())
+    }
+
     pub(crate) fn write_clear_needs(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
         if self.lists.cleared.iter().any(|p| p == post) {
             return Ok(());

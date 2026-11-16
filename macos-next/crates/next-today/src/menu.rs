@@ -150,6 +150,8 @@ impl TodayView {
                             div()
                                 .id("todo-menu")
                                 .occlude()
+                                // a file's Mac view under it comes off while it's up (VEL-147)
+                                .child(next_ui::cover())
                                 .relative()
                                 .child(track(&self.rects, A_MENU))
                                 .min_w(pt(160.))

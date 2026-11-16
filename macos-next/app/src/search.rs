@@ -1125,6 +1125,8 @@ impl Root {
             div()
                 .id(id)
                 .occlude()
+                .relative()
+                .children(crate::terminals::Terminals::cover())
                 .flex_none()
                 .flex()
                 .flex_col()

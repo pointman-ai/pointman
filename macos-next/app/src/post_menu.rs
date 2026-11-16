@@ -709,6 +709,8 @@ impl Root {
                     .id(id)
                     .occlude()
                     .relative()
+                    // a file's Mac view under it comes off while it's up (VEL-147), as a terminal's is masked out
+                    .children(crate::terminals::Terminals::cover())
                     .child(track(&self.rects, node))
                     .min_w(pt(MENU_MIN_W))
                     .p(pt(Space::XS))

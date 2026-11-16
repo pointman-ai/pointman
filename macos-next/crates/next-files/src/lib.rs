@@ -136,7 +136,7 @@ pub const A_RENDER: u64 = 182_315;
 pub const A_REPUBLISH: u64 = 182_316;
 const A_END: u64 = 190_000;
 
-/// the Mac view the open file plays in
+/// the Mac view the open file plays in: each screen's is this and its number (two panels' videos are two players)
 pub const VIEWER: &str = "files-viewer";
 
 /// Where the list on the left comes from.
@@ -312,6 +312,14 @@ pub struct FilesView {
     opening: Option<(String, Option<String>, Instant)>,
     /// a link's moment in the open video, gone to once its player's there (asset_link.rs)
     seek_wanted: Option<asset_link::Seek>,
+    /// its Mac view's slot (`VIEWER` and this screen's number), and the focus it takes when clicked: the view has
+    /// AppKit's keys (a video's Space, arrows, J/K/L) only while that focus is GPUI's (VEL-147)
+    viewer: String,
+    player_focus: FocusHandle,
+    /// waits for clicks on its Mac view (which GPUI never sees), once it's drawn in a window
+    clicks: Option<gpui::Task<()>>,
+    /// its Mac view's slot was drawn the last frame: Return gives it the keys, and the panel's hints say so
+    viewed: Cell<bool>,
 }
 
 /// Where Save As… saves a file, given its name: a test's answer to the save panel (None: cancelled).
@@ -455,13 +463,19 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             board_seen: 0,
             opening: None,
             seek_wanted: None,
+            viewer: format!("{VIEWER}-{}", cx.entity_id()),
+            player_focus: cx.focus_handle(),
+            clicks: None,
+            viewed: Cell::new(false),
         };
+        // gone (its panel closed): its player stops and comes off the window now, not at the next frame
+        cx.on_release(|v: &mut FilesView, _| native::forget(&v.viewer)).detach();
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                 let ok = this.update(cx, |v, cx| {
-                    let t = if v.is_timed() { native::time(VIEWER) } else { None };
+                    let t = if v.is_timed() { native::time(&v.viewer) } else { None };
                     if t != v.playhead {
                         v.playhead = t;
                         cx.notify();
@@ -814,7 +828,7 @@ impl FilesView {
             req.version = next_board::pb::FileVersionRef { id: v.id.clone(), ..Default::default() }.into();
         }
         if self.is_timed() && self.stamp {
-            let t = native::time(VIEWER).unwrap_or(0.);
+            let t = native::time(&self.viewer).unwrap_or(0.);
             req.timecode = buffa_types::google::protobuf::Duration {
                 seconds: t.trunc() as i64,
                 nanos: ((t.fract()) * 1e9) as i32,
@@ -857,7 +871,7 @@ impl FilesView {
     /// Plays a video from a note's moment.
     pub fn seek_note(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(t) = self.notes.get(ix).and_then(|n| n.timecode.as_option()).map(fmt::secs) {
-            native::seek(VIEWER, t, true);
+            native::seek(&self.viewer, t, true);
             self.status = format!("Playing from {}", fmt::timecode(t));
             cx.notify();
         }
@@ -991,7 +1005,7 @@ impl FilesView {
             Some("document") => self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf"),
             _ => false,
         };
-        native && self.comparing.is_none() && native::zoom_key(VIEWER, by)
+        native && self.comparing.is_none() && native::zoom_key(&self.viewer, by)
     }
 
     /// The open image's box in the window, as last drawn: None for anything else.
@@ -1763,6 +1777,10 @@ impl FilesView {
             cx.stop_propagation();
             return;
         }
+        if mods == 0 && self.view_key(key, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
         if let Outcome::Act(id) = self.keys.feed(&stroke, "files", false, false, Instant::now())
             && self.run(&id, cx)
@@ -2160,9 +2178,77 @@ impl FilesView {
     }
 
     /// The Mac view the file plays in; none while a question or the sheet is up, as the Mac's view would sit over it
-    /// (frame_end hides it, and pauses a video).
+    /// (the window's sweep takes it off, and stops a video). Clicked, it takes the focus: its keys are the view's then.
     fn slot(&self, content: native::Content) -> AnyElement {
-        if self.modal() { div().size_full().into_any_element() } else { native::slot(VIEWER, content).into_any_element() }
+        if self.modal() {
+            div().size_full().into_any_element()
+        } else {
+            self.viewed.set(true);
+            div()
+                .id("files-viewer")
+                .relative()
+                .size_full()
+                .track_focus(&self.player_focus)
+                .child(native::slot(&self.viewer, content))
+                .into_any_element()
+        }
+    }
+
+    /// VEL-147: its Mac view by the keyboard, as a click on it does. With the screen focused, Space plays or pauses a
+    /// video and Return gives the view the keys (a video's arrows and J/K/L, a PDF's); Esc, which the view hands on
+    /// (native.rs), gives them back to the screen.
+    fn view_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.viewed.get() {
+            return false;
+        }
+        let into = self.player_focus.is_focused(window);
+        let done = match key {
+            "escape" if into => {
+                native::set_keys(&self.viewer, false);
+                window.focus(&self.focus);
+                true
+            }
+            "enter" if !into => {
+                window.focus(&self.player_focus);
+                true
+            }
+            "space" if !into => native::play_pause(&self.viewer),
+            _ => false,
+        };
+        if done {
+            cx.notify();
+        }
+        done
+    }
+
+    /// The keys its Mac view adds to the panel's hints (the line under the panels): Space and Return while the screen
+    /// has the focus, Esc once the view has the keys; none while a note's being written or with no view on screen.
+    pub fn hints(&self, window: &Window) -> Vec<(&'static str, &'static str)> {
+        if !self.viewed.get() {
+            return vec![];
+        }
+        let video = self.file.as_ref().is_some_and(|f| matches!(kind_name(f), "video" | "timeline"));
+        if self.player_focus.is_focused(window) {
+            return if video { vec![("Space", "play or pause"), ("Esc", "keys back")] } else { vec![("Esc", "keys back")] };
+        }
+        if !self.focus.is_focused(window) {
+            return vec![];
+        }
+        if video {
+            vec![("Space", "play or pause"), ("Return", "keys to the player")]
+        } else {
+            vec![("Return", "keys to the file")]
+        }
+    }
+
+    /// Its Mac view's slot (for tests and the trace).
+    pub fn viewer_id(&self) -> &str {
+        &self.viewer
+    }
+
+    /// Whether its Mac view has GPUI's focus (it was clicked): its keys are the view's.
+    pub fn player_focused(&self, window: &Window) -> bool {
+        self.player_focus.is_focused(window)
     }
 
     /// Delete's question or the share sheet is up: the screen's other keys and clicks wait.
@@ -2324,6 +2410,9 @@ impl FilesView {
                         div()
                             .id("files-more-menu")
                             .occlude()
+                            .relative()
+                            // its own Mac view under it comes off while it's up (VEL-147)
+                            .child(native::cover())
                             .relative()
                             .flex()
                             .flex_col()
@@ -3290,6 +3379,24 @@ impl Focusable for FilesView {
 
 impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // VEL-147: its Mac view has AppKit's keys only while it has GPUI's focus; a click on it (GPUI never sees one)
+        // gives it the focus
+        native::set_keys(&self.viewer, self.player_focus.is_focused(window));
+        if self.clicks.is_none() {
+            let id = self.viewer.clone();
+            self.clicks = Some(cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    native::clicked(&id).await;
+                    let focused = this.update_in(cx, |v, window, cx| {
+                        window.focus(&v.player_focus);
+                        cx.notify();
+                    });
+                    if focused.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
         self.viewer_box = self.rects.borrow().get(&A_VIEWER).copied();
         self.pictures_box = self.rects.borrow().get(&A_PICTURES).copied();
         forget(&self.rects, A_ROOT..A_END);
@@ -3306,7 +3413,17 @@ impl Render for FilesView {
         let p = palette(cx).clone();
         let left = (!self.file_only).then(|| self.left(cx));
         // dd-tasks: a file alone is its viewer only (file_only.rs)
+        let viewed = self.viewed.replace(false);
         let page = if self.file_only { self.file_only_page(window, cx) } else { self.page(window, cx) };
+        if self.viewed.get() != viewed {
+            // the panel's hints, drawn before this screen, say so in the next frame
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        if !self.viewed.get() && self.player_focus.is_focused(window) {
+            // its view's gone (another file, a question): the keys come back to the screen
+            native::set_keys(&self.viewer, false);
+            window.focus(&self.focus);
+        }
         // the toast (AssetDetailView.swift:106-111): a capsule of the material at the bottom's middle, 20 up, callout
         // medium, 14 across and 8 up and down
         let status = (!self.status.is_empty()).then(|| {
@@ -3359,7 +3476,6 @@ impl Render for FilesView {
                     }
                 }),
             )
-            .child(native::frame_start())
             .child(catcher(cx.entity().downgrade()))
             .child(track(&self.rects, A_ROOT))
             .children(left)
@@ -3367,7 +3483,6 @@ impl Render for FilesView {
             .children(status)
             .children(self.asking_delete.as_ref().map(|(_, name)| self.ask_el(name, &p, cx)))
             .children(self.sharing.as_ref().map(|s| self.sheet_el(s, &p, cx)))
-            .child(native::frame_end())
     }
 }
 
@@ -3481,7 +3596,7 @@ impl Screen for FilesView {
         if let Some(f) = &self.file {
             let mut page = vec![];
             let kind = kind_name(f);
-            let shown = native::shown(VIEWER);
+            let shown = native::shown(&self.viewer);
             let zoomed = if self.zoom.zoomed_in() {
                 format!(", zoomed to {}%", (self.zoom.scale * 100.).round() as i32)
             } else {
@@ -4103,6 +4218,98 @@ mod tests {
             assert!(!v.read(cx).composer.focus_handle(cx).is_focused(window), "focus left the input");
             assert!(v.read(cx).focus.contains_focused(window, cx), "the screen has the keys");
         });
+    }
+
+    /// VEL-147: each screen's Mac view has its own slot (two panels' videos are two players), and it has AppKit's keys
+    /// only while it has GPUI's focus (it was clicked): the note or the screen itself taking the focus gives them back,
+    /// so nothing typed elsewhere reaches its player. (The view itself, and AppKit's first responder, are the Mac app's:
+    /// the stills hook checks them in a real window.)
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_mac_view_has_the_keys_only_with_the_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let other = cx.update(|_, cx| view(next_board::fixture(), "thr_30002", cx));
+        let (a, b) = cx.update(|_, cx| (v.read(cx).viewer_id().to_string(), other.read(cx).viewer_id().to_string()));
+        assert_ne!(a, b, "two screens, two players");
+        assert!(a.starts_with(VIEWER) && b.starts_with(VIEWER));
+        // the video (an image has no Mac view)
+        v.update(cx, |v, cx| assert!(v.run("files.next", cx)));
+        cx.run_until_parked();
+        assert_eq!(native::keys_slot(), None, "nothing clicked: GPUI's view has the keys");
+        cx.update(|window, cx| window.focus(&v.read(cx).player_focus));
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(v.read(cx).player_focused(window)));
+        assert_eq!(native::keys_slot().as_deref(), Some(a.as_str()), "clicked: its view has the keys");
+        cx.update(|window, cx| window.focus(&v.read(cx).composer.focus_handle(cx)));
+        cx.run_until_parked();
+        assert_eq!(native::keys_slot(), None, "the note has the focus: typing there never reaches the player");
+        cx.update(|window, cx| window.focus(&v.read(cx).player_focus));
+        cx.run_until_parked();
+        assert_eq!(native::keys_slot().as_deref(), Some(a.as_str()));
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.run_until_parked();
+        assert_eq!(native::keys_slot(), None, "the screen itself has the focus: ← → h l are its own (next, previous file)");
+    }
+
+    /// VEL-147: the keyboard gets into the Mac view too (Next is keyboard first): with the screen focused, Return gives
+    /// the view the keys and Esc gives them back, and the panel's hints say Space, Return and Esc as they apply. A note
+    /// being written keeps its Return; an image, with no view, has none of them.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn return_gives_the_mac_view_the_keys_and_esc_takes_them_back(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let id = v.read_with(cx, |v, _| v.viewer_id().to_string());
+        let hints = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| cx.update(|window, cx| v.read(cx).hints(window));
+        v.update(cx, |v, cx| assert!(v.run("files.next", cx)));
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.file().unwrap().name.clone()), "demo-cut.mp4");
+        assert_eq!(hints(&v, cx), [("Space", "play or pause"), ("Return", "keys to the player")]);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(v.read(cx).player_focused(window), "Return: the player has the keys"));
+        assert_eq!(native::keys_slot().as_deref(), Some(id.as_str()));
+        assert_eq!(hints(&v, cx), [("Space", "play or pause"), ("Esc", "keys back")]);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(!v.read(cx).player_focused(window));
+            assert!(v.read(cx).focus.is_focused(window), "Esc: the screen has them again");
+        });
+        assert_eq!(native::keys_slot(), None);
+        // Space plays or pauses (no player in a test): the keys stay with the screen
+        cx.simulate_keystrokes("space");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window)));
+        // writing a note: its Return is its own, and the hints say nothing of the player
+        cx.update(|window, cx| window.focus(&v.read(cx).composer.focus_handle(cx)));
+        cx.run_until_parked();
+        assert!(hints(&v, cx).is_empty());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(!v.read(cx).player_focused(window)));
+        // the player has the keys and the file changes to an image: they come back to the screen
+        cx.update(|window, cx| window.focus(&v.read(cx).player_focus));
+        cx.run_until_parked();
+        v.update(cx, |v, cx| assert!(v.run("files.previous", cx)));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.file().unwrap().name.clone()), "render.jpg");
+        cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "no view: the screen has the keys"));
+        assert_eq!(native::keys_slot(), None);
+        assert!(hints(&v, cx).is_empty(), "an image: no view, no keys for one");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(!v.read(cx).player_focused(window)));
     }
 
     /// The screen in a window 1000×600 (the page scrolls), drawn, and its view.

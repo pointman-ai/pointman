@@ -68,6 +68,44 @@ pub fn forget(rects: &Rects, range: std::ops::Range<u64>) {
     rects.borrow_mut().retain(|k, _| !range.contains(k));
 }
 
+thread_local! {
+    /// what's been laid out over the panels this frame (`cover`)
+    static COVERS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// VEL-147: put this in any element drawn over the panels (a menu, a picker, a sheet, a dragged panel): a Mac view
+/// under it (a file's player, its PDF) comes off the window while it's there, the frame it showed drawn in its place.
+/// Every screen's overlays mark it here, needing nothing but this crate. Counted as it's laid out, before anything
+/// paints; the window's last element clears them for the next frame (`clear_covers`).
+pub fn cover() -> impl IntoElement {
+    canvas(
+        |bounds, _, _| {
+            COVERS.with(|c| {
+                if let Ok(mut c) = c.try_borrow_mut() {
+                    c.push(bounds);
+                }
+            })
+        },
+        |_, _, _, _| (),
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// What's laid out over the panels so far this frame (`cover`).
+pub fn covers() -> Vec<Bounds<Pixels>> {
+    COVERS.with(|c| c.try_borrow().map(|c| c.clone()).unwrap_or_default())
+}
+
+/// The frame's done: its covers go, and the next frame's count again as they're laid out.
+pub fn clear_covers() {
+    COVERS.with(|c| {
+        if let Ok(mut c) = c.try_borrow_mut() {
+            c.clear();
+        }
+    });
+}
+
 /// the actions a screen's accessibility tree is sent from outside (a click, a set-value), by node id
 pub type Requests = std::sync::mpsc::Receiver<accesskit::ActionRequest>;
 
@@ -113,5 +151,36 @@ mod gpui_text_cache {
             let wraps: usize = clamped.iter().map(|l| l.wrap_boundaries.len()).sum();
             assert!(wraps <= 2, "3 lines at most, so 2 wraps: {wraps}");
         });
+    }
+}
+
+#[cfg(test)]
+mod covers {
+    use super::*;
+    use gpui::{Context, TestAppContext, Window, div, px, size};
+
+    /// A menu 200 by 120 at 40, 30, with the cover in it
+    struct Menu;
+
+    impl Render for Menu {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(div().absolute().left(px(40.)).top(px(30.)).w(px(200.)).h(px(120.)).child(cover()))
+        }
+    }
+
+    /// VEL-147: an overlay's cover is counted as it's laid out, at the overlay's own bounds, and the frame's end clears
+    /// it (a Mac view under it comes off only while it's there).
+    #[gpui::test]
+    fn a_cover_is_its_overlays_bounds_until_the_frame_ends(cx: &mut TestAppContext) {
+        clear_covers();
+        let (_, cx) = cx.add_window_view(|_, _| Menu);
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.run_until_parked();
+        let got = covers();
+        assert!(!got.is_empty(), "drawn: its cover counted");
+        let b = got[got.len() - 1];
+        assert_eq!((b.origin.x, b.origin.y, b.size.width, b.size.height), (px(40.), px(30.), px(200.), px(120.)));
+        clear_covers();
+        assert!(covers().is_empty(), "the frame's end: none until the next frame lays one out");
     }
 }
