@@ -9,7 +9,8 @@
 //! (`next_board::row_action`), after the machine-key check if it's new to this Mac. After the board's terminals come
 //! the Mac app's "Shell on …" rows: a new shell on each of your machines, in the folder it last opened in (home at
 //! first), numbered after the terminals; a folder typed (~/… or /…) offers a shell there on each machine that takes
-//! terminals. While there's nothing to list it says why: loading, offline, failed (with Retry), or no machine yet.
+//! terminals. While there's nothing to list it says why: loading, offline, failed (with Retry, ↩ too), or no machine
+//! yet.
 //!
 //! When the program ends, the panel does what your `app.panes.terminal.on_exit` says: Close (`PanelEvent::Close`; the
 //! window decides, as its last panel stays), or back to Open a terminal with no line to open it again. Done in the
@@ -55,7 +56,7 @@ pub const NEW_SHELL: &str = "New shell";
 
 /// What Open a terminal says when none of your machines has a node yet: how to start one, and the key that opens it.
 pub const NONE: &str =
-    "No machine of yours has a node yet. Run pointman-node run on one, and its shell shows here: its number opens it.";
+    "No machine of yours has a node yet. Run pointman init on one, and its shell shows here: its number opens it.";
 
 /// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
 /// its edge at 0.6). // vel63-token
@@ -358,6 +359,8 @@ impl TerminalPanelView {
             let here = self.board.borrow().holds_terminal(&t.id);
             let away = machine_away(&t.machine, &nodes);
             let detail = match row_state(t, here, away, device.as_ref()) {
+                // its line is why it can't open, "<machine> is offline", which says both
+                _ if away => String::new(),
                 Some(state) => format!("{machine} · {state}"),
                 None => machine,
             };
@@ -725,6 +728,8 @@ impl TerminalPanelView {
             "up" if !ctrl => self.at = (self.at + n - 1) % n,
             "p" if ctrl => self.at = (self.at + n - 1) % n,
             _ if ctrl => return false,
+            // nothing to pick and the lists failed: ↩ is Retry
+            "enter" if self.rows().is_empty() && self.state_line().1 => self.retry(cx),
             "enter" => {
                 let at = self.at;
                 self.pick(at, window, cx);
@@ -1175,6 +1180,7 @@ mod tests {
         v.read_with(cx, |v, _| {
             let rows = v.rows();
             assert_eq!(rows[2].unavailable.as_deref(), Some("nixos is offline"), "nixos's node is offline: Away");
+            assert_eq!(rows[2].detail, "", "its line says it once: nixos is offline, not nixos · Away · nixos is offline");
             assert_eq!((rows[1].detail.as_str(), v.title_now()), ("jamess-macbook-air", "Terminal".to_string()));
             // then a new shell on each machine, numbered after the terminals, in its folder (home at first)
             let shells: Vec<_> = rows[3..].iter().map(|r| (r.number, r.detail.as_str(), r.unavailable.as_deref())).collect();
@@ -1522,6 +1528,15 @@ mod tests {
         assert!(v.update(cx, |v, cx| v.act(&ActionRequest { action: A11yAction::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(A_TP_RETRY), data: None }, cx)));
         assert_eq!(shells.borrow().reloads, 1, "Retry reads them again");
         assert_eq!(state(&v, cx), (Some("Loading your machines…".into()), false));
+        // and ↩ is Retry while there's nothing to pick
+        shells.borrow_mut().load = ListLoad::Failed { why: "busy".into(), offline: false };
+        cx.simulate_keystrokes("enter");
+        assert_eq!(shells.borrow().reloads, 2, "↩ reads them again");
+        assert_eq!(state(&v, cx), (Some("Loading your machines…".into()), false));
+        // not while offline: there's no Retry then
+        shells.borrow_mut().load = ListLoad::Failed { why: "core couldn't be reached".into(), offline: true };
+        cx.simulate_keystrokes("enter");
+        assert_eq!(shells.borrow().reloads, 2, "offline: ↩ does nothing");
 
         shells.borrow_mut().load = ListLoad::Loaded;
         assert_eq!(state(&v, cx), (Some(NONE.into()), false));
