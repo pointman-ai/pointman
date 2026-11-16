@@ -2,9 +2,9 @@
 //!
 //! The share sheet is iOS's ShareToThreadSheet with its ThreadPicker (BoardViews.swift): a channel, then a new thread
 //! (its title the file's name to start with) or one of the channel's threads, its 15 newest as Swift lists them, and a
-//! few words if you like. Post sends it, at the version shown; Cancel sends nothing. By keys: ⇥ goes round the words, a
-//! new thread's title and the list of threads; ↑↓ pick the thread in the list (in a field they move its caret, as any Mac
-//! text field's); ⌥↑↓ the channel, Return posts, Esc cancels.
+//! few words if you like. Post sends it, at the version shown; Cancel sends nothing. By keys: ↑↓ the thread (in a new
+//! thread's title they move its caret instead, so the title can't go), ⌥↑↓ the channel, ⇥ between the words and a new
+//! thread's title, Return posts, Esc cancels.
 //!
 //! Delete asks first, as the Mac's confirmationDialog does: "Delete this from the board?", what it leaves alone, and
 //! Delete All Versions or Cancel (Return deletes, Esc cancels).
