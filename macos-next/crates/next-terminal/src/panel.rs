@@ -58,6 +58,10 @@ pub const NEW_SHELL: &str = "New shell";
 pub const NONE: &str =
     "No machine of yours has a node yet. Run pointman init on one, and its shell shows here: its number opens it.";
 
+/// A shell row's line while its machine is offline: the row's title names the machine, and a folder means nothing on a
+/// machine that can't be reached, so it says only this.
+pub const OFFLINE: &str = "offline";
+
 /// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
 /// its edge at 0.6). // vel63-token
 const FIELD: f32 = 0.05;
@@ -387,6 +391,8 @@ impl TerminalPanelView {
                 _ => None,
             }
         };
+        // a shell row's title names its machine: offline, its line says only that
+        let shell_row_unavailable = |m: &Machine| if m.online { shell_unavailable(m) } else { Some(OFFLINE.to_string()) };
         let all = machines(&nodes);
         match &folder {
             Some(folder) => {
@@ -396,7 +402,7 @@ impl TerminalPanelView {
                         number: None,
                         title: format!("Shell on {} in {folder}", machine_name(&m.at)),
                         detail: String::new(),
-                        unavailable: shell_unavailable(m),
+                        unavailable: shell_row_unavailable(m),
                     });
                 }
             }
@@ -410,10 +416,14 @@ impl TerminalPanelView {
                     let kept = crate::folders::saved(name);
                     out.push(Row {
                         number: number(self.terminals.len() + j),
-                        detail: if kept.is_empty() { "home".into() } else { kept.clone() },
+                        detail: match (m.online, kept.is_empty()) {
+                            (false, _) => String::new(),
+                            (true, true) => "home".into(),
+                            (true, false) => kept.clone(),
+                        },
                         opens: Opens::Shell { machine: m.at.clone(), folder: kept, typed: false },
                         title,
-                        unavailable: shell_unavailable(m),
+                        unavailable: shell_row_unavailable(m),
                     });
                 }
             }
@@ -514,7 +524,8 @@ impl TerminalPanelView {
     fn open_shell(&mut self, machine: &pb::MachineRef, folder: &str, typed: bool, unavailable: Option<String>, cx: &mut Context<Self>) {
         self.waiting = None;
         if let Some(why) = unavailable {
-            self.refused = Some(why);
+            // nothing opens; the line under the rows says why, with the machine's name a row's "offline" leaves to its title
+            self.refused = Some(if why == OFFLINE { format!("{} is offline", machine_name(machine)) } else { why });
             cx.notify();
             return;
         }
@@ -952,8 +963,11 @@ impl Render for TerminalPanelView {
                 .flex_col()
                 .items_center()
                 .gap(pt(Space::XS))
-                .w_full()
-                .max_w(pt(320.))
+                // 320 pt, or the panel's width where that's less: a width of its own, so its lines are measured at the
+                // width they're drawn at. With only a cap, a pass measured the none line as one long line and its three
+                // drawn lines ran onto the note under it (VEL-146's stills)
+                .w(pt(320.))
+                .max_w_full()
                 .child(field)
                 .when(!empty, |d| d.child(list))
                 // loading, offline, failed (with Retry), or none: in place of the rows; offline or failed with rows still
@@ -1184,7 +1198,7 @@ mod tests {
             assert_eq!((rows[1].detail.as_str(), v.title_now()), ("jamess-macbook-air", "Terminal".to_string()));
             // then a new shell on each machine, numbered after the terminals, in its folder (home at first)
             let shells: Vec<_> = rows[3..].iter().map(|r| (r.number, r.detail.as_str(), r.unavailable.as_deref())).collect();
-            assert_eq!(shells, [(Some(4), "home", None), (Some(5), "home", None), (Some(6), "home", Some("nixos is offline"))]);
+            assert_eq!(shells, [(Some(4), "home", None), (Some(5), "home", None), (Some(6), "", Some(OFFLINE))]);
             assert_eq!(v.state_line(), (None, false), "terminals open: nothing to say");
             assert_eq!(TerminalPanelView::section_at(&rows), Some(3), "New shell between the terminals and the shells");
         });
@@ -1446,7 +1460,8 @@ mod tests {
         v.read_with(cx, |v, _| {
             let numbers: Vec<_> = v.rows().iter().map(|r| r.number).collect();
             assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
-            assert_eq!(v.rows()[2].unavailable.as_deref(), Some("nixos is offline"));
+            // "Shell on nixos" names it: its line is "offline", not "home · nixos is offline"
+            assert_eq!((v.rows()[2].detail.as_str(), v.rows()[2].unavailable.as_deref()), ("", Some(OFFLINE)));
             assert_eq!(v.state_line(), (Some("No shells open. 1 opens a shell on mac-m4.".into()), false));
             assert_eq!(TerminalPanelView::section_at(&v.rows()), None, "only shells: no label");
         });
@@ -1455,6 +1470,20 @@ mod tests {
             v.fragment(cx).nodes.into_iter().find(|(id, _)| id.0 == A_TP_ROW0).and_then(|(_, n)| n.label().map(str::to_string))
         });
         assert_eq!(label.as_deref(), Some("1 Shell on mac-m4, home"));
+        // VoiceOver reads each row as it's drawn: its number, title, folder, and why it can't open
+        let labels = v.read_with(cx, |v, cx| {
+            let nodes = v.fragment(cx).nodes;
+            (0..3).map(|i| nodes.iter().find(|(id, _)| id.0 == A_TP_ROW0 + i).and_then(|(_, n)| n.label().map(str::to_string))).collect::<Vec<_>>()
+        });
+        assert_eq!(labels, [Some("1 Shell on mac-m4, home".into()), Some("2 Shell on jamess-macbook-air, home".into()), Some("3 Shell on nixos: offline".into())]);
+
+        // 3, nixos's, offline: nothing opens, and the line under the rows says whose
+        cx.simulate_keystrokes("3");
+        assert!(shells.borrow().opened.borrow().is_empty(), "nothing asked of the board");
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.notice().as_deref(), Some("nixos is offline"));
+            assert!(v.pane().is_none());
+        });
 
         // 1: a shell on mac-m4, in its home
         cx.simulate_keystrokes("1");
@@ -1504,6 +1533,45 @@ mod tests {
 
     fn air_ref() -> pb::MachineRef {
         pb::MachineRef { id: "machine_16530".into(), name: "jamess-macbook-air".into(), ..Default::default() }
+    }
+
+    /// VEL-146's stills: from Loading to none, the none line's three lines ran onto the grey note under it, and the
+    /// search field above it was squeezed, the column kept at Loading's height. Now the field keeps its height, the
+    /// line's box holds every line its words take at its width with its padding, and the column grows (centred, so
+    /// its top moves up).
+    #[gpui::test]
+    fn from_loading_to_none_the_none_line_has_room_for_its_lines(cx: &mut TestAppContext) {
+        let shells = Shells::new(vec![], vec![], ListLoad::Loading);
+        let board: SharedBoard = shells.clone();
+        let (v, cx, _) = open(cx, board, None);
+        cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(900.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let rect = |v: &Entity<TerminalPanelView>, cx: &mut VisualTestContext, id| v.read_with(cx, |v, _| v.rects.borrow().get(&id).copied()).unwrap();
+        let loading = rect(&v, cx, A_TP_FIELD);
+
+        shells.borrow_mut().load = ListLoad::Loaded;
+        v.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.state_line()), (Some(NONE.into()), false));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (field, b) = (rect(&v, cx, A_TP_FIELD), rect(&v, cx, A_TP_STATE));
+        let (strip, lines, line, pad) = cx.update(|window, cx| {
+            let p = palette(cx).clone();
+            let style = TypeStyle::Callout;
+            let size = style.rems().to_pixels(window.rem_size());
+            let mut font = gpui::font(style.family(&p));
+            font.weight = style.weight();
+            let run = gpui::TextRun { len: NONE.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+            let shaped = window.text_system().shape_text(NONE.into(), size, &[run], Some(b.size.width), None).unwrap();
+            let lines: usize = shaped.iter().map(|l| l.wrap_boundaries.len() + 1).sum();
+            let px = |points: f32| pt(points).to_pixels(window.rem_size());
+            (px(Parts::PANEL_STRIP), lines, size * style.leading(&p), px(Space::S))
+        });
+        assert_eq!(lines, 3, "at {:?} wide it wraps to three lines, as in the stills", b.size.width);
+        assert_eq!(field.size.height, strip, "the field isn't squeezed");
+        let needs = line * lines as f32 + pad * 2.;
+        assert!(b.size.height >= needs - gpui::px(0.5), "the line's box is {:?} tall; its {lines} lines and padding take {needs:?}", b.size.height);
+        assert!(field.origin.y < loading.origin.y, "the column grew, so its top moved up: {:?} then {:?}", loading.origin.y, field.origin.y);
     }
 
     /// While there are no rows, the panel says why: loading, offline, failed with Retry (which reads the lists again),
