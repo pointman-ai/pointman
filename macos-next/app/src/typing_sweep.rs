@@ -212,6 +212,36 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
+            name: "editing your last post",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "thread.edit_last");
+            },
+        },
+        Case {
+            name: "an agent's ask for a secret",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                root.update(cx, |r, cx| r.want_secret_form("post_sweep", "OPENAI_API_KEY", "boardsmith", None, cx));
+                draw(cx);
+                draw(cx);
+            },
+        },
+        Case {
+            name: "New Channel",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "new.channel");
+            },
+        },
+        Case {
+            name: "New Direct Message",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "new.dm");
+            },
+        },
+        Case {
             name: "the ⌘K bar",
             set: |root, cx| {
                 open_thread(root, cx, "thr_28818");
@@ -246,6 +276,80 @@ fn cases() -> Vec<Case> {
                 draw(cx);
             },
         },
+        Case {
+            name: "a file beside the thread (a video)",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("thr_28818"), window, cx))
+                });
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a thread in a call",
+            set: |root, cx| {
+                open_thread(root, cx, next_board::calls_fixture::LIVE_THREAD);
+                act(root, cx, "thread.start_call");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| {
+                        r.sync_board(cx);
+                        r.bring_calls_forward(window, cx);
+                    })
+                });
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Workflows",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Workflows));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a workflow's editor",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Workflows));
+                draw(cx);
+                if let Some(v) = root.read_with(cx, |r, _| r.workflows.clone()) {
+                    cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Traces",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Traces));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a trace",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Traces));
+                draw(cx);
+                if let Some(v) = root.read_with(cx, |r, _| r.traces.clone()) {
+                    v.update(cx, |n, cx| n.open("thr_28818", true, cx));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Files",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Files));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Extensions",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "go.extensions");
+            },
+        },
     ];
     // a terminal panel runs a shell: the Mac's
     if cfg!(target_os = "macos") {
@@ -277,19 +381,7 @@ fn window<'a>(
     draw(vcx);
     (case.set)(&root, vcx);
     draw(vcx);
-    let inputs = vcx.update(|_, cx| {
-        let mut v: Vec<(String, i64, i64, Entity<TextInput>)> = text_input::made(cx)
-            .into_iter()
-            .filter(|i| !before.contains(&i.entity_id()))
-            .filter_map(|i| {
-                let t = i.read(cx);
-                let b = t.bounds()?;
-                Some((t.born().to_string(), f32::from(b.origin.y) as i64, f32::from(b.origin.x) as i64, i.clone()))
-            })
-            .collect();
-        v.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
-        v.into_iter().map(|(_, _, _, i)| i).collect()
-    });
+    let inputs = shown_inputs(vcx, &before);
     (root, vcx, monitor, inputs)
 }
 
@@ -387,6 +479,91 @@ fn made_in_code() -> BTreeSet<String> {
     out
 }
 
+/// Types `keys[*at..]` into `input`, which has the keys, one at a time (emptied before each), until one does more than
+/// type: that key and what it did. `state` is what nothing typed may change.
+fn type_keys(
+    vcx: &mut VisualTestContext,
+    input: &Entity<TextInput>,
+    keys: &[String],
+    at: &mut usize,
+    typed_keys: &mut usize,
+    state: &dyn Fn(&App) -> BTreeMap<&'static str, String>,
+) -> Option<(String, Vec<String>)> {
+    while *at < keys.len() {
+        let key = keys[*at].clone();
+        *at += 1;
+        // emptied without a draw: the window's input handler is still this input's from the last one
+        input.update(vcx, |i, cx| i.set_text("", cx));
+        vcx.run_until_parked();
+        let clip = vcx.read_from_clipboard().and_then(|c| c.text());
+        let url = vcx.opened_url();
+        let before = vcx.update(|_, cx| state(cx));
+        vcx.simulate_keystrokes(&key);
+        draw(vcx);
+        *typed_keys += 1;
+        let after = vcx.update(|_, cx| state(cx));
+        let mut what = changes(&before, &after);
+        let got = input.read_with(vcx, |i, _| i.value().to_string());
+        if got != typed(&key) {
+            what.insert(0, format!("the input has {got:?}, not {:?}", typed(&key)));
+        }
+        if !vcx.update(|window, cx| input.focus_handle(cx).is_focused(window)) {
+            what.insert(0, "the input lost the keys".into());
+        }
+        if vcx.read_from_clipboard().and_then(|c| c.text()) != clip {
+            what.push("the clipboard changed".into());
+        }
+        if vcx.opened_url() != url {
+            what.push(format!("opened {:?}", vcx.opened_url()));
+        }
+        if !what.is_empty() {
+            return Some((key, what));
+        }
+    }
+    None
+}
+
+/// Draws another window's view (Settings) as its window's root.
+struct Host(gpui::AnyView);
+impl gpui::Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        gpui::div().size_full().child(self.0.clone())
+    }
+}
+
+/// A Settings window as ⌘, opens it (on a settings file of the test's own), and the inputs it shows, in a set order.
+fn settings_window(cx: &mut TestAppContext) -> (Entity<next_settings::SettingsView>, &mut VisualTestContext, Vec<Entity<TextInput>>) {
+    let before: HashSet<EntityId> = cx.update(|cx| text_input::made(cx).iter().map(|i| i.entity_id()).collect());
+    let file = std::env::temp_dir().join(format!("next-typing-sweep-{}.toml", std::process::id()));
+    let (host, vcx) = cx.add_window_view(move |window, cx| {
+        next_ui::a11y::attach_untethered(window, cx, "Settings");
+        Host(next_settings::view_with(next_board::fixture(), file, cx).into())
+    });
+    vcx.simulate_resize(gpui::size(px(880.), px(720.)));
+    draw(vcx);
+    let view = host.read_with(vcx, |h, _| h.0.clone().downcast::<next_settings::SettingsView>().ok().expect("the Settings view"));
+    let inputs = shown_inputs(vcx, &before);
+    (view, vcx, inputs)
+}
+
+/// The inputs made since `before` that were drawn, in a set order: where each was made, then top to bottom, left to
+/// right.
+fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<Entity<TextInput>> {
+    vcx.update(|_, cx| {
+        let mut v: Vec<(String, i64, i64, Entity<TextInput>)> = text_input::made(cx)
+            .into_iter()
+            .filter(|i| !before.contains(&i.entity_id()))
+            .filter_map(|i| {
+                let t = i.read(cx);
+                let b = t.bounds()?;
+                Some((t.born().to_string(), f32::from(b.origin.y) as i64, f32::from(b.origin.x) as i64, i.clone()))
+            })
+            .collect();
+        v.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
+        v.into_iter().map(|(_, _, _, i)| i).collect()
+    })
+}
+
 /// The sweep. Fails on any leak, and on any place in the code that makes an input no layout here showed.
 #[gpui::test]
 fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
@@ -446,38 +623,57 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                     let b = input.read(cx).born();
                     format!("{}:{}", short(b.file()), b.line())
                 }));
-                while at < keys.len() {
-                    let key = keys[at].clone();
-                    at += 1;
-                    input.update(vcx, |i, cx| i.set_text("", cx));
-                    draw(vcx);
-                    let clip = vcx.read_from_clipboard().and_then(|c| c.text());
-                    let url = vcx.opened_url();
-                    let before = vcx.update(|_, cx| state(root.read(cx), cx));
-                    vcx.simulate_keystrokes(&key);
-                    draw(vcx);
-                    typed_keys += 1;
-                    let after = vcx.update(|_, cx| state(root.read(cx), cx));
-                    let mut what = changes(&before, &after);
-                    let got = input.read_with(vcx, |i, _| i.value().to_string());
-                    if got != typed(&key) {
-                        what.insert(0, format!("the input has {got:?}, not {:?}", typed(&key)));
-                    }
-                    if !has_keys(vcx) {
-                        what.insert(0, "the input lost the keys".into());
-                    }
-                    if vcx.read_from_clipboard().and_then(|c| c.text()) != clip {
-                        what.push("the clipboard changed".into());
-                    }
-                    if vcx.opened_url() != url {
-                        what.push(format!("opened {:?}", vcx.opened_url()));
-                    }
-                    if !what.is_empty() {
-                        leaks.push(Leak { case: case.name, input: label.clone(), key, what });
-                        break;
-                    }
+                let r = root.clone();
+                if let Some((key, what)) = type_keys(vcx, &input, &keys, &mut at, &mut typed_keys, &|cx| state(r.read(cx), cx)) {
+                    leaks.push(Leak { case: case.name, input: label.clone(), key, what });
                 }
                 drop(monitor);
+                close(vcx);
+            }
+        }
+    }
+
+    // the Settings window's inputs: its keys are its own (the main window's monitor doesn't see them)
+    {
+        let count = {
+            let (_, vcx, inputs) = settings_window(cx);
+            let n = inputs.len();
+            close(vcx);
+            n
+        };
+        for n in 0..count {
+            let mut at = 0;
+            let mut first = true;
+            while at < keys.len() {
+                let (view, vcx, inputs) = settings_window(cx);
+                let Some(input) = inputs.get(n).cloned() else {
+                    close(vcx);
+                    break;
+                };
+                let label = vcx.update(|_, cx| name(input.read(cx)));
+                seen.insert(label.clone());
+                let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                vcx.simulate_click(bounds.center(), Modifiers::none());
+                draw(vcx);
+                if !vcx.update(|window, cx| input.focus_handle(cx).is_focused(window)) {
+                    if first {
+                        unreachable.push(format!("Settings: {label}"));
+                    }
+                    close(vcx);
+                    break;
+                }
+                first = false;
+                swept.insert(vcx.update(|_, cx| {
+                    let b = input.read(cx).born();
+                    format!("{}:{}", short(b.file()), b.line())
+                }));
+                let v = view.clone();
+                let settings_state = move |cx: &App| {
+                    BTreeMap::from([("Settings page", format!("{:?}", v.read(cx).page())), ("windows", format!("{}", cx.windows().len()))])
+                };
+                if let Some((key, what)) = type_keys(vcx, &input, &keys, &mut at, &mut typed_keys, &settings_state) {
+                    leaks.push(Leak { case: "the Settings window", input: label.clone(), key, what });
+                }
                 close(vcx);
             }
         }
