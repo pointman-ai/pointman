@@ -289,8 +289,8 @@ pub struct FilesView {
     words: Entity<TextInput>,
     title: Entity<TextInput>,
     sheet_problem: Option<String>,
-    /// where the sheet's keys go at the next render: its words, a new thread's title, or its list of threads
-    focus_field: Option<Stop>,
+    /// one of the sheet's fields takes the keys at the next render: true its words, false the title
+    focus_field: Option<bool>,
     /// More's menu is open under its button
     more_open: bool,
     /// What the app asked the first file opened to show (`show_at_launch`), for a still taken without keys or a pointer:
@@ -388,14 +388,6 @@ fn launch_show(cx: &mut App) -> Option<(bool, bool)> {
 
 pub fn page_action(id: &str) -> bool {
     matches!(id, "files.share" | "files.delete") || More::of_action(id).is_some()
-}
-
-/// Where the share sheet's keys go (⇥ between them): its words, a new thread's title, or its list of threads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stop {
-    Words,
-    Title,
-    Threads,
 }
 
 /// The screen, on a thread's files (the first of them open).
@@ -1195,7 +1187,7 @@ impl FilesView {
         self.asking_delete = None;
         self.more_open = false;
         self.sheet_problem = None;
-        self.focus_field = Some(Stop::Words);
+        self.focus_field = Some(true);
         cx.notify();
         true
     }
@@ -1212,12 +1204,16 @@ impl FilesView {
         cx.notify();
     }
 
-    /// ↑↓ in the sheet's list of threads: the thread picked (off New thread its title goes; the list keeps the keys).
+    /// ↑↓ in the sheet (in its words, not a new thread's title): the thread picked.
     pub fn share_step(&mut self, by: i32, cx: &mut Context<Self>) {
         if let Some(s) = self.sharing.as_mut()
             && s.step_pick(by)
         {
             self.sheet_problem = None;
+            // off a new thread its title goes: the words have the keys
+            if s.pick == 1 && by > 0 {
+                self.focus_field = Some(true);
+            }
             cx.notify();
         }
     }
@@ -1243,7 +1239,7 @@ impl FilesView {
             Err(why) => {
                 self.sheet_problem = Some(why.into());
                 if s.pick == 0 {
-                    self.focus_field = Some(Stop::Title);
+                    self.focus_field = Some(false);
                 }
                 cx.notify();
                 return false;
@@ -1702,26 +1698,12 @@ impl FilesView {
         true
     }
 
-    /// ⇥ in the sheet (⇧⇥ back): the words, a new thread's title, then the list of threads, round again.
-    fn share_tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// ⇥ in the sheet: between the words and a new thread's title.
+    fn share_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let new = self.sharing.as_ref().is_some_and(|s| s.pick == 0);
-        let stops: Vec<Stop> = [Stop::Words, Stop::Title, Stop::Threads].into_iter().filter(|s| new || *s != Stop::Title).collect();
-        let now = self.sheet_stop(window, cx);
-        let at = stops.iter().position(|s| *s == now).unwrap_or(0);
-        let n = stops.len();
-        self.focus_field = Some(stops[if back { (at + n - 1) % n } else { (at + 1) % n }]);
+        let in_words = self.words.focus_handle(cx).is_focused(window);
+        self.focus_field = Some(!(new && in_words));
         cx.notify();
-    }
-
-    /// Where the sheet's keys are: one of its fields, else its list of threads.
-    fn sheet_stop(&self, window: &Window, cx: &App) -> Stop {
-        if self.words.focus_handle(cx).is_focused(window) {
-            Stop::Words
-        } else if self.title.focus_handle(cx).is_focused(window) {
-            Stop::Title
-        } else {
-            Stop::Threads
-        }
     }
 
     /// ↩ and Esc in one of the sheet's fields: the sheet's (Post, Cancel), before the field has them (its ↩ would
@@ -1754,35 +1736,26 @@ impl FilesView {
             cx.stop_propagation();
             return;
         }
-        // so is the share sheet: ⇥ through its fields and its list of threads, ↑↓ the thread (in the list), ⌥↑↓ the
-        // channel, ↩ Post, Esc Cancel. What's typed goes in the field that has the keys (its ↩ and Esc come by
-        // `sheet_field_key`); in the list it goes nowhere.
+        // so is the share sheet: ↑↓ the thread, ⌥↑↓ the channel, ⇥ the fields, ↩ Post, Esc Cancel; what's typed goes in
+        // the field that has the keys (its ↩ and Esc come by `sheet_field_key`)
         if self.sharing.is_some() {
             let alt = e.keystroke.modifiers.alt && mods == 1;
-            let shift = e.keystroke.modifiers.shift && mods == 1;
             let by = if key == "up" { -1 } else { 1 };
-            let field = match self.sheet_stop(window, cx) {
-                Stop::Words => Some(self.words.clone()),
-                Stop::Title => Some(self.title.clone()),
-                Stop::Threads => None,
-            };
             match key {
-                // in a field, as in any Mac text field: the caret to its start or end, the field keeping the keys
-                "up" | "down" if mods == 0 => match &field {
-                    Some(f) => f.update(cx, |t, cx| {
-                        let at = if by < 0 { 0 } else { t.value().len() };
-                        t.select(at..at, cx);
-                    }),
-                    None => self.share_step(by, cx),
-                },
+                // a new thread's title is a form field: ↑↓ move its caret, as any Mac text field's, and never the thread
+                // picked (that would take the title away, and what's typed in it)
+                "up" | "down" if mods == 0 && self.title.focus_handle(cx).is_focused(window) => self.title.update(cx, |t, cx| {
+                    let at = if by < 0 { 0 } else { t.value().len() };
+                    t.select(at..at, cx);
+                }),
+                "up" | "down" if mods == 0 => self.share_step(by, cx),
                 "up" | "down" if alt => self.share_channel(by, cx),
                 "enter" if mods == 0 => {
                     self.post_share(cx);
                 }
                 "escape" if mods == 0 => self.cancel_share(cx),
-                "tab" if mods == 0 || shift => self.share_tab(shift, window, cx),
-                _ if field.is_some() => return,
-                _ => {}
+                "tab" if mods == 0 || (e.keystroke.modifiers.shift && mods == 1) => self.share_tab(window, cx),
+                _ => return,
             }
             cx.stop_propagation();
             return;
@@ -3263,7 +3236,7 @@ impl FilesView {
                     if let Some(s) = v.sharing.as_mut() {
                         s.pick = pick;
                         v.sheet_problem = None;
-                        v.focus_field = Some(if pick == 0 { Stop::Title } else { Stop::Words });
+                        v.focus_field = Some(pick != 0);
                         cx.notify();
                     }
                 }))
@@ -3320,7 +3293,7 @@ impl FilesView {
 }
 
 /// The sheet's keys, as its foot says them.
-pub const SHEET_KEYS: &str = "⇥ next · ↑↓ thread · ⌥↑↓ channel · ↩ post · Esc cancel";
+pub const SHEET_KEYS: &str = "↑↓ thread · ⌥↑↓ channel · ⇥ title · ↩ post · Esc cancel";
 
 /// The scrolls and drags on the screen, before anything in it has them (MediaEvents.swift's monitor): a scroll over the
 /// image is its zoom's before it's the page's, and a drag that pans the image or moves the divider follows the pointer
@@ -3439,13 +3412,9 @@ impl Render for FilesView {
             self.leave_composer = false;
             window.focus(&self.focus);
         }
-        if let Some(stop) = self.focus_field.take() {
-            let new = self.sharing.as_ref().is_some_and(|s| s.pick == 0);
-            match stop {
-                Stop::Title if new => window.focus(&self.title.focus_handle(cx)),
-                Stop::Words | Stop::Title => window.focus(&self.words.focus_handle(cx)),
-                Stop::Threads => window.focus(&self.focus),
-            }
+        if let Some(words) = self.focus_field.take() {
+            let field = if words || self.sharing.as_ref().is_some_and(|s| s.pick != 0) { &self.words } else { &self.title };
+            window.focus(&field.focus_handle(cx));
         }
         let p = palette(cx).clone();
         let left = (!self.file_only).then(|| self.left(cx));
@@ -3536,12 +3505,6 @@ impl Screen for FilesView {
             if self.sharing.is_some() && field.focus_handle(cx).is_focused(window) {
                 return Some(NodeId(id));
             }
-        }
-        // the sheet's list of threads has the keys: its thread picked
-        if let Some(s) = &self.sharing
-            && self.focus.is_focused(window)
-        {
-            return Some(NodeId(if s.pick == 0 { A_SHEET_NEW } else { A_SHEET_THREAD0 + s.pick as u64 - 1 }));
         }
         // the question's default button, as an alert's: ↩ presses it
         if self.asking_delete.is_some() && self.focus.contains_focused(window, cx) {
@@ -4747,32 +4710,11 @@ mod tests {
         assert_eq!(node(&v, cx, A_SHEET).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Share render.jpg"));
         assert_eq!(node(&v, cx, A_SHEET_TITLE).and_then(|n| n.value().map(str::to_string)).as_deref(), Some("render.jpg"), "a new thread's title, the file's name");
         cx.simulate_input("Look at the halo");
-        // ↑ ↓ in the words are the field's (VEL-153): the caret to its start and end, the thread as it was
-        let words = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| {
-                let w = v.read(cx).words.read(cx);
-                (v.read(cx).words.focus_handle(cx).is_focused(window), w.value().to_string(), w.cursor())
-            })
-        };
-        cx.simulate_keystrokes("up");
-        assert_eq!(words(&v, cx), (true, "Look at the halo".to_string(), 0), "↑: the caret to the start");
-        cx.simulate_keystrokes("down");
-        assert_eq!(words(&v, cx), (true, "Look at the halo".to_string(), 16), "↓: the caret to the end");
-        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 0, "the thread as it was");
-        // ⇥ ⇥: past the title to the list of threads; ↓ ↓ ↑ there: the channel's first thread, its title field goes
-        cx.simulate_keystrokes("tab tab");
-        cx.run_until_parked();
-        cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "⇥ ⇥: the list of threads has the keys"));
+        // ↓ ↓ ↑: the channel's first thread; its title field goes
         cx.simulate_keystrokes("down down up");
         assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 1);
         assert!(node(&v, cx, A_SHEET_TITLE).is_none());
         assert_eq!(node(&v, cx, A_SHEET_THREAD0).map(|n| n.is_selected()), Some(Some(true)));
-        cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "the list keeps the keys"));
-        // a letter in the list goes nowhere: the sheet is modal
-        cx.simulate_keystrokes("x");
-        assert!(v.read_with(cx, |v, _| v.sharing().is_some()), "the sheet stays");
-        assert_eq!(words(&v, cx).1, "Look at the halo");
-        assert!(board.borrow().acts().is_empty());
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let to = &threads[0];
@@ -4785,8 +4727,8 @@ mod tests {
         });
     }
 
-    /// VEL-153: a new thread's Title is a form field: ↓ ↑ move its caret and it keeps the keys and its words (the thread
-    /// picked stays New thread); ⇧⇥ goes back round the sheet's stops.
+    /// VEL-153: a new thread's Title is a form field: ↓ ↑ move its caret, and the Title keeps the keys, its words and the
+    /// thread picked (New thread), so the next letter goes in it; ⇥ back to the words, ↓ there picks a thread as before.
     #[gpui::test]
     fn the_share_sheets_title_keeps_its_arrows_and_its_words(cx: &mut TestAppContext) {
         let (v, _board, cx) = on_fixture(cx);
@@ -4800,7 +4742,7 @@ mod tests {
                 (v.read(cx).title.focus_handle(cx).is_focused(window), t.value().to_string(), t.cursor())
             })
         };
-        assert_eq!(title(&v, cx).0, true, "⇥: the title");
+        assert!(title(&v, cx).0, "⇥: the title");
         v.update(cx, |v, cx| v.title.update(cx, |t, cx| t.select(0..0, cx)));
         cx.simulate_keystrokes("down");
         assert_eq!(title(&v, cx), (true, "render.jpg".to_string(), 10), "↓: the caret to the end, the title keeping the keys");
@@ -4810,13 +4752,14 @@ mod tests {
         assert_eq!(title(&v, cx), (true, "render.jpgs".to_string(), 11), "the next letter goes in the title");
         cx.simulate_keystrokes("up");
         assert_eq!(title(&v, cx), (true, "render.jpgs".to_string(), 0), "↑: the caret to the start");
-        // ⇧⇥ ⇧⇥: the words, then round to the list of threads
-        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 0);
+        // ⇥: back to the words, where ↓ picks the channel's first thread
+        cx.simulate_keystrokes("tab");
         cx.run_until_parked();
-        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "⇧⇥: the words"));
-        cx.simulate_keystrokes("shift-tab");
-        cx.run_until_parked();
-        cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "⇧⇥: round to the list of threads"));
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "⇥: the words"));
+        cx.simulate_keystrokes("down");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 1, "↓ in the words: a thread");
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words keep the keys"));
     }
 
     #[gpui::test]
