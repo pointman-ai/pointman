@@ -41,6 +41,27 @@ use super::list_panels::Which;
 use super::sheets::Kind;
 use super::{A_THREAD_ROW, Area, Item, Root};
 
+/// VEL-145: an agent's session opened here from its run row, until its panel has it: the terminals listed before, so
+/// the new one is told from one already open.
+pub struct SessionWait {
+    handle: String,
+    machine: next_board::pb::MachineRef,
+    before: std::collections::HashSet<String>,
+    panel: gpui::Entity<crate::terminals::TerminalPanel>,
+    since: Instant,
+}
+
+impl SessionWait {
+    /// a terminal on its agent's session, on its machine, that wasn't there before
+    fn opened(&self, t: &next_board::Terminal) -> bool {
+        let on = |m: &str| !m.is_empty() && (m == self.machine.id || m == self.machine.name);
+        !self.before.contains(&t.id)
+            && t.kind == next_board::pb::terminal::Kind::KIND_SESSION
+            && t.agent.as_option().is_some_and(|a| a.name == self.handle)
+            && (on(&t.machine.id) || on(&t.machine.name))
+    }
+}
+
 /// the row menu's node ids: the menu, then its items (9_750..9_760; the post menu has 9_610..9_700, Link to Task 9_700..9_740)
 pub const A_ROW_MENU: u64 = 9_750;
 const A_ROW_MENU_END: u64 = 9_760;
@@ -216,6 +237,93 @@ impl Root {
             self.status = why;
         }
         cx.notify();
+    }
+
+    /// VEL-145: a run row's terminal button pressed: the session opens as the frame draws (`open_session`).
+    pub(crate) fn want_session(&mut self, handle: &str, cx: &mut Context<Self>) {
+        self.session_deferred = Some(handle.to_string());
+        cx.notify();
+    }
+
+    /// VEL-145: an agent's session, from its run row's terminal button (Terminals.swift's openSession): where it runs
+    /// from its settings, then opened here signed by this Mac's device, in a terminal panel beside the thread that shows
+    /// it once it's this Mac's. Owners only (the button shows for them alone). Without a machine, or with a session that
+    /// isn't kept open between posts, the status line says so, as Swift's notice does.
+    pub(crate) fn open_session(&mut self, handle: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use next_board::agent_profiles::AgentRead;
+        let read = self.board.borrow().agent_settings(handle);
+        let agent = match read {
+            Some(AgentRead::Loaded(a)) => a,
+            None => {
+                self.status = format!("Still reading @{handle}'s settings: try again in a moment.");
+                cx.notify();
+                return;
+            }
+            Some(AgentRead::Missing) => {
+                self.status = format!("Couldn't open @{handle}'s session: it isn't one of this workspace's agents.");
+                cx.notify();
+                return;
+            }
+            Some(AgentRead::Failed(why)) => {
+                self.status = format!("Couldn't open @{handle}'s session: {why}");
+                cx.notify();
+                return;
+            }
+        };
+        let Some(machine) = agent.machine.as_option().filter(|m| !m.name.is_empty() || !m.id.is_empty()).cloned() else {
+            self.status = format!("@{handle} has no machine set, so there's no session to open.");
+            cx.notify();
+            return;
+        };
+        if agent.resident != Some(true) {
+            self.status = format!("@{handle}'s session isn't kept open between posts, so there's nothing to watch.");
+            cx.notify();
+            return;
+        }
+        let name = if machine.name.is_empty() { machine.id.clone() } else { machine.name.clone() };
+        let like: next_board::Terminal = serde_json::from_value(serde_json::json!({
+            "kind": "KIND_SESSION", "machine": {"id": machine.id, "name": machine.name}, "agent": {"name": handle},
+        }))
+        .unwrap_or_default();
+        let before: std::collections::HashSet<String> = self.board.borrow().terminals().into_iter().map(|t| t.id).collect();
+        if let Err(why) = self.board.borrow().open_terminal(&like) {
+            self.status = why;
+            cx.notify();
+            return;
+        }
+        // its panel beside the thread, saying it's opening, with the line to open it again once it's ended
+        let spec = serde_json::json!({"pane": {"kind": "terminal", "terminal": {"kind": "session", "machine": name, "agent": {"name": handle}}}});
+        let Some(panel) = self.terminal_panel(spec.as_object().cloned(), window, cx) else { return };
+        let super::panels::Panel::Terminal(v, _) = &panel else { return };
+        let v = v.clone();
+        let (tile, _) = self.put_beside(panel);
+        self.panels.tiles.focus(tile);
+        self.session_waiting = Some(SessionWait { handle: handle.to_string(), machine, before, panel: v, since: Instant::now() });
+        self.status.clear();
+        self.enter_panel(false, window, cx);
+        cx.notify();
+    }
+
+    /// Each frame while a session opened here is awaited: once the board lists it and holds it, its panel shows it; a
+    /// failed open, or none in a minute, puts why on the status line.
+    pub(crate) fn session_frame(&mut self, cx: &mut Context<Self>) {
+        let Some(w) = self.session_waiting.as_ref() else { return };
+        let found = {
+            let b = self.board.borrow();
+            b.terminals().into_iter().find(|t| w.opened(t) && b.holds_terminal(&t.id)).map(|t| t.id)
+        };
+        if let Some(id) = found {
+            crate::terminals::panel_wait_for(&w.panel, &id, cx);
+            self.session_waiting = None;
+            return;
+        }
+        let problem = self.board.borrow().open_problem();
+        if problem.is_some() || w.since.elapsed() > std::time::Duration::from_secs(60) {
+            let handle = w.handle.clone();
+            self.status = problem.unwrap_or_else(|| format!("@{handle}'s session didn't open in a minute."));
+            self.session_waiting = None;
+            cx.notify();
+        }
     }
 
     /// ⌥⌘↩, ⌥⌘X and ⌥⌘⌫ (task.*): on the task the keys are on, a project's board or a task's card in the focused panel,
@@ -1166,6 +1274,28 @@ mod tests {
             draw(cx);
             assert_eq!(fixture.borrow().acts()[before..].to_vec(), ["StopRun run_7"], "{key}");
         }
+    }
+
+    /// VEL-145: a run row's terminal button, as Swift's openSession: an agent the board doesn't know, one with no
+    /// machine, or one whose session isn't kept open says why on the status line; one that's kept open asks the board to
+    /// open its session (the fixture opens none, and says so).
+    #[gpui::test]
+    fn a_run_rows_terminal_button_opens_its_agents_session_or_says_why(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, "thr_17421");
+        let mut said = |handle: &str| -> String {
+            root.update(cx, |r, cx| r.want_session(handle, cx));
+            draw(cx);
+            status(&root, cx)
+        };
+        assert_eq!(said("loupe"), "Couldn't open @loupe's session: it isn't one of this workspace's agents.");
+        assert_eq!(said("velocity"), "This board opens no terminals.", "kept open: the board is asked to open it");
+        fn velocity(f: &mut FixtureBoard) -> &mut next_board::pb::Agent {
+            f.agent_profiles.agents.iter_mut().find(|a| a.handle == "velocity").expect("the fixture's velocity")
+        }
+        velocity(&mut fixture.borrow_mut()).resident = Some(false);
+        assert_eq!(said("velocity"), "@velocity's session isn't kept open between posts, so there's nothing to watch.");
+        velocity(&mut fixture.borrow_mut()).machine = Default::default();
+        assert_eq!(said("velocity"), "@velocity has no machine set, so there's no session to open.");
     }
 
     /// A row's menu, as ThreadMenuItems: Mark as Read while it has something new, Mark Complete and Dismiss with

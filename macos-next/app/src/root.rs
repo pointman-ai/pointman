@@ -328,6 +328,10 @@ pub struct Root {
     page_deferred: Option<(String, Option<String>)>,
     /// dd-panes-term (VEL-103): a terminal's link followed: its panel opens as the frame draws (panels.rs)
     terminal_deferred: Option<String>,
+    /// VEL-145: a run row's terminal button pressed (that agent's handle): its session opens as the frame draws, and
+    /// its panel waits for it (thread_writes.rs)
+    session_deferred: Option<String>,
+    session_waiting: Option<thread_writes::SessionWait>,
     /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
     pub side_wanted: Option<(String, String, Option<String>)>,
     /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
@@ -504,6 +508,8 @@ impl Root {
             refs_deferred: None,
             page_deferred: None,
             terminal_deferred: None,
+            session_deferred: None,
+            session_waiting: None,
             side_wanted: None,
             bar_in_list: false,
             bar_folded: false,
@@ -2865,6 +2871,11 @@ impl Render for Root {
         if let Some(id) = self.terminal_deferred.take() {
             self.open_terminal_link(&id, window, cx);
         }
+        // VEL-145: an agent's session, from its run row's terminal button (thread_writes.rs)
+        if let Some(handle) = self.session_deferred.take() {
+            self.open_session(&handle, window, cx);
+        }
+        self.session_frame(cx);
         // dd-files: a file link's panel
         self.open_asset_waiting(window, cx);
         let p = palette(cx).clone();
@@ -3376,6 +3387,10 @@ impl Root {
                         // VEL-145: a run's Stop above the reply box (thread_writes.rs)
                         next_posts::ctx::PostEvent::StopRun { thread, run } => {
                             let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
+                        }
+                        // VEL-145: a run row's terminal button: its agent's session, in a panel beside the thread
+                        next_posts::ctx::PostEvent::OpenSession { handle } => {
+                            let _ = root.update(cx, |r, cx| r.want_session(&handle, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));

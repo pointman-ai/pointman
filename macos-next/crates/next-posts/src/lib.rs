@@ -1532,6 +1532,21 @@ impl Screen for ThreadView {
             }
             n.set_author_id(format!("thread-status-{i}"));
             n.set_bounds(arect(*b));
+            let mut kids = vec![];
+            // its session (Terminals.swift's OpenSessionButton), drawn for owners only
+            let session = status::A_SESSION0 + i as u64;
+            if let Some(sb) = rects.get(&session) {
+                let mut s = Node::new(Role::Button);
+                s.set_label("Open session");
+                s.set_description("Watch its terminal, read-only until you take the keys.");
+                if let Some(r) = i.checked_sub(self.status.lines.len()).and_then(|j| self.status.runs.get(j)) {
+                    s.set_author_id(format!("open-session-{}", next_board::at_work::run_handle(r)));
+                }
+                s.add_action(A11yAction::Click);
+                s.set_bounds(arect(*sb));
+                nodes.push((NodeId(session), s));
+                kids.push(NodeId(session));
+            }
             let stop = status::A_STOP0 + i as u64;
             if let (Some(_), Some(sb)) = (&w.stop, rects.get(&stop)) {
                 let mut s = Node::new(Role::Button);
@@ -1539,7 +1554,10 @@ impl Screen for ThreadView {
                 s.add_action(A11yAction::Click);
                 s.set_bounds(arect(*sb));
                 nodes.push((NodeId(stop), s));
-                n.set_children(vec![NodeId(stop)]);
+                kids.push(NodeId(stop));
+            }
+            if !kids.is_empty() {
+                n.set_children(kids);
             }
             nodes.push((NodeId(id), n));
             top.push(NodeId(id));
@@ -1624,7 +1642,7 @@ impl Screen for ThreadView {
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
         }
-        // VEL-145: a run's Stop, and a row pressed: as their clicks (status.rs)
+        // VEL-145: a run's Stop or terminal button, and a row pressed: as their clicks (status.rs)
         if (status::A_STOP0..status::A_STOP0 + 100).contains(&id) || (A_STATUS0..A_STATUS0 + 100).contains(&id) {
             let Some(e) = status::press(&self.status, &self.ctx, id).filter(|_| req.action == A11yAction::Click) else { return false };
             let on = self.ctx.on_event.clone();
@@ -2988,6 +3006,13 @@ mod tests {
         assert!(rows[0].1, "with Stop");
         assert_eq!(pill, None, "one is its own row, no pill");
 
+        // before Stop, its session (the fixture's you are the owner): pressed, it asks the app for that agent's session
+        let session = view.update(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == status::A_SESSION0).map(|(_, n)| n.label().unwrap_or_default().to_string()));
+        assert_eq!(session.as_deref(), Some("Open session"));
+        assert!(view.update(cx, |v, cx| v.act(&click(status::A_SESSION0), cx)));
+        cx.run_until_parked();
+        assert_eq!(got.borrow().last(), Some(&PostEvent::OpenSession { handle: "loupe".into() }));
+
         // its Stop asks the app to stop that run; the app's stop says "Stopping…", and Stop goes
         assert!(view.update(cx, |v, cx| v.act(&click(status::A_STOP0), cx)));
         cx.run_until_parked();
@@ -3026,6 +3051,63 @@ mod tests {
         f.borrow_mut().set_present(t, vec![here("loupe", "2020-01-01T00:00:00Z")]);
         draw(&view, cx);
         assert_eq!(seen(&view, cx).0, None, "its until passed: gone");
+    }
+
+    /// VEL-145: the terminal button is clicked where it's drawn. A click on it asks for that row's agent's session once,
+    /// and not for the run too (the row under it opens the run). A member who isn't the owner has no button there: the
+    /// same click opens the run and asks for no session.
+    #[gpui::test]
+    fn the_terminal_button_is_clicked_where_it_is_drawn_and_members_have_none(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, px};
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let t = "thr_30003";
+        let f = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        f.borrow_mut().set_status(t, vec![]);
+        let run: next_board::at_work::Run = serde_json::from_value(json!({"id": "run_9", "agent": {"id": "mem_loupe", "name": "loupe"},
+            "state": "STATE_RUNNING", "thread": {"id": t}, "startedAt": "2026-11-16T01:00:00Z", "activity": "Running the tests", "steps": 3}))
+        .unwrap();
+        f.borrow_mut().set_runs(t, vec![run]);
+        let board: next_board::SharedBoard = f.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, t, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let got: std::rc::Rc<std::cell::RefCell<Vec<PostEvent>>> = Default::default();
+        let g2 = got.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| g2.borrow_mut().push(e)));
+        let draw = |view: &Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |v, cx| v.reload_quiet(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let click_at = |at: gpui::Point<gpui::Pixels>, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        };
+        let session = PostEvent::OpenSession { handle: "loupe".into() };
+        let run_link = PostEvent::Open("pm:run:run_9".into());
+
+        // the owner (the fixture's you): the button is drawn before Stop, and a click on it asks for loupe's session
+        draw(&view, cx);
+        let button = cx.debug_bounds("open-session-0").expect("the owner's run row has the terminal button");
+        let row = view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&A_STATUS0).copied()).expect("the run's row");
+        let stop = view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&status::A_STOP0).copied()).expect("its Stop");
+        assert!(row.contains(&button.center()) && button.right() <= stop.left(), "inside the row, before Stop: {button:?} {stop:?}");
+        click_at(button.center(), cx);
+        assert_eq!(*got.borrow(), [session.clone()], "one click, one ask for that agent's session, and not the run's link too");
+
+        // a member: nothing drawn there, and the same click opens the run, asking for no session
+        got.borrow_mut().clear();
+        f.borrow_mut().workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
+        draw(&view, cx);
+        // (not debug_bounds: gpui keeps a selector's bounds from earlier frames; the rects are forgotten each frame)
+        assert!(view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&A_STATUS0).is_some()), "the run's row is still drawn");
+        assert!(view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&status::A_SESSION0).is_none()), "no terminal button for a member");
+        assert!(view.update(cx, |v, cx| v.fragment(cx).nodes.iter().all(|(n, _)| n.0 != status::A_SESSION0)), "nor in the tree");
+        click_at(button.center(), cx);
+        assert!(!got.borrow().contains(&session), "a member's click asks for no session: {:?}", got.borrow());
+        assert_eq!(*got.borrow(), [run_link], "it lands on the row, which opens the run");
     }
 
     /// VEL-145: a dozen agents in a narrow window: the faces give way to "+N" and the row stays inside the header.

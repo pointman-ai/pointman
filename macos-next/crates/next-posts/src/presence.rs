@@ -6,14 +6,14 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*};
+use gpui::{AnyElement, FontWeight, SharedString, StyledText, div, prelude::*};
 use next_board::at_work::{self, Presence};
 use next_theme::Palette;
 use next_theme::tokens::{TypeStyle, Typed, alpha, pt};
 use next_ui::track;
 
 use crate::ctx::{PostCtx, PostEvent};
-use crate::status::member_face;
+use crate::status::{member_face, name_spans};
 
 /// the row's node: one for the whole row, as Swift's `thread-presence` (children ignored, the labels joined)
 pub const A_PRESENT: u64 = 109_200;
@@ -58,6 +58,9 @@ pub fn row(here: &[Presence], ctx: &Rc<PostCtx>, width: Option<f32>, bg: gpui::R
     let n = faces_that_fit(here.len(), width);
     let more = here.len().saturating_sub(n);
     let summary = at_work::summary(here, |x| name(ctx, x));
+    // each name in it in its own weight, the rest dimmed (Presence.swift's `linked`)
+    let names: Vec<String> = here.iter().map(|x| name(ctx, x)).collect();
+    let styles = name_spans(&summary, names.iter().map(|n| (0, n.as_str())), p);
     // the faces sit in a box as wide as they are together, each placed in it, so the summary starts after the last
     // (as the pill's faces: in a flex row with their overlap the summary was drawn over them)
     let faces = div()
@@ -131,7 +134,7 @@ pub fn row(here: &[Presence], ctx: &Rc<PostCtx>, width: Option<f32>, bg: gpui::R
                     .debug_selector(|| "presence-summary".to_string())
                     .typed(TypeStyle::Caption, p)
                     .text_color(p.dim)
-                    .child(summary),
+                    .child(StyledText::new(summary).with_highlights(styles)),
             )
             .into_any_element(),
     )

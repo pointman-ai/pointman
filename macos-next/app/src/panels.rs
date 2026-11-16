@@ -4443,6 +4443,10 @@ impl Root {
                     next_posts::ctx::PostEvent::StopRun { thread, run } => {
                         let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
                     }
+                    // VEL-145: a run row's terminal button: its agent's session, in a panel beside this one
+                    next_posts::ctx::PostEvent::OpenSession { handle } => {
+                        let _ = root.update(cx, |r, cx| r.want_session(&handle, cx));
+                    }
                     // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
                     e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                         let _ = root.update(cx, |r, cx| {
