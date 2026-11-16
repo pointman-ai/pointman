@@ -629,8 +629,15 @@ impl Root {
     /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and a channel
     /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
     /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
-    /// kept beside it until a thread is picked from the list. With none open, the first one opens.
+    /// kept beside it until a thread is picked from the list. With none open, the first one opens. With no panel showing
+    /// the window's thread, its thread gets one (VEL-144, `show_parked`).
     pub fn open_place(&mut self, place: Place) {
+        self.set_place(place);
+        self.show_parked();
+    }
+
+    /// `open_place` with no panel made: the window's panels coming back as they were (`back_to_panels`).
+    fn set_place(&mut self, place: Place) {
         let open = self.open_thread_item().cloned();
         if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
             self.last_thread = Some(t);
@@ -653,7 +660,7 @@ impl Root {
         self.post_ix = None;
         self.post_list.reset(0);
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
-            self.open_item(ix);
+            self.set_item(ix);
             self.open_unasked();
         }
     }
@@ -795,7 +802,16 @@ impl Root {
         cx.notify();
     }
 
+    /// A row of the list opened as the window's thread. With no panel showing the window's thread (its last thread panel
+    /// closed beside another, or a layout with none came back), it gets one (VEL-144, `show_parked`): every way of
+    /// opening a thread comes through here or `open_place`.
     pub fn open_item(&mut self, ix: usize) {
+        self.set_item(ix);
+        self.show_parked();
+    }
+
+    /// `open_item` with no panel made: the window's panels coming back as they were (`back_to_panels`).
+    fn set_item(&mut self, ix: usize) {
         let _s = gpui::frame_stats::span("Root::open_item");
         let Some(item) = self.items.get(ix).cloned() else { return };
         self.item_ix = Some(ix);
@@ -1078,8 +1094,8 @@ impl Root {
     }
 
     /// A link's thread on screen, the Mac app's way (PostJumps): the thread panel already showing it gets the focus,
-    /// with the window's views; the open thread stays as it is; else it opens in the window's thread panel. False: no
-    /// channel here has it.
+    /// with the window's views; the open thread stays as it is; else it opens in the window's thread panel, made beside
+    /// the focused one when no panel shows it (VEL-144). False: no channel here has it.
     fn show_thread(&mut self, thread: &str, cx: &mut Context<Self>) -> bool {
         let other = self.panels.tiles.leaves().iter().find_map(|t| {
             let key = t.content.key()?;
@@ -1089,6 +1105,8 @@ impl Root {
             }
         });
         if self.current_thread().as_deref() == Some(thread) {
+            // VEL-144: the window's thread with no panel showing it (its last one closed) gets one
+            self.show_parked();
             return true;
         }
         if let Some((tile, key)) = other {

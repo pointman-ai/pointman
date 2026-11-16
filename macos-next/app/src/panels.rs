@@ -1382,6 +1382,34 @@ impl Root {
         self.open_item(ix);
     }
 
+    /// VEL-144: a thread opened (`open_item`, `open_place`, a link to the window's own thread) while no panel shows the
+    /// window's thread, as after its last thread panel is closed beside a terminal or a layout with none comes back, gets
+    /// a thread panel: the focused one when it's empty, else a new one beside it, on New Panel's side. The window's posts
+    /// and reply box are its; the keys stay where they are. False: a panel shows it already, or no thread is open.
+    pub(super) fn show_parked(&mut self) -> bool {
+        if self.panels.active_tile().is_some() || self.current_thread().is_none() {
+            return false;
+        }
+        // an active thread panel that no tile shows any more: its place goes to the new one
+        if let Some(old) = self.panels.active.take()
+            && matches!(self.panels.held.get(&old), Some(Panel::Thread(None)))
+        {
+            self.panels.held.remove(&old);
+        }
+        let tile = if self.panels.picking() {
+            self.panels.tiles.focused
+        } else {
+            let axis = self.room_for_new();
+            self.panels.tiles.split(axis)
+        };
+        let key = self.panels.fresh_key();
+        self.panels.held.insert(key.clone(), Panel::Thread(None));
+        self.panels.tiles.set_content(tile, Content::Host(key.clone()));
+        self.panels.pickers.remove(&tile);
+        self.panels.active = Some(key);
+        true
+    }
+
     // ---- drawing
 
     /// Where the panels' keys act while the window's handle holds them (the tree's focused node): the open thread's
@@ -3138,9 +3166,10 @@ impl Root {
         if self.shows_view() {
             let back = self.panels_place.clone().unwrap_or(super::sidebar::Place::Inbox);
             let was = self.last_thread.clone();
-            self.open_place(back);
+            // as they were: a window with no thread panel (VEL-144) gets none for coming back
+            self.set_place(back);
             if let Some(ix) = was.and_then(|t| self.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str()))) {
-                self.open_item(ix);
+                self.set_item(ix);
                 self.open_unasked(); // its panels coming back: no mark unless something's new
             }
         }
@@ -5424,6 +5453,148 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
         act(&root, cx, "panels.focus_right");
         assert_eq!(thread(&root, cx), second, "with its thread");
+    }
+
+    /// VEL-144: what the window shows (its panels, whether a tile shows the window's thread in a thread panel, the open
+    /// thread), and a thread row's rect in the list.
+    fn shows(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, bool, Option<String>) {
+        root.read_with(cx, |r, _| {
+            let held = r.panels.active_tile().and_then(|t| r.panels.key_of(t)).and_then(|k| r.panels.held.get(&k).map(|p| matches!(p, Panel::Thread(None))));
+            (r.panels.count(), held == Some(true), r.current_thread())
+        })
+    }
+
+    fn thread_row(root: &Entity<Root>, cx: &mut VisualTestContext, ix: usize) -> gpui::Bounds<gpui::Pixels> {
+        root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + ix as u64)).copied()).unwrap_or_else(|| panic!("thread row {ix} drawn"))
+    }
+
+    /// VEL-144: the last thread panel closed beside a terminal leaves no panel for the window's thread. A thread then
+    /// picked in the list, by a click or by the keys, or a channel by Return in the sidebar, opens in a new thread panel
+    /// beside the terminal, the keys staying where they were; a lone empty panel takes the thread itself.
+    #[gpui::test]
+    fn a_thread_picked_with_no_thread_panel_left_opens_in_a_new_one(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        let close = |cx: &mut VisualTestContext, tile: TileId| {
+            cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.close_panel(Some(tile), window, cx)), "panel {tile} closes"));
+            draw(cx);
+        };
+        let active = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.panels.active_tile()).expect("a thread panel shows the window's thread");
+        let first = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        // ⌘D's empty panel, then 4: a terminal beside the thread
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("4"), window, cx)));
+        draw(cx);
+        let terminal = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        assert!(root.read_with(cx, |r, _| matches!(r.panels.focused_panel(), Some(Panel::Terminal(..)))), "a terminal panel");
+
+        // the thread panel closed: the terminal alone, and nothing shows the window's thread
+        close(cx, first);
+        assert_eq!(root.read_with(cx, |r, _| (r.panels.count(), r.panels.active_tile())), (1, None), "the terminal alone");
+        // a click on the list's third thread: a thread panel with it, beside the terminal; the keys in the list
+        let row = thread_row(&root, cx, 2);
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        draw(cx);
+        let third = root.read_with(cx, |r, _| r.items[2].thread.clone());
+        assert!(third.is_some());
+        assert_eq!(shows(&root, cx), (2, true, third), "the clicked thread in a new thread panel");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.area, Area::List, "the keys stay in the list");
+            assert!(r.panels.tiles.leaves().iter().any(|t| t.id == terminal), "the terminal stays");
+        });
+
+        // closed again, then ↑ in the list: the thread above, in a new thread panel; ↩ takes the keys to its posts
+        let shown = active(cx);
+        close(cx, shown);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.active_tile()), None);
+        act(&root, cx, "list.previous");
+        let second = root.read_with(cx, |r, _| r.items[1].thread.clone());
+        assert_eq!(shows(&root, cx), (2, true, second), "↑ opens the thread above in a new thread panel");
+        act(&root, cx, "list.select_post");
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread, "↩: the keys in its posts");
+
+        // closed again, then Return on another channel in the sidebar: its thread in a new thread panel
+        let shown = active(cx);
+        close(cx, shown);
+        let other = root.update(cx, |r, _| {
+            let here = r.place.clone();
+            let ix = r.rows.iter().position(|row| matches!(row.place(), Some(Place::Channel(c)) if Place::Channel(c.clone()) != here && !r.board.borrow().threads(c).is_empty()));
+            r.cursor = ix.expect("another channel with threads");
+            r.area = Area::Sidebar;
+            r.rows[r.cursor].place().cloned()
+        });
+        act(&root, cx, "sidebar.open");
+        let (count, panel, open) = shows(&root, cx);
+        assert_eq!((count, panel), (2, true), "the channel's thread in a new thread panel");
+        assert!(open.is_some() && root.read_with(cx, |r, _| Some(r.place.clone()) == other), "the channel picked, and a thread of it open");
+
+        // the empty panel alone (the thread and the terminal closed): it takes the thread clicked, the window's one panel
+        let thread_tile = active(cx);
+        root.update(cx, |r, _| r.panels.tiles.focus(thread_tile));
+        act(&root, cx, "panels.split_right");
+        close(cx, terminal);
+        close(cx, thread_tile);
+        assert!(root.read_with(cx, |r, _| r.panels.count() == 1 && r.panels.picking() && r.panels.active_tile().is_none()), "What goes here? alone");
+        let row = thread_row(&root, cx, 0);
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        draw(cx);
+        let top = root.read_with(cx, |r, _| r.items[0].thread.clone());
+        assert!(top.is_some());
+        assert_eq!(shows(&root, cx), (1, true, top), "the empty panel is the thread's");
+        assert!(root.read_with(cx, |r, _| r.panels.pickers.is_empty()), "and no picker's left over");
+    }
+
+    /// VEL-144: Next started again on a layout with no thread panel (a terminal alone, as James's last thread panel closed,
+    /// then quit, left it): a thread clicked in the list opens in a new thread panel beside it.
+    #[gpui::test]
+    fn started_on_a_lone_terminal_a_thread_clicked_opens_in_a_new_panel(cx: &mut TestAppContext) {
+        const ID: &str = "1B76CB40-A106-4AAA-B3D7-B33999DB2764";
+        let (root, cx) = open(cx);
+        let kept = serde_json::json!({
+            "tree": {"leaf": {"_0": {"id": ID, "content": {"kind": "terminal"}}}},
+            "focused": ID,
+            "layouts": [],
+            "current": 0
+        });
+        let file = temp("lone-terminal");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Terminal(..))), "the terminal came back");
+            assert_eq!((r.panels.count(), r.panels.active_tile()), (1, None), "alone, no thread panel");
+        });
+        let row = thread_row(&root, cx, 1);
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        draw(cx);
+        let second = root.read_with(cx, |r, _| r.items[1].thread.clone());
+        assert_eq!(shows(&root, cx), (2, true, second), "the clicked thread in a new thread panel");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// VEL-144: the window going back to its panels from a screen (Traces) comes back as it was: a terminal alone stays
+    /// alone, no thread panel made for it, while a thread opened after makes one.
+    #[gpui::test]
+    fn back_from_a_screen_a_window_with_no_thread_panel_stays_so(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let first = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse("4").unwrap(), window, cx)));
+        draw(cx);
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.close_panel(Some(first), window, cx))));
+        draw(cx);
+        let open = thread(&root, cx);
+        assert_eq!(shows(&root, cx), (1, false, open.clone()), "the terminal alone, the window's thread with no panel");
+        root.update(cx, |r, _| r.open_place(Place::Traces));
+        draw(cx);
+        root.update(cx, |r, _| r.back_to_panels());
+        draw(cx);
+        assert_eq!(shows(&root, cx), (1, false, open), "back from Traces: the terminal alone still");
+        root.update(cx, |r, _| r.open_item(1));
+        draw(cx);
+        let second = root.read_with(cx, |r, _| r.items[1].thread.clone());
+        assert_eq!(shows(&root, cx), (2, true, second), "a thread opened after: in a new thread panel");
     }
 
     /// A Project panel kept on VEL, opened while the projects are still loading: it waits for VEL (Loading…, not "Which
