@@ -1204,7 +1204,7 @@ impl FilesView {
         cx.notify();
     }
 
-    /// ↑↓ in the sheet: the thread picked.
+    /// ↑↓ in the sheet (in its words, not a new thread's title): the thread picked.
     pub fn share_step(&mut self, by: i32, cx: &mut Context<Self>) {
         if let Some(s) = self.sharing.as_mut()
             && s.step_pick(by)
@@ -1742,6 +1742,12 @@ impl FilesView {
             let alt = e.keystroke.modifiers.alt && mods == 1;
             let by = if key == "up" { -1 } else { 1 };
             match key {
+                // a new thread's title is a form field: ↑↓ move its caret, as any Mac text field's, and never the thread
+                // picked (that would take the title away, and what's typed in it)
+                "up" | "down" if mods == 0 && self.title.focus_handle(cx).is_focused(window) => self.title.update(cx, |t, cx| {
+                    let at = if by < 0 { 0 } else { t.value().len() };
+                    t.select(at..at, cx);
+                }),
                 "up" | "down" if mods == 0 => self.share_step(by, cx),
                 "up" | "down" if alt => self.share_channel(by, cx),
                 "enter" if mods == 0 => {
@@ -4720,6 +4726,41 @@ mod tests {
             assert!(v.sharing().is_none(), "the sheet goes");
             assert_eq!(v.status(), format!("Shared to {} in #{channel}", to.title));
         });
+    }
+
+    /// VEL-153: a new thread's Title is a form field: ↓ ↑ move its caret, and the Title keeps the keys, its words and the
+    /// thread picked (New thread), so the next letter goes in it; ⇥ back to the words, ↓ there picks a thread as before.
+    #[gpui::test]
+    fn the_share_sheets_title_keeps_its_arrows_and_its_words(cx: &mut TestAppContext) {
+        let (v, _board, cx) = on_fixture(cx);
+        v.update(cx, |v, cx| v.open_share(cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        let title = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let t = v.read(cx).title.read(cx);
+                (v.read(cx).title.focus_handle(cx).is_focused(window), t.value().to_string(), t.cursor())
+            })
+        };
+        assert!(title(&v, cx).0, "⇥: the title");
+        v.update(cx, |v, cx| v.title.update(cx, |t, cx| t.select(0..0, cx)));
+        cx.simulate_keystrokes("down");
+        assert_eq!(title(&v, cx), (true, "render.jpg".to_string(), 10), "↓: the caret to the end, the title keeping the keys");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 0, "still New thread");
+        assert!(node(&v, cx, A_SHEET_TITLE).is_some(), "its title still there");
+        cx.simulate_input("s");
+        assert_eq!(title(&v, cx), (true, "render.jpgs".to_string(), 11), "the next letter goes in the title");
+        cx.simulate_keystrokes("up");
+        assert_eq!(title(&v, cx), (true, "render.jpgs".to_string(), 0), "↑: the caret to the start");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 0);
+        // ⇥: back to the words, where ↓ picks the channel's first thread
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "⇥: the words"));
+        cx.simulate_keystrokes("down");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 1, "↓ in the words: a thread");
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words keep the keys"));
     }
 
     #[gpui::test]
