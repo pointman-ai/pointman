@@ -4506,9 +4506,9 @@ mod tests {
 
     /// Today keeps the thread that's open, as the Mac app does (its sidebar never changes the thread open,
     /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing. A pick in Today's list
-    /// opens that one, and its channel picks it in its own list. On the fixture, Today is the threads that mention you
-    /// and opening one reads it, so a thread opened from Today isn't Today's once Today opens again: it stays beside the
-    /// list too. (Picked in the place's list when it's one of its own: a_channel_keeps_the_thread_that_is_open.)
+    /// opens that one, and its channel picks it in its own list. Today is the threads waiting on you, and reading one
+    /// doesn't take it off (VEL-160), so a thread opened from Today is still Today's once Today opens again: picked in
+    /// its list. (Picked in the place's list when it's one of its own: a_channel_keeps_the_thread_that_is_open.)
     #[gpui::test]
     fn today_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
@@ -4553,32 +4553,43 @@ mod tests {
             assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(picked.clone()), "picked in its channel's list");
             assert!(r.kept.is_none());
         });
-        // Today again: opening it read it, so it's no longer one of Today's (the threads that mention you): it stays
-        // open beside the list, nothing picked
+        // Today again: opening it read it, but it still waits on you (VEL-160), so it's one of Today's: picked in its list
         root.update(cx, |r, _| r.open_place(Place::Today));
         root.read_with(cx, |r, _| {
-            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some(picked.as_str())), "read, it isn't one of Today's now");
-            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open beside Today");
-            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
+            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open");
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(picked.clone()), "read, it's still Today's: picked in its list");
+            assert!(r.kept.is_none());
             assert!(!r.posts.is_empty(), "its posts stay");
         });
     }
 
-    /// The thread open in Today's list stays open when a board change takes it out of the list (opening it read it, so
-    /// it's no longer one of the threads that mention you): beside the list, nothing picked, as Today keeps a thread
-    /// opened elsewhere. It closed, and a side thread inside its panel with it (VEL-95).
+    /// The thread open in Today's list stays picked in it through the board changing while it's still waiting on you
+    /// (read, it is: VEL-160). When a board change takes it out of the list (its decision answered, it's no longer
+    /// waiting on you) it stays open: beside the list, nothing picked, as Today keeps a thread opened elsewhere. It
+    /// closed, and a side thread inside its panel with it (VEL-95).
     #[gpui::test]
     fn the_open_thread_stays_when_the_board_takes_it_out_of_todays_list(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
-        let board = next_board::fixture();
+        let mut ask = String::new();
+        let board = next_board::fixture_with(|b| ask = b.add_ask("thr_28818", "loupe", "Ship Release 18 tonight?", &["Ship it", "Wait"]));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.current_thread(), r.item_ix)), (Place::Today, Some("thr_28818".into()), Some(0)));
+        // a change elsewhere: opening it read it, but it still waits on you, so it stays picked in Today's list
         board.borrow_mut().start_thread("ch_3", "the newest", "words").unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
-            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "read, it isn't one of Today's now");
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("thr_28818"), "read, it's still picked in Today's list");
+            assert!(r.kept.is_none());
+        });
+        // its decision answered: no longer waiting on you, it leaves Today's list and stays open beside it
+        board.borrow_mut().answer_ask(&ask, Some(1), None).expect("answered");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "answered, it isn't one of Today's now");
             assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "it stays open beside Today");
             assert_eq!(r.item_ix, None, "nothing picked in Today's list");
             assert!(!r.posts.is_empty(), "its posts stay");
