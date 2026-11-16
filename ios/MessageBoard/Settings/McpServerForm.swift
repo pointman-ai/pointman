@@ -232,6 +232,8 @@ struct McpServerForm: View {
     @State private var signingIn = false
     /// the secret being made for a header or variable (its row), with the form it opens
     @State private var newSecretFor: UUID?
+    /// the header or variable whose removal's question is up (⌫ on its rows)
+    @State private var removingSecret: UUID?
     @State private var newSecret: SecretDraft?
     /// the name it was opened with (a new version of one that's there already isn't a new name in the list)
     @State private var newSecretName: String?
@@ -469,7 +471,7 @@ struct McpServerForm: View {
                     #endif
                     .labelsHidden()
                     .modifier(McpField(stop: "mcp.edit.secret.\(id).key", field: .key(id), focus: $field, keys: formKeys,
-                                       delete: { removeSecret(id) }))
+                                       delete: { removingSecret = id }))
                     .accessibilityIdentifier("mcp-secret-key")
             } value: {
                 Picker("Secret", selection: Binding(get: { s.secret }, set: { pick($0, for: id) })) {
@@ -482,7 +484,7 @@ struct McpServerForm: View {
                 .fixedSize()
                 .settingStop("mcp.edit.secret.\(id).value", activate: { newSecret(for: id) }, change: { by in
                     if let next = cycled(s.secret, in: choices(s.secret), by: by) { s.secret = next }
-                }, delete: { removeSecret(id) }, key: formKeys)
+                }, delete: { removingSecret = id }, key: formKeys)
                 .accessibilityIdentifier("mcp-secret-value")
                 Button { removeSecret(id) } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
@@ -498,6 +500,14 @@ struct McpServerForm: View {
         Button(label) { addSecret() }
             .settingStop("mcp.edit.secret.add", activate: { addSecret() }, key: formKeys)
             .accessibilityIdentifier("mcp-add-secret")
+            // ⌫ on a header's or variable's rows: its question first, as Remove Server…'s
+            .confirmationDialog(McpText.removeSecretTitle(key: draft.secrets.first { $0.id == removingSecret }?.key ?? "", http: http),
+                                isPresented: Binding(get: { removingSecret != nil }, set: { if !$0 { removingSecret = nil } }),
+                                titleVisibility: .visible, presenting: removingSecret) { id in
+                Button("Remove", role: .destructive) { removeSecret(id) }
+            } message: { _ in
+                Text(McpText.removeSecretWhy)
+            }
     }
 
     /// A field with its name beside it: the Mac's form draws a TextField's title as its label; iOS's doesn't.
