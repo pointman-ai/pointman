@@ -4432,6 +4432,10 @@ impl Root {
                     next_posts::ctx::PostEvent::OpenCall { call } => {
                         let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
                     }
+                    // VEL-145: a run's Stop above the panel's reply box (thread_writes.rs)
+                    next_posts::ctx::PostEvent::StopRun { thread, run } => {
+                        let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
+                    }
                     // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
                     e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                         let _ = root.update(cx, |r, cx| {

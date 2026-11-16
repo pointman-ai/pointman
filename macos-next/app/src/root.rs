@@ -1789,9 +1789,13 @@ impl Root {
             // none, the status line says there's nothing to fold (the Mac's StatusPills, MB-629)
             "thread.status" => {
                 let Some(t) = self.current_thread() else { return false };
-                let lines = self.board.borrow().status(&t);
-                if !next_posts::status::toggle_pill(cx, &t, &lines) {
-                    self.status = next_posts::status::nothing_to_fold(&lines).into();
+                // VEL-145: its runs beside its lines, as the rows above the reply box are
+                let set = {
+                    let b = self.board.borrow();
+                    next_posts::status::Set::new(b.status(&t), b.thread_runs(&t))
+                };
+                if !next_posts::status::toggle_pill(cx, &t, &set) {
+                    self.status = next_posts::status::nothing_to_fold(&set).into();
                 }
                 true
             }
@@ -3360,6 +3364,10 @@ impl Root {
                         }
                         next_posts::ctx::PostEvent::OpenCall { call } => {
                             let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
+                        }
+                        // VEL-145: a run's Stop above the reply box (thread_writes.rs)
+                        next_posts::ctx::PostEvent::StopRun { thread, run } => {
+                            let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
                         }
                         e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
                             let _ = root.update(cx, |r, cx| r.post_view_event(e, view, cx));

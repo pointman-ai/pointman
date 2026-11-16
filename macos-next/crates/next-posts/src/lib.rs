@@ -28,6 +28,8 @@ pub mod hover;
 pub mod md;
 pub mod picture;
 pub mod post;
+/// VEL-145: who's in the thread now, as faces under its header's where-line (Presence.swift's PresenceRow)
+pub mod presence;
 pub mod ring;
 // dd-chips (VEL-102): secrets' chips in a post's words
 pub mod secret;
@@ -43,10 +45,11 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment, ListState, Render, Window, div, list,
-    prelude::*, px, rems,
+    prelude::*, px,
 };
 use next_actions::Action;
-use next_board::{Post, PostActivity, SharedBoard, StatusLine, Thread};
+use next_board::at_work::Presence;
+use next_board::{Post, PostActivity, SharedBoard, Thread};
 use next_theme::palette;
 use next_theme::tokens::{TypeStyle, Typed, alpha, pt};
 use next_ui::a11y::{self, Fragment, Screen};
@@ -73,7 +76,12 @@ pub struct ThreadView {
     thread: Option<Thread>,
     posts: std::sync::Arc<Vec<Post>>,
     activity: Vec<PostActivity>,
-    status: Vec<StatusLine>,
+    /// what's at work in it, above the reply box: its status lines and its runs as one set (status.rs, VEL-145)
+    status: status::Set,
+    /// VEL-145: who's in it, as core last said (presence.rs); a face goes by itself at its `until`
+    present: Vec<Presence>,
+    /// VEL-145: a redraw when the next face's `until` passes, and when a run row's clock moves (`watch_at_work`)
+    at_work_tick: Option<gpui::Task<()>>,
     ctx: Rc<PostCtx>,
     selected: Option<usize>,
     /// the post a jump landed on, and when (ThreadView.swift's `landed`): marked, without its chips, till the keys pick a
@@ -215,7 +223,9 @@ impl ThreadView {
             thread: None,
             posts: Default::default(),
             activity: vec![],
-            status: vec![],
+            status: Default::default(),
+            present: vec![],
+            at_work_tick: None,
             ctx: Rc::new(ctx),
             selected: None,
             landed: None,
@@ -472,8 +482,13 @@ impl ThreadView {
             Some(next_board::pb::__buffa::oneof::block::Family::Files(f)) => f.files.len(),
             _ => 0,
         }).sum();
-        // who's at work is the thread's, under its main stream: not a side thread's
-        self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
+        // who's at work and who's here are the thread's, around its main stream: not a side thread's (VEL-145: its
+        // runs beside its lines, and its faces)
+        (self.status, self.present) = if self.side_of.is_some() {
+            Default::default()
+        } else {
+            (status::Set::new(b.status(thread), b.thread_runs(thread)), b.present(thread))
+        };
         self.loading = self.side_of.is_none() && b.posts_loading(thread);
         drop(s1);
     }
@@ -1042,6 +1057,8 @@ impl Render for ThreadView {
         } else {
             self.flash = None;
         }
+        // VEL-145: the presence row's width as last drawn, before its rect is forgotten with the posts' below
+        let present_width = self.ctx.rects.borrow().get(&presence::A_PRESENT).map(|b| f32::from(b.size.width));
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         // dd-chips (VEL-102): the chips' nodes as this frame draws them
         forget(&self.ctx.rects, secret::A_SECRET0..secret::A_SECRET0 + secret::RANGE);
@@ -1053,6 +1070,8 @@ impl Render for ThreadView {
         self.watch_chips(window, cx);
         // dd-calls (VEL-109): the Call button's clock moves once a second (call_card.rs)
         self.watch_calls(cx);
+        // VEL-145: run rows' clocks, lines' words and faces whose time is up (watch_at_work)
+        self.watch_at_work(cx);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
         self.ctx.runs.borrow_mut().clear();
@@ -1062,15 +1081,18 @@ impl Render for ThreadView {
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
         let archived = self.archived();
         let where_ = self.where_line();
-        // one line is its row; more fold into the pill, their rows above it while it's open
-        let status = if status::folds(&self.status) {
-            let open = status::pill_open(cx, &self.ctx.thread, &self.status);
-            let mut rows = if open { status::status_rows(&self.status, &self.ctx, p) } else { vec![] };
-            rows.push(status::pill(&self.status, open, &self.ctx, p));
-            rows
-        } else {
-            status::status_rows(&self.status, &self.ctx, p)
-        };
+        // one row is its row; more fold into the pill, their rows above it while it's open (VEL-145: runs with Stop
+        // beside the lines, each run against the estimate in its own posts)
+        let open = status::pill_open(cx, &self.ctx.thread, &self.status);
+        let posts = self.posts.clone();
+        let end = move |r: &next_board::at_work::Run| next_board::at_work::end_of(r, posts.iter().map(estimate_words));
+        let status = status::strip(&self.status, open, &self.ctx, &end, p);
+        // VEL-145: who's here, under the where-line, as many faces as fit the width it had last time
+        let here = next_board::at_work::here(&self.present, fmt::now());
+        let presence = if self.side_of.is_none() { presence::row(&here, &self.ctx, present_width, p.top, p) } else { None };
+        // in a panel whose bar is always there (VEL-75), the bar names the thread and the faces go in a band under it, as
+        // Swift's titleBar keeps PresenceRow when the strip has its title; with nobody here, no band
+        let (presence, band) = if self.header { (presence, None) } else { (None, presence) };
         // dd-calls (VEL-109): the title bar's Call button (call_card.rs)
         let call_button = if self.side_of.is_none() && self.header { call_card::button(&self.ctx, archived, p, fmt::now()) } else { None };
         let (c1, c2) = (self.ctx.clone(), self.ctx.clone());
@@ -1127,11 +1149,16 @@ impl Render for ThreadView {
                                             .text_color(p.dim)
                                             .child(where_)
                                             .when(archived, |d| d.child(archived_mark(p))),
-                                    ),
+                                    )
+                                    // VEL-145: who's here (PresenceRow, after the where-line in titleWords)
+                                    .children(presence),
                             )
                             .children(call_button),
                     ),
             ))
+            .children(band.map(|row| {
+                div().relative().px(pt(16.)).pt(pt(8.)).pb(pt(8.)).bg(p.top).child(next_theme::vignette::shade()).border_b_1().border_color(p.edge).child(row)
+            }))
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {
@@ -1149,9 +1176,51 @@ impl Render for ThreadView {
                     )
                 }),
             )
-            .when(!status.is_empty(), |d| {
-                d.child(div().flex().flex_col().items_center().gap(rems(0.4)).px(rems(1.0)).py(rems(0.5)).children(status))
-            })
+            .children(status)
+    }
+}
+
+/// VEL-145: a post as the run estimates read it (Estimate.end): its author's handle, when, its words
+fn estimate_words(p: &Post) -> (&str, i64, String) {
+    let who = p.author.as_option().map(|a| a.name.as_str()).unwrap_or("");
+    (who, p.created_at.as_option().map(|t| t.seconds).unwrap_or(0), next_board::post_text(p))
+}
+
+/// VEL-145: who's here and what's at work, kept moving (presence.rs, status.rs)
+impl ThreadView {
+    /// A run row's clock moves once a second (WorkingRow's TimelineView), a line's words every 30 s (ThreadStatusLines');
+    /// with neither, a face goes when its `until` passes: drawn again then.
+    fn watch_at_work(&mut self, cx: &mut Context<Self>) {
+        if self.at_work_tick.is_some() {
+            return;
+        }
+        let now = fmt::now();
+        let wait = if !self.status.runs.is_empty() {
+            Some(1)
+        } else if !self.status.lines.is_empty() {
+            Some(30)
+        } else {
+            None
+        };
+        let gone = next_board::at_work::next_gone(&self.present, now).map(|t| (t - now).max(1));
+        let Some(secs) = [wait, gone].into_iter().flatten().min() else { return };
+        self.at_work_tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(secs as u64)).await;
+            let _ = this.update(cx, |v, cx| {
+                v.at_work_tick = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// what's at work in the thread as drawn: its lines without a run, and its runs (status.rs)
+    pub fn at_work(&self) -> &status::Set {
+        &self.status
+    }
+
+    /// who's in the thread now, the active first (presence.rs)
+    pub fn present_now(&self) -> Vec<Presence> {
+        next_board::at_work::here(&self.present, fmt::now())
     }
 }
 
@@ -1439,14 +1508,39 @@ impl Screen for ThreadView {
             top.push(NodeId(base));
         }
         let now = fmt::now();
-        for (i, l) in self.status.iter().enumerate() {
+        // VEL-145: who's here, as one node (Swift's `thread-presence`: the faces' labels joined)
+        if let Some(b) = rects.get(&presence::A_PRESENT) {
+            let here = self.present_now();
+            let mut n = Node::new(Role::Group);
+            n.set_label(presence::label(&here, &self.ctx));
+            n.set_author_id("thread-presence");
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(presence::A_PRESENT), n));
+            top.push(NodeId(presence::A_PRESENT));
+        }
+        // each row drawn above the reply box, with its run's Stop (VEL-145: the lines without a run, then the runs)
+        let posts = self.posts.clone();
+        let end = move |r: &next_board::at_work::Run| next_board::at_work::end_of(r, posts.iter().map(estimate_words));
+        for (i, w) in status::row_words(&self.status, &self.ctx, &end, now).into_iter().enumerate() {
             let id = A_STATUS0 + i as u64;
             let Some(b) = rects.get(&id) else { continue };
-            let (headline, detail, _) = status::words(l, now);
-            let who = l.member.as_option().map(|m| m.name.clone()).unwrap_or_default();
             let mut n = Node::new(Role::Status);
-            n.set_label(format!("{who}: {headline}, {detail}"));
+            n.set_label(w.label);
+            if !w.hint.is_empty() {
+                n.set_description(w.hint);
+                n.add_action(A11yAction::Click);
+            }
+            n.set_author_id(format!("thread-status-{i}"));
             n.set_bounds(arect(*b));
+            let stop = status::A_STOP0 + i as u64;
+            if let (Some(_), Some(sb)) = (&w.stop, rects.get(&stop)) {
+                let mut s = Node::new(Role::Button);
+                s.set_label("Stop");
+                s.add_action(A11yAction::Click);
+                s.set_bounds(arect(*sb));
+                nodes.push((NodeId(stop), s));
+                n.set_children(vec![NodeId(stop)]);
+            }
             nodes.push((NodeId(id), n));
             top.push(NodeId(id));
         }
@@ -1454,8 +1548,8 @@ impl Screen for ThreadView {
         if let Some(b) = rects.get(&A_PILL) {
             let open = status::pill_open(cx, &self.ctx.thread, &self.status);
             let mut n = Node::new(Role::Button);
-            n.set_label(status::counts(&self.status).into_iter().map(|(k, c)| k.count(c)).collect::<Vec<_>>().join(", "));
-            n.set_description(if open { "Hides them" } else { "Shows each" });
+            n.set_label(self.status.counts().into_iter().map(|(k, c)| k.count(c)).collect::<Vec<_>>().join(", "));
+            n.set_description(if open { "Hides them" } else { "Shows each, with Stop" });
             n.set_author_id("status-pill");
             n.set_expanded(open);
             n.add_action(A11yAction::Click);
@@ -1529,6 +1623,13 @@ impl Screen for ThreadView {
         // the status pill, and a long post's Show more: before the posts' ids, whose range they're in
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
+        }
+        // VEL-145: a run's Stop, and a row pressed: as their clicks (status.rs)
+        if (status::A_STOP0..status::A_STOP0 + 100).contains(&id) || (A_STATUS0..A_STATUS0 + 100).contains(&id) {
+            let Some(e) = status::press(&self.status, &self.ctx, id).filter(|_| req.action == A11yAction::Click) else { return false };
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(e, cx));
+            return true;
         }
         if id == ring::A_RING {
             return req.action == A11yAction::Click && self.ring_open(cx);
@@ -2826,6 +2927,138 @@ mod tests {
         assert!(view.update(cx, |v, cx| v.toggle_status(cx)).is_ok());
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(seen(&view, cx).1, 0, "folded again");
+    }
+
+    /// VEL-145: who's here and what's at work, as the Mac's thread shows them. Nobody: nothing at all, no gap. One run:
+    /// its row with what it's doing and Stop, which asks the app to stop that run, then "Stopping…" without Stop. Several:
+    /// the pill, counting them. A run that ends: its row goes. A face whose time is up goes too.
+    #[gpui::test]
+    fn at_work_nobody_one_several_a_run_that_ends_and_stop(cx: &mut TestAppContext) {
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let t = "thr_30003";
+        let f = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        f.borrow_mut().set_status(t, vec![]);
+        let board: next_board::SharedBoard = f.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, t, cx));
+        cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(800.)));
+        let got: std::rc::Rc<std::cell::RefCell<Vec<PostEvent>>> = Default::default();
+        let g2 = got.clone();
+        view.update(cx, |v, _| v.on_event(move |e, _| g2.borrow_mut().push(e)));
+        let draw = |view: &Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |v, cx| v.reload_quiet(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        // what the tree reads: who's here, each row's words and whether it has Stop, and the pill
+        let seen = |view: &Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let f = v.fragment(cx);
+                let label = |id: u64| f.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.label().unwrap_or_default().to_string());
+                let rows: Vec<(String, bool)> = (0..10)
+                    .filter_map(|i| label(A_STATUS0 + i).map(|l| (l, label(status::A_STOP0 + i).is_some())))
+                    .collect();
+                (label(presence::A_PRESENT), rows, label(A_PILL))
+            })
+        };
+        let run = |id: &str, who: &str, state: &str, activity: &str| -> next_board::at_work::Run {
+            serde_json::from_value(json!({"id": id, "agent": {"id": format!("mem_{who}"), "name": who}, "state": state,
+                "thread": {"id": t}, "startedAt": "2026-11-16T01:00:00Z", "activity": activity, "steps": 3})).unwrap()
+        };
+        let here = |who: &str, until: &str| -> next_board::at_work::Presence {
+            serde_json::from_value(json!({"member": {"id": format!("mem_{who}"), "name": who}, "state": "STATE_ACTIVE",
+                "doing": "reading", "until": until})).unwrap()
+        };
+
+        // nobody
+        draw(&view, cx);
+        assert_eq!(seen(&view, cx), (None, vec![], None), "nobody: nothing at all");
+        assert!(view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&presence::A_PRESENT).is_none()), "no empty row in the header");
+
+        // one run, and who's here
+        f.borrow_mut().set_runs(t, vec![run("run_9", "loupe", "STATE_RUNNING", "Running the tests")]);
+        f.borrow_mut().set_present(t, vec![here("loupe", "2099-01-01T00:00:00Z")]);
+        draw(&view, cx);
+        let (present, rows, pill) = seen(&view, cx);
+        assert_eq!(present.as_deref(), Some("loupe: reading"), "who's here, as one node");
+        assert_eq!(rows.len(), 1, "one run: its row, {rows:?}");
+        assert!(rows[0].0.starts_with("loupe: Running the tests, "), "what it's doing, then how long: {rows:?}");
+        assert!(rows[0].0.ends_with("3 steps"), "{rows:?}");
+        assert!(rows[0].1, "with Stop");
+        assert_eq!(pill, None, "one is its own row, no pill");
+
+        // its Stop asks the app to stop that run; the app's stop says "Stopping…", and Stop goes
+        assert!(view.update(cx, |v, cx| v.act(&click(status::A_STOP0), cx)));
+        cx.run_until_parked();
+        assert_eq!(got.borrow().last(), Some(&PostEvent::StopRun { thread: t.into(), run: "run_9".into() }));
+        next_board::Board::stop_run(&mut *f.borrow_mut(), t, "run_9").unwrap();
+        draw(&view, cx);
+        let rows = seen(&view, cx).1;
+        assert!(rows[0].0.starts_with("Stopping loupe…") && !rows[0].1, "stopping, no Stop: {rows:?}");
+
+        // several: a line waiting and two runs fold into the pill
+        let waiting: next_board::StatusLine = serde_json::from_value(json!({"member": {"id": "mem_gantt", "name": "gantt"},
+            "state": "STATE_WAITING", "since": "2026-11-16T01:00:00Z", "waitingOn": [{"id": "mem_2", "name": "james"}]})).unwrap();
+        f.borrow_mut().set_status(t, vec![waiting]);
+        f.borrow_mut().set_runs(t, vec![run("run_10", "cairn", "STATE_RUNNING", ""), run("run_11", "scene", "STATE_RUNNING", "")]);
+        draw(&view, cx);
+        let (_, rows, pill) = seen(&view, cx);
+        assert_eq!((rows.len(), pill.as_deref()), (0, Some("1 waiting, 2 working")), "several: one pill, folded");
+        assert!(view.update(cx, |v, cx| v.toggle_status(cx)).is_ok());
+        draw(&view, cx);
+        let rows = seen(&view, cx).1;
+        assert_eq!(rows.iter().map(|(_, stop)| *stop).collect::<Vec<_>>(), [false, true, true], "open: the line, then each run with Stop");
+        assert!(rows[0].0.starts_with("gantt, waiting for James Briggs since "), "names as the board knows them: {rows:?}");
+        assert!(rows[1].0.starts_with("cairn is working on this…"), "{rows:?}");
+
+        // a run that ends: its row goes; the last one ending leaves nothing
+        f.borrow_mut().set_status(t, vec![]);
+        f.borrow_mut().set_runs(t, vec![run("run_10", "cairn", "STATE_RUNNING", ""), run("run_11", "scene", "STATE_DONE", "")]);
+        draw(&view, cx);
+        let (_, rows, pill) = seen(&view, cx);
+        assert_eq!((rows.len(), pill), (1, None), "one left: its own row again");
+        f.borrow_mut().set_runs(t, vec![run("run_10", "cairn", "STATE_DONE", "")]);
+        draw(&view, cx);
+        assert_eq!(seen(&view, cx).1, vec![], "all ended: no rows");
+
+        // a face whose time is up has gone
+        f.borrow_mut().set_present(t, vec![here("loupe", "2020-01-01T00:00:00Z")]);
+        draw(&view, cx);
+        assert_eq!(seen(&view, cx).0, None, "its until passed: gone");
+    }
+
+    /// VEL-145: a dozen agents in a narrow window: the faces give way to "+N" and the row stays inside the header.
+    #[gpui::test]
+    fn a_dozen_faces_stay_inside_a_narrow_thread(cx: &mut TestAppContext) {
+        use serde_json::json;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let t = "thr_30003";
+        let mut f = next_board::FixtureBoard::new();
+        f.set_status(t, vec![]);
+        let present = (1..=12)
+            .map(|i| serde_json::from_value(json!({"member": {"id": format!("mem_{}", 9_000 + i), "name": format!("agent{i}")},
+                "state": if i <= 9 { "STATE_ACTIVE" } else { "STATE_WATCHING" }, "doing": "reading", "until": "2099-01-01T00:00:00Z"})).unwrap())
+            .collect();
+        f.set_present(t, present);
+        let board: next_board::SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(f));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, t, cx));
+        for width in [320., 900.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+            let row = view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&presence::A_PRESENT).copied()).expect("the row");
+            assert!(row.right() <= gpui::px(width - 15.), "{width} pt: inside the header's 16 pt margin: {row:?}");
+            assert!(row.size.height <= gpui::px(32.), "{width} pt: one line: {row:?}");
+            // the summary after the last face (in a flex row with their overlap it was drawn over them)
+            let (faces, summary) = (cx.debug_bounds("presence-faces").expect("the faces"), cx.debug_bounds("presence-summary").expect("who's here"));
+            assert!(summary.left() >= faces.right(), "{width} pt: the words start after the faces: {faces:?} {summary:?}");
+            assert!(faces.size.width > gpui::px(28. * 2.), "{width} pt: more than one face across: {faces:?}");
+        }
+        let label = view.read_with(cx, |v, cx| {
+            v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == presence::A_PRESENT).and_then(|(_, n)| n.label().map(str::to_string))
+        });
+        assert!(label.is_some_and(|l| l.starts_with("agent1: reading, agent2: reading") && l.ends_with("agent12: reading")), "everyone, in the tree");
     }
 
     /// VEL-91: in a panel a third of a window wide, the pill stays inside it, its counts cut with … rather than running
