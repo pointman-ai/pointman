@@ -2727,6 +2727,21 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// A decision in `root`'s side thread in `thread`: `who` asks you to pick one of `options` (the first their pick),
+    /// with `words` saying why, as an agent's Ask block (VEL-156). Its post's id.
+    pub fn add_side_ask(&mut self, thread: &str, root: &str, who: &str, words: &str, options: &[&str]) -> String {
+        self.next_post += 1;
+        let id = format!("post_{}", self.next_post);
+        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+            "createdAt": "2026-11-16T08:40:00Z", "sideOf": {"id": root}, "blocks": [
+                {"id": format!("block_{}", self.next_post), "text": {"markdown": words}},
+                {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
+                    "decides": [{"id": "mem_2", "name": "james"}], "choice": {"options": options, "pick": 1}}}]}));
+        self.side_reply(thread, root, post);
+        self.changes += 1;
+        id
+    }
+
     /// The side threads' replies held back by `sides_later` come in, as a live board's load of them does.
     pub fn sides_come(&mut self) {
         self.sides_later = false;
