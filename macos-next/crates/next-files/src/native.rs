@@ -111,10 +111,11 @@ pub fn slot(id: &str, content: Content) -> impl IntoElement + use<> {
     .size_full()
 }
 
-/// Put this in any element GPUI draws over the panels (a menu, a picker, a sheet, the command bar, a dragged panel): a
-/// Mac view under it comes off while it's there, the frame it showed drawn in its place. Counted as it's laid out.
+/// Put this in any element GPUI draws over the panels (a menu, a picker, a sheet, a dragged panel): a Mac view under
+/// it comes off while it's there, the frame it showed drawn in its place. It's `next_ui::cover`, which a screen's own
+/// overlays mark without needing this crate. Counted as it's laid out.
 pub fn cover() -> impl IntoElement {
-    canvas(|bounds, _, _| imp::cover(bounds), |_, _, _, _| ()).absolute().inset_0()
+    next_ui::cover()
 }
 
 /// The window's last element, once (after every overlay): a slot this frame didn't paint comes off the window and
@@ -248,14 +249,15 @@ mod imp {
     pub fn place(_: &str, _: &Content, _: gpui::Bounds<gpui::Pixels>, _: gpui::Bounds<gpui::Pixels>) -> Option<Covered> {
         None
     }
-    pub fn cover(_: gpui::Bounds<gpui::Pixels>) {}
     pub fn take_drops() -> Vec<Arc<RenderImage>> {
         vec![]
     }
     pub fn is_covered(_: &str) -> bool {
         false
     }
-    pub fn end() {}
+    pub fn end() {
+        next_ui::clear_covers();
+    }
     pub fn set_keys(_: &str, _: bool) {}
     pub fn has_keys(_: &str) -> bool {
         false
@@ -367,17 +369,8 @@ mod imp {
         static KEYS: RefCell<Option<String>> = const { RefCell::new(None) };
         /// the slots clicked and not yet answered, and who waits for each
         static CLICKS: RefCell<HashMap<String, (bool, Option<std::task::Waker>)>> = RefCell::new(HashMap::new());
-        /// what GPUI lays out over the slots this frame (`cover`), and the stills done with, for GPUI's atlas to let go
-        static COVERS: RefCell<Vec<gpui::Bounds<gpui::Pixels>>> = const { RefCell::new(Vec::new()) };
+        /// the stills done with, for GPUI's atlas to let go
         static DROPS: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
-    }
-
-    pub fn cover(bounds: gpui::Bounds<gpui::Pixels>) {
-        COVERS.with(|c| {
-            if let Ok(mut c) = c.try_borrow_mut() {
-                c.push(bounds);
-            }
-        });
     }
 
     pub fn take_drops() -> Vec<Arc<RenderImage>> {
@@ -1160,7 +1153,7 @@ mod imp {
     ) -> Option<Covered> {
         let m = mtm()?;
         let frame = FRAME.with(|f| f.get());
-        let covers = COVERS.with(|c| c.try_borrow().map(|c| c.clone()).unwrap_or_default());
+        let covers = next_ui::covers();
         PARENT.with(|p| {
             let p = p.borrow();
             let parent = p.as_ref()?;
@@ -1270,11 +1263,7 @@ mod imp {
             remove(slot);
         }
         // the next frame's overlays count again as they're laid out
-        COVERS.with(|c| {
-            if let Ok(mut c) = c.try_borrow_mut() {
-                c.clear();
-            }
-        });
+        next_ui::clear_covers();
         FRAME.with(|f| f.set(frame.wrapping_add(1)));
         route_keys();
     }
