@@ -714,6 +714,8 @@ impl Root {
                     links::Link::Thread { thread, .. } if self.current_thread().as_deref() != Some(thread.as_str()) => {
                         NOT_OPENED.into()
                     }
+                    // VEL-156: its thread is open; the post never came (core didn't say where it is)
+                    links::Link::Thread { post: Some(post), .. } => format!("Couldn't find post {} in this thread", number(&post)),
                     _ => format!("Couldn't find {} on this board", links::words(&link)),
                 };
                 cx.notify();
@@ -933,14 +935,18 @@ impl Root {
                 };
                 if let Some((ix, thread, post)) = here.filter(|_| self.place == Place::Today) {
                     self.open_item(ix);
-                    if let Some(post) = post {
-                        self.reveal(&thread, &post);
+                    // VEL-156: a card's post that isn't in its thread's posts as the board has them (a decision in a
+                    // side thread, or posts still coming) goes the link's way: where core says it is, its side thread
+                    // opened at it, or the status line says why not. It was dropped: the thread opened at its end.
+                    if let Some(post) = post
+                        && !self.reveal(&thread, &post)
+                    {
+                        self.not_in_thread(link, &thread, &post, cx);
                     }
-                } else if let Some(place) = today_place(link) {
-                    if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&place)) {
-                        self.cursor = ix;
-                    }
-                    self.open_place(place);
+                } else if let Some(panel) = today_panel(link) {
+                    // VEL-156: Needs you's and Asked's rings open their panels, as the Swift app's Today does (`go`:
+                    // openList), whose rows open at their posts; Today stays
+                    self.open_side_panel(panel, window, cx);
                 } else if link.starts_with("messageboard://working") || link.starts_with("messageboard://machines") {
                     self.status = links::not_here(if link.contains("working") { "working" } else { "machine" });
                 } else {
@@ -4147,11 +4153,13 @@ fn gone_post(post: &str) -> String {
     format!("Post {} isn't there: it was deleted, or isn't yours to see", number(post))
 }
 
-/// Today's own places a ring opens: Needs you's ring the Needs you list, Asked's the Inbox (its Asked of you).
-fn today_place(link: &str) -> Option<Place> {
+/// The panel a Today ring opens (TodayView.follow's `go`): Needs you's ring the Needs you panel, Asked's the Inbox (its
+/// Asked of you first).
+fn today_panel(link: &str) -> Option<sidebar::SidePanel> {
     match link.strip_prefix("messageboard://").or(link.strip_prefix("pointman://"))? {
-        "inbox" => Some(Place::NeedsYou),
-        "asked" => Some(Place::Inbox),
+        "inbox" => Some(sidebar::SidePanel::NeedsYou),
+        // Asked of you is the Inbox's first group (MB-849)
+        "asked" => Some(sidebar::SidePanel::Inbox),
         _ => None,
     }
 }
@@ -4161,6 +4169,11 @@ fn today_place(link: &str) -> Option<Place> {
 #[cfg(test)]
 #[path = "typing_sweep.rs"]
 mod typing_sweep;
+
+/// VEL-156: a decision clicked from Today, or from a ring's panel, lands on its post (its side thread's too)
+#[cfg(test)]
+#[path = "decision_jumps.rs"]
+mod decision_jumps;
 
 #[cfg(test)]
 mod tests {
@@ -5777,7 +5790,7 @@ mod tests {
     }
 
     /// Today is the middle column's while it's the place (the Swift app's content column), with the open thread beside it:
-    /// a Waiting on you card opens its thread there and Today stays; Needs you's ring opens the Needs you list; ← on a
+    /// a Waiting on you card opens its thread there and Today stays; Needs you's ring opens the Needs you panel; ← on a
     /// todo gives the keys back to the sidebar; Today is in the tree only while it's shown.
     #[gpui::test]
     fn today_is_the_middle_column_and_its_cards_open_beside_it(cx: &mut TestAppContext) {
@@ -5816,9 +5829,12 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(root.read_with(cx, |r, _| r.area), Area::Sidebar);
         assert!(cx.update(|window, cx| root.read(cx).focus.is_focused(window)), "the window's handle has them");
-        // Needs you's ring: the Needs you list, and Today leaves the tree
+        // Needs you's ring: the Needs you panel, Today staying (VEL-156: decision_jumps.rs has the rest)
         root.update_in(cx, |r, window, cx| r.today_event(&next_today::TodayEvent::Open("messageboard://inbox".into()), window, cx));
-        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::NeedsYou);
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today);
+        assert!(root.read_with(cx, |r, _| r.panels.held.values().any(|p| matches!(p, panels::Panel::NeedsYou))), "its panel");
+        // Today leaves the tree once another place is the middle column's
+        root.update(cx, |r, _| r.open_place(Place::NeedsYou));
         assert!(!in_tree(cx), "Today isn't shown: not in the tree");
         // New Todo from there: back to Today, typing
         root.update_in(cx, |r, window, cx| r.run("today.add_todo", window, cx));
