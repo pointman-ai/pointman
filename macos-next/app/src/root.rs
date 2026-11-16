@@ -629,8 +629,15 @@ impl Root {
     /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and a channel
     /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
     /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
-    /// kept beside it until a thread is picked from the list. With none open, the first one opens.
+    /// kept beside it until a thread is picked from the list. With none open, the first one opens. With no panel showing
+    /// the window's thread, its thread gets one (VEL-144, `show_parked`).
     pub fn open_place(&mut self, place: Place) {
+        self.set_place(place);
+        self.show_parked();
+    }
+
+    /// `open_place` with no panel made: the window's panels coming back as they were (`back_to_panels`).
+    fn set_place(&mut self, place: Place) {
         let open = self.open_thread_item().cloned();
         if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
             self.last_thread = Some(t);
@@ -653,7 +660,7 @@ impl Root {
         self.post_ix = None;
         self.post_list.reset(0);
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
-            self.open_item(ix);
+            self.set_item(ix);
             self.open_unasked();
         }
     }
@@ -795,7 +802,16 @@ impl Root {
         cx.notify();
     }
 
+    /// A row of the list opened as the window's thread. With no panel showing the window's thread (its last thread panel
+    /// closed beside another, or a layout with none came back), it gets one (VEL-144, `show_parked`): every way of
+    /// opening a thread comes through here or `open_place`.
     pub fn open_item(&mut self, ix: usize) {
+        self.set_item(ix);
+        self.show_parked();
+    }
+
+    /// `open_item` with no panel made: the window's panels coming back as they were (`back_to_panels`).
+    fn set_item(&mut self, ix: usize) {
         let _s = gpui::frame_stats::span("Root::open_item");
         let Some(item) = self.items.get(ix).cloned() else { return };
         self.item_ix = Some(ix);
@@ -850,14 +866,7 @@ impl Root {
     pub fn open_row_in(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.rows.get(ix).and_then(Row::panel) {
             Some(which) => self.open_side_panel(which, window, cx),
-            None => {
-                let item = matches!(self.rows.get(ix), Some(Row::Item { .. }));
-                self.open_row(ix);
-                // VEL-144: a place picked, its thread with no panel showing the window's gets one (not a heading folded)
-                if item {
-                    self.show_parked();
-                }
-            }
+            None => self.open_row(ix),
         }
     }
 
@@ -918,8 +927,6 @@ impl Root {
                 };
                 if let Some((ix, thread, post)) = here.filter(|_| self.place == Place::Today) {
                     self.open_item(ix);
-                    // VEL-144: with no panel showing the window's thread, it gets one (a link's opens in `show_thread`)
-                    self.show_parked();
                     if let Some(post) = post {
                         self.reveal(&thread, &post);
                     }
@@ -928,7 +935,6 @@ impl Root {
                         self.cursor = ix;
                     }
                     self.open_place(place);
-                    self.show_parked();
                 } else if link.starts_with("messageboard://working") || link.starts_with("messageboard://machines") {
                     self.status = links::not_here(if link.contains("working") { "working" } else { "machine" });
                 } else {
@@ -1108,11 +1114,7 @@ impl Root {
             self.activate(&key, cx);
             return true;
         }
-        let found = self.open_thread_found(thread);
-        if found {
-            self.show_parked();
-        }
-        found
+        self.open_thread_found(thread)
     }
 
     /// A link's post that isn't in its thread's posts as the board has them (ThreadView.swift's notHere): gone, which
@@ -1722,7 +1724,6 @@ impl Root {
                 let ix = if id == "list.first" { 0 } else { self.items.len().saturating_sub(1) };
                 self.items.get(ix).is_some() && {
                     self.open_item(ix);
-                    self.show_parked();
                     self.items_list.scroll_to_reveal_item(ix);
                     true
                 }
@@ -1733,7 +1734,6 @@ impl Root {
                 let n = self.items.len() as i32;
                 (1..=n).map(|k| (from + by * k).rem_euclid(n.max(1)) as usize).find(|i| self.items.get(*i).is_some_and(|t| t.unread > 0)).map(|i| {
                     self.open_item(i);
-                    self.show_parked();
                     self.items_list.scroll_to_reveal_item(i);
                 }).is_some()
             }
@@ -1834,12 +1834,7 @@ impl Root {
                 true
             }
             "sidebar.open" => {
-                let item = matches!(self.rows.get(self.cursor), Some(Row::Item { .. }));
                 self.open_row(self.cursor);
-                // VEL-144: a place picked, its thread with no panel showing the window's gets one (not a heading folded)
-                if item {
-                    self.show_parked();
-                }
                 self.area = Area::List;
                 // opening a trace or telemetry row hands it the keyboard on the next draw
                 self.focus_view = self.shows_view();
@@ -1971,7 +1966,6 @@ impl Root {
             None => 0,
         };
         self.open_item(ix);
-        self.show_parked();
         self.items_list.scroll_to_reveal_item(ix);
         true
     }
@@ -4057,7 +4051,6 @@ impl Screen for Root {
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => {
                 self.area = Area::List;
                 self.open_item((i - A_THREAD_ROW) as usize);
-                self.show_parked();
                 true
             }
             // a layout's button: its menu (the right-click's)
