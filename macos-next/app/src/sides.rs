@@ -268,6 +268,11 @@ impl Root {
         if side.reply.focus_handle(cx).is_focused(window) {
             return Some(false);
         }
+        // VEL-148: another text field has the focus (the thread's own reply box, clicked while the side thread had the
+        // keys): its keys, Esc and ↩ too, aren't the side thread's posts'
+        if super::super::field_has_keys(window) {
+            return None;
+        }
         // an item ringed on the selected reply (h/l): ↩ opens it as a click does, Esc goes back to the reply
         let posts = side.posts.clone();
         if stroke.mods == 0 && matches!(stroke.key.as_str(), "enter" | "escape") && posts.read(cx).ringed().is_some() {

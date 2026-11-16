@@ -282,7 +282,7 @@ impl Root {
 mod tests {
     use super::*;
     use crate::root::post_writes::tests::{Fixture, draw, run, select, status, window};
-    use gpui::VisualTestContext;
+    use gpui::{Focusable as _, VisualTestContext};
     use next_board::Board as _;
 
     fn key(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, k: &str) -> bool {
@@ -439,5 +439,75 @@ mod tests {
         assert!(open(&root, cx), "z: open");
         assert!(run(&root, cx, "post.unfold"));
         assert!(!open(&root, cx), "z again: folded");
+    }
+
+    /// The window's key monitor (`Root::on_key`), as the app starts it: every key typed goes to it first.
+    fn monitor(root: &gpui::Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach());
+    }
+
+    /// Keys typed as the Mac sends them: to the monitor, then the field with the focus. The profile asked for, if one.
+    fn typed(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, keys: &str) -> Option<String> {
+        cx.simulate_keystrokes(keys);
+        let asked = root.read_with(cx, |r, _| r.refs_deferred.as_ref().map(|x| x.title.clone()));
+        draw(cx);
+        asked
+    }
+
+    /// VEL-148: a side thread open in the thread's panel, with the keys, then a click in the thread's own reply box: "p"
+    /// and the other post keys typed there go in the box and nothing else happens (they opened the side thread's post's
+    /// author, reacted, followed, moved in it).
+    #[gpui::test]
+    fn post_keys_typed_in_the_threads_box_with_a_side_thread_open_are_typed(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, decision) = window(cx);
+        fixture.borrow_mut().add_side(&thread, &decision, 2, "james", |i| format!("reply {i}"));
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let (t, d) = (thread.clone(), decision.clone());
+        cx.update(|window, cx| root.update(cx, |r, cx| r.open_side(&t, &d, None, super::super::panels::SidePlace::Inside, false, window, cx)));
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.keyed_side().is_some()), "the side thread has the keys, on its newest reply");
+        let panels = root.read_with(cx, |r, _| r.panels.count());
+        monitor(&root, cx);
+        // the click in the box: its own mouse-down focuses it; the panel had the keys already, so the panel's does nothing
+        cx.update(|window, cx| window.focus(&root.read(cx).reply.focus_handle(cx)));
+        draw(cx);
+        let asked = typed(&root, cx, "p");
+        assert_eq!(asked, None, "p: no profile asked for");
+        let text = root.read_with(cx, |r, cx| r.reply.read(cx).text(cx));
+        assert_eq!(text, "p", "p: in the box");
+        typed(&root, cx, "r 1 f shift-p y j k h l u o t w z . i space");
+        let text = root.read_with(cx, |r, cx| r.reply.read(cx).text(cx));
+        assert_eq!(text, "pr1fPyjkhluotwz.i ", "each key in the box, in order");
+        assert!(cx.update(|window, cx| root.read(cx).reply.focus_handle(cx).is_focused(window)), "the box keeps the keys");
+        assert_eq!(root.read_with(cx, |r, _| (r.panels.count(), r.post_keys.reacting.clone())), (panels, None), "no panel opened, no reaction waiting");
+        assert_eq!(clip(cx), None, "the clipboard untouched");
+    }
+
+    /// VEL-148: any text field with the focus types what's typed, not only the window's reply box: here another thread
+    /// panel's box, while the window's thread has a post picked.
+    #[gpui::test]
+    fn p_typed_in_another_thread_panels_box_is_typed(cx: &mut gpui::TestAppContext) {
+        let (root, cx, _, _, _) = window(cx);
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.split_right", window, cx)));
+        draw(cx);
+        assert!(key(&root, cx, "1"), "the new panel's picker: Thread");
+        root.update(cx, |r, _| r.open_item(1));
+        draw(cx);
+        assert!(run(&root, cx, "thread.select_post"), "a post picked in the window's thread");
+        let other = root.read_with(cx, |r, _| {
+            let key = r.panels.tiles.leaves()[0].content.key().expect("the left panel");
+            let Some(super::super::panels::Panel::Thread(Some(slot))) = r.panels.held.get(&key) else { panic!("the left panel has its own views") };
+            slot.reply.clone()
+        });
+        let panels = root.read_with(cx, |r, _| r.panels.count());
+        monitor(&root, cx);
+        cx.update(|window, cx| window.focus(&other.focus_handle(cx)));
+        draw(cx);
+        let asked = typed(&root, cx, "p");
+        assert_eq!(asked, None, "p: no profile asked for");
+        assert_eq!(other.read_with(cx, |b, cx| b.text(cx)), "p", "p: in that box");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), panels, "no panel opened");
     }
 }

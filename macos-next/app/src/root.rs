@@ -1453,6 +1453,11 @@ impl Root {
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
+        // VEL-148: a text field has the keys (any of them: the thread's reply box, a side thread's, another thread panel's,
+        // a form's): what's typed is its, never a one-key shortcut, whichever panel or side thread has the keys
+        if typed_in_field(&stroke, self.keys.waiting("window", now), window) {
+            return false;
+        }
         // the focused panel's instructions (FLOW-4): Esc puts them away, ⌘↩ is Done, while that panel has the keys
         if let Some(done) = self.instructions_key(&stroke, window, cx) {
             return done;
@@ -4083,6 +4088,22 @@ impl Screen for Root {
         }
         handled
     }
+}
+
+/// Whether a text field has the focus: any of next-ui's TextInputs, wherever it's drawn, asked of the focus itself, so a
+/// field added later is one too (VEL-148).
+pub(crate) fn field_has_keys(window: &Window) -> bool {
+    window.context_stack().iter().any(|c| c.contains("TextInput"))
+}
+
+/// Whether `stroke` is the focused text field's to type (VEL-148): a key with no ⌘ ⌃ ⌥ and not an F key, unless it's Esc,
+/// ↩ or ⇥ (each field's own, which go on as they did) or the next step of a sequence of the window's (⌃W V).
+fn typed_in_field(stroke: &Stroke, window_waiting: bool, window: &Window) -> bool {
+    !stroke.is_command()
+        && !stroke.is_function()
+        && !matches!(stroke.key.as_str(), "escape" | "enter" | "tab")
+        && !window_waiting
+        && field_has_keys(window)
 }
 
 /// How far from the band's left edge the title in it ends, in px: 0 with no title (the thread's band, or no layout yet).
