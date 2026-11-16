@@ -227,12 +227,14 @@ fn first_page(cx: &mut App) -> Page {
 
 /// VEL-105: what the next Settings window opens over its page, for a still with no keys pressed (POINTMAN_NEXT_OPEN):
 /// the vault's first item's page (on Privacy & Security), or Pair a Device's sheet (on Account), or a keep-awake time's
-/// editor (on Machines: its first time's, else a new one's, when the machine is on a schedule). Used once.
+/// editor (on Machines: its first time's, else a new one's, when the machine is on a schedule); VEL-154: Add MCP Server's
+/// form signing in with a header, ⌫'s question up for it (on Agents). Used once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
     VaultItem,
     Pair,
     AwakeTime,
+    McpHeaderAsk,
 }
 struct OpensThen(Then);
 impl gpui::Global for OpensThen {}
@@ -397,6 +399,7 @@ impl SettingsView {
             Then::VaultItem => !self.data.secrets.is_empty() && self.security_activate("security.vault", cx),
             Then::Pair => self.account_activate(account::PAIR, cx),
             Then::AwakeTime => self.awake_time_at_launch(cx),
+            Then::McpHeaderAsk => self.mcp_header_ask_at_launch(cx),
         };
         if done {
             self.opens_then = None;

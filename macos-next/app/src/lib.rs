@@ -108,6 +108,8 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "profile-agent" => PROFILE_AGENT,
         "profile-agent-edit" => PROFILE_AGENT_EDIT,
         "profile-me" => PROFILE_ME,
+        // VEL-154: Settings on Agents, Add MCP Server's form with an Authorization header and the question ⌫ on it asks
+        "settings-mcp-header" => SETTINGS_MCP_HEADER,
         _ => return None,
     })
 }
@@ -128,6 +130,8 @@ const NEEDS_YOU_CARD: &str = "needs_you.card.staged";
 const SETTINGS_AGENTS: &str = "settings.open.agents";
 const SETTINGS_AWAKE: &str = "settings.open.awake_time";
 const SETTINGS_TERMINALS: &str = "settings.open.terminals";
+/// VEL-154: `settings-mcp-header`
+const SETTINGS_MCP_HEADER: &str = "settings.open.mcp_header";
 /// VEL-105: `profile-agent`, `profile-agent-edit`, `profile-me`
 const PROFILE_AGENT: &str = "profile.agent.staged";
 const PROFILE_AGENT_EDIT: &str = "profile.agent_edit.staged";
@@ -146,6 +150,7 @@ fn settings_at(action: &str) -> Option<(next_settings::pages::Page, Option<next_
         SETTINGS_AGENTS => (Page::Agents, None),
         SETTINGS_AWAKE => (Page::Machines, Some(Then::AwakeTime)),
         SETTINGS_TERMINALS => (Page::Terminals, None),
+        SETTINGS_MCP_HEADER => (Page::Agents, Some(Then::McpHeaderAsk)),
         _ => return None,
     })
 }
