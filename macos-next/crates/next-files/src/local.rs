@@ -110,7 +110,7 @@ pub fn downloads() -> PathBuf {
 pub fn named_dir(key: &str) -> PathBuf {
     let key: String = key.chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
     let key = if key.is_empty() { "file".to_string() } else { key };
-    home().join("Library/Application Support/Pointman Next/named").join(key)
+    next_theme::settings::folder().join("named").join(key)
 }
 
 /// VEL-120: `src` (a file's bytes on this Mac) as `name` in `dir`. A file there already with the same bytes is used as

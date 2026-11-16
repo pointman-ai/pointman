@@ -30,6 +30,7 @@ pub mod open;
 mod pane_edits;
 mod panes;
 mod pins;
+pub mod places;
 mod posts;
 mod post_tasks;
 mod search;

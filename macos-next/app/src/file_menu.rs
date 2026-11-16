@@ -411,7 +411,7 @@ mod tests {
         assert_eq!(put.len(), 1, "{put:?}");
         let (path, as_picture) = &put[0];
         assert_eq!(path.file_name().map(|n| n.to_string_lossy().to_string()), Some(name), "under its own name");
-        assert!(path.starts_with(home.join("Library/Application Support/Pointman Next/named")), "{path:?}");
+        assert!(path.starts_with(next_theme::settings::folder().join("named")), "Next's folder, a test's scratch one: {path:?}");
         assert_eq!(*as_picture, picture);
         assert!(picture, "render.jpg is a picture");
         let bytes = root.read_with(cx, |r, _| r.board.borrow().media_now(&rendition)).unwrap();
