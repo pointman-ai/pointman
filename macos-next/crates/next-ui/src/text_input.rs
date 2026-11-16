@@ -75,6 +75,8 @@ pub struct TextInput {
     layout: Vec<(usize, WrappedLine)>,
     line_height: Pixels,
     pub(crate) last_bounds: Option<Bounds<Pixels>>,
+    /// the part of the window it could be seen in when last drawn: what its scrolling and clipping parents leave
+    last_clip: Option<Bounds<Pixels>>,
     is_selecting: bool,
     /// more than one line: Return still sends, ⇧↩ and ⌥↩ break the line
     multiline: bool,
@@ -148,7 +150,7 @@ impl TextInput {
         TextInput {
             focus_handle: cx.focus_handle(), content: "".into(), placeholder: placeholder.to_string().into(),
             selected_range: 0..0, selection_reversed: false, marked_range: None,
-            layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
+            layout: vec![], line_height: px(0.), last_bounds: None, last_clip: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
             file_paste: None, plain: false, prompt: None, masked: false, born,
         }
@@ -603,10 +605,17 @@ impl TextInput {
         self.last_bounds
     }
 
+    /// Where it could be seen when last drawn: the area its scrolling parents (a pane's body, a sheet's page) leave it.
+    /// A box scrolled out of that area is still drawn, at `bounds`, but can't be seen or clicked there.
+    pub fn shown_in(&self) -> Option<Bounds<Pixels>> {
+        self.last_clip
+    }
+
     /// Forgets where it was last drawn, so `bounds` says only where a frame after this draws it (none if none does): a
     /// test's way to tell the inputs on screen now from those drawn once and since covered or put away.
     pub fn forget_bounds(&mut self) {
         self.last_bounds = None;
+        self.last_clip = None;
     }
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -625,6 +634,7 @@ impl TextInput {
         self.layout.clear();
         self.scroll_y = px(0.);
         self.last_bounds = None;
+        self.last_clip = None;
         self.is_selecting = false;
     }
 }
@@ -999,6 +1009,7 @@ impl Element for TextElement {
         let cursor = prepaint.cursor.take();
         let selection = std::mem::take(&mut prepaint.selection);
         let scroll_y = prepaint.scroll_y;
+        let clip = window.content_mask().bounds;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             for q in selection {
                 window.paint_quad(q);
@@ -1020,6 +1031,7 @@ impl Element for TextElement {
             input.line_height = lh;
             input.scroll_y = scroll_y;
             input.last_bounds = Some(bounds);
+            input.last_clip = Some(clip);
         });
     }
 }
