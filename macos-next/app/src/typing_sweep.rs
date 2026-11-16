@@ -51,24 +51,17 @@ fn sweep_keys(keys: &next_actions::Keys) -> Vec<String> {
 }
 
 /// Keys a field may hand on instead of typing them, each with why: the Mac's own pattern, not a shortcut firing. A
-/// field's code place (as `name` gives it, from macos-next), which of the fields made there ("" for any), and the keys.
-const HANDS_ON: [(&str, &str, &[&str], &str); 6] = [
-    ("app/src/search.rs:", "", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
-    ("crates/next-trace/src/navigator.rs:", "", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
-    ("crates/next-workflows/src/lib.rs:", "", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
-    ("crates/next-settings/src/lib.rs:", "", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
-    ("crates/next-trace/src/trace.rs:", "", &["down"], "a trace's filter: ↓ goes into the rows under it (↑ stays in the field)"),
-    (
-        "crates/next-files/src/lib.rs:",
-        "(\"Title\")",
-        &["down"],
-        "the Share sheet's ↓ ↑ pick a thread in the list under its fields; ↓ off New Thread takes its Title box away, the words get the keys",
-    ),
+/// field's code place (as `name` gives it, from macos-next) and the keys.
+const HANDS_ON: [(&str, &[&str], &str); 4] = [
+    ("app/src/search.rs:", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
+    ("crates/next-trace/src/navigator.rs:", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
+    ("crates/next-workflows/src/lib.rs:", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
+    ("crates/next-settings/src/lib.rs:", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
 ];
 
 /// Whether `key` is one `input` (its `name`) may hand on.
 fn hands_on(input: &str, key: &str) -> bool {
-    HANDS_ON.iter().any(|(at, field, keys, _)| input.starts_with(at) && input.contains(field) && keys.contains(&key))
+    HANDS_ON.iter().any(|(at, keys, _)| input.starts_with(at) && keys.contains(&key))
 }
 
 /// keys.toml's keys with no ⌘ ⌥ ⌃ (a sequence by its first key: g of gg), as GPUI writes them, each with the actions it
@@ -990,8 +983,8 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
         }
     }
     report += "\nkeys a field may hand on (not leaks):\n";
-    for (at, field, keys, why) in HANDS_ON {
-        report += &format!("  {at}{field} {keys:?}: {why}\n");
+    for (at, keys, why) in HANDS_ON {
+        report += &format!("  {at} {keys:?}: {why}\n");
     }
     if !unreachable.is_empty() {
         report += "\nshown but a click didn't give it the keys (covered, or not on screen):\n";
