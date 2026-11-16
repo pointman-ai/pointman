@@ -177,10 +177,11 @@ pub fn minutes_in(text: &str) -> Option<f64> {
 pub fn end_of<'a>(r: &Run, posts: impl DoubleEndedIterator<Item = (&'a str, i64, String)>) -> Option<i64> {
     let (who, from) = (run_handle(r), started(r) - 5);
     for (author, at, words) in posts.rev() {
-        if author == who && at >= from {
-            if let Some(m) = minutes_in(&words) {
-                return Some(at + (m * 60.) as i64);
-            }
+        if author == who
+            && at >= from
+            && let Some(m) = minutes_in(&words)
+        {
+            return Some(at + (m * 60.) as i64);
         }
     }
     None
@@ -479,7 +480,7 @@ mod tests {
         assert_eq!(minutes_in("stopped after 30 minutes"), None, "no hedge, no estimate");
         assert_eq!(minutes_in("about 1e19 min"), None);
         let r = run(1, "loupe", "STATE_RUNNING", 1_000);
-        let posts = vec![("loupe", 900, "about 5 min".to_string()), ("james", 1_100, "about 90 min".to_string()), ("loupe", 1_200, "about 40 min".to_string())];
+        let posts = [("loupe", 900, "about 5 min".to_string()), ("james", 1_100, "about 90 min".to_string()), ("loupe", 1_200, "about 40 min".to_string())];
         let end = end_of(&r, posts.iter().map(|(a, t, w)| (*a, *t, w.clone())));
         assert_eq!(end, Some(1_200 + 2_400), "its own latest post since it started");
         let pace = Pace::new(&r, end, 1_000 + 14 * 60).unwrap();
@@ -494,7 +495,7 @@ mod tests {
     fn runs_merge_as_their_events_say() {
         let a = run(1, "a", "STATE_RUNNING", 10);
         let b = run(2, "b", "STATE_RUNNING", 5);
-        let now = merged(&[a.clone()], &[b.clone()]);
+        let now = merged(std::slice::from_ref(&a), std::slice::from_ref(&b));
         assert_eq!(now.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["run_2", "run_1"], "oldest first");
         let done = run(1, "a", "STATE_DONE", 10);
         assert_eq!(merged(&now, &[done]).len(), 1, "a run that ended goes");
