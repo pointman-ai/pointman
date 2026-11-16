@@ -43,9 +43,15 @@ pub const A_TP_CANCEL: u64 = 142_005;
 /// what it says while it has no rows (loading, offline, failed, none), and failed's Retry
 pub const A_TP_STATE: u64 = 142_006;
 pub const A_TP_RETRY: u64 = 142_007;
+/// the label between the board's terminals and the machines' new shells
+pub const A_TP_SECTION: u64 = 142_008;
 /// Open a terminal's rows, by their place (the "again" row is the last)
 pub const A_TP_ROW0: u64 = 142_100;
 pub const A_TP_END: u64 = 143_000;
+
+/// The label over the machines' new shells when terminals are open above them, so a number can't seem to mean either
+/// (drawn in capitals, as Swift's section labels are).
+pub const NEW_SHELL: &str = "New shell";
 
 /// What Open a terminal says when none of your machines has a node yet: how to start one, and the key that opens it.
 pub const NONE: &str =
@@ -427,6 +433,13 @@ impl TerminalPanelView {
         out
     }
 
+    /// Where the "New shell" label goes: before the first new shell's row, when one of the board's terminals is listed
+    /// above it (with only one group there's nothing to tell apart).
+    pub fn section_at(rows: &[Row]) -> Option<usize> {
+        let first = rows.iter().position(|r| matches!(r.opens, Opens::Shell { .. }))?;
+        rows[..first].iter().any(|r| matches!(r.opens, Opens::Terminal(_))).then_some(first)
+    }
+
     /// Open … again's shell, when what it opened was a shell: its machine (as the nodes have it) and folder.
     fn again_shell(&self, all: &[Machine]) -> Option<(Machine, String)> {
         let again = self.again.as_ref().filter(|a| !a.session())?;
@@ -791,7 +804,22 @@ impl Render for TerminalPanelView {
         let mut list = div().flex().flex_col().gap(pt(Space::XS)).w_full();
         let rows = self.rows();
         let empty = rows.is_empty();
+        let section = Self::section_at(&rows);
         for (pos, r) in rows.into_iter().enumerate() {
+            if section == Some(pos) {
+                // Swift's section label (the projects card's): capitals in the label style, dim, over the rows' badges
+                list = list.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .px(pt(Space::S))
+                        .pt(pt(Space::S))
+                        .typed(TypeStyle::Label, &p)
+                        .text_color(p.dim)
+                        .child(track(&self.rects, A_TP_SECTION))
+                        .child(next_theme::tokens::label(NEW_SHELL)),
+                );
+            }
             let on = pos == self.at;
             let number = r.number.map(|n| n.to_string());
             let line = match (&r.unavailable, r.detail.is_empty()) {
@@ -1012,7 +1040,16 @@ impl Screen for TerminalPanelView {
                 nodes.push((NodeId(A_TP_FIELD), s));
                 kids.push(NodeId(A_TP_FIELD));
             }
-            for (pos, r) in self.rows().into_iter().enumerate() {
+            let rows = self.rows();
+            let section = Self::section_at(&rows);
+            for (pos, r) in rows.into_iter().enumerate() {
+                if let (true, Some(b)) = (section == Some(pos), rects.get(&A_TP_SECTION)) {
+                    let mut n = Node::new(Role::Heading);
+                    n.set_label(NEW_SHELL);
+                    n.set_bounds(arect(*b));
+                    nodes.push((NodeId(A_TP_SECTION), n));
+                    kids.push(NodeId(A_TP_SECTION));
+                }
                 let id = A_TP_ROW0 + pos as u64;
                 let Some(b) = rects.get(&id) else { continue };
                 let mut n = Node::new(Role::ListItem);
@@ -1143,7 +1180,16 @@ mod tests {
             let shells: Vec<_> = rows[3..].iter().map(|r| (r.number, r.detail.as_str(), r.unavailable.as_deref())).collect();
             assert_eq!(shells, [(Some(4), "home", None), (Some(5), "home", None), (Some(6), "home", Some("nixos is offline"))]);
             assert_eq!(v.state_line(), (None, false), "terminals open: nothing to say");
+            assert_eq!(TerminalPanelView::section_at(&rows), Some(3), "New shell between the terminals and the shells");
         });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let heading = v.read_with(cx, |v, cx| {
+            let nodes = v.fragment(cx).nodes;
+            let at = |id: u64| nodes.iter().position(|(n, _)| n.0 == id);
+            let heading = nodes.iter().find(|(id, _)| id.0 == A_TP_SECTION).map(|(_, n)| (n.role(), n.label().map(str::to_string)));
+            (heading, at(A_TP_ROW0 + 2) < at(A_TP_SECTION) && at(A_TP_SECTION) < at(A_TP_ROW0 + 3))
+        });
+        assert_eq!(heading, (Some((Role::Heading, Some(NEW_SHELL.to_string()))), true), "read between the two groups");
         // 2 opens velocity's session, which takes the keys
         cx.simulate_keystrokes("2");
         let pane = v.read_with(cx, |v, _| v.pane().cloned()).expect("the session shows");
@@ -1396,6 +1442,7 @@ mod tests {
             assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
             assert_eq!(v.rows()[2].unavailable.as_deref(), Some("nixos is offline"));
             assert_eq!(v.state_line(), (Some("No shells open. 1 opens a shell on mac-m4.".into()), false));
+            assert_eq!(TerminalPanelView::section_at(&v.rows()), None, "only shells: no label");
         });
         cx.update(|window, cx| window.draw(cx).clear());
         let label = v.read_with(cx, |v, cx| {
