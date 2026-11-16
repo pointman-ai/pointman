@@ -1116,7 +1116,7 @@ impl Root {
         let wid = self.window_id;
         let panel = match kind {
             Kind::Thread => {
-                let reply = next_reply::view(board, cx);
+                let reply = Root::reply_view(board, cx);
                 Root::watch_reply(&reply, wid, window, cx);
                 let vim = self.settings.vim;
                 reply.update(cx, |r, cx| r.set_vim(vim, cx));
@@ -4354,7 +4354,7 @@ impl Root {
 
     /// A thread panel's own posts and reply box, on `thread`, for a panel that isn't the window's.
     fn kept_slot(&mut self, thread: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Slot {
-        let reply = next_reply::view(self.board.clone(), cx);
+        let reply = Root::reply_view(self.board.clone(), cx);
         Root::watch_reply(&reply, self.window_id, window, cx);
         let vim = self.settings.vim;
         reply.update(cx, |r, cx| r.set_vim(vim, cx));
