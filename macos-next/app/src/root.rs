@@ -388,7 +388,7 @@ pub struct Root {
 
 impl Root {
     pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
-        let reply = next_reply::view(board.clone(), cx);
+        let reply = Root::reply_view(board.clone(), cx);
         let me = cx.weak_entity();
         let (side_col, mid_col) = (cx.new(|_| Column::new(me.clone(), Which::Side)), cx.new(|_| Column::new(me.clone(), Which::Middle)));
         let today = next_today::view(board.clone(), cx);
@@ -541,6 +541,16 @@ impl Root {
         zoom::apply(window, zoom);
         root.applied_zoom.set(zoom);
         root
+    }
+
+    /// A reply box, its drafts kept in the file beside the settings. A test's box keeps them in memory: the file is
+    /// your drafts, and what one test typed came back in the next run's box (VEL-148).
+    pub(crate) fn reply_view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
+        let reply = next_reply::view(board, cx);
+        if cfg!(test) {
+            reply.update(cx, |b, _| b.set_drafts(next_reply::drafts::Drafts::in_memory()));
+        }
+        reply
     }
 
     /// A reply box's posts and its Esc reach the window: each thread panel has one.
