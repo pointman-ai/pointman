@@ -633,16 +633,26 @@ fn made_in_code() -> BTreeSet<String> {
         if rel == "app/src/typing_sweep.rs" {
             continue;
         }
-        // after `#[cfg(test)]` (and any more attributes), a `mod … {`: the rest of the file is its tests
+        // after `#[cfg(test)]` (and any more attributes), a `mod … {`: tests down to its `}` at the same indent (rustfmt's),
+        // not the rest of the file: sheets.rs has a small one near its top
         let mut test_cfg = false;
+        let mut tests_end: Option<String> = None;
         for (n, line) in text.lines().enumerate() {
             let t = line.trim();
+            if let Some(end) = &tests_end {
+                if line == end {
+                    tests_end = None;
+                }
+                continue;
+            }
             if t.starts_with("#[cfg(test)]") {
                 test_cfg = true;
                 continue;
             }
             if test_cfg && (t.starts_with("mod ") || t.starts_with("pub mod ")) && t.ends_with('{') {
-                break;
+                tests_end = Some(format!("{}}}", &line[..line.len() - line.trim_start().len()]));
+                test_cfg = false;
+                continue;
             }
             if !t.starts_with("#[") {
                 test_cfg = false;
@@ -984,11 +994,13 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
         .iter()
         .filter(|site| !swept.contains(*site))
         .collect();
+    // a swept input the code scan didn't find: the scan is wrong, and so is every count it makes
+    let not_scanned: Vec<&String> = swept.iter().filter(|site| !in_code.contains(*site)).collect();
     let mut report = format!(
         "typing sweep: {} keys ({} of them keys.toml's one-key shortcuts), {} inputs swept of {} made in the code, {} keys typed\n",
         keys.len(),
         shortcuts.len(),
-        swept.len(),
+        in_code.len() - not_swept.len(),
         in_code.len(),
         typed_keys
     );
@@ -1005,6 +1017,12 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     if !not_swept.is_empty() {
         report += &format!("\n{} places in the code make an input no layout here showed (add a case that shows it):\n", not_swept.len());
         for s in &not_swept {
+            report += &format!("  {s}\n");
+        }
+    }
+    if !not_scanned.is_empty() {
+        report += &format!("\n{} swept inputs the code scan didn't find (fix made_in_code):\n", not_scanned.len());
+        for s in &not_scanned {
             report += &format!("  {s}\n");
         }
     }
@@ -1025,5 +1043,5 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
         }
     }
     println!("{report}");
-    assert!(leaks.is_empty() && not_swept.is_empty(), "{report}");
+    assert!(leaks.is_empty() && not_swept.is_empty() && not_scanned.is_empty(), "{report}");
 }
