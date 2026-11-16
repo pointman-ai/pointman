@@ -177,13 +177,15 @@ pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new().with_mode(mode).with_terminals(terminals)))
 }
 
-/// What `POINTMAN_NEXT_TERMINALS` makes of the fixture, for stills of Open a terminal with no rows: no terminals and no
-/// machines' nodes, and the load as named. `loading`: still coming. `none`: loaded, no machine has a node. `failed`:
-/// core refused (with Retry). Unset or anything else: the fixture's terminals and nodes.
+/// What `POINTMAN_NEXT_TERMINALS` makes of the fixture, for stills of Open a terminal: `shells`: no terminal open, so only
+/// the machines' new shells. With no rows (no terminals and no machines' nodes), the load as named: `loading`: still
+/// coming; `none`: loaded, no machine has a node; `failed`: core refused (with Retry). Unset or anything else: the
+/// fixture's terminals and nodes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TerminalsLook {
     #[default]
     Listed,
+    Shells,
     Loading,
     None,
     Failed,
@@ -192,6 +194,7 @@ pub enum TerminalsLook {
 impl TerminalsLook {
     pub fn from_env(value: Option<&str>) -> TerminalsLook {
         match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("shells") => TerminalsLook::Shells,
             Some("loading") => TerminalsLook::Loading,
             Some("none") => TerminalsLook::None,
             Some("failed") => TerminalsLook::Failed,
@@ -2310,11 +2313,15 @@ impl FixtureBoard {
         self
     }
 
-    /// Open a terminal as `look` has it (POINTMAN_NEXT_TERMINALS, read by `fixture()`): with any look but Listed, no
-    /// terminals and no nodes, so the panel says why it has no rows.
+    /// Open a terminal as `look` has it (POINTMAN_NEXT_TERMINALS, read by `fixture()`): Shells, no terminals; Loading,
+    /// None and Failed, no terminals and no nodes, so the panel says why it has no rows.
     pub fn with_terminals(mut self, look: TerminalsLook) -> FixtureBoard {
         let load = match look {
             TerminalsLook::Listed => return self,
+            TerminalsLook::Shells => {
+                self.terminals_off = true;
+                return self;
+            }
             TerminalsLook::Loading => ListLoad::Loading,
             TerminalsLook::None => ListLoad::Loaded,
             TerminalsLook::Failed => ListLoad::Failed { why: "the board answered 503".into(), offline: false },
@@ -4465,8 +4472,8 @@ mod tests {
         assert_eq!(FixtureMode::from_env(Some("nope")), FixtureMode::Full);
     }
 
-    /// POINTMAN_NEXT_TERMINALS (Open a terminal's stills with no rows): loading, none or failed has no terminals and no
-    /// nodes, and the load named; unset, the fixture's own.
+    /// POINTMAN_NEXT_TERMINALS (Open a terminal's stills): shells has no terminals; loading, none or failed has no
+    /// terminals and no nodes, and the load named; unset, the fixture's own.
     #[test]
     fn the_terminals_switch_empties_open_a_terminal_with_the_load_named() {
         assert_eq!(TerminalsLook::from_env(None), TerminalsLook::Listed);
@@ -4475,6 +4482,8 @@ mod tests {
         let listed = FixtureBoard::new().with_terminals(TerminalsLook::Listed);
         assert!(!listed.terminals().is_empty() && !listed.nodes().is_empty());
         assert_eq!(listed.terminals_load(), ListLoad::Loaded);
+        let shells = FixtureBoard::new().with_terminals(TerminalsLook::from_env(Some("shells")));
+        assert!(shells.terminals().is_empty() && !shells.nodes().is_empty(), "shells: the machines, no terminal open");
         for (look, load) in [
             (TerminalsLook::Loading, ListLoad::Loading),
             (TerminalsLook::None, ListLoad::Loaded),
