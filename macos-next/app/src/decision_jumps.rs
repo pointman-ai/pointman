@@ -49,7 +49,10 @@ fn card_link(thread: &str, post: &str) -> String {
 fn click_card(root: &Entity<Root>, cx: &mut VisualTestContext, link: &str) {
     let link = link.to_string();
     root.update_in(cx, |r, window, cx| r.today_event(&next_today::TodayEvent::Open(link), window, cx));
-    cx.update(|window, cx| window.draw(cx).clear());
+    // a side thread opens as the frame draws (side_wanted); the next draws it with its post selected
+    for _ in 0..2 {
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
 }
 
 /// Every side thread open in the window: its root, and the post selected in it.
@@ -71,8 +74,11 @@ fn sides(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, Option
     })
 }
 
-/// Whether the keys are in the posts of the side thread under `root` (the post selected there is theirs).
+/// Whether the keys are in the posts of the side thread under `root` (the post selected there is theirs): it's the
+/// keyed side thread, and its posts have the focus.
 fn keys_in_side(root: &Entity<Root>, cx: &mut VisualTestContext, side_root: &str) -> bool {
+    let keyed = root.read_with(cx, |r, _| r.keyed_side().map(|(_, s)| s.root.clone()));
+    assert_eq!(keyed.as_deref(), Some(side_root), "the keyed side thread");
     cx.update(|window, cx| {
         let r = root.read(cx);
         let held = r.panels.held.values().filter_map(|p| match p {
@@ -113,9 +119,12 @@ fn a_cards_decision_in_a_side_thread_opens_the_side_thread_at_it(cx: &mut TestAp
 #[gpui::test]
 fn a_cards_decision_in_the_main_stream_is_selected_there(cx: &mut TestAppContext) {
     let (root, cx) = today(next_board::fixture(), cx);
-    let thread = cards(&root, cx)[1].clone();
+    // a card's thread with posts to land among, the second's when it has (the first is open already: Today opens it)
+    let all = cards(&root, cx);
+    let thread = root
+        .read_with(cx, |r, _| all.iter().skip(1).chain(all.first()).find(|t| r.board.borrow().posts(t).len() >= 2).cloned())
+        .expect("a card's thread with two posts or more");
     let posts = root.read_with(cx, |r, _| r.board.borrow().posts(&thread));
-    assert!(posts.len() >= 2, "a thread with posts to land among: {thread}");
     // not its newest, where the thread opens by itself
     let (ix, post) = (0usize, posts[0].id.clone());
     click_card(&root, cx, &card_link(&thread, &post));
@@ -203,7 +212,9 @@ fn the_rings_open_their_panels_whose_rows_open_at_the_post(cx: &mut TestAppConte
         record: None,
     };
     root.update(cx, |r, cx| r.open_row_item(&row, cx));
-    cx.update(|window, cx| window.draw(cx).clear());
+    for _ in 0..2 {
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
     assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some(thread.as_str()));
     assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask))], "its side thread, at the decision");
     assert!(keys_in_side(&root, cx, &side_root), "the keys on it");
