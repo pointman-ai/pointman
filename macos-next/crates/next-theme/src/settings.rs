@@ -14,6 +14,7 @@
 //! VEL-108). A `[keys]` table left in the file isn't read.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -76,12 +77,37 @@ impl Default for Settings {
     }
 }
 
-pub fn path() -> PathBuf {
+/// The settings file the app's launch names (main.rs, `keep_in(launch_path())`). With none named, `path()` is a scratch
+/// file: a test, in any crate, never reads or writes your settings, nor the files kept beside them (`drafts.json`,
+/// `layouts.json`), whatever `cfg(test)` says in the crate being built (VEL-150).
+static FILE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names the settings file every reader and writer uses from now on, once, at launch before anything reads it.
+pub fn keep_in(file: PathBuf) {
+    let _ = FILE.set(file);
+}
+
+/// The file the app launches with: `POINTMAN_NEXT_SETTINGS`, else `~/Library/Application Support/Pointman
+/// Next/settings.toml`.
+pub fn launch_path() -> PathBuf {
     if let Ok(p) = std::env::var("POINTMAN_NEXT_SETTINGS") {
         return PathBuf::from(p);
     }
     let home = std::env::var("HOME").unwrap_or_default();
     PathBuf::from(home).join("Library/Application Support/Pointman Next/settings.toml")
+}
+
+/// The settings file: the one the launch named; else a harness's own (`POINTMAN_NEXT_SETTINGS`); else, with no launch
+/// (a test), a scratch file of this thread's in the temp folder, so one test's writes aren't another's settings.
+pub fn path() -> PathBuf {
+    if let Some(p) = FILE.get() {
+        return p.clone();
+    }
+    if let Ok(p) = std::env::var("POINTMAN_NEXT_SETTINGS") {
+        return PathBuf::from(p);
+    }
+    let thread: String = format!("{:?}", std::thread::current().id()).chars().filter(char::is_ascii_digit).collect();
+    std::env::temp_dir().join(format!("pointman-next-unlaunched-{}-{thread}", std::process::id())).join("settings.toml")
 }
 
 impl Settings {
@@ -317,6 +343,18 @@ mod tests {
         let s = Settings::parse(&text);
         assert_eq!((s.terminal_app.as_str(), s.terminal_font_size), ("kitty", 15.0));
         assert!(text.starts_with("# yours"));
+    }
+
+    #[test]
+    fn with_no_launch_the_settings_are_a_scratch_file_of_the_tests_own() {
+        // no test here names a file (keep_in) or sets POINTMAN_NEXT_SETTINGS: as in any crate's tests
+        let yours = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Pointman Next");
+        let p = path();
+        assert!(!p.starts_with(&yours) && p.starts_with(std::env::temp_dir()), "{p:?}");
+        assert_ne!(std::thread::spawn(path).join().unwrap(), p, "another test's thread, another file");
+        Settings::save_field("zoom", "1.5");
+        assert_eq!(Settings::load().zoom, 1.5, "a test still reads what it wrote");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
     #[test]

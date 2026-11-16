@@ -512,6 +512,22 @@ mod open_tests {
     }
 
     #[gpui::test]
+    fn no_window_made_in_a_test_has_your_settings_file(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings");
+        let file = cx.update(|_, cx| {
+            cx.windows().iter().find_map(|w| w.downcast::<next_settings::SettingsView>()).map(|w| w.read(cx).map(|v| v.file().to_path_buf()))
+        });
+        let file = file.and_then(Result::ok).expect("the Settings window");
+        // VEL-150: the Settings window wrote yours; zoom keys, Workflows' graph and the vim setting read or write it too
+        let yours = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Pointman Next");
+        assert!(!file.starts_with(&yours), "the Settings window's file: {file:?}");
+        assert_eq!(file, next_theme::settings::path(), "the one every reader and writer here goes to");
+        assert!(!crate::layout::path().starts_with(&yours), "layouts.json");
+        assert!(!next_reply::drafts::Drafts::default_path().starts_with(&yours), "drafts.json");
+    }
+
+    #[gpui::test]
     fn settings_opens_the_settings_window(cx: &mut TestAppContext) {
         // the Settings window attaches to AppKit's accessibility, which the test platform's windows don't have: off, as
         // POINTMAN_NEXT_A11Y=0 has it (only `a11y::attach` reads it, and the tests' own windows don't call that)

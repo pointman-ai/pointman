@@ -11,6 +11,9 @@ use next_theme::tokens::Shell;
 use pointman_next::{layout, menus, root::Root};
 
 fn main() {
+    // your settings file, and the files kept beside it: named here, at launch, so a test (never launched here) has
+    // none of yours (VEL-150)
+    next_theme::settings::keep_in(next_theme::settings::launch_path());
     // a panic leaves its log, and stderr goes to next.log rather than nowhere (crashlog.rs)
     pointman_next::crashlog::install(&pointman_next::crashlog::dir());
     #[cfg(feature = "bench")]
