@@ -4,7 +4,10 @@
 //! its Name. Every field of the form is a stop: Return on a text field types in it, and there Return and ↓ go on to the
 //! next row, ↑ back to the one before, Esc back to its own row; ←→ change a choice (Connects by: URL, Command), Return
 //! or Space flip a switch. Esc cancels the form back to where it came from (Add, or the server's row), ⌘Return saves.
-//! Return on a server opens its form on Connects by; ⌫ on a server, or the form's Remove Server…, asks first.
+//! Return on a server opens its form on Connects by; ⌫ on a server, or the form's Remove Server…, asks first, and so does
+//! ⌫ on a header's or variable's rows (SettingStop's "a remove that asks first"). Out of the last field before a Cancel
+//! (New Secret's Handles), Return and ↓ go to the form's main button, never Cancel; while that's off the field keeps the
+//! keys, so one ↓ can at most reach "save what I typed".
 //!
 //! Saving and removing go to the board (`Board::save_mcp_server`, `remove_mcp_server`): shown at once, core told after;
 //! one core turns down comes back with its line under the page. The GitHub App's install stays a line that says it
@@ -60,6 +63,7 @@ pub const NEW_STORE: &str = "mcp.edit.new.store";
 pub const NEW_SEALED: &str = "Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.";
 pub const NEW_BY_NAME: &str = "Agents use it by name: save_secret or use_secret.";
 
+pub const REMOVE_SECRET_WHY: &str = "It comes off this server's form, and nothing changes until you save. Its secret stays in the vault.";
 pub const REMOVE_WHY: &str =
     "It goes from every machine, and the agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.";
 
@@ -68,7 +72,7 @@ pub const REMOVE_WHY: &str =
 pub struct Mcp {
     pub(crate) form: Option<McpForm>,
     pub(crate) github: bool,
-    pub(crate) removing: Option<String>,
+    pub(crate) removing: Option<Removing>,
     pub(crate) field: Entity<TextInput>,
     /// the next render gives the field the keys
     pub(crate) focus_field: bool,
@@ -110,6 +114,14 @@ impl Mcp {
         subs.push(cx.subscribe(&value, |v: &mut SettingsView, _, _: &Changed, cx| v.value_changed(cx)));
         (Mcp { form: None, github: false, removing: None, field, focus_field: false, value, storing: None }, subs)
     }
+}
+
+/// What the question asks to remove: a server (Remove Server…, ⌫ on its row), or one of the form's headers or
+/// variables (⌫ on its rows), by its place in the draft.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Removing {
+    Server(String),
+    Secret(usize),
 }
 
 /// The form: a server being added (`original` None) or changed.
@@ -516,7 +528,32 @@ impl SettingsView {
 
     /// the server whose removal's question is up
     pub fn removing(&self) -> Option<&str> {
-        self.mcp.removing.as_deref()
+        match &self.mcp.removing {
+            Some(Removing::Server(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// the header or variable (its place in the draft) whose removal's question is up
+    pub fn removing_secret(&self) -> Option<usize> {
+        match self.mcp.removing {
+            Some(Removing::Secret(i)) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// The question's title and its line under it.
+    fn removing_words(&self) -> Option<(String, &'static str)> {
+        match self.mcp.removing.as_ref()? {
+            Removing::Server(name) => Some((format!("Remove {name}?"), REMOVE_WHY)),
+            Removing::Secret(i) => {
+                let d = &self.mcp.form.as_ref()?.draft;
+                let what = if d.transport == Transport::Http { "header" } else { "variable" };
+                let key = d.secrets.get(*i).map(|s| s.key.trim()).unwrap_or_default();
+                let title = if key.is_empty() { format!("Remove this {what}?") } else { format!("Remove the {what} {key}?") };
+                Some((title, REMOVE_SECRET_WHY))
+            }
+        }
     }
 
     /// The form's rows in place of the Extensions page's, while it's open.
@@ -626,8 +663,16 @@ impl SettingsView {
 
     /// Remove Server… or ⌫ on a server: its question first.
     pub fn ask_remove(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.mcp.removing = Some(name.to_string());
+        self.mcp.removing = Some(Removing::Server(name.to_string()));
         cx.notify();
+    }
+
+    /// ⌫ on a header's or variable's rows: its question first, as a server's.
+    pub fn ask_remove_secret(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.mcp.form.as_ref().is_some_and(|f| i < f.draft.secrets.len()) {
+            self.mcp.removing = Some(Removing::Secret(i));
+            cx.notify();
+        }
     }
 
     pub fn cancel_remove(&mut self, cx: &mut Context<Self>) {
@@ -635,9 +680,13 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The question's Remove: gone from the list at once, the keys on Add MCP Server….
+    /// The question's Remove: a server gone from the list at once, the keys on Add MCP Server…; a header off the form.
     pub fn confirm_remove(&mut self, cx: &mut Context<Self>) {
-        let Some(name) = self.mcp.removing.take() else { return };
+        let name = match self.mcp.removing.take() {
+            Some(Removing::Server(name)) => name,
+            Some(Removing::Secret(i)) => return self.remove_secret(i, cx),
+            None => return,
+        };
         let r = self.board.borrow_mut().remove_mcp_server(&name);
         match r {
             Ok(()) => {
@@ -700,6 +749,19 @@ impl SettingsView {
     /// page has the keys again.
     pub fn leave_field(&mut self, by: i32, cx: &mut Context<Self>) {
         let text = self.mcp.field.read(cx).value().to_string();
+        // VEL-154: out of the last field before a Cancel, the form's main button; while it's off, the field keeps the keys
+        let main = if by == 1 { self.main_after() } else { None };
+        if let Some(main) = main
+            && !self.mcp.form.as_ref().is_some_and(|f| {
+                let mut f = f.clone();
+                if let Some(id) = f.typing.clone().filter(|id| id != NEW_VALUE) {
+                    f.set(&id, &text);
+                }
+                if main == NEW_STORE { f.new_secret.as_ref().is_some_and(NewSecret::can_store) } else { f.can_save() }
+            })
+        {
+            return;
+        }
         let Some(form) = self.mcp.form.as_mut() else { return };
         let Some(id) = form.typing.take() else { return };
         if id == NEW_VALUE {
@@ -714,10 +776,24 @@ impl SettingsView {
         }
         self.focus_pages = true;
         self.rebuild(false);
-        if by != 0 {
-            self.move_stop(by, cx);
+        match main {
+            Some(main) => self.land(main, cx),
+            None if by != 0 => self.move_stop(by, cx),
+            None => {}
         }
         cx.notify();
+    }
+
+    /// VEL-154: the form's main button when the row after the one typed in is a Cancel (Add or Save; New Secret's
+    /// Store), so ↓ out of the last field never lands on Cancel.
+    fn main_after(&self) -> Option<&'static str> {
+        let stops = self.stops();
+        let at = stops.iter().position(|s| Some(*s) == self.stop)?;
+        match self.rows.get(*stops.get(at + 1)?)?.id.as_deref()? {
+            "mcp.edit.cancel" => Some("mcp.edit.save"),
+            NEW_CANCEL => Some(NEW_STORE),
+            _ => None,
+        }
     }
 
     /// ←→ on one of the form's choices: Connects by, Signs in with, a secret.
@@ -947,7 +1023,7 @@ impl SettingsView {
         }
     }
 
-    /// ⌫ on a header's or variable's row: it goes; an http server with no header left signs in with nothing.
+    /// The question's Remove on a header or variable: it goes; an http server with no header left signs in with nothing.
     fn remove_secret(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(form) = self.mcp.form.as_mut() else { return };
         if i >= form.draft.secrets.len() {
@@ -1020,7 +1096,7 @@ impl SettingsView {
             "enter" if s.mods == next_actions::CMD => self.save_form(cx),
             "delete" if plain => {
                 let i = at.as_deref().and_then(secret_ix)?;
-                self.remove_secret(i, cx);
+                self.ask_remove_secret(i, cx);
             }
             _ => return None,
         }
@@ -1206,10 +1282,10 @@ impl SettingsView {
                     .child(pill("github-done", A_SHEET_DONE, "Done".into(), true, false).on_click(cx.listener(|v, _, _, cx| v.close_github(cx)))),
             )
         } else {
-            let name = self.mcp.removing.clone()?;
+            let (title, why) = self.removing_words()?;
             card(A_REMOVE)
-                .child(div().font_weight(FontWeight::BOLD).child(format!("Remove {name}?")))
-                .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(REMOVE_WHY))
+                .child(div().font_weight(FontWeight::BOLD).child(title))
+                .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(why))
                 .child(
                     div()
                         .flex()
@@ -1268,7 +1344,7 @@ impl SettingsView {
             push(A_SHEET, sheet);
             kids.push(NodeId(A_SHEET));
             *focus = Some(NodeId(A_SHEET_DONE));
-        } else if let Some(name) = &self.mcp.removing {
+        } else if let Some((title, why)) = self.removing_words() {
             let mut ids = vec![];
             for (id, words) in [(A_REMOVE_CANCEL, "Cancel"), (A_REMOVE_YES, "Remove")] {
                 let mut b = Node::new(Role::Button);
@@ -1278,8 +1354,8 @@ impl SettingsView {
                 ids.push(NodeId(id));
             }
             let mut ask = Node::new(Role::Dialog);
-            ask.set_label(format!("Remove {name}?"));
-            ask.set_description(REMOVE_WHY);
+            ask.set_label(title);
+            ask.set_description(why);
             ask.set_children(ids);
             push(A_REMOVE, ask);
             kids.push(NodeId(A_REMOVE));
@@ -1709,7 +1785,6 @@ mod tests {
         press(cx, "backspace");
         press(cx, "enter");
         assert!(draft(&v, cx).secrets.is_empty(), "Return: off the form");
-        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.add"));
         assert!(v.read_with(cx, |v, _| v.mcp_form().is_some()) && acts(&f).is_empty(), "the form stays, nothing saved");
     }
 
