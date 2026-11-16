@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 
-use crate::{FilesView, VIEWER, fmt, native};
+use crate::{FilesView, fmt, native};
 
 /// how long a link's moment is waited for (a live board reads the file first, then the player loads it)
 pub const SEEK_WAIT: Duration = Duration::from_secs(20);
@@ -71,10 +71,10 @@ impl FilesView {
         let Some(s) = self.seek_wanted.clone() else { return };
         let open = self.file.as_ref().map(|f| f.id.clone()).or_else(|| self.opening.as_ref().map(|o| o.0.clone()));
         let timed = self.file.as_ref().map(|_| self.is_timed());
-        let now = if native::shown(VIEWER) { native::time(VIEWER) } else { None };
+        let now = if native::shown(&self.viewer) { native::time(&self.viewer) } else { None };
         match step(&s, open.as_deref(), timed, now, s.since.elapsed()) {
             Step::Wait => {}
-            Step::Go => native::seek(VIEWER, s.at, false),
+            Step::Go => native::seek(&self.viewer, s.at, false),
             Step::There => {
                 self.seek_wanted = None;
                 self.status = format!("At {}", fmt::timecode(s.at));

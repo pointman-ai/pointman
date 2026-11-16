@@ -2525,6 +2525,7 @@ impl Root {
                     div()
                         .id("new-menu")
                         .occlude()
+                        .children(crate::terminals::Terminals::cover())
                         .absolute()
                         .top(pt(Shell::TOOLBAR - Space::S))
                         .left(pt(Shell::SIDEBAR_INSET + Shell::SIDEBAR - Space::M - width))
@@ -3119,6 +3120,8 @@ impl Render for Root {
             .children(Terminals::sweep())
             // and a web page (VEL-85)
             .child(next_panes::web::sweep())
+            // and a file's Mac view (a video's player): a closed panel's stops (VEL-147)
+            .child(next_files::native::sweep())
     }
 }
 

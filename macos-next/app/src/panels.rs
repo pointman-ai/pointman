@@ -6435,6 +6435,9 @@ impl gpui::Render for PanelDragView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx).clone();
         div()
+            .relative()
+            // a file's Mac view it's dragged over comes off while it's there (VEL-147)
+            .children(crate::terminals::Terminals::cover())
             .flex()
             .items_center()
             .w(pt(300.))

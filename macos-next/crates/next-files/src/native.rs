@@ -2,9 +2,21 @@
 //!
 //! GPUI draws into one NSView; these are subviews of it, kept at a GPUI element's bounds (VEL-29's risk check 1,
 //! spike/vel29-risks on branch vel29/risks). `slot(id, content)` is that element: a canvas that, as it paints, puts the
-//! view at its bounds, clipped to what's visible of it (the content mask: a scrolled page cuts it). A screen puts
-//! `frame_start()` before its slots and `frame_end()` after them: a slot not painted this frame is hidden, and its
-//! player paused. A view is drawn over GPUI's, so nothing of GPUI's can sit on top of it.
+//! view at its bounds, clipped to what's visible of it (the content mask: a scrolled page cuts it). The window's last
+//! element is `sweep()`: a slot no screen or panel painted this frame comes off the window, its player stopped (a
+//! closed panel paints nothing, so its player goes with it; VEL-147). Each screen names its own slots: two panels'
+//! players are two players. A view is drawn over GPUI's, so nothing of GPUI's can sit on top of it.
+//!
+//! The keys (VEL-147): a slot's view is AppKit's first responder only while GPUI's focus is on that slot (`set_keys`:
+//! the screen says so as it draws), as a terminal's and a web page's are. Clicking the view says so (`clicked`), and its
+//! screen gives the slot GPUI's focus. Anywhere else has the focus: GPUI's view takes AppKit's keys back, at the frame's
+//! end and before any key goes on, so Space, the arrows and J/K/L typed in a reply never reach a player.
+//!
+//! What GPUI draws over a slot (VEL-147): an overlay puts `cover()` in itself (a menu, a picker, a sheet, the command
+//! bar, a dragged panel), and it counts as it's laid out, before anything paints. A slot under one comes off the window
+//! while it's there, and the frame it showed is drawn in its place, under the overlay: a video's picture as its player
+//! last decoded it (its sound goes on), a PDF's or Quick Look's view as it drew. Once the cover's gone the view's back,
+//! live, in the same frame.
 //!
 //! A PDF zooms as ZoomingPDFView does (MediaViews.swift): from fit to 12 times it, its pinch too; ⌘-scroll zooms it
 //! at the pointer (a scroll still scrolls its pages), and `zoom_key` is View › Actual Size, Zoom In and Zoom Out. The
@@ -20,8 +32,9 @@
 //! One window: `attach(window)` once, when it opens. Elsewhere than a Mac, a slot draws nothing.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::{IntoElement, Window, canvas, prelude::*};
+use gpui::{IntoElement, RenderImage, Window, canvas, prelude::*};
 
 /// What a slot shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +73,21 @@ pub fn frames(
     Some(([ix, cy, iw, ih], [bx - ix, ky, bw, bh]))
 }
 
+/// Whether something drawn over a slot (`cover`) is over the part of it that shows.
+pub fn covered(visible: gpui::Bounds<gpui::Pixels>, covers: &[gpui::Bounds<gpui::Pixels>]) -> bool {
+    covers.iter().any(|c| {
+        let i = c.intersect(&visible);
+        i.size.width > gpui::px(0.) && i.size.height > gpui::px(0.)
+    })
+}
+
+/// A slot under a cover this frame: its view is off the window, and this is drawn in its place (the frame it showed,
+/// where it showed it, in window points; none when it had none to give). A video's box is black around its picture.
+pub struct Covered {
+    pub still: Option<(Arc<RenderImage>, gpui::Bounds<gpui::Pixels>)>,
+    pub black: bool,
+}
+
 /// The element that holds a Mac view: give it a size (it fills its parent).
 pub fn slot(id: &str, content: Content) -> impl IntoElement + use<> {
     let id = id.to_string();
@@ -67,21 +95,91 @@ pub fn slot(id: &str, content: Content) -> impl IntoElement + use<> {
         |bounds, _, _| bounds,
         move |bounds, _, window, _| {
             let clip = window.content_mask().bounds;
-            imp::place(&id, &content, bounds, clip);
+            if let Some(c) = imp::place(&id, &content, bounds, clip) {
+                if c.black {
+                    window.paint_quad(gpui::fill(bounds, gpui::black()));
+                }
+                if let Some((image, at)) = c.still {
+                    let _ = window.paint_image(at, gpui::Corners::default(), image, 0, false);
+                }
+            }
         },
     )
     .absolute()
     .size_full()
 }
 
-/// Put before a screen's slots: starts a frame.
-pub fn frame_start() -> impl IntoElement {
-    canvas(|_, _, _| (), |_, _, _, _| imp::start()).absolute().size_full()
+/// Put this in any element GPUI draws over the panels (a menu, a picker, a sheet, the command bar, a dragged panel): a
+/// Mac view under it comes off while it's there, the frame it showed drawn in its place. Counted as it's laid out.
+pub fn cover() -> impl IntoElement {
+    canvas(|bounds, _, _| imp::cover(bounds), |_, _, _, _| ()).absolute().inset_0()
 }
 
-/// Put after a screen's slots: hides (and pauses) those this frame didn't paint.
-pub fn frame_end() -> impl IntoElement {
-    canvas(|_, _, _| (), |_, _, _, _| imp::end()).absolute().size_full()
+/// The window's last element, once (after every overlay): a slot this frame didn't paint comes off the window and
+/// its player stops; the keys go where GPUI's focus is (`set_keys`); the stills drawn for covered slots that aren't
+/// any more leave GPUI's atlas.
+pub fn sweep() -> impl IntoElement {
+    gpui::deferred(
+        canvas(
+            |_, _, _| (),
+            |_, _, window, _| {
+                imp::end();
+                for image in imp::take_drops() {
+                    let _ = window.drop_image(image);
+                }
+            },
+        )
+        .absolute()
+        .size_0(),
+    )
+    .with_priority(usize::MAX)
+}
+
+/// Whether the slot `id` is under a cover now (its view off the window, its still drawn): for tests and the trace.
+pub fn is_covered(id: &str) -> bool {
+    imp::is_covered(id)
+}
+
+/// Whether the slot `id` has GPUI's focus, as its screen draws: its view takes AppKit's keys (a video's Space, arrows,
+/// J/K/L) while it has, and gives them back to GPUI's view once it hasn't.
+pub fn set_keys(id: &str, on: bool) {
+    imp::set_keys(id, on)
+}
+
+/// Whether the slot `id`'s view has AppKit's keys now: for tests and the trace.
+pub fn has_keys(id: &str) -> bool {
+    imp::has_keys(id)
+}
+
+/// The slot with GPUI's focus, as its screen last drew (its view takes AppKit's keys): for tests and the trace.
+pub fn keys_slot() -> Option<String> {
+    imp::keys_slot()
+}
+
+/// Ready once the slot `id`'s view is clicked (a click on a Mac view never reaches GPUI): its screen gives it the focus.
+pub async fn clicked(id: &str) {
+    imp::clicked(id).await
+}
+
+/// A video slot's player: whether it's playing (None: no player there).
+pub fn playing(id: &str) -> Option<bool> {
+    imp::playing(id)
+}
+
+/// Presses the slot `id`'s view as a click on it does: AppKit's keys go to it, and its screen hears of the click
+/// (`clicked`). For checks in a real window; a person's click comes through AppKit.
+pub fn press(id: &str) {
+    imp::press(id)
+}
+
+/// Takes the slot `id` off the window now, its player stopped (its screen is gone).
+pub fn forget(id: &str) {
+    imp::forget(id)
+}
+
+/// The slots on the window now, shown or not: for tests and the trace.
+pub fn slots() -> Vec<String> {
+    imp::slots()
 }
 
 /// Finds the window's view, once, when it opens.
@@ -140,9 +238,35 @@ pub async fn pinches() -> Vec<Pinch> {
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use super::*;
-    pub fn place(_: &str, _: &Content, _: gpui::Bounds<gpui::Pixels>, _: gpui::Bounds<gpui::Pixels>) {}
-    pub fn start() {}
+    pub fn place(_: &str, _: &Content, _: gpui::Bounds<gpui::Pixels>, _: gpui::Bounds<gpui::Pixels>) -> Option<Covered> {
+        None
+    }
+    pub fn cover(_: gpui::Bounds<gpui::Pixels>) {}
+    pub fn take_drops() -> Vec<Arc<RenderImage>> {
+        vec![]
+    }
+    pub fn is_covered(_: &str) -> bool {
+        false
+    }
     pub fn end() {}
+    pub fn set_keys(_: &str, _: bool) {}
+    pub fn has_keys(_: &str) -> bool {
+        false
+    }
+    pub fn keys_slot() -> Option<String> {
+        None
+    }
+    pub async fn clicked(_: &str) {
+        std::future::pending().await
+    }
+    pub fn forget(_: &str) {}
+    pub fn playing(_: &str) -> Option<bool> {
+        None
+    }
+    pub fn press(_: &str) {}
+    pub fn slots() -> Vec<String> {
+        vec![]
+    }
     pub fn attach(_: &Window) {}
     pub fn time(_: &str) -> Option<f64> {
         None
@@ -172,12 +296,22 @@ mod imp {
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
-    use objc2::{Message, sel};
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType, NSView, NSWorkspace};
+    use objc2::{Message, msg_send, sel};
+    use objc2_av_foundation::AVPlayerItemVideoOutput;
+    use objc2_core_foundation::{CFRetained, CFString};
+    use objc2_core_video::{
+        CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
+        CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVPixelBufferPixelFormatTypeKey,
+        kCVPixelFormatType_32BGRA,
+    };
+    use objc2_app_kit::{
+        NSBitmapFormat, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType, NSResponder, NSView, NSWindow,
+        NSWorkspace,
+    };
     use objc2_av_foundation::{AVPlayer, AVPlayerLayer};
     use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
     use objc2_core_media::CMTime;
-    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
+    use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_pdf_kit::{PDFDocument, PDFView};
     use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
     use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
@@ -198,6 +332,11 @@ mod imp {
         zoom: zoom::ImageZoom,
         stamp: u64,
         last: Option<([f32; 4], [f32; 4])>,
+        /// a video's frames as its player decodes them, for the still drawn while it's covered (AVPlayerItemVideoOutput)
+        output: Option<Retained<AVPlayerItemVideoOutput>>,
+        /// under a cover: the frame it showed and where, from its box's top left (none: it had none to give)
+        covered: bool,
+        still: Option<(Arc<RenderImage>, [f32; 4])>,
     }
 
     thread_local! {
@@ -214,6 +353,252 @@ mod imp {
         static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
         static DRAG: RefCell<Option<(String, NSPoint)>> = const { RefCell::new(None) };
         static PAGE_SCROLLED: Cell<bool> = const { Cell::new(false) };
+        /// the slot with GPUI's focus (its view takes AppKit's keys), as its screen last drew
+        static KEYS: RefCell<Option<String>> = const { RefCell::new(None) };
+        /// the slots clicked and not yet answered, and who waits for each
+        static CLICKS: RefCell<HashMap<String, (bool, Option<std::task::Waker>)>> = RefCell::new(HashMap::new());
+        /// what GPUI lays out over the slots this frame (`cover`), and the stills done with, for GPUI's atlas to let go
+        static COVERS: RefCell<Vec<gpui::Bounds<gpui::Pixels>>> = const { RefCell::new(Vec::new()) };
+        static DROPS: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn cover(bounds: gpui::Bounds<gpui::Pixels>) {
+        COVERS.with(|c| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.push(bounds);
+            }
+        });
+    }
+
+    pub fn take_drops() -> Vec<Arc<RenderImage>> {
+        DROPS.with(|d| d.try_borrow_mut().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default())
+    }
+
+    fn drop_still(slot: &mut Slot) {
+        if let Some((image, _)) = slot.still.take() {
+            DROPS.with(|d| d.borrow_mut().push(image));
+        }
+    }
+
+    pub fn is_covered(id: &str) -> bool {
+        SLOTS.with(|s| s.try_borrow().ok().is_some_and(|s| s.get(id).is_some_and(|sl| sl.covered)))
+    }
+
+    /// The frame a video's player shows now, in BGRA, from the output on its item: None before it's decoded one.
+    fn frame_of(output: &AVPlayerItemVideoOutput, player: &AVPlayer) -> Option<Arc<RenderImage>> {
+        let t = unsafe { player.currentTime() };
+        let buf: *mut CVPixelBuffer =
+            unsafe { msg_send![output, copyPixelBufferForItemTime: t, itemTimeForDisplay: std::ptr::null_mut::<CMTime>()] };
+        // SAFETY: a copy: ours to release
+        let pixels: CFRetained<CVPixelBuffer> = unsafe { CFRetained::from_raw(NonNull::new(buf)?) };
+        if unsafe { CVPixelBufferLockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly) } != 0 {
+            return None;
+        }
+        let (w, h, row) = (CVPixelBufferGetWidth(&pixels), CVPixelBufferGetHeight(&pixels), CVPixelBufferGetBytesPerRow(&pixels));
+        let base = CVPixelBufferGetBaseAddress(&pixels) as *const u8;
+        let data = (!base.is_null() && w > 0 && h > 0 && row >= w * 4).then(|| {
+            let mut data = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                // SAFETY: locked, and each row holds `row` bytes, of which the first w × 4 are the picture's
+                data.extend_from_slice(unsafe { std::slice::from_raw_parts(base.add(y * row), w * 4) });
+            }
+            data
+        });
+        unsafe { CVPixelBufferUnlockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly) };
+        let image = image::RgbaImage::from_raw(w as u32, h as u32, data?)?;
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+    }
+
+    /// A view as it draws itself (a PDF's, Quick Look's), in BGRA at the window's scale: None when AppKit gives no
+    /// 8-bit RGBA picture of it.
+    fn picture_of(v: &NSView) -> Option<Arc<RenderImage>> {
+        let r = v.bounds();
+        let rep = v.bitmapImageRepForCachingDisplayInRect(r)?;
+        v.cacheDisplayInRect_toBitmapImageRep(r, &rep);
+        let (w, h, row) = (rep.pixelsWide(), rep.pixelsHigh(), rep.bytesPerRow());
+        if rep.bitsPerPixel() != 32 || rep.bitmapFormat().contains(NSBitmapFormat::AlphaFirst) || w <= 0 || h <= 0 {
+            return None;
+        }
+        let (w, h, row) = (w as usize, h as usize, row as usize);
+        let base = rep.bitmapData() as *const u8;
+        if base.is_null() || row < w * 4 {
+            return None;
+        }
+        let mut data = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            // SAFETY: the rep's own bytes, `row` to a row
+            data.extend_from_slice(unsafe { std::slice::from_raw_parts(base.add(y * row), w * 4) });
+        }
+        for px in data.chunks_exact_mut(4) {
+            px.swap(0, 2); // RGBA → GPUI's BGRA
+        }
+        let image = image::RgbaImage::from_raw(w as u32, h as u32, data)?;
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+    }
+
+    /// What a slot showed as a cover came over it, and where in its box (from the top left): a video's frame where its
+    /// picture is (zoomed as it was), else the whole view.
+    fn still_of(slot: &Slot) -> Option<(Arc<RenderImage>, [f32; 4])> {
+        match (&slot.video, &slot.player, &slot.output) {
+            (Some(v), Some(p), Some(o)) => {
+                let image = frame_of(o, p)?;
+                let (fit, bx) = unsafe { video_geometry(v) };
+                if fit.0 <= 0. || fit.1 <= 0. {
+                    return None;
+                }
+                let (x, y, w, h) = slot.zoom.rect(fit, bx);
+                Some((image, [x, y, w, h]))
+            }
+            _ => {
+                let b = slot.child.bounds().size;
+                Some((picture_of(&slot.child)?, [0., 0., b.width as f32, b.height as f32]))
+            }
+        }
+    }
+
+    /// whether the window's first responder is `v` or a view inside it
+    fn is_responder(w: &NSWindow, v: &NSView) -> bool {
+        w.firstResponder().is_some_and(|r: Retained<NSResponder>| {
+            let any: &AnyObject = &r;
+            any.downcast_ref::<NSView>().is_some_and(|view| std::ptr::eq(view, v) || view.isDescendantOf(v))
+        })
+    }
+
+    pub fn set_keys(id: &str, on: bool) {
+        let changed = KEYS.with(|k| {
+            let Ok(mut k) = k.try_borrow_mut() else { return false };
+            let was = k.clone();
+            if on {
+                *k = Some(id.to_string());
+            } else if k.as_deref() == Some(id) {
+                *k = None;
+            }
+            *k != was
+        });
+        if changed {
+            route_keys();
+        }
+    }
+
+    pub fn keys_slot() -> Option<String> {
+        KEYS.with(|k| k.borrow().clone())
+    }
+
+    pub fn has_keys(id: &str) -> bool {
+        PARENT.with(|p| {
+            let p = p.try_borrow().ok()?;
+            let w = p.as_ref()?.window()?;
+            SLOTS.with(|s| Some(s.try_borrow().ok()?.get(id).is_some_and(|sl| is_responder(&w, &sl.child))))
+        })
+        .unwrap_or(false)
+    }
+
+    /// AppKit's keys where GPUI's focus is: the slot with it (shown) is the first responder; with none, a slot's view
+    /// that has them gives them back to GPUI's view. A terminal's or a web page's keys are left alone.
+    fn route_keys() {
+        if mtm().is_none() {
+            return;
+        }
+        let want = KEYS.with(|k| k.try_borrow().ok().and_then(|k| k.clone()));
+        PARENT.with(|p| {
+            let Ok(p) = p.try_borrow() else { return };
+            let Some(parent) = p.as_ref() else { return };
+            let Some(w) = parent.window() else { return };
+            SLOTS.with(|s| {
+                let Ok(s) = s.try_borrow() else { return };
+                match want.as_deref().and_then(|id| s.get(id)).filter(|sl| !sl.container.isHidden()) {
+                    Some(sl) => {
+                        if !is_responder(&w, &sl.child) {
+                            w.makeFirstResponder(Some(&sl.child));
+                        }
+                    }
+                    None => {
+                        if s.values().any(|sl| is_responder(&w, &sl.container)) {
+                            w.makeFirstResponder(Some(parent));
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    /// A press on a slot's view (any of them: a video, a PDF, Quick Look's), for `clicked`.
+    fn note_click(e: &NSEvent) {
+        let Some(Some(id)) = under(e, true) else { return };
+        clicked_now(id);
+    }
+
+    fn clicked_now(id: String) {
+        let waiting = CLICKS.with(|c| {
+            let mut c = c.try_borrow_mut().ok()?;
+            let w = c.entry(id).or_default();
+            w.0 = true;
+            w.1.take()
+        });
+        if let Some(w) = waiting {
+            w.wake();
+        }
+    }
+
+    /// Ready once its slot's been clicked.
+    struct Clicked(String);
+
+    impl std::future::Future for Clicked {
+        type Output = ();
+
+        fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+            CLICKS.with(|c| {
+                let mut c = c.borrow_mut();
+                let w = c.entry(self.0.clone()).or_default();
+                if std::mem::take(&mut w.0) {
+                    std::task::Poll::Ready(())
+                } else {
+                    w.1 = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            })
+        }
+    }
+
+    pub async fn clicked(id: &str) {
+        Clicked(id.to_string()).await
+    }
+
+    pub fn forget(id: &str) {
+        let gone = SLOTS.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.remove(id)));
+        if let Some(slot) = gone {
+            remove(&slot);
+        }
+        CLICKS.with(|c| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.remove(id);
+            }
+        });
+        set_keys(id, false);
+    }
+
+    pub fn slots() -> Vec<String> {
+        SLOTS.with(|s| s.try_borrow().map(|s| s.keys().cloned().collect()).unwrap_or_default())
+    }
+
+    pub fn playing(id: &str) -> Option<bool> {
+        SLOTS.with(|s| s.try_borrow().ok()?.get(id)?.player.as_ref().map(|p| unsafe { p.rate() } != 0.))
+    }
+
+    pub fn press(id: &str) {
+        let shown = PARENT.with(|p| {
+            let p = p.try_borrow().ok()?;
+            let w = p.as_ref()?.window()?;
+            SLOTS.with(|s| {
+                let s = s.try_borrow().ok()?;
+                let sl = s.get(id).filter(|sl| !sl.container.isHidden())?;
+                w.makeFirstResponder(Some(&sl.child));
+                Some(())
+            })
+        });
+        if shown.is_some() {
+            clicked_now(id.to_string());
+        }
     }
 
     pub fn set_page_scrolled(scrolled: bool) {
@@ -264,6 +649,15 @@ mod imp {
                         }
                         zoomed
                     }
+                    // a key goes where GPUI's focus is, whatever AppKit's first responder was left as (VEL-147)
+                    NSEventType::KeyDown | NSEventType::KeyUp => {
+                        route_keys();
+                        false
+                    }
+                    NSEventType::LeftMouseDown => {
+                        note_click(ev);
+                        pressed(ev)
+                    }
                     _ => pressed(ev),
                 };
                 if taken { std::ptr::null_mut() } else { e.as_ptr() }
@@ -272,7 +666,9 @@ mod imp {
                 | NSEventMask::Magnify
                 | NSEventMask::LeftMouseDown
                 | NSEventMask::LeftMouseDragged
-                | NSEventMask::LeftMouseUp;
+                | NSEventMask::LeftMouseUp
+                | NSEventMask::KeyDown
+                | NSEventMask::KeyUp;
             *m.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
         });
     }
@@ -323,9 +719,9 @@ mod imp {
         Pinches.await
     }
 
-    /// The slot whose PDF or video shows under an event, in the slots' window: Some(None) over neither, None out of
-    /// that window (or while the slots are being placed).
-    fn under(e: &NSEvent) -> Option<Option<String>> {
+    /// The slot whose PDF or video (`any`: or Quick Look's view) shows under an event, in the slots' window: Some(None)
+    /// over none, None out of that window (or while the slots are being placed).
+    fn under(e: &NSEvent, any: bool) -> Option<Option<String>> {
         let m = mtm()?;
         PARENT.with(|p| {
             let p = p.try_borrow().ok()?;
@@ -337,7 +733,7 @@ mod imp {
             SLOTS.with(|s| {
                 let s = s.try_borrow().ok()?;
                 let hit = s.iter().find(|(_, sl)| {
-                    (sl.pdf.is_some() || sl.video.is_some())
+                    (any || sl.pdf.is_some() || sl.video.is_some())
                         && !sl.container.isHidden()
                         && contains(sl.container.frame(), at)
                 });
@@ -369,7 +765,7 @@ mod imp {
     /// a PDF at the pointer (a scroll scrolls it); a video zooms at the pointer or pans as an image does. A zoom doesn't
     /// coast. Anything else goes on. True: taken.
     fn scrolled(e: &NSEvent) -> bool {
-        let Some(hit) = under(e) else { return false };
+        let Some(hit) = under(e, false) else { return false };
         let phase = e.phase();
         let phase = if phase.contains(NSEventPhase::Began) || phase.contains(NSEventPhase::MayBegin) {
             Phase::Started
@@ -441,7 +837,7 @@ mod imp {
 
     /// A pinch over a video that can zoom: zoomed at the pointer (true: taken).
     fn pinched_video(e: &NSEvent) -> bool {
-        let Some(Some(id)) = under(e) else { return false };
+        let Some(Some(id)) = under(e, false) else { return false };
         let Some((_, Some(v), z)) = views(&id) else { return false };
         unsafe {
             if !can_zoom(&v) {
@@ -459,7 +855,7 @@ mod imp {
     fn pressed(e: &NSEvent) -> bool {
         match e.r#type() {
             NSEventType::LeftMouseDown => {
-                let Some(Some(id)) = under(e) else { return false };
+                let Some(Some(id)) = under(e, false) else { return false };
                 let Some((_, Some(v), z)) = views(&id) else { return false };
                 if !z.zoomed_in() || !unsafe { on_picture(&v, e) } {
                     return false;
@@ -680,19 +1076,48 @@ mod imp {
         }
     }
 
+    /// Off the window, its player stopped. AppKit's keys, if it had them, go back to GPUI's view first: taken off with
+    /// them, the window itself would have them, and nothing would answer a key.
     fn remove(slot: &Slot) {
         if let Some(p) = &slot.player {
             unsafe { p.pause() };
         }
+        if let Some((image, _)) = &slot.still {
+            DROPS.with(|d| d.borrow_mut().push(image.clone()));
+        }
+        if let (Some(w), Some(parent)) = (slot.container.window(), unsafe { slot.container.superview() })
+            && is_responder(&w, &slot.container)
+        {
+            w.makeFirstResponder(Some(&parent));
+        }
         slot.container.removeFromSuperview();
     }
 
-    pub fn place(id: &str, content: &Content, bounds: gpui::Bounds<gpui::Pixels>, clip: gpui::Bounds<gpui::Pixels>) {
-        let Some(m) = mtm() else { return };
+    /// A video's frames as its player decodes them, in BGRA, kept for a still (AVPlayerItemVideoOutput on its item).
+    fn video_output(player: &AVPlayer) -> Option<Retained<AVPlayerItemVideoOutput>> {
+        unsafe {
+            let key: &NSString = &*(kCVPixelBufferPixelFormatTypeKey as *const CFString as *const NSString);
+            let bgra = NSNumber::numberWithUnsignedInt(kCVPixelFormatType_32BGRA);
+            let value: &AnyObject = &bgra;
+            let attrs = NSDictionary::<NSString, AnyObject>::from_slices(&[key], &[value]);
+            let out = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(<AVPlayerItemVideoOutput as objc2::AnyThread>::alloc(), Some(&attrs));
+            player.currentItem()?.addOutput(&out);
+            Some(out)
+        }
+    }
+
+    pub fn place(
+        id: &str,
+        content: &Content,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        clip: gpui::Bounds<gpui::Pixels>,
+    ) -> Option<Covered> {
+        let m = mtm()?;
         let frame = FRAME.with(|f| f.get());
+        let covers = COVERS.with(|c| c.try_borrow().map(|c| c.clone()).unwrap_or_default());
         PARENT.with(|p| {
             let p = p.borrow();
-            let Some(parent) = p.as_ref() else { return };
+            let parent = p.as_ref()?;
             SLOTS.with(|s| {
                 let mut s = s.borrow_mut();
                 if s.get(id).is_some_and(|sl| sl.content != *content)
@@ -702,16 +1127,53 @@ mod imp {
                 }
                 let slot = s.entry(id.to_string()).or_insert_with(|| {
                     let (child, player, pdf, video) = make(content, m);
+                    let output = player.as_deref().and_then(video_output);
                     let container = NSView::initWithFrame(m.alloc(), rect([0., 0., 1., 1.]));
                     container.setClipsToBounds(true);
                     container.addSubview(&child);
                     parent.addSubview(&container);
                     let zoom = zoom::ImageZoom::default();
-                    Slot { content: content.clone(), container, child, player, pdf, video, zoom, stamp: 0, last: None }
+                    Slot {
+                        content: content.clone(),
+                        container,
+                        child,
+                        player,
+                        pdf,
+                        video,
+                        zoom,
+                        stamp: 0,
+                        last: None,
+                        output,
+                        covered: false,
+                        still: None,
+                    }
                 });
                 slot.stamp = frame;
                 let ph = parent.bounds().size.height as f32;
-                match frames(bounds, clip, ph, parent.isFlipped()) {
+                let fr = frames(bounds, clip, ph, parent.isFlipped());
+                // under something GPUI draws over it: off the window, the frame it showed drawn in its place (VEL-147)
+                if fr.is_some() && covered(bounds.intersect(&clip), &covers) {
+                    if !slot.covered {
+                        slot.covered = true;
+                        slot.still = still_of(slot);
+                    }
+                    if !slot.container.isHidden() {
+                        slot.container.setHidden(true);
+                    }
+                    let at = |r: [f32; 4]| {
+                        gpui::Bounds::new(
+                            gpui::point(bounds.origin.x + gpui::px(r[0]), bounds.origin.y + gpui::px(r[1])),
+                            gpui::size(gpui::px(r[2]), gpui::px(r[3])),
+                        )
+                    };
+                    let still = slot.still.as_ref().map(|(image, r)| (image.clone(), at(*r)));
+                    return Some(Covered { still, black: slot.video.is_some() });
+                }
+                if slot.covered {
+                    slot.covered = false;
+                    drop_still(slot);
+                }
+                match fr {
                     None => {
                         if !slot.container.isHidden() {
                             slot.container.setHidden(true);
@@ -743,26 +1205,32 @@ mod imp {
                         }
                     }
                 }
-            });
-        });
+                None
+            })
+        })
     }
 
-    pub fn start() {
-        FRAME.with(|f| f.set(f.get() + 1));
-    }
-
+    /// The window's frame is drawn: a slot it didn't paint (its panel closed, its screen left, its file not one a
+    /// Mac view shows) is taken out of the window and its player stopped; the keys go where GPUI's focus is.
     pub fn end() {
         let frame = FRAME.with(|f| f.get());
-        SLOTS.with(|s| {
-            // gone this frame: taken out of the window, its player stopped (a new file in the slot makes a new one)
-            s.borrow_mut().retain(|_, slot| {
-                let keep = slot.stamp == frame;
-                if !keep {
-                    remove(slot);
-                }
-                keep
-            });
+        // (who waits for a slot's clicks waits on: its screen may paint it again)
+        let gone: Vec<Slot> = SLOTS.with(|s| {
+            let Ok(mut s) = s.try_borrow_mut() else { return vec![] };
+            let stale: Vec<String> = s.iter().filter(|(_, sl)| sl.stamp != frame).map(|(id, _)| id.clone()).collect();
+            stale.iter().filter_map(|id| s.remove(id)).collect()
         });
+        for slot in &gone {
+            remove(slot);
+        }
+        // the next frame's overlays count again as they're laid out
+        COVERS.with(|c| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.clear();
+            }
+        });
+        FRAME.with(|f| f.set(frame.wrapping_add(1)));
+        route_keys();
     }
 
     /// A zoom key on a video slot that shows: stepped about its middle (true even when its picture can't zoom: the key

@@ -981,6 +981,7 @@ impl Root {
                             .id("row-menu")
                             .occlude()
                             .relative()
+                            .children(crate::terminals::Terminals::cover())
                             .child(track(&self.rects, A_ROW_MENU))
                             .min_w(pt(160.))
                             .p(pt(Space::XS))

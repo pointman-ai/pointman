@@ -270,9 +270,18 @@ mod mac {
             Some(next_terminal::sweep().into_any_element())
         }
 
-        /// For an element drawn over the panels (a menu): a terminal under it is masked out there.
+        /// For an element drawn over the panels (a menu): a terminal under it is masked out there, and a file's Mac
+        /// view (a video's player) comes off, its frame drawn in its place (VEL-147).
         pub fn cover() -> Option<AnyElement> {
-            Some(next_terminal::cover().into_any_element())
+            use gpui::{ParentElement, Styled};
+            Some(
+                gpui::div()
+                    .absolute()
+                    .inset_0()
+                    .child(next_terminal::cover())
+                    .child(next_files::native::cover())
+                    .into_any_element(),
+            )
         }
 
         #[cfg(test)]
@@ -422,7 +431,9 @@ mod elsewhere {
             None
         }
         pub fn cover() -> Option<AnyElement> {
-            None
+            // a file's Mac view (a video's player) under it comes off (VEL-147)
+            use gpui::IntoElement;
+            Some(next_files::native::cover().into_any_element())
         }
     }
 

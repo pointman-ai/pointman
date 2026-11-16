@@ -437,7 +437,8 @@ impl Root {
                 .anchor(Corner::TopRight)
                 .position(point(at.x, at.y + px(4.)))
                 .snap_to_window_with_margin(Edges::all(px(8.)))
-                .child(card)
+                // a file's Mac view under it comes off while it's up (VEL-147)
+                .child(gpui::div().relative().child(card).children(crate::terminals::Terminals::cover()))
                 .into_any_element(),
             None => super::sheets::over_window(&p, card).into_any_element(),
         })
