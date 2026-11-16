@@ -2084,6 +2084,9 @@ pub struct FixtureBoard {
     sprints: Vec<Sprint>,
     context: Vec<(String, ListPostsResponse)>, // (thread id, its activity and linked)
     next_post: u64,
+    /// VEL-160: the threads waiting on you (Needs you, Today's Waiting on you), kept as core keeps them: reading a
+    /// thread leaves them; answering its decision takes it off. None: the threads with a mention, as the fixture's made
+    needs: Option<Vec<String>>,
     /// the telemetry board's layout once it's been changed
     layout: Option<Vec<pb::PanelPlace>>,
     /// when the fixture was made: its live trace is live from then
@@ -2468,6 +2471,8 @@ impl FixtureBoard {
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
             lists: Default::default(), sidebar: Default::default(),
+            // VEL-160's
+            needs: None,
             machines: Default::default(), controlled: controlled_from_env(), screen: pane_control::FixtureScreen::from_env(), today_unread: false, status_lines: Default::default(), presence: Default::default(), thread_runs: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), terminals_off: false, searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
             reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
@@ -2633,10 +2638,16 @@ fn block_path(blocks: &[Value], name: &str) -> Option<String> {
 pub const FIXTURE_MOST: usize = 100 << 20;
 
 impl FixtureBoard {
-    /// A thread's newest post as Today's card says it: its id, its author, its first line, where it is, and when.
+    /// A Waiting on you card's post as the card says it (its id, its author, its first line, where it is, and when),
+    /// picked as core's today.py picks it, from what's waiting: the thread's newest open decision, in its main stream
+    /// or a side thread, else its newest post. VEL-160: it was always the newest main-stream post, so a card for a
+    /// decision in a side thread showed "Thanks." and its link missed the decision.
     fn last_post(&self, thread: &str) -> Option<today::CardPost> {
         let (_, posts) = self.posts.iter().find(|(t, _)| t == thread)?;
-        let p = posts.last()?;
+        let sides = self.sides.iter().filter(|(t, _, _)| t == thread).flat_map(|(_, _, replies)| replies.iter());
+        let open = |p: &&Post| posts::open_decision(p).is_some();
+        let at = |p: &&Post| p.created_at.as_option().map(|t| (t.seconds, t.nanos)).unwrap_or_default();
+        let p = posts.iter().chain(sides).filter(open).max_by_key(at).or(posts.last())?;
         let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
         let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
         // where it is, as a card says it: #its-channel, or DM
@@ -2725,6 +2736,37 @@ impl FixtureBoard {
             self.side_reply(thread, root, post);
         }
         self.changes += 1;
+    }
+
+    /// Whether `t` is waiting on you (Needs you): kept once a thread's read or a decision answered (VEL-160), else its
+    /// mentions, as the fixture's made.
+    fn waiting(&self, t: &Thread) -> bool {
+        match &self.needs {
+            Some(n) => n.contains(&t.id),
+            None => t.mentions > 0,
+        }
+    }
+
+    /// Needs you's threads from now on: as they are, kept apart from the counts that reading zeroes (VEL-160).
+    pub(crate) fn needs_kept(&mut self) -> &mut Vec<String> {
+        if self.needs.is_none() {
+            self.needs = Some(self.threads.iter().filter(|(_, t)| t.mentions > 0).map(|(_, t)| t.id.clone()).collect());
+        }
+        self.needs.get_or_insert_default()
+    }
+
+    /// A decision in `thread`'s main stream, its newest post: `who` asks you to pick one of `options` (the first their
+    /// pick), with `words` saying why, as an agent's Ask block (VEL-160). Its post's id.
+    pub fn add_ask(&mut self, thread: &str, who: &str, words: &str, options: &[&str]) -> String {
+        self.next_post += 1;
+        let id = format!("post_{}", self.next_post);
+        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+            "createdAt": "2026-11-16T08:40:00Z", "blocks": [
+                {"id": format!("block_{}", self.next_post), "text": {"markdown": words}},
+                {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
+                    "decides": [{"id": "mem_2", "name": "james"}], "choice": {"options": options, "pick": 1}}}]}));
+        self.arrive(post);
+        id
     }
 
     /// A decision in `root`'s side thread in `thread`: `who` asks you to pick one of `options` (the first their pick),
@@ -2964,7 +3006,7 @@ impl Board for FixtureBoard {
     }
 
     fn needs_you(&self) -> Vec<Thread> {
-        self.threads.iter().filter(|(_, t)| t.mentions > 0).map(|(_, t)| t.clone()).collect()
+        self.threads.iter().filter(|(_, t)| self.waiting(t)).map(|(_, t)| t.clone()).collect()
     }
 
     fn tasks(&self, project: &str) -> Vec<Task> {
@@ -3859,6 +3901,8 @@ impl Board for FixtureBoard {
     }
 
     fn read(&mut self, thread: &str) {
+        // VEL-160: what's waiting on you stays, as core keeps it: reading a thread zeroes its counts only
+        self.needs_kept();
         for (c, t) in self.threads.iter_mut() {
             if t.id == thread && (t.unread > 0 || t.mentions > 0) {
                 let (u, m) = (t.unread, t.mentions);
@@ -4097,7 +4141,11 @@ impl Board for FixtureBoard {
     }
 
     fn needs_items(&self) -> Vec<notify::Item> {
-        self.notify_needs().into_iter().filter(|i| self.needs_shown(&i.post)).collect()
+        // VEL-160: a decision answered leaves its row too
+        self.notify_needs()
+            .into_iter()
+            .filter(|i| self.needs_shown(&i.post) && self.threads.iter().any(|(_, t)| t.id == i.thread && self.waiting(t)))
+            .collect()
     }
 
     fn need_records(&self) -> Option<Vec<notify::Record>> {
@@ -4782,10 +4830,45 @@ mod tests {
         assert!(before.inbox_unread > 0 && before.needs_you > 0);
         b.read("thr_28818");
         let after = b.counts();
-        assert_eq!(after.needs_you, before.needs_you - 1);
+        // what's waiting on you stays, as core keeps it: only answering takes it off (VEL-160)
+        assert_eq!((after.needs_you, after.today_waiting), (before.needs_you, before.today_waiting));
+        assert!(b.needs_you().iter().any(|t| t.id == "thr_28818"));
         assert_eq!(after.inbox_unread, before.inbox_unread - 2);
         let ch = b.channels().into_iter().find(|c| c.id == "ch_2").unwrap();
         assert_eq!(ch.mentions, 0);
+    }
+
+    /// VEL-160: Waiting on you's card for a thread with a decision in a side thread is the decision's, as core's is:
+    /// who asks, the question, and a link to it (it was the thread's last main-stream post)
+    #[test]
+    fn a_cards_post_is_the_decision_waiting_even_in_a_side_thread() {
+        let mut b = FixtureBoard::new();
+        let root = b.posts("thr_35001")[0].id.clone();
+        b.add_side("thr_35001", &root, 1, "velocity", |_| "Same build on the m4.".into());
+        let ask = b.add_side_ask("thr_35001", &root, "loupe", "**Which build goes on the m4 tonight?**", &["This one", "Wait"]);
+        let card = b.last_post("thr_35001").unwrap();
+        assert_eq!((card.id.as_str(), card.author.as_str(), card.text.as_str()), (ask.as_str(), "loupe", "**Which build goes on the m4 tonight?**"));
+        // answered, the card's the thread's last post again
+        b.answer_ask(&ask, Some(1), None).unwrap();
+        assert_ne!(b.last_post("thr_35001").unwrap().id, ask);
+    }
+
+    /// VEL-160: a decision waits on you, its thread read or not, until it's answered: then its thread leaves Needs you,
+    /// with its row and the counts
+    #[test]
+    fn a_decision_waits_on_you_until_its_answered_not_until_its_read() {
+        let mut b = FixtureBoard::new();
+        let before = b.counts();
+        let ask = b.add_ask("thr_35001", "loupe", "Which build goes on the m4?", &["This one", "Wait"]);
+        assert!(b.needs_items().iter().any(|i| i.post == ask), "its Needs you row");
+        b.read("thr_35001");
+        assert!(b.needs_you().iter().any(|t| t.id == "thr_35001"), "read, still waiting on you");
+        assert!(b.needs_items().iter().any(|i| i.post == ask), "its row stays");
+        assert_eq!(b.counts().needs_you, before.needs_you);
+        b.answer_ask(&ask, Some(1), None).unwrap();
+        assert!(b.needs_you().iter().all(|t| t.id != "thr_35001"), "answered: off Needs you");
+        assert!(b.needs_items().iter().all(|i| i.thread != "thr_35001"), "and its row");
+        assert_eq!(b.counts().needs_you, before.needs_you - 1);
     }
 
     #[test]

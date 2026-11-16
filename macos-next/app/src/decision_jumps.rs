@@ -114,6 +114,34 @@ fn a_cards_decision_in_a_side_thread_opens_the_side_thread_at_it(cx: &mut TestAp
     assert!(keys_in_side(&root, cx, &side_root), "the keys on it, in the side thread's posts");
 }
 
+/// The same from a card whose thread isn't open yet (Waiting on you's second: Today opens its first as it starts, and
+/// reading it takes it out of Waiting on you): its thread opens in place of the open one, with the side thread at the
+/// decision and the keys on it, and Today stays.
+#[gpui::test]
+fn a_card_for_a_thread_not_open_yet_opens_it_at_its_side_threads_decision(cx: &mut TestAppContext) {
+    let (mut thread, mut side_root, mut ask) = (String::new(), String::new(), String::new());
+    let board = next_board::fixture_with(|b| {
+        thread = b.needs_you()[1].id.clone();
+        side_root = b.posts(&thread)[0].id.clone();
+        b.add_side(&thread, &side_root, 2, "velocity", |i| format!("reply {i}"));
+        ask = b.add_side_ask(&thread, &side_root, "loupe", "Which build goes on the m4?", &["This one", "Wait"]);
+    });
+    let (root, cx) = today(board, cx);
+    let first = cards(&root, cx)[0].clone();
+    assert_ne!(first, thread, "a card after the first");
+    assert!(cards(&root, cx).contains(&thread), "its card is on Today");
+    assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(first), "the first card's thread is the open one");
+    click_card(&root, cx, &card_link(&thread, &ask));
+    root.read_with(cx, |r, _| {
+        assert_eq!(r.place, Place::Today, "Today stays");
+        assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "the card's thread beside it, in place of the first's");
+        assert_eq!(r.status, "", "nothing to say");
+        assert_eq!(r.area, Area::Thread);
+    });
+    assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask.clone()))], "its side thread, at the decision");
+    assert!(keys_in_side(&root, cx, &side_root), "the keys on it, in the side thread's posts");
+}
+
 /// A card whose decision is in the main stream: its thread open with the decision selected, the keys on it, and no
 /// side thread. A post not yet in the thread's posts (a live board still reading them) waits for them, then lands.
 #[gpui::test]
@@ -219,4 +247,62 @@ fn the_rings_open_their_panels_whose_rows_open_at_the_post(cx: &mut TestAppConte
     assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask))], "its side thread, at the decision");
     assert!(keys_in_side(&root, cx, &side_root), "the keys on it");
     assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "");
+}
+
+/// VEL-160: a decision stays waiting on you once its thread is read, as core keeps it (only answering it, or Done,
+/// takes it off): its card on Today, its row in Needs you and the counts stay, and its card, clicked again after
+/// another thread, goes the card's way, Today staying. They all went as its thread opened, so a read thread's card
+/// went the link's way, which swaps Today for the thread's channel when the thread isn't the open one. Answered, they go.
+#[gpui::test]
+fn a_decision_stays_waiting_on_you_once_its_thread_is_read_until_its_answered(cx: &mut TestAppContext) {
+    let (mut thread, mut ask) = (String::new(), String::new());
+    let board = next_board::fixture_with(|b| {
+        // Needs you's row is the DM's decision (notify_needs): Waiting on you's second card
+        thread = b.needs_you()[1].id.clone();
+        ask = b.add_ask(&thread, "loupe", "Which build goes on the m4 tonight?", &["This one", "Wait"]);
+    });
+    let before = board.borrow().counts();
+    let (root, cx) = today(board, cx);
+    let first = cards(&root, cx)[0].clone();
+    // Today opened its first card's thread as it started, which read it: it's still waiting on you
+    let waiting = |root: &Entity<Root>, cx: &mut VisualTestContext, t: &str| {
+        root.read_with(cx, |r, _| r.board.borrow().needs_you().iter().any(|x| x.id == t))
+    };
+    assert!(waiting(&root, cx, &first), "the first card's thread, read as Today opened it, still waits on you");
+    // its card: its thread opens at the decision, which reads it
+    click_card(&root, cx, &card_link(&thread, &ask));
+    assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some(thread.as_str()));
+    root.read_with(cx, |r, _| {
+        let b = r.board.borrow();
+        let t = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread).expect("its thread");
+        assert_eq!((t.unread, t.mentions), (0, 0), "read");
+        let now = b.counts();
+        assert_eq!((now.needs_you, now.today_waiting), (before.needs_you, before.today_waiting), "the counts waiting on you stay");
+        assert!(b.needs_items().iter().any(|i| i.post == ask), "its row in Needs you stays");
+    });
+    assert!(waiting(&root, cx, &thread), "it still waits on you");
+    // the window's lists drawn again from the board, as any change does: both cards stay
+    root.update(cx, |r, cx| r.sync_board(cx));
+    assert!(cards(&root, cx).contains(&thread) && cards(&root, cx).contains(&first), "both cards on Today");
+    // another card, then this one again: the card's way, Today staying, at the decision
+    click_card(&root, cx, &format!("messageboard://thread/{}", first.trim_start_matches("thr_")));
+    assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some(first.as_str()));
+    click_card(&root, cx, &card_link(&thread, &ask));
+    root.read_with(cx, |r, _| {
+        assert_eq!(r.place, Place::Today, "Today stays: the card's way, not the link's");
+        assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()));
+        let ix = r.board.borrow().posts(&thread).iter().position(|p| p.id == ask);
+        assert_eq!((r.post_ix, r.area), (ix, Area::Thread), "the decision selected, the keys in the posts");
+        assert_eq!(r.status, "");
+    });
+    // answered: off Needs you, its card, its row and one from the counts
+    root.update(cx, |r, _| r.board.borrow_mut().answer_ask(&ask, Some(1), None)).expect("answered");
+    root.update(cx, |r, cx| r.sync_board(cx));
+    assert!(!waiting(&root, cx, &thread), "answered: no longer waiting on you");
+    assert!(!cards(&root, cx).contains(&thread), "its card goes");
+    root.read_with(cx, |r, _| {
+        let b = r.board.borrow();
+        assert!(b.needs_items().iter().all(|i| i.thread != thread), "its row goes");
+        assert_eq!(b.counts().needs_you, before.needs_you - 1);
+    });
 }

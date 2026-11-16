@@ -295,6 +295,10 @@ impl crate::FixtureBoard {
             return Ok(());
         }
         let now = answered(&p, choice, text, &me).ok_or_else(|| why_not(&p))?;
+        // VEL-160: answered, it's no longer waiting on you (core's Needs you holds open decisions only)
+        if let Some(thread) = p.thread.as_option().map(|t| t.id.clone()) {
+            self.needs_kept().retain(|t| *t != thread);
+        }
         let words = ask_of(&now).and_then(|a| a.answer.as_option()).and_then(|a| a.text.clone()).unwrap_or_default();
         self.each_post(|l| {
             if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
