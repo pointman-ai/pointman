@@ -243,26 +243,34 @@ fn act_in_tree(root: &Entity<Root>, cx: &mut VisualTestContext, action: next_ui:
     draw(cx);
 }
 
-/// Where a person clicks an input: in view first. One below (or above) the window's edge is wheeled into it over the
-/// input's column, as a person scrolls the panel it's in, then clicked where it is now.
+/// Where a person clicks an input: in view first. One out of view is wheeled into it, as a person scrolls the panel or
+/// sheet it's in, then clicked where it is now.
 ///
-/// The wheel goes over the window's middle, in the input's column: the panel's scrolling body is there in every layout.
-/// Near the window's foot it isn't: under the panels sit the status line (a strip's 30 pt) and the gaps and padding round
-/// a panel and its pane, about 51 pt in all, so a wheel 40 pt up from the foot scrolled nothing, and an input drawn in
-/// that band is under the status line, not clickable. Done when the input is clear of the foot, or the wheel no longer
-/// moves it (its panel's end).
+/// In view means inside the area its scrolling parents leave it (`TextInput::shown_in`), not only inside the window: the
+/// workflow editor is a card 36 rem tall in the middle of the window, and its step cards scroll inside it, so a field
+/// further down is drawn inside the window but cut off by the card's page, and a click there lands on the card's foot
+/// or the backdrop. Near the window's foot it isn't clickable either: under the panels sit the status line (a strip's
+/// 30 pt) and the gaps and padding round a panel and its pane, about 51 pt in all, so an input drawn in that band is
+/// under the status line.
+///
+/// The wheel goes over the middle of that area, in the input's column: its scrolling body is there. Done when the
+/// input's middle is in it, or the wheel no longer moves it (its panel's end).
 fn into_view(vcx: &mut VisualTestContext, input: &Entity<TextInput>) -> gpui::Bounds<gpui::Pixels> {
     let mut last = None;
     for _ in 0..12 {
-        let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+        let (bounds, clip) = vcx.update(|_, cx| {
+            let t = input.read(cx);
+            (t.bounds().expect("drawn"), t.shown_in().expect("drawn"))
+        });
         let size = vcx.update(|window, _| window.viewport_size());
-        let (y, top, foot) = (bounds.center().y, px(8.), size.height - px(Parts::PANEL_STRIP + 30.));
+        let (top, foot) = (clip.top().max(px(8.)), clip.bottom().min(size.height - px(Parts::PANEL_STRIP + 30.)));
+        let y = bounds.center().y;
         if (y >= top && y <= foot) || last == Some(bounds) {
             return bounds;
         }
         last = Some(bounds);
-        let x = bounds.center().x.clamp(px(8.), size.width - px(8.));
-        let mid = size.height / 2.;
+        let x = bounds.center().x.max(clip.left().max(px(8.))).min(clip.right().min(size.width - px(8.)));
+        let mid = if top < foot { (top + foot) / 2. } else { size.height / 2. };
         vcx.simulate_event(gpui::ScrollWheelEvent {
             position: gpui::point(x, mid),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), mid - y)),
@@ -889,7 +897,18 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                 if !has_keys(vcx) {
                     if first {
                         let covered = root.read_with(vcx, |r, _| r.sheet.is_some() || r.panels.naming.is_some());
-                        unreachable.push(format!("{}: {label}{}", case.name, if covered { " (under the sheet)" } else { "" }));
+                        let cut_off = vcx.update(|_, cx| {
+                            let t = input.read(cx);
+                            t.bounds().zip(t.shown_in()).is_some_and(|(b, clip)| !clip.contains(&b.center()))
+                        });
+                        let why = if covered {
+                            " (under the sheet)"
+                        } else if cut_off {
+                            " (outside the area it scrolls in)"
+                        } else {
+                            ""
+                        };
+                        unreachable.push(format!("{}: {label}{why}", case.name));
                     }
                     drop(monitor);
                     close(vcx);
