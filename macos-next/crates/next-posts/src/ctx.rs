@@ -63,6 +63,8 @@ pub enum PostEvent {
     OpenCall { call: String },
     /// VEL-145: a run's Stop above the reply box (status.rs): StopRun on that run, in that thread
     StopRun { thread: String, run: String },
+    /// VEL-145: a run row's terminal button (status.rs): that agent's session, in a terminal panel
+    OpenSession { handle: String },
 }
 
 /// dd-chips (VEL-102): what a press on a secret's chip asks.

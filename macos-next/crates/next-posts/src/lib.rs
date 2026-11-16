@@ -1532,6 +1532,21 @@ impl Screen for ThreadView {
             }
             n.set_author_id(format!("thread-status-{i}"));
             n.set_bounds(arect(*b));
+            let mut kids = vec![];
+            // its session (Terminals.swift's OpenSessionButton), drawn for owners only
+            let session = status::A_SESSION0 + i as u64;
+            if let Some(sb) = rects.get(&session) {
+                let mut s = Node::new(Role::Button);
+                s.set_label("Open session");
+                s.set_description("Watch its terminal, read-only until you take the keys.");
+                if let Some(r) = i.checked_sub(self.status.lines.len()).and_then(|j| self.status.runs.get(j)) {
+                    s.set_author_id(format!("open-session-{}", next_board::at_work::run_handle(r)));
+                }
+                s.add_action(A11yAction::Click);
+                s.set_bounds(arect(*sb));
+                nodes.push((NodeId(session), s));
+                kids.push(NodeId(session));
+            }
             let stop = status::A_STOP0 + i as u64;
             if let (Some(_), Some(sb)) = (&w.stop, rects.get(&stop)) {
                 let mut s = Node::new(Role::Button);
@@ -1539,7 +1554,10 @@ impl Screen for ThreadView {
                 s.add_action(A11yAction::Click);
                 s.set_bounds(arect(*sb));
                 nodes.push((NodeId(stop), s));
-                n.set_children(vec![NodeId(stop)]);
+                kids.push(NodeId(stop));
+            }
+            if !kids.is_empty() {
+                n.set_children(kids);
             }
             nodes.push((NodeId(id), n));
             top.push(NodeId(id));
@@ -1624,7 +1642,7 @@ impl Screen for ThreadView {
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
         }
-        // VEL-145: a run's Stop, and a row pressed: as their clicks (status.rs)
+        // VEL-145: a run's Stop or terminal button, and a row pressed: as their clicks (status.rs)
         if (status::A_STOP0..status::A_STOP0 + 100).contains(&id) || (A_STATUS0..A_STATUS0 + 100).contains(&id) {
             let Some(e) = status::press(&self.status, &self.ctx, id).filter(|_| req.action == A11yAction::Click) else { return false };
             let on = self.ctx.on_event.clone();
@@ -2987,6 +3005,13 @@ mod tests {
         assert!(rows[0].0.ends_with("3 steps"), "{rows:?}");
         assert!(rows[0].1, "with Stop");
         assert_eq!(pill, None, "one is its own row, no pill");
+
+        // before Stop, its session (the fixture's you are the owner): pressed, it asks the app for that agent's session
+        let session = view.update(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == status::A_SESSION0).map(|(_, n)| n.label().unwrap_or_default().to_string()));
+        assert_eq!(session.as_deref(), Some("Open session"));
+        assert!(view.update(cx, |v, cx| v.act(&click(status::A_SESSION0), cx)));
+        cx.run_until_parked();
+        assert_eq!(got.borrow().last(), Some(&PostEvent::OpenSession { handle: "loupe".into() }));
 
         // its Stop asks the app to stop that run; the app's stop says "Stopping…", and Stop goes
         assert!(view.update(cx, |v, cx| v.act(&click(status::A_STOP0), cx)));

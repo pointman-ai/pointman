@@ -199,8 +199,9 @@ impl Root {
         })
     }
 
-    /// `panel` in a new tile beside the focused one, on its roomier side: its tile and key.
-    pub(super) fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
+    /// `panel` in a new tile beside the focused one, on its roomier side: its tile and key. (Crate-wide: a run row's
+    /// terminal button opens its agent's session beside the thread, thread_writes.rs.)
+    pub(crate) fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
         let axis = self.room_for_new();
         let tile = self.panels.tiles.split(axis);
         let key = self.panels.fresh_key();

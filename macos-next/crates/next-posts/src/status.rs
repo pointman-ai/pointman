@@ -25,6 +25,8 @@ pub use next_board::at_work::{Kind, Set};
 
 /// Each row's Stop: A_STOP0 + the row's place (past the rows' own 109_000..109_100)
 pub const A_STOP0: u64 = 109_100;
+/// Each run row's terminal button, before its Stop: A_SESSION0 + the row's place (Stop's are the 50 before it)
+pub const A_SESSION0: u64 = 109_150;
 
 /// Which threads' pills are open, and on which set of rows: one stays open, leaving the thread and coming back, until
 /// that set changes (the Mac's StatusPills). While the app runs, for every view of the thread.
@@ -125,6 +127,34 @@ pub const INSET: f32 = 16.;
 pub(crate) fn member_face(ctx: &PostCtx, id: &str, handle: &str, size: f32, p: &Palette) -> gpui::Div {
     let agent = ctx.member_is_agent(id) || ctx.member_handle(id, "").is_empty();
     face(&ctx.member_handle(id, handle), &ctx.member_name(id, handle), agent, size, p)
+}
+
+/// Where each name is in `text`: its first place at or after its `from`, unless that's empty or overlaps one already
+/// found (Presence.swift's and StatusLine's `linked`, which skip a name whose first place is taken). In order.
+pub fn name_ranges<'a>(text: &str, names: impl IntoIterator<Item = (usize, &'a str)>) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = vec![];
+    for (from, name) in names {
+        let Some(at) = text.get(from..).filter(|_| !name.is_empty()).and_then(|t| t.find(name)) else { continue };
+        let r = from + at..from + at + name.len();
+        if !found.iter().any(|f| f.start < r.end && r.start < f.end) {
+            found.push(r);
+        }
+    }
+    found.sort_by_key(|r| r.start);
+    found
+}
+
+/// Names in their own weight and the text's full colour among dimmed words (brand v2: a name isn't a colour). The
+/// words around them take the text's own colour, `p.dim`: GPUI blends a highlight's colour over the text's, so a
+/// see-through dim on a highlight comes out as the text's colour.
+pub(crate) fn name_spans<'a>(text: &str, names: impl IntoIterator<Item = (usize, &'a str)>, p: &Palette) -> Vec<(Range<usize>, HighlightStyle)> {
+    let named = HighlightStyle { font_weight: Some(FontWeight::BOLD), color: Some(p.text.into()), ..Default::default() };
+    name_ranges(text, names).into_iter().map(|r| (r, named)).collect()
+}
+
+/// Whether you may open an agent's session (AppModel.canOpenTerminals): the workspace's owner.
+pub fn opens_sessions(ctx: &PostCtx) -> bool {
+    ctx.board.borrow().profile().is_some_and(|m| m.role == next_board::pb::member::Role::ROLE_OWNER)
 }
 
 /// The pill (ThreadStatus.swift's `pill`): up to three faces, then the counts beside them, then the chevron at the
@@ -345,10 +375,9 @@ fn line_row(l: &StatusLine, i: usize, ctx: &Rc<PostCtx>, now: i64, p: &Palette) 
     let warm = at_work::line_warm(l);
     let rest = format!(" {}{}", words(l, now, name_of(ctx)), if away.is_some() { ", in another thread" } else { "" });
     let text = format!("{who}{rest}");
-    let styles = vec![
-        (0..who.len(), HighlightStyle { font_weight: Some(FontWeight::BOLD), color: Some(p.text.into()), ..Default::default() }),
-        (who.len()..text.len(), HighlightStyle { color: Some(p.dim.into()), ..Default::default() }),
-    ];
+    // the agent first, then each one it's waiting for, found in its words after the agent's name (StatusLine.linked)
+    let waiting: Vec<String> = l.waiting_on.iter().map(|m| ctx.member_name(&m.id, &m.name)).collect();
+    let styles = name_spans(&text, std::iter::once((0, who.as_str())).chain(waiting.iter().map(|w| (who.len(), w.as_str()))), p);
     let open = away.map(|t| format!("pm:thread:{t}")).or(run.map(|r| format!("pm:run:{r}")));
     let c2 = ctx.clone();
     status_card(
@@ -367,7 +396,7 @@ fn line_row(l: &StatusLine, i: usize, ctx: &Rc<PostCtx>, now: i64, p: &Palette) 
     )
     .child(track(&ctx.rects, A_STATUS0 + i as u64))
     .child(member_face(ctx, &id, &handle, LINE_FACE, p))
-    .child(div().flex_1().min_w_0().typed(TypeStyle::Caption, p).line_clamp(2).child(StyledText::new(text).with_highlights(styles)))
+    .child(div().flex_1().min_w_0().typed(TypeStyle::Caption, p).text_color(p.dim).line_clamp(2).child(StyledText::new(text).with_highlights(styles)))
     .when(warm, |d| d.child(icon("exclamationmark.circle").size(TypeStyle::Caption.size()).color(p.warm)))
     .when(open.is_some(), |d| d.child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint)))
     .when_some(open, |d, link| d.cursor_pointer().on_click(move |_, _, cx| c2.emit(PostEvent::Open(link.clone()), cx)))
@@ -428,6 +457,27 @@ fn run_row(set: &Set, r: &Run, i: usize, end: Option<i64>, first: bool, ctx: &Rc
                 c1.emit(PostEvent::StopRun { thread: thread.clone(), run: run.clone() }, cx)
             })
     });
+    // its session, read-only until you take the keys (Terminals.swift's OpenSessionButton): owners only. Its settings
+    // are asked for now, so where it runs and whether its session stays open are in by the click.
+    let session = (opens_sessions(ctx) && !handle.is_empty()).then(|| {
+        let _ = ctx.board.borrow().agent_settings(&handle);
+        let (c3, h) = (ctx.clone(), handle.clone());
+        div()
+            .id(SharedString::from(format!("open-session-{i}")))
+            .debug_selector(move || format!("open-session-{i}"))
+            .relative()
+            .flex_none()
+            .p(pt(2.))
+            .hover(|d| d.opacity(0.7))
+            .cursor_pointer()
+            .child(track(&ctx.rects, A_SESSION0 + i as u64))
+            .child(icon("apple.terminal").size(TypeStyle::Subheadline.size()).weight(FontWeight::MEDIUM).color(p.dim))
+            .tooltip(next_ui::tip("Open its session"))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                c3.emit(PostEvent::OpenSession { handle: h.clone() }, cx)
+            })
+    });
     status_card(
         div()
             .id(SharedString::from(format!("status-{i}")))
@@ -459,15 +509,22 @@ fn run_row(set: &Set, r: &Run, i: usize, end: Option<i64>, first: bool, ctx: &Rc
             })
             .when_some(pace.filter(|_| !line_warm), |d, pace| d.child(div().max_w(pt(220.)).child(pace_bar(&pace, p)))),
     )
+    .children(session)
     .children(stop)
     .tooltip(next_ui::tip(format!("What {who} has been doing")))
     .on_click(move |_, _, cx| c2.emit(PostEvent::Open(link.clone()), cx))
     .into_any_element()
 }
 
-/// What a press on a row's node does, as its click (VoiceOver's press): a run's Stop stops it; a row opens the thread
-/// it's working in when that's another one, else its run. None: nothing there, or nothing to do.
+/// What a press on a row's node does, as its click (VoiceOver's press): a run's Stop stops it, its terminal button asks
+/// for its agent's session (owners only); a row opens the thread it's working in when that's another one, else its
+/// run. None: nothing there, or nothing to do.
 pub fn press(set: &Set, ctx: &PostCtx, id: u64) -> Option<PostEvent> {
+    if id >= A_SESSION0 {
+        let r = set.runs.get(((id - A_SESSION0) as usize).checked_sub(set.lines.len())?)?;
+        let handle = at_work::run_handle(r);
+        return (opens_sessions(ctx) && !handle.is_empty()).then_some(PostEvent::OpenSession { handle });
+    }
     let (i, stop) = if id >= A_STOP0 { ((id - A_STOP0) as usize, true) } else { (id.checked_sub(A_STATUS0)? as usize, false) };
     if let Some(l) = set.lines.get(i) {
         if stop {
@@ -612,5 +669,20 @@ mod tests {
         assert_eq!(words(&no_promise, now, name), "late with what it said it'd report");
         let offline = l(serde_json::json!({"member": {"name": "a"}, "state": "STATE_OFFLINE", "since": at(now - 60)}));
         assert!(words(&offline, now, name).starts_with("its machine is offline, since "));
+    }
+
+    #[test]
+    fn names_stand_out_where_they_first_are() {
+        // a line: the agent, then whoever it waits for, found after the agent's name
+        let text = "loupe waiting for gantt and loupe since 06:28";
+        let r = name_ranges(text, [(0, "loupe"), (5, "gantt"), (5, "loupe")]);
+        assert_eq!(r, [0..5, 18..23, 28..33]);
+        assert_eq!(&text[r[2].clone()], "loupe");
+        // the header: each name at its first place only; one overlapping a name already found is left plain, since
+        // GPUI's highlights may not overlap
+        let r = name_ranges("loupe, lou and 7 more are here", [(0, "lou"), (0, "loupe")]);
+        assert_eq!((r.len(), r[0].clone()), (1, 0..3));
+        assert_eq!(name_ranges("2 watching", [(0, ""), (0, "cairn")]), Vec::<Range<usize>>::new(), "nothing to find");
+        assert_eq!(name_ranges("a", [(5, "a")]), Vec::<Range<usize>>::new(), "past the end");
     }
 }
