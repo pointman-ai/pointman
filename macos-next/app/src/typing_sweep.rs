@@ -219,14 +219,41 @@ fn extension_pane(root: &Entity<Root>, cx: &mut VisualTestContext, pane: &str) {
 
 /// A click, through the window's tree, on the first node whose id `pick` takes (as VoiceOver's press); none: nothing.
 fn click_in_tree(root: &Entity<Root>, cx: &mut VisualTestContext, pick: impl Fn(&str) -> bool) {
+    act_in_tree(root, cx, next_ui::accesskit::Action::Click, pick);
+}
+
+/// VoiceOver's `action` on the first node of the window's tree whose id `pick` takes; none: nothing.
+fn act_in_tree(root: &Entity<Root>, cx: &mut VisualTestContext, action: next_ui::accesskit::Action, pick: impl Fn(&str) -> bool) {
     let window = root.read_with(cx, |r, _| r.window_id);
     let node = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id().is_some_and(&pick)).map(|(i, _)| i));
     if let Some(node) = node {
-        use next_ui::accesskit::{Action, ActionRequest, TreeId};
-        let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: node, data: None };
-        cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let req = ActionRequest { action, target_tree: TreeId::ROOT, target_node: node, data: None };
+        cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
     }
     draw(cx);
+}
+
+/// Where a person clicks an input: in view first. One below (or above) the window's edge is wheeled into it over the
+/// input's column, as a person scrolls the panel it's in, then clicked where it is now.
+fn into_view(vcx: &mut VisualTestContext, input: &Entity<TextInput>) -> gpui::Bounds<gpui::Pixels> {
+    for _ in 0..12 {
+        let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+        let size = vcx.update(|window, _| window.viewport_size());
+        let (y, top, bottom) = (bounds.center().y, px(8.), size.height - px(8.));
+        if y >= top && y <= bottom {
+            return bounds;
+        }
+        let x = bounds.center().x.clamp(px(8.), size.width - px(8.));
+        let (at, dy) = if y > bottom { (bottom - px(32.), size.height / 2. - y) } else { (top + px(32.), size.height / 2. - y) };
+        vcx.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(x, at),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), dy)),
+            ..Default::default()
+        });
+        draw(vcx);
+    }
+    vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn")
 }
 
 /// Workflows, a workflow's editor open on it (↩ on its row).
@@ -405,10 +432,12 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
-            // ⌥⌘E: the file as text
+            // ⌥⌘E from the step cards: the file as text (with the graph up, the graph stands where the text would be)
             name: "a workflow's editor on its file",
             set: |root, cx| {
-                if workflow_editor(root, cx).is_some() {
+                if let Some(v) = workflow_editor(root, cx) {
+                    v.update(cx, |v, cx| v.make_shows(false, cx));
+                    draw(cx);
                     cx.simulate_keystrokes("alt-cmd-e");
                     draw(cx);
                 }
@@ -426,11 +455,12 @@ fn cases() -> Vec<Case> {
         },
         Case { name: "an extension's pane (a form and a checklist)", set: |root, cx| extension_pane(root, cx, "pane_6") },
         Case {
-            // a click on a checklist row's words: its own box, the row's text in it
+            // a checklist row's menu (VoiceOver's Show Menu on its row), then Edit: its own box, the row's text in it
             name: "an extension's pane, a checklist row being changed",
             set: |root, cx| {
                 extension_pane(root, cx, "pane_6");
-                click_in_tree(root, cx, |id| id.starts_with("pane-edit-"));
+                act_in_tree(root, cx, next_ui::accesskit::Action::ShowContextMenu, |id| id.starts_with("pane-check-"));
+                click_in_tree(root, cx, |id| id.starts_with("pane-menu-") && id.ends_with("-edit"));
             },
         },
         Case { name: "a thread beside an extension's video pane", set: |root, cx| extension_pane(root, cx, "pane_4") },
@@ -816,13 +846,13 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                 let label = vcx.update(|_, cx| name(input.read(cx)));
                 seen.insert(label.clone());
                 // into it as a person gets there: a click in it
-                let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                let bounds = into_view(vcx, &input);
                 vcx.simulate_click(bounds.center(), Modifiers::none());
                 draw(vcx);
                 let has_keys = |vcx: &mut VisualTestContext| vcx.update(|window: &mut Window, cx| input.focus_handle(cx).is_focused(window));
                 if !has_keys(vcx) {
                     // a person clicks again: the first may only have picked its panel
-                    let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                    let bounds = into_view(vcx, &input);
                     vcx.simulate_click(bounds.center(), Modifiers::none());
                     draw(vcx);
                     if has_keys(vcx) && first {
@@ -872,7 +902,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                 };
                 let label = vcx.update(|_, cx| name(input.read(cx)));
                 seen.insert(label.clone());
-                let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                let bounds = into_view(vcx, &input);
                 vcx.simulate_click(bounds.center(), Modifiers::none());
                 draw(vcx);
                 if !vcx.update(|window, cx| input.focus_handle(cx).is_focused(window)) {
