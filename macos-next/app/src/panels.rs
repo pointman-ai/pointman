@@ -3077,6 +3077,11 @@ impl Root {
                 }
                 MachinesEvent::OpenTerminal { machine } => {
                     if let Some(panel) = r.terminal_panel(None, window, cx) {
+                        // VEL-146: the shell opens in the new panel at once, as its "Shell on …" row would
+                        let opens = match &panel {
+                            Panel::Terminal(v, _) => Some(v.clone()),
+                            _ => None,
+                        };
                         let axis = r.room_for_new();
                         let tile = r.panels.tiles.split(axis);
                         let key = r.panels.fresh_key();
@@ -3084,7 +3089,9 @@ impl Root {
                         r.panels.tiles.set_content(tile, Content::Host(key));
                         r.panels.pickers.remove(&tile);
                         r.enter_panel(false, window, cx);
-                        r.status = format!("A shell on {machine}: pick it in the new panel (opening it straight from Machines: not yet)");
+                        if let Some(v) = opens {
+                            terminals::panel_open_shell(&v, machine, window, cx);
+                        }
                     }
                 }
                 MachinesEvent::OpenSettings { .. } => r.open_settings(cx),
@@ -4432,6 +4439,10 @@ impl Root {
                     }
                     next_posts::ctx::PostEvent::OpenCall { call } => {
                         let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
+                    }
+                    // VEL-145: a run's Stop above the panel's reply box (thread_writes.rs)
+                    next_posts::ctx::PostEvent::StopRun { thread, run } => {
+                        let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
                     }
                     // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
                     e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {

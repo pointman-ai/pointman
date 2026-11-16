@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+mod at_work;
 mod awake;
 mod config_writes;
 mod copies;
@@ -181,6 +182,8 @@ enum Want {
     Agent(String),
     /// VEL-105 step 7 (dd-machines): every machine's parts (ListHealth {all}; health_fix.rs)
     Health,
+    /// VEL-145: who's in a thread, its status lines and its runs (GetThread {include_runs}; at_work.rs)
+    AtWork(String),
     Stop,
 }
 
@@ -208,6 +211,8 @@ struct State {
     task_posts: HashMap<String, Vec<(Post, String)>>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
     activity: HashMap<String, Vec<PostActivity>>,
+    /// VEL-145: thread id -> who's in it, its status lines and its runs, once read (at_work.rs)
+    at_work: HashMap<String, at_work::Kept>,
     /// root post id -> its side thread, once loaded (sides.rs)
     sides: HashMap<String, sides::Side>,
     /// the side replies already counted on their root's line, so one that comes twice (sent here, then its event) counts once
@@ -224,6 +229,9 @@ struct State {
     terminals: Vec<Terminal>,
     /// the workspace's nodes: whether each is online says whether its machine's terminals are Away
     nodes: Vec<Node>,
+    /// how the last ListTerminals and ListNodes went (`terminals_load`); None: core hasn't answered yet (Loading)
+    terminals_load: Option<ListLoad>,
+    nodes_load: Option<ListLoad>,
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
@@ -851,16 +859,45 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
 
 /// Your terminals open now, from all your devices (ListTerminals).
 fn terminals_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: pb::ListTerminalsResponse = call(client, "ListTerminals", json!({"page": {"limit": 200}}))?;
-    shared.state.lock().unwrap().terminals = got.terminals;
-    Ok(())
+    let got = call_as::<pb::ListTerminalsResponse>(client, "ListTerminals", json!({"page": {"limit": 200}}));
+    let mut st = shared.state.lock().unwrap();
+    match got {
+        Ok(got) => {
+            st.terminals = got.terminals;
+            st.terminals_load = Some(ListLoad::Loaded);
+            Ok(())
+        }
+        Err(e) => {
+            st.terminals_load = Some(failed(&e));
+            Err(e.to_string())
+        }
+    }
 }
 
-/// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away.
+/// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away, and Open a
+/// terminal's machines are theirs.
 fn nodes_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: pb::ListNodesResponse = call(client, "ListNodes", json!({"page": {"limit": 200}}))?;
-    awake::merge_nodes(&mut shared.state.lock().unwrap(), got.nodes);
-    Ok(())
+    match call_as::<pb::ListNodesResponse>(client, "ListNodes", json!({"page": {"limit": 200}})) {
+        Ok(got) => {
+            let mut st = shared.state.lock().unwrap();
+            awake::merge_nodes(&mut st, got.nodes);
+            st.nodes_load = Some(ListLoad::Loaded);
+            Ok(())
+        }
+        Err(e) => {
+            shared.state.lock().unwrap().nodes_load = Some(failed(&e));
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Open a terminal's state from the two lists it's made of: the first that failed, else Loading until both are in.
+fn both_loads(terminals: Option<&ListLoad>, nodes: Option<&ListLoad>) -> ListLoad {
+    match (terminals, nodes) {
+        (Some(f @ ListLoad::Failed { .. }), _) | (_, Some(f @ ListLoad::Failed { .. })) => f.clone(),
+        (Some(ListLoad::Loaded), Some(ListLoad::Loaded)) => ListLoad::Loaded,
+        _ => ListLoad::Loading,
+    }
 }
 
 /// Whether core has this Mac's device in: its state in ListDevices, by its fingerprint.
@@ -932,6 +969,13 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                     eprintln!("pointman-next: {root}'s side thread: {e}");
                 }
             }
+            // VEL-145: who's in the threads read and what's at work in them, as core has it now
+            let at_work = at_work::threads(&shared.state.lock().unwrap());
+            for t in at_work {
+                if let Err(e) = at_work::load(shared, client, &t) {
+                    eprintln!("pointman-next: {t}'s present and runs: {e}");
+                }
+            }
             // and the threads' files it read (a thread that's gone isn't the board's failing either)
             let kept = files::reload(&mut shared.state.lock().unwrap());
             for w in kept {
@@ -997,6 +1041,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
+        Want::AtWork(t) => at_work::load(shared, client, t),
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
         Want::Extensions => mcp_writes::extensions_of(shared, client),
@@ -1384,6 +1429,10 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::RunUpdated(r)) => {
             let of = r.run.as_option().and_then(|run| run.thread.as_option()).map(|t| t.id.clone()).filter(|t| !t.is_empty());
             traces::heard(shared, of.as_deref().or(Some(thread.as_str()).filter(|t| !t.is_empty())));
+            // VEL-145: the thread's run rows (at_work.rs)
+            if let Some(run) = r.run.into_option() {
+                at_work::run(shared, run);
+            }
         }
         // a node came or went: its machine's terminals are Away or back
         Some(P::NodeUpdated(n)) => match n.now.into_option() {
@@ -1450,7 +1499,17 @@ fn apply(shared: &Shared, event: pb::Event) {
                 shared.want(w);
             }
         }
-        Some(P::ThreadCreated(_)) | Some(P::ThreadRead(_)) | Some(P::ThreadStatus(_)) => {
+        // VEL-145: who's in it now, and what's going on in it now (at_work.rs); the status's lists too, as before
+        Some(P::ThreadPresent(p)) => at_work::present(shared, &thread, p.present),
+        Some(P::ThreadStatus(st)) => {
+            at_work::status(shared, &thread, st.status);
+            if !channel.is_empty() {
+                shared.want(Want::Threads(channel));
+            }
+            shared.want(Want::Lists);
+            shared.want(Want::Attention);
+        }
+        Some(P::ThreadCreated(_)) | Some(P::ThreadRead(_)) => {
             if !channel.is_empty() {
                 shared.want(Want::Threads(channel));
             }
@@ -1727,6 +1786,25 @@ impl Board for LiveBoard {
 
     fn terminals(&self) -> Vec<Terminal> {
         self.shared.state.lock().unwrap().terminals.clone()
+    }
+
+    fn terminals_load(&self) -> ListLoad {
+        let st = self.shared.state.lock().unwrap();
+        both_loads(st.terminals_load.as_ref(), st.nodes_load.as_ref())
+    }
+
+    /// Retry after a failure says Loading until the answers; otherwise what's here stays while it's read again
+    fn reload_terminals(&mut self) {
+        let mut guard = self.shared.state.lock().unwrap();
+        let st = &mut *guard;
+        for load in [&mut st.terminals_load, &mut st.nodes_load] {
+            if matches!(load, Some(ListLoad::Failed { .. })) {
+                *load = None;
+            }
+        }
+        drop(guard);
+        self.shared.want(Want::Terminals);
+        self.shared.want(Want::Nodes);
     }
 
     fn device_state(&self) -> Option<DeviceState> {
@@ -2796,7 +2874,31 @@ impl Board for LiveBoard {
         if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
             return Err(why);
         }
+        // VEL-145: the first run at work here that its rows show, "Stopping…" at once; else as core says now
+        if let Some(run) = at_work::kept(&self.shared, thread).runs.iter().find(|r| next_board::at_work::run_running(r)) {
+            return at_work::stop_run(&self.shared, &self.client, thread, &run.id);
+        }
         thread_writes::stop_agent(&self.shared, &self.client, thread)
+    }
+
+    fn stop_run(&mut self, thread: &str, run: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
+            return Err(why);
+        }
+        at_work::stop_run(&self.shared, &self.client, thread, run)
+    }
+
+    // VEL-145: who's in a thread and what's at work in it, read once and kept by the stream (at_work.rs)
+    fn status(&self, thread: &str) -> Vec<pb::StatusLine> {
+        at_work::kept(&self.shared, thread).status
+    }
+
+    fn present(&self, thread: &str) -> Vec<pb::Presence> {
+        at_work::kept(&self.shared, thread).present
+    }
+
+    fn thread_runs(&self, thread: &str) -> Vec<pb::Run> {
+        at_work::kept(&self.shared, thread).runs
     }
 
     fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {
@@ -4452,5 +4554,17 @@ mod tests {
         assert!(b.open_agent_shell(spec.as_object().unwrap()).unwrap_err().contains("thr_43983"));
         std::thread::sleep(Duration::from_millis(300));
         assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/terminals")));
+    }
+
+    /// VEL-146: Open a terminal's state from its two lists: the first that failed, else Loading until both are in.
+    #[test]
+    fn open_a_terminals_state_is_both_lists() {
+        let failed = ListLoad::Failed { why: "busy".into(), offline: false };
+        let offline = ListLoad::Failed { why: "unreachable".into(), offline: true };
+        assert_eq!(both_loads(None, None), ListLoad::Loading);
+        assert_eq!(both_loads(Some(&ListLoad::Loaded), None), ListLoad::Loading);
+        assert_eq!(both_loads(Some(&ListLoad::Loaded), Some(&ListLoad::Loaded)), ListLoad::Loaded);
+        assert_eq!(both_loads(Some(&failed), Some(&ListLoad::Loaded)), failed);
+        assert_eq!(both_loads(None, Some(&offline)), offline);
     }
 }
