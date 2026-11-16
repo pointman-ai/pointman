@@ -52,11 +52,20 @@ fn sweep_keys(keys: &next_actions::Keys) -> Vec<String> {
 
 /// Keys a field may hand on instead of typing them, each with why: the Mac's own pattern, not a shortcut firing. A
 /// field's code place (as `name` gives it, from macos-next) and the keys.
-const HANDS_ON: [(&str, &[&str], &str); 4] = [
+///
+/// A Settings form's one-line fields (Add MCP Server's, New Secret's): Return, ↓ and ↑ leave the field for the next or
+/// previous row, its text kept, as Swift's form (McpServerForm.swift's `McpField`); then the keys are the page's. Allowed
+/// only because no bare key one ↓ or ↑ out of a field can reach removes, saves or closes on one press: on the form's rows
+/// ↑ ↓ j k move, ← h off a choice goes back to the page list, / to Settings' search, ← → h l on a choice change it,
+/// Space and Return flip a switch, start typing in a field, add a header, or ask first (Remove Server…); ⌫ on a header
+/// asks first; and out of the last field before a Cancel, ↓ and Return go to the form's main button, not Cancel.
+/// Space and Return on Cancel, Add or Store are two or more rows away; Esc is the form's Cancel, as on the Mac.
+const HANDS_ON: [(&str, &[&str], &str); 5] = [
     ("app/src/search.rs:", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
     ("crates/next-trace/src/navigator.rs:", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
     ("crates/next-workflows/src/lib.rs:", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
     ("crates/next-settings/src/lib.rs:", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
+    ("crates/next-settings/src/mcp_form.rs:", &["down", "up"], "a Settings form's field: ↓ ↑ leave it for the next or previous row, its text kept (Swift's form)"),
 ];
 
 /// Whether `key` is one `input` (its `name`) may hand on.
