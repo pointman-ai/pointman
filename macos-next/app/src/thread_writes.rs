@@ -1148,6 +1148,25 @@ mod tests {
         assert!(fixture.borrow().thread_info("thr_17421").is_some_and(|t| t.sync.as_option().is_none()));
     }
 
+    /// VEL-145: Stop's keys are the Thread menu's Stop the Agent Working Here, as in the Mac app, whose Stop button shows
+    /// none either: ⌘. and ⌃C (keys.toml) each stop the run working in the open thread.
+    #[gpui::test]
+    fn cmd_period_and_ctrl_c_stop_the_agent_working_here(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, "thr_17421");
+        let working: next_board::StatusLine = serde_json::from_value(serde_json::json!(
+            {"member": {"id": "mem_9", "name": "scene"}, "state": "STATE_WORKING", "run": {"id": "run_7"}}
+        ))
+        .unwrap();
+        fixture.borrow_mut().set_status("thr_17421", vec![working]);
+        sync(&root, cx);
+        for key in ["cmd-.", "ctrl-c"] {
+            let before = fixture.borrow().acts().len();
+            cx.simulate_keystrokes(key);
+            draw(cx);
+            assert_eq!(fixture.borrow().acts()[before..].to_vec(), ["StopRun run_7"], "{key}");
+        }
+    }
+
     /// A row's menu, as ThreadMenuItems: Mark as Read while it has something new, Mark Complete and Dismiss with
     /// Needs-you posts of yours, then Archive and Copy Link under a line.
     #[test]
