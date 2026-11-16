@@ -140,10 +140,9 @@ fn copy_name(key: &str, width: u32) -> String {
     format!("{key}-{width}")
 }
 
-/// `~/Library/Application Support/Pointman Next/offline`: the app's own folder (test_board.rs, next-theme's settings).
+/// `offline` in the app's own folder, `~/Library/Application Support/Pointman Next` once the launch names it (places.rs)
 fn default_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Application Support/Pointman Next/offline")
+    crate::places::folder().join("offline")
 }
 
 /// The rendition's name in the cache: its sha256 (core's; content-addressed, so the same bytes are one file), else a

@@ -482,6 +482,11 @@ impl SettingsView {
         self.editing.as_ref()
     }
 
+    /// The settings file its changes go to
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
     fn file_text(&self) -> String {
         self.file.display().to_string().replace(&std::env::var("HOME").unwrap_or_default(), "~")
     }

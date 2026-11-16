@@ -34,6 +34,16 @@ use gpui::{App, Entity, Subscription, WindowId};
 
 use crate::root::Root;
 
+/// Names your files' places for this launch, first thing in main.rs, before anything reads one: the settings file, the
+/// app's folder (drafts, layouts, offline copies, files kept by name, this Mac's device mark) and its caches. Nothing
+/// else calls it, so in a test, in any crate, every one of them is a scratch place in the temp folder (VEL-150).
+pub fn name_your_files() {
+    let yours = next_theme::settings::yours();
+    next_live::places::keep_in(yours.folder.clone(), yours.caches.clone());
+    next_theme::settings::keep_in(yours);
+    next_reply::drafts::keep_in(next_reply::drafts::Drafts::default_path());
+}
+
 /// Settings › Advanced's Test board row from how the test board went at launch (next-live's test_board): which, where
 /// its token was found, why it isn't open. None: none is set.
 pub fn test_board_row(facts: Option<&next_live::test_board::Facts>) -> Option<next_settings::rows::TestBoard> {
@@ -509,6 +519,31 @@ mod open_tests {
             let k = r.panels.focused_key().expect("a panel has the keys");
             assert_eq!(r.list_panels.get(&k).and_then(|s| s.picked.clone()), Some(first));
         });
+    }
+
+    #[gpui::test]
+    fn no_window_made_in_a_test_has_your_settings_file(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings");
+        let file = cx.update(|_, cx| {
+            cx.windows().iter().find_map(|w| w.downcast::<next_settings::SettingsView>()).map(|w| w.read(cx).map(|v| v.file().to_path_buf()))
+        });
+        let file = file.and_then(Result::ok).expect("the Settings window");
+        // VEL-150: the Settings window wrote yours; zoom keys, Workflows' graph and the vim setting read or write it too
+        let yours = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library");
+        assert!(!file.starts_with(&yours), "the Settings window's file: {file:?}");
+        assert_eq!(file, next_theme::settings::path(), "the one every reader and writer here goes to");
+        let others = [
+            ("layouts.json", crate::layout::path()),
+            ("drafts.json", next_reply::drafts::Drafts::default_path()),
+            ("files kept by name", next_files::local::named_dir("k")),
+            ("offline copies and this Mac's device mark", next_live::places::folder()),
+            ("caches", next_live::places::caches()),
+            ("caches", next_theme::settings::caches()),
+        ];
+        for (what, place) in others {
+            assert!(!place.starts_with(&yours), "{what}: {place:?}");
+        }
     }
 
     #[gpui::test]

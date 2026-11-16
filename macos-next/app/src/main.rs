@@ -11,6 +11,9 @@ use next_theme::tokens::Shell;
 use pointman_next::{layout, menus, root::Root};
 
 fn main() {
+    // your files' places (settings, drafts, offline copies, the device mark, caches): named here, at launch, so a test
+    // (never launched here) has none of yours (VEL-150)
+    pointman_next::name_your_files();
     // a panic leaves its log, and stderr goes to next.log rather than nowhere (crashlog.rs)
     pointman_next::crashlog::install(&pointman_next::crashlog::dir());
     #[cfg(feature = "bench")]
@@ -49,8 +52,6 @@ fn main() {
         // where you left the window, on its screen, full screen if it was: the settings file's `[window]` (frame.rs,
         // VEL-78); none kept, centred at 1280×800. A bench run always opens at that first size and keeps none.
         let settings_file = next_theme::settings::path();
-        // reply boxes keep their drafts in `drafts.json` beside it; a test, never launched here, keeps none on disk
-        next_reply::drafts::keep_in(next_reply::drafts::Drafts::default_path());
         #[cfg(feature = "bench")]
         let keeps_frame = bench_out.is_none();
         #[cfg(not(feature = "bench"))]

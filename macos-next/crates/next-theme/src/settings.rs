@@ -14,6 +14,7 @@
 //! VEL-108). A `[keys]` table left in the file isn't read.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -76,12 +77,59 @@ impl Default for Settings {
     }
 }
 
+/// Your files' places on this Mac: the settings file, the app's folder (`~/Library/Application Support/Pointman Next`:
+/// drafts, layouts, the offline copies, files kept by name, this Mac's device mark) and its caches
+/// (`~/Library/Caches/Pointman Next`). Only the app's launch names them (`keep_in(yours())`, main.rs); with none named,
+/// every place is a scratch folder in the temp folder, so a test, in any crate, never reads or writes a file of yours,
+/// whatever `cfg(test)` says in the crate being built (VEL-150).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Yours {
+    pub settings: PathBuf,
+    pub folder: PathBuf,
+    pub caches: PathBuf,
+}
+
+static NAMED: OnceLock<Yours> = OnceLock::new();
+
+/// Your places as the app launches with them: the settings file is `POINTMAN_NEXT_SETTINGS` when it's set, else
+/// `settings.toml` in the app's folder.
+pub fn yours() -> Yours {
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let folder = home.join("Library/Application Support/Pointman Next");
+    let settings = std::env::var("POINTMAN_NEXT_SETTINGS").map(PathBuf::from).unwrap_or_else(|_| folder.join("settings.toml"));
+    Yours { settings, folder, caches: home.join("Library/Caches/Pointman Next") }
+}
+
+/// Names the places every reader and writer uses from now on, once, at launch before anything reads one.
+pub fn keep_in(yours: Yours) {
+    let _ = NAMED.set(yours);
+}
+
+/// With none named (a test): a scratch folder of this thread's, so one test's writes aren't another's.
+fn scratch() -> PathBuf {
+    let thread: String = format!("{:?}", std::thread::current().id()).chars().filter(char::is_ascii_digit).collect();
+    std::env::temp_dir().join(format!("pointman-next-unlaunched-{}-{thread}", std::process::id()))
+}
+
+/// The settings file: the one the launch named; else a harness's own (`POINTMAN_NEXT_SETTINGS`); else the scratch one.
 pub fn path() -> PathBuf {
+    if let Some(y) = NAMED.get() {
+        return y.settings.clone();
+    }
     if let Ok(p) = std::env::var("POINTMAN_NEXT_SETTINGS") {
         return PathBuf::from(p);
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    PathBuf::from(home).join("Library/Application Support/Pointman Next/settings.toml")
+    scratch().join("settings.toml")
+}
+
+/// The app's folder the launch named, else the scratch one.
+pub fn folder() -> PathBuf {
+    NAMED.get().map(|y| y.folder.clone()).unwrap_or_else(scratch)
+}
+
+/// The app's caches folder the launch named, else the scratch one's `Caches`.
+pub fn caches() -> PathBuf {
+    NAMED.get().map(|y| y.caches.clone()).unwrap_or_else(|| scratch().join("Caches"))
 }
 
 impl Settings {
@@ -317,6 +365,21 @@ mod tests {
         let s = Settings::parse(&text);
         assert_eq!((s.terminal_app.as_str(), s.terminal_font_size), ("kitty", 15.0));
         assert!(text.starts_with("# yours"));
+    }
+
+    #[test]
+    fn with_no_launch_the_settings_are_a_scratch_file_of_the_tests_own() {
+        // no test here names a file (keep_in) or sets POINTMAN_NEXT_SETTINGS: as in any crate's tests
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let p = path();
+        for place in [&p, &folder(), &caches()] {
+            assert!(!place.starts_with(home.join("Library")) && place.starts_with(std::env::temp_dir()), "{place:?}");
+        }
+        assert_eq!(p.parent(), Some(folder().as_path()), "drafts and layouts beside the settings, in the folder");
+        assert_ne!(std::thread::spawn(path).join().unwrap(), p, "another test's thread, another file");
+        Settings::save_field("zoom", "1.5");
+        assert_eq!(Settings::load().zoom, 1.5, "a test still reads what it wrote");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
     #[test]

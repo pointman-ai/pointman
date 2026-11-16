@@ -233,9 +233,10 @@ pub mod loads {
         static STATE: RefCell<State> = RefCell::new(State::default());
     }
 
-    /// `~/Library/Caches/Pointman Next/pages-loading`, beside the app's other caches (next-live's copies.rs)
+    /// `pages-loading` in the app's caches (`~/Library/Caches/Pointman Next` once the launch names it, next-theme's
+    /// `settings::caches()`), beside its other caches (next-live's copies.rs)
     fn default_path() -> Option<PathBuf> {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches/Pointman Next/pages-loading"))
+        Some(next_theme::settings::caches().join("pages-loading"))
     }
 
     fn path(s: &mut State) -> Option<PathBuf> {

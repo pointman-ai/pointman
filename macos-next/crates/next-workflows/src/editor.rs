@@ -1035,16 +1035,13 @@ pub struct Fields {
     pub sample_scroll: ScrollHandle,
 }
 
-/// Make shows the graph or the step cards, as this Mac keeps it (settings.toml's `[workflows] make_shows`); this
-/// crate's own tests keep nothing.
+/// Make shows the graph or the step cards, as this Mac keeps it (settings.toml's `[workflows] make_shows`; a test's
+/// own scratch file, next-theme's `settings::path()`).
 fn kept_graph() -> bool {
-    cfg!(test) || next_theme::settings::Settings::load().workflows_graph
+    next_theme::settings::Settings::load().workflows_graph
 }
 
 fn keep_graph(on: bool) {
-    if cfg!(test) {
-        return;
-    }
     let value = if on { "\"graph\"" } else { "\"steps\"" };
     let _ = next_theme::settings::edit(&next_theme::settings::path(), |t| next_theme::settings::with_table_field(t, "workflows", "make_shows", value));
 }

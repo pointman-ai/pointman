@@ -47,10 +47,10 @@ impl Default for Copies {
     }
 }
 
-/// `~/Library/Caches/Pointman Next/images`: the app's own folder in Caches, as Swift's is `Caches/Pointman/images`.
+/// `images` in the app's own caches, `~/Library/Caches/Pointman Next` once the launch names it (places.rs), as Swift's is
+/// `Caches/Pointman/images`.
 fn default_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Caches/Pointman Next/images")
+    crate::places::caches().join("images")
 }
 
 impl Copies {

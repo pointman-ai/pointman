@@ -81,7 +81,8 @@ pub trait Here {
     }
 }
 
-/// This Mac: the app's environment, its Keychain and `~/Library/Application Support/Pointman Next`.
+/// This Mac: the app's environment, its Keychain and the app's folder (places.rs: `~/Library/Application Support/Pointman Next`
+/// once the launch names it).
 pub struct ThisMac;
 
 impl Here for ThisMac {
@@ -107,7 +108,7 @@ impl Here for ThisMac {
     }
 
     fn folder(&self) -> PathBuf {
-        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Pointman Next")
+        crate::places::folder()
     }
 
     fn refresh(&self, service: &str, account: &str) -> Option<pointman_client::Refresh> {
