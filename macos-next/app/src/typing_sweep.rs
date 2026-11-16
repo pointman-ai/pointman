@@ -204,6 +204,29 @@ fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+/// The thread, and beside it an Extensions panel (⌘D's empty panel, "ext" and ↩ in its picker) on the fixture's `pane`,
+/// opened by a click on its button through the window's tree.
+fn extension_pane(root: &Entity<Root>, cx: &mut VisualTestContext, pane: &str) {
+    open_thread(root, cx, "thr_28818");
+    act(root, cx, "panels.split_right");
+    for k in ["e", "x", "t", "enter"] {
+        let ks = Keystroke::parse(k).expect("a key");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
+    }
+    draw(cx);
+    let window = root.read_with(cx, |r, _| r.window_id);
+    let button = format!("pane-open-{pane}");
+    let open = cx.update(|_, cx| {
+        next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id() == Some(button.as_str())).map(|(i, _)| i)
+    });
+    if let Some(node) = open {
+        use next_ui::accesskit::{Action, ActionRequest, TreeId};
+        let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: node, data: None };
+        cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+    }
+    draw(cx);
+}
+
 /// VEL-150: until a test can't write the real settings.toml, the layouts that can (the Settings window, Workflows and
 /// its editor, whose Graph/Steps is kept there) run only where this is set: the Air's lane, never a person's Mac.
 const SETTINGS_WRITERS: &str = "NEXT_SWEEP_SETTINGS";
@@ -403,26 +426,14 @@ fn cases() -> Vec<Case> {
                 draw(cx);
             },
         },
+        Case { name: "an extension's pane (a form and a checklist)", set: |root, cx| extension_pane(root, cx, "pane_6") },
+        Case { name: "a thread beside an extension's video pane", set: |root, cx| extension_pane(root, cx, "pane_4") },
         Case {
-            name: "an extension's pane (a form and a checklist)",
+            name: "a board pane with a card open",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
-                // ⌘D's empty panel, "ext" and ↩ in its picker: the Extensions panel; then the fixture's Release 18
-                act(root, cx, "panels.split_right");
-                for k in ["e", "x", "t", "enter"] {
-                    let ks = Keystroke::parse(k).expect("a key");
-                    cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
-                }
-                draw(cx);
-                let window = root.read_with(cx, |r, _| r.window_id);
-                let open = cx.update(|_, cx| {
-                    next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id() == Some("pane-open-pane_6")).map(|(i, _)| i)
-                });
-                if let Some(node) = open {
-                    use next_ui::accesskit::{Action, ActionRequest, TreeId};
-                    let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: node, data: None };
-                    cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
-                }
+                extension_pane(root, cx, "pane_1");
+                // the board has the keys: to In Progress's card, ↩ opens it beside the board with its boxes
+                cx.simulate_keystrokes("down right right enter");
                 draw(cx);
             },
         },
