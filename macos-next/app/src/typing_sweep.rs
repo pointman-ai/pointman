@@ -241,6 +241,16 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
+            name: "an extension's credential form",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                let form = next_board::ext_forms::fixture().remove(0);
+                root.update(cx, |r, cx| r.want_credential_form(form, None, None, cx));
+                draw(cx);
+                draw(cx);
+            },
+        },
+        Case {
             name: "New Channel",
             set: |root, cx| {
                 open_thread(root, cx, "thr_28818");
@@ -360,6 +370,45 @@ fn cases() -> Vec<Case> {
                 draw(cx);
                 if let Some(v) = root.read_with(cx, |r, _| r.workflows.clone()) {
                     cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a workflow's editor on its file",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Workflows));
+                draw(cx);
+                if let Some(v) = root.read_with(cx, |r, _| r.workflows.clone()) {
+                    cx.update(|window, cx| {
+                        v.update(cx, |v, cx| {
+                            v.run("workflows.open", window, cx);
+                            v.run("workflows.switch_file", window, cx);
+                        })
+                    });
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "an extension's pane (a form and a checklist)",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                // ⌘D's empty panel, "ext" and ↩ in its picker: the Extensions panel; then the fixture's Release 18
+                act(root, cx, "panels.split_right");
+                for k in ["e", "x", "t", "enter"] {
+                    let ks = Keystroke::parse(k).expect("a key");
+                    cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
+                }
+                draw(cx);
+                let window = root.read_with(cx, |r, _| r.window_id);
+                let open = cx.update(|_, cx| {
+                    next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id() == Some("pane-open-pane_6")).map(|(i, _)| i)
+                });
+                if let Some(node) = open {
+                    use next_ui::accesskit::{Action, ActionRequest, TreeId};
+                    let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: node, data: None };
+                    cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
                 }
                 draw(cx);
             },
