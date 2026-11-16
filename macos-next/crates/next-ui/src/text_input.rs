@@ -96,6 +96,20 @@ pub struct TextInput {
     /// dd-files: a secret's value (Swift's SecureField, `masked`): drawn as a dot a character, never copied, cut or
     /// handed to the input method
     masked: bool,
+    /// where in the code it was made (`new`'s caller), so the typing sweep can say which input a key leaked from
+    born: &'static std::panic::Location<'static>,
+}
+
+/// dd-tasks (VEL-149): every text input made, held weakly. The app's typing sweep (typing_sweep.rs) reaches each input
+/// from here and checks each place in the code that makes one was swept, so an input added later is in the sweep
+/// without anyone listing it.
+#[derive(Default)]
+struct Made(Vec<gpui::WeakEntity<TextInput>>);
+impl gpui::Global for Made {}
+
+/// The text inputs alive now, oldest first.
+pub fn made(cx: &App) -> Vec<Entity<TextInput>> {
+    cx.try_global::<Made>().map(|m| m.0.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default()
 }
 
 /// what a masked field draws for each character
@@ -124,14 +138,30 @@ impl gpui::EventEmitter<PastedImage> for TextInput {}
 impl gpui::EventEmitter<PastedFiles> for TextInput {}
 
 impl TextInput {
+    #[track_caller]
     pub fn new(cx: &mut Context<Self>, placeholder: &str) -> Self {
+        let born = std::panic::Location::caller();
+        let me = cx.weak_entity();
+        let made = cx.default_global::<Made>();
+        made.0.retain(|w| w.upgrade().is_some());
+        made.0.push(me);
         TextInput {
             focus_handle: cx.focus_handle(), content: "".into(), placeholder: placeholder.to_string().into(),
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None, plain: false, prompt: None, masked: false,
+            file_paste: None, plain: false, prompt: None, masked: false, born,
         }
+    }
+
+    /// What it shows while empty.
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
+    /// Where in the code it was made: `new`'s or `multiline`'s caller.
+    pub fn born(&self) -> &'static std::panic::Location<'static> {
+        self.born
     }
 
     /// dd-files: a secret's value: a dot for each character, and its words stay in it (no copy, no cut, nothing for
@@ -180,6 +210,7 @@ impl TextInput {
 
     /// A box that wraps and breaks lines, growing to `max_lines` before it scrolls. Submit doesn't clear it: the
     /// owner does, once it has sent.
+    #[track_caller]
     pub fn multiline(cx: &mut Context<Self>, placeholder: &str, max_lines: usize) -> Self {
         TextInput { multiline: true, max_lines: max_lines.max(1), ..Self::new(cx, placeholder) }
     }
