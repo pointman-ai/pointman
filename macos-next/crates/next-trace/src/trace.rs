@@ -10,7 +10,8 @@
 //! When the board changes (a live board's page came, or core streamed the thread's runs) it asks for the newest day
 //! again and puts what's new in among the rows, keeping those on screen where they were too.
 //!
-//! Keys are keys.toml's `trace.*` (j/k, h/l, ↩, Esc, z, /, ⇧H, gg/G) once it has the focus.
+//! Keys are keys.toml's `trace.*` (j/k, h/l, ↩, Esc, z, /, ⇧H, gg/G) once it has the focus. In the filter (/) what's typed
+//! filters and the filter keeps the keys: the selection goes to the first match, ↓ ↑ move it and ↩ opens it.
 //!
 //! An extension's pane can hold a trace too (a `waterfall` block, VEL-103): `given` shows it as the pane has it, not a
 //! thread's from the board, with no older pages to ask for. Given again, what changed goes in among the rows, as a
@@ -152,17 +153,27 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             if text != v.filter_text {
                 v.filter_text = text;
                 v.relayout(cx);
+                // as Spotlight's: the selection on the first match as it's typed, for ↓ ↑ and Return to start from
+                if !v.filter_text.trim().is_empty() {
+                    v.to_first_match(cx);
+                }
             }
         })
         .detach();
         cx.subscribe(&filter, |v: &mut TraceView, f, e: &Submitted, cx| {
-            // Enter keeps the words and goes to the first match
+            // Return keeps the words and opens the selected row (a span's card; a group folds or unfolds); the filter
+            // keeps the keys, so the next letter still filters
             let text = e.0.clone();
             f.update(cx, |f, cx| f.set_text(&text, cx));
-            v.filter_text = text;
-            v.relayout(cx);
-            v.first_match();
-            v.want_rows_focus = true;
+            if text != v.filter_text {
+                v.filter_text = text;
+                v.relayout(cx);
+            }
+            let shown = v.selected.as_ref().is_some_and(|s| v.rows.iter().any(|r| &r.id == s));
+            if !shown {
+                v.to_first_match(cx);
+            }
+            v.enter(cx);
             cx.notify();
         })
         .detach();
@@ -691,6 +702,13 @@ impl TraceView {
         self.relayout(cx);
     }
 
+    /// The selection on the first row the filter matches, scrolled to.
+    fn to_first_match(&mut self, cx: &mut Context<Self>) {
+        self.first_match();
+        let ix = self.at();
+        self.select_ix(ix, cx);
+    }
+
     fn first_match(&mut self) {
         let q = self.filter_text.trim().to_lowercase();
         let Some(tree) = &self.tree else { return };
@@ -725,15 +743,11 @@ impl TraceView {
         let typing = self.filter.focus_handle(cx).is_focused(window);
         let k = &e.keystroke;
         if typing {
-            // the filter has the words; ↓ goes to the rows (Esc is the input's: see `Escaped`)
-            match k.key.as_str() {
-                "down" => {
-                    window.focus(&self.focus);
-                    self.first_match();
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-                _ => {}
+            // the filter keeps the keys, as Spotlight's: ↓ ↑ move the selection in the rows (Return opens it: see
+            // `Submitted`; Esc is the input's: see `Escaped`)
+            if k.modifiers.number_of_modifiers() == 0 && matches!(k.key.as_str(), "down" | "up") {
+                self.step(if k.key == "down" { 1 } else { -1 }, cx);
+                cx.stop_propagation();
             }
             return;
         }
@@ -1989,6 +2003,62 @@ mod tests {
         });
         v.update(cx, |v, cx| assert!(v.escape(cx)));
         v.read_with(cx, |v, _| assert!(v.rows().iter().all(|r| r.depth == 0)));
+    }
+
+    /// VEL-152: the filter keeps the keys, as Spotlight's: what's typed puts the selection on the first match, ↓ ↑ move
+    /// it, the next letter still filters, and ↩ opens the selected row.
+    #[gpui::test]
+    fn the_filter_keeps_the_keys_while_arrows_move_the_selection_and_return_opens_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let v = v.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| {
+            window.focus(&v.read(cx).filter.focus_handle(cx));
+            window.draw(cx).clear();
+        });
+        let typing = |v: &Entity<TraceView>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| (v.read(cx).filter.focus_handle(cx).is_focused(window), v.read(cx).filter.read(cx).value().to_string()))
+        };
+        cx.simulate_input("carg");
+        cx.run_until_parked();
+        let (rows, first) = v.read_with(cx, |v, _| (v.rows().iter().map(|r| r.id.clone()).collect::<Vec<_>>(), v.selected()));
+        let wanted = v.read_with(cx, |v, _| {
+            let tree = v.tree().unwrap();
+            v.rows()
+                .iter()
+                .find(|r| match r.item {
+                    Item::Span(i) => model::matches(&tree.spans()[i], "carg"),
+                    Item::Group(g) => tree.groups[g].title().to_lowercase().contains("carg"),
+                })
+                .map(|r| r.id.clone())
+        });
+        assert!(wanted.is_some(), "the fixture's trace has a row for carg");
+        assert_eq!(first, wanted, "what's typed puts the selection on the first match");
+        let at = rows.iter().position(|r| Some(r) == first.as_ref()).unwrap();
+        assert!(rows.len() > at + 1, "a row under the first match: {rows:?}");
+
+        cx.simulate_keystrokes("down");
+        assert_eq!(v.read_with(cx, |v, _| v.selected()).as_ref(), Some(&rows[at + 1]), "↓: the next row");
+        assert_eq!(typing(&v, cx), (true, "carg".to_string()), "↓ leaves the keys and the words in the filter");
+        cx.simulate_keystrokes("up");
+        assert_eq!(v.read_with(cx, |v, _| v.selected()), first, "↑: back up");
+        assert_eq!(typing(&v, cx), (true, "carg".to_string()));
+
+        cx.simulate_keystrokes("down");
+        cx.simulate_input("o");
+        cx.run_until_parked();
+        assert_eq!(typing(&v, cx), (true, "cargo".to_string()), "the next letter still filters");
+
+        let sel = v.read_with(cx, |v, _| v.selected()).unwrap();
+        let before = v.read_with(cx, |v, _| (v.card.clone(), v.open.contains(&sel)));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let after = v.read_with(cx, |v, _| (v.card.clone(), v.open.contains(&sel)));
+        assert_ne!(after, before, "↩ opened the selected row (its card, or the group)");
+        assert_eq!(typing(&v, cx), (true, "cargo".to_string()), "↩ keeps the words and the keys in the filter");
     }
 
     #[gpui::test]
