@@ -2222,22 +2222,23 @@ impl FilesView {
     }
 
     /// The keys its Mac view adds to the panel's hints (the line under the panels): Space and Return while the screen
-    /// has the focus, Esc once the view has the keys; none while a note's being written or with no view on screen.
+    /// has the focus, Esc in Return's place once the view has the keys; none while a note's being written or with no
+    /// view on screen. Each says what it does: "Return  player keys", and the way back, "Esc  back".
     pub fn hints(&self, window: &Window) -> Vec<(&'static str, &'static str)> {
         if !self.viewed.get() {
             return vec![];
         }
         let video = self.file.as_ref().is_some_and(|f| matches!(kind_name(f), "video" | "timeline"));
         if self.player_focus.is_focused(window) {
-            return if video { vec![("Space", "play or pause"), ("Esc", "keys back")] } else { vec![("Esc", "keys back")] };
+            return if video { vec![("Space", "play or pause"), ("Esc", "back")] } else { vec![("Esc", "back")] };
         }
         if !self.focus.is_focused(window) {
             return vec![];
         }
         if video {
-            vec![("Space", "play or pause"), ("Return", "keys to the player")]
+            vec![("Space", "play or pause"), ("Return", "player keys")]
         } else {
-            vec![("Return", "keys to the file")]
+            vec![("Return", "file keys")]
         }
     }
 
@@ -4274,12 +4275,12 @@ mod tests {
         cx.update(|window, cx| window.focus(&v.read(cx).focus));
         cx.run_until_parked();
         assert_eq!(v.read_with(cx, |v, _| v.file().unwrap().name.clone()), "demo-cut.mp4");
-        assert_eq!(hints(&v, cx), [("Space", "play or pause"), ("Return", "keys to the player")]);
+        assert_eq!(hints(&v, cx), [("Space", "play or pause"), ("Return", "player keys")]);
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         cx.update(|window, cx| assert!(v.read(cx).player_focused(window), "Return: the player has the keys"));
         assert_eq!(native::keys_slot().as_deref(), Some(id.as_str()));
-        assert_eq!(hints(&v, cx), [("Space", "play or pause"), ("Esc", "keys back")]);
+        assert_eq!(hints(&v, cx), [("Space", "play or pause"), ("Esc", "back")]);
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         cx.update(|window, cx| {
