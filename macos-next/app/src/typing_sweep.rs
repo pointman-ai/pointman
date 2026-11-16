@@ -245,19 +245,27 @@ fn act_in_tree(root: &Entity<Root>, cx: &mut VisualTestContext, action: next_ui:
 
 /// Where a person clicks an input: in view first. One below (or above) the window's edge is wheeled into it over the
 /// input's column, as a person scrolls the panel it's in, then clicked where it is now.
+///
+/// The wheel goes over the window's middle, in the input's column: the panel's scrolling body is there in every layout.
+/// Near the window's foot it isn't: under the panels sit the status line (a strip's 30 pt) and the gaps and padding round
+/// a panel and its pane, about 51 pt in all, so a wheel 40 pt up from the foot scrolled nothing, and an input drawn in
+/// that band is under the status line, not clickable. Done when the input is clear of the foot, or the wheel no longer
+/// moves it (its panel's end).
 fn into_view(vcx: &mut VisualTestContext, input: &Entity<TextInput>) -> gpui::Bounds<gpui::Pixels> {
+    let mut last = None;
     for _ in 0..12 {
         let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
         let size = vcx.update(|window, _| window.viewport_size());
-        let (y, top, bottom) = (bounds.center().y, px(8.), size.height - px(8.));
-        if y >= top && y <= bottom {
+        let (y, top, foot) = (bounds.center().y, px(8.), size.height - px(Parts::PANEL_STRIP + 30.));
+        if (y >= top && y <= foot) || last == Some(bounds) {
             return bounds;
         }
+        last = Some(bounds);
         let x = bounds.center().x.clamp(px(8.), size.width - px(8.));
-        let (at, dy) = if y > bottom { (bottom - px(32.), size.height / 2. - y) } else { (top + px(32.), size.height / 2. - y) };
+        let mid = size.height / 2.;
         vcx.simulate_event(gpui::ScrollWheelEvent {
-            position: gpui::point(x, at),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), dy)),
+            position: gpui::point(x, mid),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), mid - y)),
             ..Default::default()
         });
         draw(vcx);
