@@ -10,7 +10,7 @@ use next_board::pb;
 use pointman_client::Client;
 use serde_json::{Value, json};
 
-use crate::{Shared, State, Want, call, ws};
+use crate::{Shared, State, Want, call, call_as, ws};
 
 /// A file as it was last read: None when core didn't give it (gone, or not yours), with its notes in core's order (time
 /// order, those without a timecode last) and the posts it's on, newest first.
@@ -28,9 +28,15 @@ const POSTS_PAGE: i32 = 50;
 /// The most pages read of either (a file on 2,500 posts is 50 calls).
 const MOST_PAGES: usize = 50;
 
-/// A thread's files (Want::ThreadFiles).
+/// A thread's files (Want::ThreadFiles). A thread core says isn't there (404, or 403: not yours) is kept with none, so
+/// it isn't asked again until a reload: a failed read is a change, and a screen showing the thread asks on every change
+/// (VEL-159: a request a second). Core not answering is an error, and it's asked again.
 pub(crate) fn thread_files_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
-    let got: pb::ListThreadFilesResponse = call(client, "ListThreadFiles", json!({"thread": ws(thread)}))?;
+    let got: pb::ListThreadFilesResponse = match call_as(client, "ListThreadFiles", json!({"thread": ws(thread)})) {
+        Ok(got) => got,
+        Err(pointman_client::Error::Status { status: 403 | 404, .. }) => pb::ListThreadFilesResponse::default(),
+        Err(e) => return Err(e.to_string()),
+    };
     shared.state.lock().unwrap().thread_files.insert(thread.to_string(), got);
     Ok(())
 }
@@ -218,6 +224,10 @@ mod tests {
                                      {"id": "ver_71", "number": 1, "renditions": [{"role": "image", "sha256": "ab", "url": "/media/v1", "name": "render.jpg"}]}]}}),
                 ),
                 ("GET", "/files/file_404") => (404, json!({"error": {"code": "not_found", "message": "no such file"}})),
+                ("GET", "/threads/thr_404/files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
+                ("GET", "/threads/thr_403/files") => {
+                    (403, json!({"error": {"code": "permission_denied", "message": "not a member of this thread"}}))
+                }
                 ("GET", "/notes") if query.contains("after=n2") => (
                     200,
                     json!({"notes": [{"id": "note_3", "file": {"id": "file_7"}, "text": "no time", "author": {"id": "mem_5"}}],
@@ -316,6 +326,30 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(reads(&seen, "/files/file_404").len(), 1, "once");
         assert!(reads(&seen, "/notes").is_empty(), "no notes asked of a file that isn't there");
+    }
+
+    /// VEL-159: a thread core hasn't got (or won't show) is read once and kept with no files, though a screen showing
+    /// it asks on every change of the board, its own failed read one of them; no thread asks core nothing.
+    #[test]
+    fn a_thread_core_hasnt_got_is_asked_once_and_no_thread_not_at_all() {
+        let (b, seen) = board(&Core::default());
+        for t in ["thr_404", "thr_403"] {
+            assert!(b.thread_files(t).thread_files.is_empty());
+            until("its answer", || b.shared.state.lock().unwrap().thread_files.contains_key(t));
+        }
+        // the Files screen's board_moved: asked again each time anything changes
+        for _ in 0..10 {
+            for t in ["thr_404", "thr_403", ""] {
+                assert!(b.thread_files(t).thread_files.is_empty(), "{t:?}: none");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(reads(&seen, "/threads/thr_404/files").len(), 1, "once");
+        assert_eq!(reads(&seen, "/threads/thr_403/files").len(), 1, "once");
+        let threads: Vec<String> = reads(&seen, "/files").into_iter().filter(|p| p.contains("/threads/")).collect();
+        assert_eq!(threads.len(), 2, "no thread's files asked for \"\": {threads:?}");
+        assert!(!b.shared.state.lock().unwrap().thread_files.contains_key(""), "nothing kept for no thread");
     }
 
     #[test]

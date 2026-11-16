@@ -2313,8 +2313,12 @@ impl Board for LiveBoard {
         self.client.reconnect();
     }
 
-    /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs).
+    /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs). No thread (a Files screen
+    /// or file panel made before any thread was open) asks core nothing (VEL-159).
     fn thread_files(&self, thread: &str) -> pb::ListThreadFilesResponse {
+        if thread.is_empty() {
+            return pb::ListThreadFilesResponse::default();
+        }
         let st = self.shared.state.lock().unwrap();
         match st.thread_files.get(thread) {
             Some(got) => got.clone(),
