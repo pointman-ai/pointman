@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+mod at_work;
 mod awake;
 mod config_writes;
 mod copies;
@@ -181,6 +182,8 @@ enum Want {
     Agent(String),
     /// VEL-105 step 7 (dd-machines): every machine's parts (ListHealth {all}; health_fix.rs)
     Health,
+    /// VEL-145: who's in a thread, its status lines and its runs (GetThread {include_runs}; at_work.rs)
+    AtWork(String),
     Stop,
 }
 
@@ -208,6 +211,8 @@ struct State {
     task_posts: HashMap<String, Vec<(Post, String)>>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
     activity: HashMap<String, Vec<PostActivity>>,
+    /// VEL-145: thread id -> who's in it, its status lines and its runs, once read (at_work.rs)
+    at_work: HashMap<String, at_work::Kept>,
     /// root post id -> its side thread, once loaded (sides.rs)
     sides: HashMap<String, sides::Side>,
     /// the side replies already counted on their root's line, so one that comes twice (sent here, then its event) counts once
@@ -932,6 +937,13 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                     eprintln!("pointman-next: {root}'s side thread: {e}");
                 }
             }
+            // VEL-145: who's in the threads read and what's at work in them, as core has it now
+            let at_work = at_work::threads(&shared.state.lock().unwrap());
+            for t in at_work {
+                if let Err(e) = at_work::load(shared, client, &t) {
+                    eprintln!("pointman-next: {t}'s present and runs: {e}");
+                }
+            }
             // and the threads' files it read (a thread that's gone isn't the board's failing either)
             let kept = files::reload(&mut shared.state.lock().unwrap());
             for w in kept {
@@ -997,6 +1009,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
+        Want::AtWork(t) => at_work::load(shared, client, t),
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
         Want::Extensions => mcp_writes::extensions_of(shared, client),
@@ -1384,6 +1397,10 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::RunUpdated(r)) => {
             let of = r.run.as_option().and_then(|run| run.thread.as_option()).map(|t| t.id.clone()).filter(|t| !t.is_empty());
             traces::heard(shared, of.as_deref().or(Some(thread.as_str()).filter(|t| !t.is_empty())));
+            // VEL-145: the thread's run rows (at_work.rs)
+            if let Some(run) = r.run.into_option() {
+                at_work::run(shared, run);
+            }
         }
         // a node came or went: its machine's terminals are Away or back
         Some(P::NodeUpdated(n)) => match n.now.into_option() {
@@ -1450,7 +1467,17 @@ fn apply(shared: &Shared, event: pb::Event) {
                 shared.want(w);
             }
         }
-        Some(P::ThreadCreated(_)) | Some(P::ThreadRead(_)) | Some(P::ThreadStatus(_)) => {
+        // VEL-145: who's in it now, and what's going on in it now (at_work.rs); the status's lists too, as before
+        Some(P::ThreadPresent(p)) => at_work::present(shared, &thread, p.present),
+        Some(P::ThreadStatus(st)) => {
+            at_work::status(shared, &thread, st.status);
+            if !channel.is_empty() {
+                shared.want(Want::Threads(channel));
+            }
+            shared.want(Want::Lists);
+            shared.want(Want::Attention);
+        }
+        Some(P::ThreadCreated(_)) | Some(P::ThreadRead(_)) => {
             if !channel.is_empty() {
                 shared.want(Want::Threads(channel));
             }
@@ -2796,7 +2823,31 @@ impl Board for LiveBoard {
         if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
             return Err(why);
         }
+        // VEL-145: the first run at work here that its rows show, "Stopping…" at once; else as core says now
+        if let Some(run) = at_work::kept(&self.shared, thread).runs.iter().find(|r| next_board::at_work::run_running(r)) {
+            return at_work::stop_run(&self.shared, &self.client, thread, &run.id);
+        }
         thread_writes::stop_agent(&self.shared, &self.client, thread)
+    }
+
+    fn stop_run(&mut self, thread: &str, run: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping the agent", Some(thread)) {
+            return Err(why);
+        }
+        at_work::stop_run(&self.shared, &self.client, thread, run)
+    }
+
+    // VEL-145: who's in a thread and what's at work in it, read once and kept by the stream (at_work.rs)
+    fn status(&self, thread: &str) -> Vec<pb::StatusLine> {
+        at_work::kept(&self.shared, thread).status
+    }
+
+    fn present(&self, thread: &str) -> Vec<pb::Presence> {
+        at_work::kept(&self.shared, thread).present
+    }
+
+    fn thread_runs(&self, thread: &str) -> Vec<pb::Run> {
+        at_work::kept(&self.shared, thread).runs
     }
 
     fn clear_record(&mut self, record: &str, version: i64, done: bool) -> Result<(), String> {

@@ -210,6 +210,14 @@ impl Root {
         true
     }
 
+    /// VEL-145: a run's Stop above the reply box (StopRun on that run); refused, the status line says why.
+    pub(crate) fn stop_run(&mut self, thread: &str, run: &str, cx: &mut Context<Self>) {
+        if let Err(why) = self.board.borrow_mut().stop_run(thread, run) {
+            self.status = why;
+        }
+        cx.notify();
+    }
+
     /// ⌥⌘↩, ⌥⌘X and ⌥⌘⌫ (task.*): on the task the keys are on, a project's board or a task's card in the focused panel,
     /// else the window's Projects screen; with none, the status line says to pick one.
     fn run_task_key(&mut self, id: &str, cx: &mut Context<Self>) -> bool {

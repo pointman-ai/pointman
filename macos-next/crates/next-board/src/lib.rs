@@ -22,6 +22,8 @@ mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
 pub mod arranged;
+/// VEL-145: who's in a thread, and the runs and lines at work in it, as the Mac's thread view shows them
+pub mod at_work;
 pub mod awake;
 pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
@@ -812,6 +814,15 @@ pub trait Board {
     }
     /// who's at work in a thread, one line each (thread.status): working, quiet, waiting, overdue, offline
     fn status(&self, _thread: &str) -> Vec<StatusLine> {
+        Vec::new()
+    }
+    /// VEL-145: who's in a thread now (GetThread's `present`, then thread.present): faces at its top
+    fn present(&self, _thread: &str) -> Vec<pb::Presence> {
+        Vec::new()
+    }
+    /// VEL-145: the agents' runs going on in a thread (GetThread {include_runs}, then run.updated), oldest first: a
+    /// row each above the reply box, with Stop
+    fn thread_runs(&self, _thread: &str) -> Vec<pb::Run> {
         Vec::new()
     }
     /// an image file's bytes (PNG, JPEG, WebP…), once the board has them; a live one starts the download and answers
@@ -1671,6 +1682,10 @@ pub trait Board {
     fn stop_agent(&mut self, _thread: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// VEL-145: one run's Stop (StopRun {run}), its row saying "Stopping…" at once
+    fn stop_run(&mut self, _thread: &str, _run: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
     /// A Needs you record off it at the version shown (Mark Complete or Dismiss on its row): a done one seen
     /// (AcknowledgeNeedRecord), else dismissed (DismissNeedRecord); off `need_records` at once
     fn clear_record(&mut self, _record: &str, _version: i64, _done: bool) -> Result<(), String> {
@@ -2123,6 +2138,9 @@ pub struct FixtureBoard {
     pub screen: pane_control::FixtureScreen,
     /// a thread's status lines as a test sets them (`set_status`), over the fixture's own
     status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
+    /// VEL-145: who's in a thread and the runs going on in it, as a test sets them (`set_present`, `set_runs`)
+    presence: std::collections::HashMap<String, Vec<pb::Presence>>,
+    thread_runs: std::collections::HashMap<String, Vec<pb::Run>>,
     /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
     changes: u64,
     /// side threads' replies, by (thread, root post), oldest first: never in the main stream (core's side threads)
@@ -2394,7 +2412,7 @@ impl FixtureBoard {
             panes_asked: vec![], open_refuse: None, open_tries: 0,
             // VEL-104's, on a line of their own
             lists: Default::default(), sidebar: Default::default(),
-            machines: Default::default(), controlled: controlled_from_env(), screen: pane_control::FixtureScreen::from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
+            machines: Default::default(), controlled: controlled_from_env(), screen: pane_control::FixtureScreen::from_env(), today_unread: false, status_lines: Default::default(), presence: Default::default(), thread_runs: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![],
             // dd-chips (VEL-102)'s, on a line of their own
             reveals: Default::default(), reveals_wait: false, calls: Default::default(), vault: settings_fixture::secrets(),
             // ---- VEL-105 step 1, dd-notify (dd/settings-parity): approvals and devices
@@ -2598,6 +2616,19 @@ impl FixtureBoard {
     /// A thread's status lines from now on, as core's thread.status would bring them (an empty list: none).
     pub fn set_status(&mut self, thread: &str, lines: Vec<StatusLine>) {
         self.status_lines.insert(thread.to_string(), lines);
+        self.changes += 1;
+    }
+
+    /// VEL-145: who's in a thread from now on, as thread.present would bring them
+    pub fn set_present(&mut self, thread: &str, present: Vec<pb::Presence>) {
+        self.presence.insert(thread.to_string(), present);
+        self.changes += 1;
+    }
+
+    /// VEL-145: the runs going on in a thread from now on (each as run.updated would bring it: a finished one goes)
+    pub fn set_runs(&mut self, thread: &str, runs: Vec<pb::Run>) {
+        let now = at_work::merged(&[], &runs);
+        self.thread_runs.insert(thread.to_string(), now);
         self.changes += 1;
     }
 
@@ -3261,6 +3292,14 @@ impl Board for FixtureBoard {
         }
     }
 
+    fn present(&self, thread: &str) -> Vec<pb::Presence> {
+        self.presence.get(thread).cloned().unwrap_or_default()
+    }
+
+    fn thread_runs(&self, thread: &str) -> Vec<pb::Run> {
+        self.thread_runs.get(thread).cloned().unwrap_or_default()
+    }
+
     fn image(&self, file: &str) -> Option<Vec<u8>> {
         IMAGES.iter().find(|(id, _)| *id == file).map(|(_, b)| b.to_vec())
     }
@@ -3913,6 +3952,9 @@ impl Board for FixtureBoard {
     }
     fn stop_agent(&mut self, thread: &str) -> Result<(), String> {
         self.write_stop_agent(thread)
+    }
+    fn stop_run(&mut self, thread: &str, run: &str) -> Result<(), String> {
+        self.write_stop_run(thread, run)
     }
     fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
         self.write_clear_needs(post, dismissed)
