@@ -296,10 +296,9 @@ impl Root {
             Kind::Dm => vec![field(cx, "Name or @handle", 1)],
             Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
             Kind::Rename => vec![field(cx, "Title", 1)],
-            // dd-files: its value drawn as dots (a SecureField), then who else may use it
-            Kind::Secret => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
-            // VEL-103: its form's own fields replace these as it opens (secret_form.rs)
-            Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
+            // dd-files: its value drawn as dots (a SecureField), then who else may use it. VEL-103: a credential's form puts
+            // its own fields in place of these as it opens (secret_form.rs)
+            Kind::Secret | Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
             // VEL-105 step 6: Swift's TextEditor has no placeholder; what's there now is put in as it opens
             Kind::Words => vec![field(cx, "", 8)],
             // VEL-105 step 6b: Machine, Folder, App, Model, Tools, Keep its session open and the three limits, filled as
