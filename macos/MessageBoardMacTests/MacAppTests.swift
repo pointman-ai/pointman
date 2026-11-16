@@ -606,6 +606,12 @@ final class MacAppTests: XCTestCase {
         let f = try XCTUnwrap(ExtensionForms.all(nodes).first)
         XCTAssertTrue(f.form.isOpen)
         XCTAssertNil(f.form.rows)
+        // the same form from an older node listed first (the Air on 0.4.17 sent it without `open`, EXT-164): the newest node's
+        let older = #"{"nodes": [{"id": "node_3", "name": "air", "machine": {"id": "machine_2", "name": "air"}, "version": "0.4.17+1228443", "online": true, "via": "VIA_STREAM", "extensions": [{"id": "browser", "credentials": [{"id": "login", "title": "Test login", "secret": {"name": "browser.{label}"}, "signIn": true}]}]}]}"#
+        let air = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(older.utf8)).nodes ?? []).compactMap(Nodes.node)
+        let m4 = nodes.map { var n = $0; n.version = "0.4.18"; return n }
+        XCTAssertFalse(try XCTUnwrap(ExtensionForms.all(air).first).form.isOpen)
+        XCTAssertEqual(ExtensionForms.all(air + m4).map { [$0.machine, "\($0.form.isOpen)"] }, [[f.machine, "true"]])
         XCTAssertEqual(ExtensionForms.parse("/browser add", forms: [f])?.id, "browser/login")
         var draft = SecretDraft(form: f)
         draft.label = "spark"

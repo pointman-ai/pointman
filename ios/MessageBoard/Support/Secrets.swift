@@ -927,8 +927,8 @@ struct SignInSection: View {
     #endif
     /// Sign in yourself (EXT-156): an open form that signs in starts in the extension's own pane, at the page typed
     private var yourself: Bool { form.form.isOpen }
-    /// the Sign-in page will do: empty (the extension's own start), or an https link
-    private var startOK: Bool { start.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || ExtensionSignIn.start(start) != nil }
+    /// Sign in yourself starts at an https link, and can't without one (EXT-164)
+    private var startOK: Bool { !yourself || ExtensionSignIn.start(start) != nil }
     /// the extension by its own name ("GitHub"), as its manifest has it
     private var site: String { model.extensions?.first { $0.id == form.ext }?.name ?? form.ext.capitalized }
 

@@ -265,10 +265,11 @@ struct ExtensionForm: Identifiable, Hashable {
 }
 
 enum ExtensionForms {
-    /// Every extension's forms, once each: the machine that still needs one first.
+    /// Every extension's forms, once each: the machine that still needs one first, else the newest node's, as an older
+    /// node can describe a form as it was (0.4.17 sent the browser's without `open`, so it had no Sign-in page: EXT-164).
     static func all(_ nodes: [NodeInfo]) -> [ExtensionForm] {
         var out: [ExtensionForm] = []
-        for n in nodes {
+        for n in nodes.sorted(by: { ($0.version ?? "").compare($1.version ?? "", options: .numeric) == .orderedDescending }) {
             for e in n.extensions ?? [] {
                 for f in e.credentials ?? [] {
                     let one = ExtensionForm(ext: e.id, machine: n.machine, form: f)
