@@ -2998,6 +2998,11 @@ impl Render for Root {
             .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false))
             .child(self.band_meter(band_fits, self.band_room, cx))
             .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
+        // VEL-147: the focused file panel's keys for its Mac view, for the status line (it needs the window's focus)
+        self.panels.view_hints = match self.panels.focused_panel() {
+            Some(panels::Panel::Card(panels::task_panels::Card::File(v, _))) => v.read(cx).hints(window),
+            _ => vec![],
+        };
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
             .relative()

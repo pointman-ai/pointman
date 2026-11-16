@@ -699,6 +699,9 @@ pub struct Panels {
     pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
     /// dd-files: the page panels that are artifacts, and what each follows (artifact.rs)
     pub artifacts: artifact::Artifacts,
+    /// VEL-147: the focused file panel's keys for its Mac view (Space, Return, Esc), as the window last drew, for the
+    /// status line
+    pub view_hints: Vec<(&'static str, &'static str)>,
     next: u64,
 }
 
@@ -741,6 +744,7 @@ impl Panels {
             near_top: None,
             laid: HashMap::new(),
             artifacts: Default::default(),
+            view_hints: vec![],
             next: 2,
         }
     }
@@ -1611,6 +1615,10 @@ impl Root {
             hints = hints
                 .children(key(self.key_symbol("instructions.done"), "done"))
                 .children(key(self.key_symbol("instructions.hide"), "hide instructions"));
+        }
+        // VEL-147: a file panel's keys for its Mac view (a video's Space and Return, and Esc once the player has them)
+        for (k, what) in self.panels.view_hints.clone() {
+            hints = hints.children(key(Some(k.to_string()), what));
         }
         if edited && let Some(l) = self.panels.current.and_then(|c| self.panels.layouts.get(c)) {
             hints = hints.child(format!("{} has changes", l.name)).children(key(self.key_symbol("panels.save_layout"), "save them"));

@@ -10,7 +10,9 @@
 //! The keys (VEL-147): a slot's view is AppKit's first responder only while GPUI's focus is on that slot (`set_keys`:
 //! the screen says so as it draws), as a terminal's and a web page's are. Clicking the view says so (`clicked`), and its
 //! screen gives the slot GPUI's focus. Anywhere else has the focus: GPUI's view takes AppKit's keys back, at the frame's
-//! end and before any key goes on, so Space, the arrows and J/K/L typed in a reply never reach a player.
+//! end and before any key goes on, so Space, the arrows and J/K/L typed in a reply never reach a player. The keyboard
+//! gets there too: the screen gives its slot the focus (Return on it), and Esc, which a player would keep, goes to GPUI's
+//! view first, so the screen hears it and takes the focus back.
 //!
 //! What GPUI draws over a slot (VEL-147): an overlay puts `cover()` in itself (a menu, a picker, a sheet, the command
 //! bar, a dragged panel), and it counts as it's laid out, before anything paints. A slot under one comes off the window
@@ -166,6 +168,11 @@ pub fn playing(id: &str) -> Option<bool> {
     imp::playing(id)
 }
 
+/// Plays a video slot's player, or pauses it while it plays (Space on its screen); false with no player there.
+pub fn play_pause(id: &str) -> bool {
+    imp::play_pause(id)
+}
+
 /// Presses the slot `id`'s view as a click on it does: AppKit's keys go to it, and its screen hears of the click
 /// (`clicked`). For checks in a real window; a person's click comes through AppKit.
 pub fn press(id: &str) {
@@ -264,6 +271,9 @@ mod imp {
         None
     }
     pub fn press(_: &str) {}
+    pub fn play_pause(_: &str) -> bool {
+        false
+    }
     pub fn slots() -> Vec<String> {
         vec![]
     }
@@ -496,10 +506,24 @@ mod imp {
     /// AppKit's keys where GPUI's focus is: the slot with it (shown) is the first responder; with none, a slot's view
     /// that has them gives them back to GPUI's view. A terminal's or a web page's keys are left alone.
     fn route_keys() {
+        route_keys_to(KEYS.with(|k| k.try_borrow().ok().and_then(|k| k.clone())));
+    }
+
+    /// Esc with no modifier: GPUI's view has it whichever slot has the focus (a player keeps it), so the slot's screen
+    /// hears it and gives the focus back to itself (VEL-147)
+    fn is_escape(e: &NSEvent) -> bool {
+        let mods = NSEventModifierFlags::Command
+            | NSEventModifierFlags::Control
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Shift;
+        e.keyCode() == 53 && !e.modifierFlags().intersects(mods)
+    }
+
+    /// AppKit's keys to the slot `want` (shown), or with none back to GPUI's view.
+    fn route_keys_to(want: Option<String>) {
         if mtm().is_none() {
             return;
         }
-        let want = KEYS.with(|k| k.try_borrow().ok().and_then(|k| k.clone()));
         PARENT.with(|p| {
             let Ok(p) = p.try_borrow() else { return };
             let Some(parent) = p.as_ref() else { return };
@@ -585,6 +609,23 @@ mod imp {
         SLOTS.with(|s| s.try_borrow().ok()?.get(id)?.player.as_ref().map(|p| unsafe { p.rate() } != 0.))
     }
 
+    pub fn play_pause(id: &str) -> bool {
+        let Some(p) = SLOTS.with(|s| s.try_borrow().ok()?.get(id)?.player.clone()) else { return false };
+        unsafe {
+            if p.rate() != 0. {
+                p.pause();
+            } else {
+                // played to its end: from the start again, as AVKit's own Space does
+                let end = p.currentItem().map(|i| i.duration().seconds()).filter(|e| e.is_finite());
+                if end.is_some_and(|e| p.currentTime().seconds() >= e - 0.05) {
+                    p.seekToTime(CMTime::with_seconds(0., 600));
+                }
+                p.play();
+            }
+        }
+        true
+    }
+
     pub fn press(id: &str) {
         let shown = PARENT.with(|p| {
             let p = p.try_borrow().ok()?;
@@ -649,9 +690,14 @@ mod imp {
                         }
                         zoomed
                     }
-                    // a key goes where GPUI's focus is, whatever AppKit's first responder was left as (VEL-147)
+                    // a key goes where GPUI's focus is, whatever AppKit's first responder was left as; Esc goes to GPUI's
+                    // view, for the slot's screen to take the focus back (VEL-147)
                     NSEventType::KeyDown | NSEventType::KeyUp => {
-                        route_keys();
+                        if is_escape(ev) {
+                            route_keys_to(None);
+                        } else {
+                            route_keys();
+                        }
                         false
                     }
                     NSEventType::LeftMouseDown => {
