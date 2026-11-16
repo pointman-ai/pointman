@@ -174,9 +174,10 @@ fn it_reads_a_board_and_sends_a_reply() {
     assert_eq!(body["blocks"][0]["text"]["markdown"], "Thanks.");
     assert_eq!(body["thread"]["id"], "thr_1");
     assert_eq!(posted.1, "/v1/workspaces/ws_1/posts");
-    // reading zeroes its counts here at once and tells core
+    // reading zeroes its counts here at once and tells core; what's waiting on you stays, as core keeps it (VEL-160)
     board.read("thr_1");
-    assert_eq!(board.counts().needs_you, 0);
+    assert_eq!(board.counts().needs_you, 1);
+    assert_eq!(board.needs_you()[0].id, "thr_1");
     assert_eq!(board.threads("ch_2").iter().find(|t| t.id == "thr_1").unwrap().unread, 0);
     assert_eq!(board.channels().iter().find(|c| c.id == "ch_2").unwrap().mentions, 0);
     until("core hearing it", || seen.lock().unwrap().iter().any(|(m, p, _)| m != "GET" && p.contains("thr_1") && p != "/v1/workspaces/ws_1/posts"));

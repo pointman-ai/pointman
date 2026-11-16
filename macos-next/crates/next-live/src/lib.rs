@@ -2054,7 +2054,7 @@ impl Board for LiveBoard {
         }
     }
 
-    /// Zeroes its counts here at once, and tells core.
+    /// Zeroes its counts here at once, and tells core. Needs you keeps it (VEL-160).
     fn read(&mut self, thread: &str) {
         {
             let mut st = self.shared.state.lock().unwrap();
@@ -2075,7 +2075,8 @@ impl Board for LiveBoard {
                 ch.mentions = (ch.mentions - mentions.min(ch.mentions)).max(0);
             }
             st.inbox.retain(|id| id != thread);
-            st.needs_you.retain(|id| id != thread);
+            // VEL-160: Needs you stays as core has it: a decision waits until it's answered or Done, not until its
+            // thread's read (core's waiting(), Swift's needsYou); a needs_you.changed reads it again
         }
         self.shared.changed();
         // marking it read is a write on core: not while it may not write there, and quietly (nobody asked for it)
