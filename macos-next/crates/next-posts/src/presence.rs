@@ -58,18 +58,23 @@ pub fn row(here: &[Presence], ctx: &Rc<PostCtx>, width: Option<f32>, bg: gpui::R
     let n = faces_that_fit(here.len(), width);
     let more = here.len().saturating_sub(n);
     let summary = at_work::summary(here, |x| name(ctx, x));
+    // the faces sit in a box as wide as they are together, each placed in it, so the summary starts after the last
+    // (as the pill's faces: in a flex row with their overlap the summary was drawn over them)
     let faces = div()
-        .flex()
+        .relative()
         .flex_none()
-        .items_center()
+        .w(pt(faces_width(n, more > 0)))
+        .h(pt(FACE + 2. * PAD))
+        .debug_selector(|| "presence-faces".to_string())
         .children(here.iter().take(n).enumerate().map(|(i, x)| {
             let (id, handle, active) = (at_work::member_id(x), at_work::handle(x), at_work::is_active(x));
             let c = ctx.clone();
             let link = format!("pm:member:{handle}");
             div()
                 .id(SharedString::from(format!("presence-{i}")))
-                .flex_none()
-                .when(i > 0, |d| d.ml(pt(-7.)))
+                .absolute()
+                .left(pt(STEP * i as f32))
+                .top_0()
                 .size(pt(FACE + 2. * PAD))
                 .rounded_full()
                 .bg(bg)
@@ -78,7 +83,7 @@ pub fn row(here: &[Presence], ctx: &Rc<PostCtx>, width: Option<f32>, bg: gpui::R
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().opacity(if active { 1. } else { 0.4 }).child(member_face(ctx, &id, &handle, FACE - 2. * PAD, p)))
+                .child(div().opacity(if active { 1. } else { 0.4 }).child(member_face(ctx, &id, &handle, FACE, p)))
                 .cursor_pointer()
                 .tooltip(next_ui::tip(at_work::label(x, &name(ctx, x))))
                 // their profile (MB-610)
@@ -89,8 +94,9 @@ pub fn row(here: &[Presence], ctx: &Rc<PostCtx>, width: Option<f32>, bg: gpui::R
             d.child(
                 div()
                     .id("presence-more")
-                    .flex_none()
-                    .ml(pt(-7.))
+                    .absolute()
+                    .left(pt(STEP * n.saturating_sub(1) as f32 + FACE + 2. * PAD - 7.))
+                    .top_0()
                     .min_w(pt(MORE))
                     .min_h(pt(MORE))
                     .px(pt(5.))
@@ -117,7 +123,16 @@ pub fn row(here: &[Presence], ctx: &Rc<PostCtx>, width: Option<f32>, bg: gpui::R
             .gap(pt(8.))
             .child(track(&ctx.rects, A_PRESENT))
             .child(faces)
-            .child(div().flex_1().min_w(pt(SUMMARY)).truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(summary))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(pt(SUMMARY))
+                    .truncate()
+                    .debug_selector(|| "presence-summary".to_string())
+                    .typed(TypeStyle::Caption, p)
+                    .text_color(p.dim)
+                    .child(summary),
+            )
             .into_any_element(),
     )
 }

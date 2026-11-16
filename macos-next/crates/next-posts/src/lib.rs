@@ -3050,6 +3050,10 @@ mod tests {
             let row = view.read_with(cx, |v, _| v.ctx().rects.borrow().get(&presence::A_PRESENT).copied()).expect("the row");
             assert!(row.right() <= gpui::px(width - 15.), "{width} pt: inside the header's 16 pt margin: {row:?}");
             assert!(row.size.height <= gpui::px(32.), "{width} pt: one line: {row:?}");
+            // the summary after the last face (in a flex row with their overlap it was drawn over them)
+            let (faces, summary) = (cx.debug_bounds("presence-faces").expect("the faces"), cx.debug_bounds("presence-summary").expect("who's here"));
+            assert!(summary.left() >= faces.right(), "{width} pt: the words start after the faces: {faces:?} {summary:?}");
+            assert!(faces.size.width > gpui::px(28. * 2.), "{width} pt: more than one face across: {faces:?}");
         }
         let label = view.read_with(cx, |v, cx| {
             v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == presence::A_PRESENT).and_then(|(_, n)| n.label().map(str::to_string))
