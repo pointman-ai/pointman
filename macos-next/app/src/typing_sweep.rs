@@ -1,0 +1,997 @@
+//! dd-tasks (VEL-149): the typing sweep. Every text input in the window, in each layout it can be in, gets every key a
+//! person types without ⌘ ⌥ ⌃ (each letter both cases, each digit and punctuation mark, Space, the arrows, Home, End,
+//! ⌦, and every key keys.toml binds without them), one at a time, through the window's real key path (the key monitor,
+//! then the window). After each key the input holds exactly what was typed, it still has the keys, and nothing else in
+//! the window moved: no panel opened, closed or took the keys, no list or post moved, no menu or sheet came up, nothing
+//! was copied, opened or sent.
+//!
+//! The inputs come from the code, not from a list: `next_ui::text_input::made` has every input alive, each with where in
+//! the code it was made, and the sweep clicks into each one a layout shows. And each place in the code that makes an
+//! input must have been swept, so an input added later fails here until a layout below shows it.
+//!
+//! A child module of root.rs, so it reaches the window's own fields.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use gpui::{App, Entity, EntityId, Keystroke, Modifiers, TestAppContext, VisualTestContext, Window};
+use next_actions::Stroke;
+use next_ui::text_input::{self, TextInput};
+
+use super::panels::{Panel, SidePlace};
+use super::*;
+
+/// What a key typed into an empty input should leave there: its character, or nothing (an arrow, Home, ⌦).
+fn typed(key: &str) -> String {
+    Keystroke::parse(key).expect("a key").with_simulated_ime().key_char.unwrap_or_default()
+}
+
+/// Every key the sweep types: each letter both cases, each digit and punctuation mark with and without ⇧, Space, the
+/// arrows, Home, End and ⌦, and every key without ⌘ ⌥ ⌃ that keys.toml binds (a one-key shortcut added later is swept
+/// without anyone listing it). Not Return, Tab or Esc: each input does its own thing with them (sends, moves on, gives
+/// the keys back), as it should. Not F-keys: nobody types them.
+fn sweep_keys(keys: &next_actions::Keys) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut add = |k: String| {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    };
+    for c in ('a'..='z').chain('0'..='9').chain("`-=[]\\;',./".chars()) {
+        add(c.to_string());
+        add(format!("shift-{c}"));
+    }
+    for k in ["space", "left", "right", "up", "down", "home", "end", "delete"] {
+        add(k.to_string());
+    }
+    for k in one_key_shortcuts(keys).into_keys() {
+        add(k);
+    }
+    out.retain(|k| !matches!(k.as_str(), "enter" | "shift-enter" | "tab" | "shift-tab" | "escape" | "shift-escape"));
+    out
+}
+
+/// Keys a field may hand on instead of typing them, each with why: the Mac's own pattern, not a shortcut firing. A
+/// field's code place (as `name` gives it, from macos-next) and the keys.
+const HANDS_ON: [(&str, &[&str], &str); 4] = [
+    ("app/src/search.rs:", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
+    ("crates/next-trace/src/navigator.rs:", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
+    ("crates/next-workflows/src/lib.rs:", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
+    ("crates/next-settings/src/lib.rs:", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
+];
+
+/// Whether `key` is one `input` (its `name`) may hand on.
+fn hands_on(input: &str, key: &str) -> bool {
+    HANDS_ON.iter().any(|(at, keys, _)| input.starts_with(at) && keys.contains(&key))
+}
+
+/// keys.toml's keys with no ⌘ ⌥ ⌃ (a sequence by its first key: g of gg), as GPUI writes them, each with the actions it
+/// starts. F-keys aren't typing, so they aren't here.
+fn one_key_shortcuts(keys: &next_actions::Keys) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for a in keys.actions_here() {
+        for t in keys.keys(&a.id) {
+            let s: &Stroke = t.first();
+            if s.is_command() || s.is_function() {
+                continue;
+            }
+            out.entry(s.gpui()).or_default().push(a.id.clone());
+        }
+    }
+    out
+}
+
+/// A panel's kind, for what changed.
+fn kind(p: &Panel) -> &'static str {
+    match p {
+        Panel::Thread(_) => "thread",
+        Panel::Project(_) => "project",
+        Panel::Workflows(_) => "workflows",
+        Panel::Traces(_) => "traces",
+        Panel::Trace(..) => "trace",
+        Panel::Panes(_) => "panes",
+        Panel::Pane(..) => "pane",
+        Panel::Terminal(..) => "terminal",
+        Panel::Pinned(_) => "pinned",
+        Panel::Machines(_) => "machines",
+        Panel::Telemetry(_) => "telemetry",
+        Panel::Inbox => "inbox",
+        Panel::NeedsYou => "needs you",
+        Panel::Side(_) => "side thread",
+        Panel::Page(_) => "page",
+        Panel::Kept(_) => "kept",
+        Panel::Card(_) => "card",
+    }
+}
+
+/// What a key typed into an input mustn't change, by name.
+fn state(r: &Root, cx: &App) -> BTreeMap<&'static str, String> {
+    let leaves: Vec<String> = r
+        .panels
+        .tiles
+        .leaves()
+        .iter()
+        .map(|t| match t.content.key() {
+            Some(k) => format!("{k}={}", r.panels.held.get(&k).map(kind).unwrap_or("?")),
+            None => "empty".into(),
+        })
+        .collect();
+    let mut sides: Vec<String> =
+        r.panels.inside.iter().map(|(k, s)| format!("{k}:{} at {:?}", s.root, s.posts.read(cx).selected())).collect();
+    sides.sort();
+    let mut keyed: Vec<&String> = r.panels.keyed.iter().collect();
+    keyed.sort();
+    BTreeMap::from([
+        ("panels", leaves.join(" ")),
+        ("panel with the keys", format!("{:?}", r.panels.focused_key())),
+        ("zoomed", format!("{}", r.panels.tiles.zoomed.is_some())),
+        ("side threads", sides.join(" ")),
+        ("side threads with the keys", format!("{keyed:?}")),
+        ("area", format!("{:?}", r.area)),
+        ("place", format!("{:?}", r.place)),
+        ("thread", format!("{:?}", r.current_thread())),
+        ("list row", format!("{:?}", r.item_ix)),
+        ("sidebar row", format!("{}", r.cursor)),
+        ("post picked", format!("{:?} {:?}", r.post_ix, r.posts_view.as_ref().map(|v| v.read(cx).selected()))),
+        ("ringed", format!("{:?}", r.posts_view.as_ref().map(|v| v.read(cx).ringed().is_some()))),
+        ("posts", format!("{}", r.posts.len())),
+        (
+            "menus",
+            format!(
+                "thread {} post {} new {} layout {:?} panel {}",
+                r.thread_menu,
+                r.post_menu.is_some(),
+                r.new_menu,
+                r.panels.layout_menu,
+                r.panels.panel_menu.is_some()
+            ),
+        ),
+        (
+            "sheets",
+            format!(
+                "sheet {} keys {} refs {} call {} name {}",
+                r.sheet.is_some(),
+                r.keymap,
+                r.refs.is_some(),
+                r.call_start.is_some(),
+                r.panels.naming.is_some()
+            ),
+        ),
+        ("waiting for a next key", format!("{}", r.keys.pending.is_some())),
+        ("windows", format!("{}", cx.windows().len())),
+        ("status", r.status.clone()),
+    ])
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.run_until_parked();
+}
+
+fn act(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
+    cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
+    draw(cx);
+}
+
+/// The window on `thread`, the keys in its panel.
+fn open_thread(root: &Entity<Root>, cx: &mut VisualTestContext, thread: &str) {
+    root.update(cx, |r, _| {
+        let channel = {
+            let b = r.board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
+        };
+        r.open_place(Place::Channel(channel));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("the thread");
+        r.open_item(ix);
+        r.area = Area::Thread;
+    });
+    draw(cx);
+}
+
+/// Two thread panels side by side: the planning thread, and another of its list clicked into the new panel.
+fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    open_thread(root, cx, "thr_28818");
+    act(root, cx, "panels.split_right");
+    let row = root.read_with(cx, |r, _| {
+        let ix = r
+            .items
+            .iter()
+            .position(|i| i.thread.is_some() && i.thread.as_deref() != Some("thr_28818"))
+            .expect("another thread in the list");
+        r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied().expect("its row")
+    });
+    cx.simulate_click(row.center(), Modifiers::none());
+    draw(cx);
+}
+
+/// The thread, and beside it an Extensions panel (⌘D's empty panel, "ext" and ↩ in its picker) on the fixture's `pane`,
+/// opened by a click on its button through the window's tree.
+fn extension_pane(root: &Entity<Root>, cx: &mut VisualTestContext, pane: &str) {
+    open_thread(root, cx, "thr_28818");
+    act(root, cx, "panels.split_right");
+    for k in ["e", "x", "t", "enter"] {
+        let ks = Keystroke::parse(k).expect("a key");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
+    }
+    draw(cx);
+    click_in_tree(root, cx, |id| id == format!("pane-open-{pane}"));
+}
+
+/// A click, through the window's tree, on the first node whose id `pick` takes (as VoiceOver's press); none: nothing.
+fn click_in_tree(root: &Entity<Root>, cx: &mut VisualTestContext, pick: impl Fn(&str) -> bool) {
+    let window = root.read_with(cx, |r, _| r.window_id);
+    let node = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id().is_some_and(&pick)).map(|(i, _)| i));
+    if let Some(node) = node {
+        use next_ui::accesskit::{Action, ActionRequest, TreeId};
+        let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: node, data: None };
+        cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+    }
+    draw(cx);
+}
+
+/// Workflows, a workflow's editor open on it (↩ on its row).
+fn workflow_editor(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Entity<next_workflows::WorkflowsView>> {
+    root.update(cx, |r, _| r.open_place(Place::Workflows));
+    draw(cx);
+    let v = root.read_with(cx, |r, _| r.workflows.clone())?;
+    cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
+    draw(cx);
+    Some(v)
+}
+
+/// VEL-150: until a test can't write the real settings.toml, the layouts that can (the Settings window, Workflows and
+/// its editor, whose Graph/Steps is kept there) run only where this is set: the Air's lane, never a person's Mac.
+const SETTINGS_WRITERS: &str = "NEXT_SWEEP_SETTINGS";
+
+/// Whether the layouts that may write settings.toml run here (VEL-150).
+fn settings_writers_run() -> bool {
+    std::env::var(SETTINGS_WRITERS).is_ok_and(|v| v == "1")
+}
+
+/// The layouts left out without `SETTINGS_WRITERS`, and the code they'd sweep (so the check for unswept inputs skips it).
+const WRITER_CASES: [&str; 4] = ["Workflows", "a workflow's editor", "a workflow's editor on its file", "a workflow's editor on its step cards"];
+const WRITER_CODE: [&str; 2] = ["crates/next-settings/", "crates/next-workflows/"];
+
+/// A layout the inputs are swept in, and how the window gets there.
+struct Case {
+    name: &'static str,
+    set: fn(&Entity<Root>, &mut VisualTestContext),
+}
+
+fn cases() -> Vec<Case> {
+    let mut out = vec![
+        Case { name: "a thread alone", set: |root, cx| open_thread(root, cx, "thr_28818") },
+        Case {
+            name: "a thread with a side thread open in it",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_30003");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| r.open_side("thr_30003", "post_70008", None, SidePlace::Inside, false, window, cx))
+                });
+                draw(cx);
+            },
+        },
+        Case { name: "a thread beside a thread", set: beside_a_thread },
+        Case {
+            name: "editing your last post",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "thread.edit_last");
+            },
+        },
+        Case {
+            name: "an agent's ask for a secret",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                root.update(cx, |r, cx| r.want_secret_form("post_sweep", "OPENAI_API_KEY", "boardsmith", None, cx));
+                draw(cx);
+                draw(cx);
+            },
+        },
+        Case {
+            name: "an extension's credential form",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                let form = next_board::ext_forms::fixture().remove(0);
+                root.update(cx, |r, cx| r.want_credential_form(form, None, None, cx));
+                draw(cx);
+                draw(cx);
+            },
+        },
+        Case {
+            name: "New Channel",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "new.channel");
+            },
+        },
+        Case {
+            name: "New Direct Message",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "new.dm");
+            },
+        },
+        Case {
+            name: "editing a todo",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Today));
+                draw(cx);
+                let today = root.read_with(cx, |r, _| r.today.clone());
+                if let Some(id) = today.read_with(cx, |t, _| t.todos().first().map(|i| i.id.clone())) {
+                    cx.update(|window, cx| today.update(cx, |t, cx| t.start_edit(&id, window, cx)));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a file's Share sheet",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, None, Some("thr_28818"), window, cx))
+                });
+                draw(cx);
+                let files = root.read_with(cx, |r, _| {
+                    r.panels.held.values().find_map(|p| match p {
+                        Panel::Card(super::panels::task_panels::Card::File(v, _)) => Some(v.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(v) = files {
+                    v.update(cx, |v, cx| v.run("files.share", cx));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "the ⌘K bar",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "go.jump");
+            },
+        },
+        Case {
+            name: "New Thread",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "new.thread");
+            },
+        },
+        Case {
+            name: "Rename",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "thread.rename");
+            },
+        },
+        Case {
+            name: "Save Layout",
+            set: |root, cx| {
+                // its name field needs two panels to name
+                beside_a_thread(root, cx);
+                act(root, cx, "panels.save_layout");
+            },
+        },
+        Case {
+            name: "Today",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Today));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a file beside the thread (a video)",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("thr_28818"), window, cx))
+                });
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a thread in a call",
+            set: |root, cx| {
+                open_thread(root, cx, next_board::calls_fixture::LIVE_THREAD);
+                act(root, cx, "thread.start_call");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| {
+                        r.sync_board(cx);
+                        r.bring_calls_forward(window, cx);
+                    })
+                });
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Workflows",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Workflows));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a workflow's editor",
+            set: |root, cx| {
+                workflow_editor(root, cx);
+            },
+        },
+        Case {
+            // ⌥⌘E: the file as text
+            name: "a workflow's editor on its file",
+            set: |root, cx| {
+                if workflow_editor(root, cx).is_some() {
+                    cx.simulate_keystrokes("alt-cmd-e");
+                    draw(cx);
+                }
+            },
+        },
+        Case {
+            // Make's Steps: each step's fields
+            name: "a workflow's editor on its step cards",
+            set: |root, cx| {
+                if let Some(v) = workflow_editor(root, cx) {
+                    v.update(cx, |v, cx| v.make_shows(false, cx));
+                    draw(cx);
+                }
+            },
+        },
+        Case { name: "an extension's pane (a form and a checklist)", set: |root, cx| extension_pane(root, cx, "pane_6") },
+        Case {
+            // a click on a checklist row's words: its own box, the row's text in it
+            name: "an extension's pane, a checklist row being changed",
+            set: |root, cx| {
+                extension_pane(root, cx, "pane_6");
+                click_in_tree(root, cx, |id| id.starts_with("pane-edit-"));
+            },
+        },
+        Case { name: "a thread beside an extension's video pane", set: |root, cx| extension_pane(root, cx, "pane_4") },
+        Case {
+            name: "a board pane with a card open",
+            set: |root, cx| {
+                extension_pane(root, cx, "pane_1");
+                // the board has the keys: to In Progress's card, ↩ opens it beside the board with its boxes
+                cx.simulate_keystrokes("down right right enter");
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Traces",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Traces));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a trace",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Traces));
+                draw(cx);
+                if let Some(v) = root.read_with(cx, |r, _| r.traces.clone()) {
+                    v.update(cx, |n, cx| n.open("thr_28818", true, cx));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Files",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Files));
+                draw(cx);
+            },
+        },
+        Case {
+            name: "Extensions",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "go.extensions");
+            },
+        },
+    ];
+    // a terminal panel runs a shell: the Mac's
+    if cfg!(target_os = "macos") {
+        out.push(Case {
+            name: "a thread beside a terminal",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "view.terminal");
+            },
+        });
+    }
+    out
+}
+
+/// A fresh window in `case`, with its key monitor (kept alive by the subscription), and the inputs it made that it
+/// shows, in a set order (where each was made, then top to bottom, left to right).
+fn window<'a>(
+    cx: &'a mut TestAppContext,
+    case: &Case,
+) -> (Entity<Root>, &'a mut VisualTestContext, gpui::Subscription, Vec<Entity<TextInput>>) {
+    let before: HashSet<EntityId> = cx.update(|cx| text_input::made(cx).iter().map(|i| i.entity_id()).collect());
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+        Root::new(next_board::fixture(), Settings::default(), window, cx)
+    });
+    vcx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let id = vcx.update(|window, _| window.window_handle().window_id());
+    let monitor = vcx.update(|_, cx| crate::monitor_keys(root.clone(), id, cx));
+    // no draw before the layout's set: a window opens on Today, and an input drawn once keeps where it was drawn, so
+    // Today's Add a todo would look shown in every layout
+    (case.set)(&root, vcx);
+    draw(vcx);
+    let inputs = shown_inputs(vcx, &before);
+    (root, vcx, monitor, inputs)
+}
+
+fn close(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+}
+
+/// An input by where it was made and what it shows empty, for the report.
+fn name(input: &TextInput) -> String {
+    let b = input.born();
+    format!("{}:{} ({:?})", short(b.file()), b.line(), input.placeholder())
+}
+
+/// A path from the workspace's macos-next folder on.
+fn short(file: &str) -> String {
+    let file = file.replace('\\', "/");
+    for start in ["app/src/", "crates/"] {
+        if let Some(i) = file.find(start) {
+            return file[i..].to_string();
+        }
+    }
+    file
+}
+
+struct Leak {
+    case: &'static str,
+    input: String,
+    key: String,
+    what: Vec<String>,
+}
+
+/// Everything that changed from `before` to `after`, in words.
+fn changes(before: &BTreeMap<&'static str, String>, after: &BTreeMap<&'static str, String>) -> Vec<String> {
+    before
+        .iter()
+        .filter(|(k, v)| after.get(*k) != Some(*v))
+        .map(|(k, v)| format!("{k}: {v:?} → {:?}", after.get(*k).cloned().unwrap_or_default()))
+        .collect()
+}
+
+/// The places in the code that make a text input (`TextInput::new(` or `TextInput::multiline(` outside next-ui itself,
+/// its examples and test modules), as `path:line` from macos-next.
+fn made_in_code() -> BTreeSet<String> {
+    let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("macos-next").to_path_buf();
+    let mut files = vec![];
+    let mut dirs = vec![top.join("app/src")];
+    if let Ok(crates) = std::fs::read_dir(top.join("crates")) {
+        for c in crates.flatten() {
+            if c.file_name() != "next-ui" {
+                dirs.push(c.path().join("src"));
+            }
+        }
+    }
+    while let Some(d) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                files.push(p);
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let rel = f.strip_prefix(&top).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+        if rel == "app/src/typing_sweep.rs" {
+            continue;
+        }
+        // after `#[cfg(test)]` (and any more attributes), a `mod … {`: the rest of the file is its tests
+        let mut test_cfg = false;
+        for (n, line) in text.lines().enumerate() {
+            let t = line.trim();
+            if t.starts_with("#[cfg(test)]") {
+                test_cfg = true;
+                continue;
+            }
+            if test_cfg && (t.starts_with("mod ") || t.starts_with("pub mod ")) && t.ends_with('{') {
+                break;
+            }
+            if !t.starts_with("#[") {
+                test_cfg = false;
+            }
+            if t.starts_with("//") {
+                continue;
+            }
+            if line.contains("TextInput::new(") || line.contains("TextInput::multiline(") {
+                out.insert(format!("{rel}:{}", n + 1));
+            }
+        }
+    }
+    out
+}
+
+/// Types `keys[*at..]` into `input`, which has the keys, one at a time (emptied before each), until one does more than
+/// type: that key and what it did. `state` is what nothing typed may change.
+fn type_keys(
+    vcx: &mut VisualTestContext,
+    input: &Entity<TextInput>,
+    keys: &[String],
+    at: &mut usize,
+    typed_keys: &mut usize,
+    state: &dyn Fn(&App) -> BTreeMap<&'static str, String>,
+) -> Option<(String, Vec<String>)> {
+    let label = vcx.update(|_, cx| name(input.read(cx)));
+    while *at < keys.len() {
+        let key = keys[*at].clone();
+        *at += 1;
+        if hands_on(&label, &key) {
+            continue;
+        }
+        // emptied without a draw: the window's input handler is still this input's from the last one
+        input.update(vcx, |i, cx| i.set_text("", cx));
+        vcx.run_until_parked();
+        let clip = vcx.read_from_clipboard().and_then(|c| c.text());
+        let url = vcx.opened_url();
+        let before = vcx.update(|_, cx| state(cx));
+        vcx.simulate_keystrokes(&key);
+        draw(vcx);
+        *typed_keys += 1;
+        let after = vcx.update(|_, cx| state(cx));
+        let mut what = changes(&before, &after);
+        let got = input.read_with(vcx, |i, _| i.value().to_string());
+        if got != typed(&key) {
+            what.insert(0, format!("the input has {got:?}, not {:?}", typed(&key)));
+        }
+        if !vcx.update(|window, cx| input.focus_handle(cx).is_focused(window)) {
+            what.insert(0, "the input lost the keys".into());
+        }
+        if vcx.read_from_clipboard().and_then(|c| c.text()) != clip {
+            what.push("the clipboard changed".into());
+        }
+        if vcx.opened_url() != url {
+            what.push(format!("opened {:?}", vcx.opened_url()));
+        }
+        if !what.is_empty() {
+            return Some((key, what));
+        }
+    }
+    None
+}
+
+/// Draws another window's view (Settings) as its window's root.
+struct Host(gpui::AnyView);
+impl gpui::Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        gpui::div().size_full().child(self.0.clone())
+    }
+}
+
+/// A layout of the Settings window, and how it gets there.
+struct SettingsCase {
+    name: &'static str,
+    set: fn(&Entity<next_settings::SettingsView>, &mut VisualTestContext),
+}
+
+fn settings_cases() -> Vec<SettingsCase> {
+    vec![
+        SettingsCase { name: "Settings as it opens", set: |_, _| {} },
+        SettingsCase { name: "Settings: Add MCP Server", set: |v, cx| add_mcp_server(v, cx) },
+        SettingsCase {
+            // ↩ on its Name: the row's field has the keys
+            name: "Settings: Add MCP Server, typing its Name",
+            set: |v, cx| {
+                add_mcp_server(v, cx);
+                cx.simulate_keystrokes("enter");
+                draw(cx);
+            },
+        },
+        SettingsCase {
+            // Signs in with: A header (→), then ↩ on the header's secret: New Secret…, the keys in its value
+            name: "Settings: Add MCP Server, New Secret… for its header",
+            set: |v, cx| {
+                add_mcp_server(v, cx);
+                if settings_stop(v, cx, "mcp.edit.auth") {
+                    cx.simulate_keystrokes("right");
+                    draw(cx);
+                    if settings_stop(v, cx, "mcp.edit.secret.0.value") {
+                        cx.simulate_keystrokes("enter");
+                        draw(cx);
+                    }
+                }
+            },
+        },
+    ]
+}
+
+/// Settings › Agents › Add MCP Server: its form, the keys on its Name.
+fn add_mcp_server(v: &Entity<next_settings::SettingsView>, cx: &mut VisualTestContext) {
+    v.update(cx, |v, cx| {
+        v.open_page(next_settings::pages::Page::Agents, cx);
+        v.open_form(None, cx);
+    });
+    draw(cx);
+}
+
+/// ↓ through Settings' rows to the stop `id`; whether it got there.
+fn settings_stop(v: &Entity<next_settings::SettingsView>, cx: &mut VisualTestContext, id: &str) -> bool {
+    for _ in 0..16 {
+        if v.read_with(cx, |v, _| v.stop_id() == Some(id)) {
+            return true;
+        }
+        cx.simulate_keystrokes("down");
+        draw(cx);
+    }
+    false
+}
+
+/// A Settings window as ⌘, opens it (on a settings file of the test's own) in `case`, and the inputs it shows, in a
+/// set order.
+fn settings_window<'a>(
+    cx: &'a mut TestAppContext,
+    case: &SettingsCase,
+) -> (Entity<next_settings::SettingsView>, &'a mut VisualTestContext, Vec<Entity<TextInput>>) {
+    let before: HashSet<EntityId> = cx.update(|cx| text_input::made(cx).iter().map(|i| i.entity_id()).collect());
+    let file = std::env::temp_dir().join(format!("next-typing-sweep-{}.toml", std::process::id()));
+    let (host, vcx) = cx.add_window_view(move |window, cx| {
+        next_ui::a11y::attach_untethered(window, cx, "Settings");
+        Host(next_settings::view_with(next_board::fixture(), file, cx).into())
+    });
+    vcx.simulate_resize(gpui::size(px(880.), px(720.)));
+    draw(vcx);
+    let view = host.read_with(vcx, |h, _| h.0.clone().downcast::<next_settings::SettingsView>().ok().expect("the Settings view"));
+    (case.set)(&view, vcx);
+    draw(vcx);
+    let inputs = shown_inputs(vcx, &before);
+    (view, vcx, inputs)
+}
+
+/// The inputs made since `before` that were drawn, in a set order: where each was made, then top to bottom, left to
+/// right.
+fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<Entity<TextInput>> {
+    vcx.update(|_, cx| {
+        let mut v: Vec<(String, i64, i64, Entity<TextInput>)> = text_input::made(cx)
+            .into_iter()
+            .filter(|i| !before.contains(&i.entity_id()))
+            .filter_map(|i| {
+                let t = i.read(cx);
+                let b = t.bounds()?;
+                Some((t.born().to_string(), f32::from(b.origin.y) as i64, f32::from(b.origin.x) as i64, i.clone()))
+            })
+            .collect();
+        v.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
+        v.into_iter().map(|(_, _, _, i)| i).collect()
+    })
+}
+
+/// The sweep. Fails on any leak, and on any place in the code that makes an input no layout here showed.
+#[gpui::test]
+fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        next_theme::install(cx, "day");
+        next_ui::text_input::bind_keys(cx);
+    });
+    // the window's own keys: keys.toml's and those the screens add (Keys::register), as a window has them
+    let (keys, shortcuts) = {
+        let (root, vcx, monitor, _) = window(cx, &Case { name: "keys", set: |_, _| {} });
+        let got = root.read_with(vcx, |r, _| (sweep_keys(&r.keys), one_key_shortcuts(&r.keys)));
+        drop(monitor);
+        close(vcx);
+        got
+    };
+    let mut leaks: Vec<Leak> = vec![];
+    let mut swept: BTreeSet<String> = BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut unreachable: Vec<String> = vec![];
+    let mut two_clicks: Vec<String> = vec![];
+    let mut typed_keys = 0usize;
+
+    let writers = settings_writers_run();
+    for case in cases().into_iter().filter(|c| writers || !WRITER_CASES.contains(&c.name)) {
+        let count = {
+            let (_, vcx, monitor, inputs) = window(cx, &case);
+            let n = inputs.len();
+            drop(monitor);
+            close(vcx);
+            n
+        };
+        for n in 0..count {
+            let mut at = 0;
+            let mut first = true;
+            while at < keys.len() {
+                let (root, vcx, monitor, inputs) = window(cx, &case);
+                let Some(input) = inputs.get(n).cloned() else {
+                    drop(monitor);
+                    close(vcx);
+                    break;
+                };
+                let label = vcx.update(|_, cx| name(input.read(cx)));
+                seen.insert(label.clone());
+                // into it as a person gets there: a click in it
+                let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                vcx.simulate_click(bounds.center(), Modifiers::none());
+                draw(vcx);
+                let has_keys = |vcx: &mut VisualTestContext| vcx.update(|window: &mut Window, cx| input.focus_handle(cx).is_focused(window));
+                if !has_keys(vcx) {
+                    // a person clicks again: the first may only have picked its panel
+                    let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                    vcx.simulate_click(bounds.center(), Modifiers::none());
+                    draw(vcx);
+                    if has_keys(vcx) && first {
+                        two_clicks.push(format!("{}: {label}", case.name));
+                    }
+                }
+                if !has_keys(vcx) {
+                    if first {
+                        let covered = root.read_with(vcx, |r, _| r.sheet.is_some() || r.panels.naming.is_some());
+                        unreachable.push(format!("{}: {label}{}", case.name, if covered { " (under the sheet)" } else { "" }));
+                    }
+                    drop(monitor);
+                    close(vcx);
+                    break;
+                }
+                first = false;
+                swept.insert(vcx.update(|_, cx| {
+                    let b = input.read(cx).born();
+                    format!("{}:{}", short(b.file()), b.line())
+                }));
+                let r = root.clone();
+                if let Some((key, what)) = type_keys(vcx, &input, &keys, &mut at, &mut typed_keys, &|cx| state(r.read(cx), cx)) {
+                    leaks.push(Leak { case: case.name, input: label.clone(), key, what });
+                }
+                drop(monitor);
+                close(vcx);
+            }
+        }
+    }
+
+    // the Settings window's inputs: its keys are its own (the main window's monitor doesn't see them)
+    for case in settings_cases().into_iter().filter(|_| writers) {
+        let count = {
+            let (_, vcx, inputs) = settings_window(cx, &case);
+            let n = inputs.len();
+            close(vcx);
+            n
+        };
+        for n in 0..count {
+            let mut at = 0;
+            let mut first = true;
+            while at < keys.len() {
+                let (view, vcx, inputs) = settings_window(cx, &case);
+                let Some(input) = inputs.get(n).cloned() else {
+                    close(vcx);
+                    break;
+                };
+                let label = vcx.update(|_, cx| name(input.read(cx)));
+                seen.insert(label.clone());
+                let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                vcx.simulate_click(bounds.center(), Modifiers::none());
+                draw(vcx);
+                if !vcx.update(|window, cx| input.focus_handle(cx).is_focused(window)) {
+                    if first {
+                        unreachable.push(format!("{}: {label}", case.name));
+                    }
+                    close(vcx);
+                    break;
+                }
+                first = false;
+                swept.insert(vcx.update(|_, cx| {
+                    let b = input.read(cx).born();
+                    format!("{}:{}", short(b.file()), b.line())
+                }));
+                let v = view.clone();
+                let settings_state = move |cx: &App| {
+                    BTreeMap::from([("Settings page", format!("{:?}", v.read(cx).page())), ("windows", format!("{}", cx.windows().len()))])
+                };
+                if let Some((key, what)) = type_keys(vcx, &input, &keys, &mut at, &mut typed_keys, &settings_state) {
+                    leaks.push(Leak { case: case.name, input: label.clone(), key, what });
+                }
+                close(vcx);
+            }
+        }
+    }
+
+    // the terminal itself: every key goes to it, none is the window's
+    #[cfg(target_os = "macos")]
+    {
+        let case = Case {
+            name: "a terminal",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                act(root, cx, "view.terminal");
+            },
+        };
+        let mut at = 0;
+        while at < keys.len() {
+            let (root, vcx, monitor, _) = window(cx, &case);
+            if !vcx.update(|window, cx| Terminals::focused(window, cx)) {
+                unreachable.push("a terminal: Show Terminal didn't give it the keys".into());
+                drop(monitor);
+                close(vcx);
+                break;
+            }
+            while at < keys.len() {
+                let key = keys[at].clone();
+                at += 1;
+                let before = vcx.update(|_, cx| state(root.read(cx), cx));
+                vcx.simulate_keystrokes(&key);
+                draw(vcx);
+                typed_keys += 1;
+                let after = vcx.update(|_, cx| state(root.read(cx), cx));
+                let mut what = changes(&before, &after);
+                if !vcx.update(|window, cx| Terminals::focused(window, cx)) {
+                    what.insert(0, "the terminal lost the keys".into());
+                }
+                if !what.is_empty() {
+                    leaks.push(Leak { case: case.name, input: "the terminal itself".into(), key, what });
+                    break;
+                }
+            }
+            drop(monitor);
+            close(vcx);
+        }
+    }
+
+    let in_code = made_in_code();
+    let not_swept: Vec<&String> = in_code
+        .iter()
+        .filter(|site| !swept.contains(*site))
+        .filter(|site| writers || !WRITER_CODE.iter().any(|c| site.starts_with(c)))
+        .collect();
+    let mut report = format!(
+        "typing sweep: {} keys ({} of them keys.toml's one-key shortcuts), {} inputs swept of {} made in the code, {} keys typed\n",
+        keys.len(),
+        shortcuts.len(),
+        swept.len(),
+        in_code.len(),
+        typed_keys
+    );
+    for s in &swept {
+        report += &format!("  swept: {s}\n");
+    }
+    if !writers {
+        report += &format!(
+            "  left out here (VEL-150: they can write settings.toml; set {SETTINGS_WRITERS}=1 on the Air): the Settings window, {}; and the inputs in {}\n",
+            WRITER_CASES.join(", "),
+            WRITER_CODE.join(", ")
+        );
+    }
+    if !leaks.is_empty() {
+        report += &format!("\n{} LEAKS: a key typed into an input did something else\n", leaks.len());
+        for l in &leaks {
+            let fires = shortcuts.get(&l.key).map(|a| a.join(", ")).unwrap_or_default();
+            report += &format!("  [{}] {} | key {:?} (keys.toml: {fires}) | {}\n", l.case, l.input, l.key, l.what.join("; "));
+        }
+    }
+    if !not_swept.is_empty() {
+        report += &format!("\n{} places in the code make an input no layout here showed (add a case that shows it):\n", not_swept.len());
+        for s in &not_swept {
+            report += &format!("  {s}\n");
+        }
+    }
+    if !two_clicks.is_empty() {
+        report += "\ntook a second click to get the keys (the first picked its panel):\n";
+        for u in &two_clicks {
+            report += &format!("  {u}\n");
+        }
+    }
+    report += "\nkeys a field may hand on (not leaks):\n";
+    for (at, keys, why) in HANDS_ON {
+        report += &format!("  {at} {keys:?}: {why}\n");
+    }
+    if !unreachable.is_empty() {
+        report += "\nshown but a click didn't give it the keys (covered, or not on screen):\n";
+        for u in &unreachable {
+            report += &format!("  {u}\n");
+        }
+    }
+    println!("{report}");
+    assert!(leaks.is_empty() && not_swept.is_empty(), "{report}");
+}

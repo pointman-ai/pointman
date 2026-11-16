@@ -4141,6 +4141,12 @@ fn today_place(link: &str) -> Option<Place> {
     }
 }
 
+/// dd-tasks (VEL-149): every text input against every key typed without ⌘ ⌥ ⌃ (a child of this module: it reaches the
+/// window's fields)
+#[cfg(test)]
+#[path = "typing_sweep.rs"]
+mod typing_sweep;
+
 #[cfg(test)]
 mod tests {
     use super::*;
