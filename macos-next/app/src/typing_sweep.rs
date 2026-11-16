@@ -51,17 +51,24 @@ fn sweep_keys(keys: &next_actions::Keys) -> Vec<String> {
 }
 
 /// Keys a field may hand on instead of typing them, each with why: the Mac's own pattern, not a shortcut firing. A
-/// field's code place (as `name` gives it, from macos-next) and the keys.
-const HANDS_ON: [(&str, &[&str], &str); 4] = [
-    ("app/src/search.rs:", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
-    ("crates/next-trace/src/navigator.rs:", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
-    ("crates/next-workflows/src/lib.rs:", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
-    ("crates/next-settings/src/lib.rs:", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
+/// field's code place (as `name` gives it, from macos-next), which of the fields made there ("" for any), and the keys.
+const HANDS_ON: [(&str, &str, &[&str], &str); 6] = [
+    ("app/src/search.rs:", "", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
+    ("crates/next-trace/src/navigator.rs:", "", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
+    ("crates/next-workflows/src/lib.rs:", "", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
+    ("crates/next-settings/src/lib.rs:", "", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
+    ("crates/next-trace/src/trace.rs:", "", &["down"], "a trace's filter: ↓ goes into the rows under it (↑ stays in the field)"),
+    (
+        "crates/next-files/src/lib.rs:",
+        "(\"Title\")",
+        &["down"],
+        "the Share sheet's ↓ ↑ pick a thread in the list under its fields; ↓ off New Thread takes its Title box away, the words get the keys",
+    ),
 ];
 
 /// Whether `key` is one `input` (its `name`) may hand on.
 fn hands_on(input: &str, key: &str) -> bool {
-    HANDS_ON.iter().any(|(at, keys, _)| input.starts_with(at) && keys.contains(&key))
+    HANDS_ON.iter().any(|(at, field, keys, _)| input.starts_with(at) && input.contains(field) && keys.contains(&key))
 }
 
 /// keys.toml's keys with no ⌘ ⌥ ⌃ (a sequence by its first key: g of gg), as GPUI writes them, each with the actions it
@@ -214,17 +221,29 @@ fn extension_pane(root: &Entity<Root>, cx: &mut VisualTestContext, pane: &str) {
         cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)));
     }
     draw(cx);
+    click_in_tree(root, cx, |id| id == format!("pane-open-{pane}"));
+}
+
+/// A click, through the window's tree, on the first node whose id `pick` takes (as VoiceOver's press); none: nothing.
+fn click_in_tree(root: &Entity<Root>, cx: &mut VisualTestContext, pick: impl Fn(&str) -> bool) {
     let window = root.read_with(cx, |r, _| r.window_id);
-    let button = format!("pane-open-{pane}");
-    let open = cx.update(|_, cx| {
-        next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id() == Some(button.as_str())).map(|(i, _)| i)
-    });
-    if let Some(node) = open {
+    let node = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id().is_some_and(&pick)).map(|(i, _)| i));
+    if let Some(node) = node {
         use next_ui::accesskit::{Action, ActionRequest, TreeId};
         let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: node, data: None };
         cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
     }
     draw(cx);
+}
+
+/// Workflows, a workflow's editor open on it (↩ on its row).
+fn workflow_editor(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Entity<next_workflows::WorkflowsView>> {
+    root.update(cx, |r, _| r.open_place(Place::Workflows));
+    draw(cx);
+    let v = root.read_with(cx, |r, _| r.workflows.clone())?;
+    cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
+    draw(cx);
+    Some(v)
 }
 
 /// VEL-150: until a test can't write the real settings.toml, the layouts that can (the Settings window, Workflows and
@@ -237,7 +256,7 @@ fn settings_writers_run() -> bool {
 }
 
 /// The layouts left out without `SETTINGS_WRITERS`, and the code they'd sweep (so the check for unswept inputs skips it).
-const WRITER_CASES: [&str; 3] = ["Workflows", "a workflow's editor", "a workflow's editor on its file"];
+const WRITER_CASES: [&str; 4] = ["Workflows", "a workflow's editor", "a workflow's editor on its file", "a workflow's editor on its step cards"];
 const WRITER_CODE: [&str; 2] = ["crates/next-settings/", "crates/next-workflows/"];
 
 /// A layout the inputs are swept in, and how the window gets there.
@@ -402,31 +421,38 @@ fn cases() -> Vec<Case> {
         Case {
             name: "a workflow's editor",
             set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Workflows));
-                draw(cx);
-                if let Some(v) = root.read_with(cx, |r, _| r.workflows.clone()) {
-                    cx.update(|window, cx| v.update(cx, |v, cx| v.run("workflows.open", window, cx)));
-                }
-                draw(cx);
+                workflow_editor(root, cx);
             },
         },
         Case {
+            // ⌥⌘E: the file as text
             name: "a workflow's editor on its file",
             set: |root, cx| {
-                root.update(cx, |r, _| r.open_place(Place::Workflows));
-                draw(cx);
-                if let Some(v) = root.read_with(cx, |r, _| r.workflows.clone()) {
-                    cx.update(|window, cx| {
-                        v.update(cx, |v, cx| {
-                            v.run("workflows.open", window, cx);
-                            v.run("workflows.switch_file", window, cx);
-                        })
-                    });
+                if workflow_editor(root, cx).is_some() {
+                    cx.simulate_keystrokes("alt-cmd-e");
+                    draw(cx);
                 }
-                draw(cx);
+            },
+        },
+        Case {
+            // Make's Steps: each step's fields
+            name: "a workflow's editor on its step cards",
+            set: |root, cx| {
+                if let Some(v) = workflow_editor(root, cx) {
+                    v.update(cx, |v, cx| v.make_shows(false, cx));
+                    draw(cx);
+                }
             },
         },
         Case { name: "an extension's pane (a form and a checklist)", set: |root, cx| extension_pane(root, cx, "pane_6") },
+        Case {
+            // a click on a checklist row's words: its own box, the row's text in it
+            name: "an extension's pane, a checklist row being changed",
+            set: |root, cx| {
+                extension_pane(root, cx, "pane_6");
+                click_in_tree(root, cx, |id| id.starts_with("pane-edit-"));
+            },
+        },
         Case { name: "a thread beside an extension's video pane", set: |root, cx| extension_pane(root, cx, "pane_4") },
         Case {
             name: "a board pane with a card open",
@@ -664,17 +690,53 @@ struct SettingsCase {
 fn settings_cases() -> Vec<SettingsCase> {
     vec![
         SettingsCase { name: "Settings as it opens", set: |_, _| {} },
+        SettingsCase { name: "Settings: Add MCP Server", set: |v, cx| add_mcp_server(v, cx) },
         SettingsCase {
-            name: "Settings: Add MCP Server",
+            // ↩ on its Name: the row's field has the keys
+            name: "Settings: Add MCP Server, typing its Name",
             set: |v, cx| {
-                v.update(cx, |v, cx| {
-                    v.open_page(next_settings::pages::Page::Agents, cx);
-                    v.open_form(None, cx);
-                });
+                add_mcp_server(v, cx);
+                cx.simulate_keystrokes("enter");
                 draw(cx);
             },
         },
+        SettingsCase {
+            // Signs in with: A header (→), then ↩ on the header's secret: New Secret…, the keys in its value
+            name: "Settings: Add MCP Server, New Secret… for its header",
+            set: |v, cx| {
+                add_mcp_server(v, cx);
+                if settings_stop(v, cx, "mcp.edit.auth") {
+                    cx.simulate_keystrokes("right");
+                    draw(cx);
+                    if settings_stop(v, cx, "mcp.edit.secret.0.value") {
+                        cx.simulate_keystrokes("enter");
+                        draw(cx);
+                    }
+                }
+            },
+        },
     ]
+}
+
+/// Settings › Agents › Add MCP Server: its form, the keys on its Name.
+fn add_mcp_server(v: &Entity<next_settings::SettingsView>, cx: &mut VisualTestContext) {
+    v.update(cx, |v, cx| {
+        v.open_page(next_settings::pages::Page::Agents, cx);
+        v.open_form(None, cx);
+    });
+    draw(cx);
+}
+
+/// ↓ through Settings' rows to the stop `id`; whether it got there.
+fn settings_stop(v: &Entity<next_settings::SettingsView>, cx: &mut VisualTestContext, id: &str) -> bool {
+    for _ in 0..16 {
+        if v.read_with(cx, |v, _| v.stop_id() == Some(id)) {
+            return true;
+        }
+        cx.simulate_keystrokes("down");
+        draw(cx);
+    }
+    false
 }
 
 /// A Settings window as ⌘, opens it (on a settings file of the test's own) in `case`, and the inputs it shows, in a
@@ -928,8 +990,8 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
         }
     }
     report += "\nkeys a field may hand on (not leaks):\n";
-    for (at, keys, why) in HANDS_ON {
-        report += &format!("  {at} {keys:?}: {why}\n");
+    for (at, field, keys, why) in HANDS_ON {
+        report += &format!("  {at}{field} {keys:?}: {why}\n");
     }
     if !unreachable.is_empty() {
         report += "\nshown but a click didn't give it the keys (covered, or not on screen):\n";
