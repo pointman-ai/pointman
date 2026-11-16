@@ -50,6 +50,20 @@ fn sweep_keys(keys: &next_actions::Keys) -> Vec<String> {
     out
 }
 
+/// Keys a field may hand on instead of typing them, each with why: the Mac's own pattern, not a shortcut firing. A
+/// field's code place (as `name` gives it, from macos-next) and the keys.
+const HANDS_ON: [(&str, &[&str], &str); 4] = [
+    ("app/src/search.rs:", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
+    ("crates/next-trace/src/navigator.rs:", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
+    ("crates/next-workflows/src/lib.rs:", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
+    ("crates/next-settings/src/lib.rs:", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
+];
+
+/// Whether `key` is one `input` (its `name`) may hand on.
+fn hands_on(input: &str, key: &str) -> bool {
+    HANDS_ON.iter().any(|(at, keys, _)| input.starts_with(at) && keys.contains(&key))
+}
+
 /// keys.toml's keys with no ⌘ ⌥ ⌃ (a sequence by its first key: g of gg), as GPUI writes them, each with the actions it
 /// starts. F-keys aren't typing, so they aren't here.
 fn one_key_shortcuts(keys: &next_actions::Keys) -> BTreeMap<String, Vec<String>> {
@@ -174,6 +188,22 @@ fn open_thread(root: &Entity<Root>, cx: &mut VisualTestContext, thread: &str) {
     draw(cx);
 }
 
+/// Two thread panels side by side: the planning thread, and another of its list clicked into the new panel.
+fn beside_a_thread(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    open_thread(root, cx, "thr_28818");
+    act(root, cx, "panels.split_right");
+    let row = root.read_with(cx, |r, _| {
+        let ix = r
+            .items
+            .iter()
+            .position(|i| i.thread.is_some() && i.thread.as_deref() != Some("thr_28818"))
+            .expect("another thread in the list");
+        r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied().expect("its row")
+    });
+    cx.simulate_click(row.center(), Modifiers::none());
+    draw(cx);
+}
+
 /// A layout the inputs are swept in, and how the window gets there.
 struct Case {
     name: &'static str,
@@ -193,24 +223,7 @@ fn cases() -> Vec<Case> {
                 draw(cx);
             },
         },
-        Case {
-            name: "a thread beside a thread",
-            set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
-                act(root, cx, "panels.split_right");
-                // another thread of the list, clicked into the new panel
-                let row = root.read_with(cx, |r, _| {
-                    let ix = r
-                        .items
-                        .iter()
-                        .position(|i| i.thread.is_some() && i.thread.as_deref() != Some("thr_28818"))
-                        .expect("another thread in the list");
-                    r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied().expect("its row")
-                });
-                cx.simulate_click(row.center(), Modifiers::none());
-                draw(cx);
-            },
-        },
+        Case { name: "a thread beside a thread", set: beside_a_thread },
         Case {
             name: "editing your last post",
             set: |root, cx| {
@@ -297,7 +310,8 @@ fn cases() -> Vec<Case> {
         Case {
             name: "Save Layout",
             set: |root, cx| {
-                open_thread(root, cx, "thr_28818");
+                // its name field needs two panels to name
+                beside_a_thread(root, cx);
                 act(root, cx, "panels.save_layout");
             },
         },
@@ -410,7 +424,8 @@ fn window<'a>(
     vcx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     let id = vcx.update(|window, _| window.window_handle().window_id());
     let monitor = vcx.update(|_, cx| crate::monitor_keys(root.clone(), id, cx));
-    draw(vcx);
+    // no draw before the layout's set: a window opens on Today, and an input drawn once keeps where it was drawn, so
+    // Today's Add a todo would look shown in every layout
     (case.set)(&root, vcx);
     draw(vcx);
     let inputs = shown_inputs(vcx, &before);
@@ -521,9 +536,13 @@ fn type_keys(
     typed_keys: &mut usize,
     state: &dyn Fn(&App) -> BTreeMap<&'static str, String>,
 ) -> Option<(String, Vec<String>)> {
+    let label = vcx.update(|_, cx| name(input.read(cx)));
     while *at < keys.len() {
         let key = keys[*at].clone();
         *at += 1;
+        if hands_on(&label, &key) {
+            continue;
+        }
         // emptied without a draw: the window's input handler is still this input's from the last one
         input.update(vcx, |i, cx| i.set_text("", cx));
         vcx.run_until_parked();
@@ -643,6 +662,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     let mut swept: BTreeSet<String> = BTreeSet::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut unreachable: Vec<String> = vec![];
+    let mut two_clicks: Vec<String> = vec![];
     let mut typed_keys = 0usize;
 
     for case in cases() {
@@ -671,8 +691,18 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                 draw(vcx);
                 let has_keys = |vcx: &mut VisualTestContext| vcx.update(|window: &mut Window, cx| input.focus_handle(cx).is_focused(window));
                 if !has_keys(vcx) {
+                    // a person clicks again: the first may only have picked its panel
+                    let bounds = vcx.update(|_, cx| input.read(cx).bounds()).expect("drawn");
+                    vcx.simulate_click(bounds.center(), Modifiers::none());
+                    draw(vcx);
+                    if has_keys(vcx) && first {
+                        two_clicks.push(format!("{}: {label}", case.name));
+                    }
+                }
+                if !has_keys(vcx) {
                     if first {
-                        unreachable.push(format!("{}: {label}", case.name));
+                        let covered = root.read_with(vcx, |r, _| r.sheet.is_some() || r.panels.naming.is_some());
+                        unreachable.push(format!("{}: {label}{}", case.name, if covered { " (under the sheet)" } else { "" }));
                     }
                     drop(monitor);
                     close(vcx);
@@ -805,6 +835,16 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
         for s in &not_swept {
             report += &format!("  {s}\n");
         }
+    }
+    if !two_clicks.is_empty() {
+        report += "\ntook a second click to get the keys (the first picked its panel):\n";
+        for u in &two_clicks {
+            report += &format!("  {u}\n");
+        }
+    }
+    report += "\nkeys a field may hand on (not leaks):\n";
+    for (at, keys, why) in HANDS_ON {
+        report += &format!("  {at} {keys:?}: {why}\n");
     }
     if !unreachable.is_empty() {
         report += "\nshown but a click didn't give it the keys (covered, or not on screen):\n";
