@@ -629,8 +629,15 @@ impl Root {
     /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and a channel
     /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
     /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
-    /// kept beside it until a thread is picked from the list. With none open, the first one opens.
+    /// kept beside it until a thread is picked from the list. With none open, the first one opens. With no panel showing
+    /// the window's thread, its thread gets one (VEL-144, `show_parked`).
     pub fn open_place(&mut self, place: Place) {
+        self.set_place(place);
+        self.show_parked();
+    }
+
+    /// `open_place` with no panel made: the window's panels coming back as they were (`back_to_panels`).
+    fn set_place(&mut self, place: Place) {
         let open = self.open_thread_item().cloned();
         if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
             self.last_thread = Some(t);
@@ -653,7 +660,7 @@ impl Root {
         self.post_ix = None;
         self.post_list.reset(0);
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
-            self.open_item(ix);
+            self.set_item(ix);
             self.open_unasked();
         }
     }
@@ -795,7 +802,16 @@ impl Root {
         cx.notify();
     }
 
+    /// A row of the list opened as the window's thread. With no panel showing the window's thread (its last thread panel
+    /// closed beside another, or a layout with none came back), it gets one (VEL-144, `show_parked`): every way of
+    /// opening a thread comes through here or `open_place`.
     pub fn open_item(&mut self, ix: usize) {
+        self.set_item(ix);
+        self.show_parked();
+    }
+
+    /// `open_item` with no panel made: the window's panels coming back as they were (`back_to_panels`).
+    fn set_item(&mut self, ix: usize) {
         let _s = gpui::frame_stats::span("Root::open_item");
         let Some(item) = self.items.get(ix).cloned() else { return };
         self.item_ix = Some(ix);
@@ -1078,8 +1094,8 @@ impl Root {
     }
 
     /// A link's thread on screen, the Mac app's way (PostJumps): the thread panel already showing it gets the focus,
-    /// with the window's views; the open thread stays as it is; else it opens in the window's thread panel. False: no
-    /// channel here has it.
+    /// with the window's views; the open thread stays as it is; else it opens in the window's thread panel, made beside
+    /// the focused one when no panel shows it (VEL-144). False: no channel here has it.
     fn show_thread(&mut self, thread: &str, cx: &mut Context<Self>) -> bool {
         let other = self.panels.tiles.leaves().iter().find_map(|t| {
             let key = t.content.key()?;
@@ -1089,6 +1105,8 @@ impl Root {
             }
         });
         if self.current_thread().as_deref() == Some(thread) {
+            // VEL-144: the window's thread with no panel showing it (its last one closed) gets one
+            self.show_parked();
             return true;
         }
         if let Some((tile, key)) = other {
@@ -1435,6 +1453,11 @@ impl Root {
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
+        // VEL-148: a text field has the keys (any of them: the thread's reply box, a side thread's, another thread panel's,
+        // a form's): what's typed is its, never a one-key shortcut, whichever panel or side thread has the keys
+        if typed_in_field(&stroke, self.keys.waiting("window", now), window) {
+            return false;
+        }
         // the focused panel's instructions (FLOW-4): Esc puts them away, ⌘↩ is Done, while that panel has the keys
         if let Some(done) = self.instructions_key(&stroke, window, cx) {
             return done;
@@ -4065,6 +4088,22 @@ impl Screen for Root {
         }
         handled
     }
+}
+
+/// Whether a text field has the focus: any of next-ui's TextInputs, wherever it's drawn, asked of the focus itself, so a
+/// field added later is one too (VEL-148).
+pub(crate) fn field_has_keys(window: &Window) -> bool {
+    window.context_stack().iter().any(|c| c.contains("TextInput"))
+}
+
+/// Whether `stroke` is the focused text field's to type (VEL-148): a key with no ⌘ ⌃ ⌥ and not an F key, unless it's Esc,
+/// ↩ or ⇥ (each field's own, which go on as they did) or the next step of a sequence of the window's (⌃W V).
+fn typed_in_field(stroke: &Stroke, window_waiting: bool, window: &Window) -> bool {
+    !stroke.is_command()
+        && !stroke.is_function()
+        && !matches!(stroke.key.as_str(), "escape" | "enter" | "tab")
+        && !window_waiting
+        && field_has_keys(window)
 }
 
 /// How far from the band's left edge the title in it ends, in px: 0 with no title (the thread's band, or no layout yet).
