@@ -446,12 +446,11 @@ mod tests {
         cx.update(|window, cx| crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach());
     }
 
-    /// Keys typed as the Mac sends them: to the monitor, then the field with the focus. The profile asked for, if one.
-    fn typed(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, keys: &str) -> Option<String> {
+    /// Keys typed as the Mac sends them: to the monitor, then the field with the focus. The frame after them is drawn
+    /// too, so what a key asked of it (p's profile, beside the thread) has opened by the time this returns.
+    fn typed(cx: &mut VisualTestContext, keys: &str) {
         cx.simulate_keystrokes(keys);
-        let asked = root.read_with(cx, |r, _| r.refs_deferred.as_ref().map(|x| x.title.clone()));
         draw(cx);
-        asked
     }
 
     /// VEL-148: a side thread open in the thread's panel, with the keys, then a click in the thread's own reply box: "p"
@@ -472,11 +471,11 @@ mod tests {
         // the click in the box: its own mouse-down focuses it; the panel had the keys already, so the panel's does nothing
         cx.update(|window, cx| window.focus(&root.read(cx).reply.focus_handle(cx)));
         draw(cx);
-        let asked = typed(&root, cx, "p");
-        assert_eq!(asked, None, "p: no profile asked for");
+        typed(cx, "p");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), panels, "p: no profile opened beside the thread");
         let text = root.read_with(cx, |r, cx| r.reply.read(cx).text(cx));
         assert_eq!(text, "p", "p: in the box");
-        typed(&root, cx, "r 1 f shift-p y j k h l u o t w z . i space");
+        typed(cx, "r 1 f shift-p y j k h l u o t w z . i space");
         let text = root.read_with(cx, |r, cx| r.reply.read(cx).text(cx));
         assert_eq!(text, "pr1fPyjkhluotwz.i ", "each key in the box, in order");
         assert!(cx.update(|window, cx| root.read(cx).reply.focus_handle(cx).is_focused(window)), "the box keeps the keys");
@@ -505,9 +504,8 @@ mod tests {
         monitor(&root, cx);
         cx.update(|window, cx| window.focus(&other.focus_handle(cx)));
         draw(cx);
-        let asked = typed(&root, cx, "p");
-        assert_eq!(asked, None, "p: no profile asked for");
+        typed(cx, "p");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), panels, "p: no profile opened beside the thread");
         assert_eq!(other.read_with(cx, |b, cx| b.text(cx)), "p", "p: in that box");
-        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), panels, "no panel opened");
     }
 }

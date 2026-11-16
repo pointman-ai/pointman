@@ -117,7 +117,7 @@ impl Root {
                 _ => {}
             })
         });
-        let reply = next_reply::view(self.board.clone(), cx);
+        let reply = Root::reply_view(self.board.clone(), cx);
         cx.subscribe(&reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
         let p2 = posts.clone();
         cx.subscribe_in(&reply, window, move |r: &mut Root, _, _: &next_reply::Left, window, cx| {
