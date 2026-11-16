@@ -1747,6 +1747,26 @@ fn appearance_has_the_vignette_and_the_panes_bar_and_opacity_as_the_macs(cx: &mu
 }
 
 /// VEL-105 (velocity's stills): `settings-awake` opens on the machine kept awake on a schedule with its time's editor
+/// VEL-154: POINTMAN_NEXT_OPEN=settings-mcp-header, for the still: Agents, Add MCP Server's form signing in with an
+/// Authorization header, the question ⌫ on it asks up, nothing removed.
+#[gpui::test]
+fn the_mcp_header_launch_shows_the_headers_question(cx: &mut TestAppContext) {
+    let f = std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()));
+    let board: SharedBoard = f.clone();
+    cx.update(|cx| {
+        crate::open_on(Page::Agents, cx);
+        crate::open_then(crate::Then::McpHeaderAsk, cx);
+    });
+    let (v, cx) = windowed_at(cx, "mcp-header-launch", board, gpui::size(gpui::px(720.), gpui::px(600.)));
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(v.read_with(cx, |v, _| v.removing_secret()), Some(0), "the header's question up");
+    assert_eq!(stop_now(&v, cx).as_deref(), Some("mcp.edit.secret.0.value"), "over its from row");
+    assert_eq!(v.read_with(cx, |v, _| v.mcp_form().map(|f| f.draft.secrets.len())), Some(1), "nothing removed");
+    let tree = cx.update(|_, cx| v.read(cx).fragment(cx));
+    let asked: Vec<String> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Dialog).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    assert_eq!(asked, ["Remove the header Authorization?"]);
+}
+
 /// in sight, Times at the list's top (a reveal right after a rebuild can't scroll there: those rows have no height
 /// until they're drawn). The page keeps its place as it's drawn again: Storage measured as it opens, a day turned on.
 #[gpui::test]

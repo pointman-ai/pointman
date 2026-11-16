@@ -667,6 +667,25 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// VEL-154: the launch's header question (`Then::McpHeaderAsk`), for its still: Add MCP Server's form for a server
+    /// signing in with an Authorization header, the keys on the header's from row, and ⌫'s question up.
+    pub(crate) fn mcp_header_ask_at_launch(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.data.owns_workspace || self.page != crate::pages::Page::Agents {
+            return false;
+        }
+        self.open_form(None, cx);
+        let Some(form) = self.mcp.form.as_mut() else { return false };
+        let d = &mut form.draft;
+        d.name = "sentry".into();
+        d.url = "https://mcp.sentry.dev/mcp".into();
+        d.auth = Auth::Header;
+        d.secrets = vec![McpSecret { key: "Authorization".into(), secret: String::new() }];
+        self.rebuild(false);
+        self.land("mcp.edit.secret.0.value", cx);
+        self.ask_remove_secret(0, cx);
+        true
+    }
+
     /// ⌫ on a header's or variable's rows: its question first, as a server's.
     pub fn ask_remove_secret(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.mcp.form.as_ref().is_some_and(|f| i < f.draft.secrets.len()) {
