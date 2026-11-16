@@ -242,6 +242,38 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
+            name: "editing a todo",
+            set: |root, cx| {
+                root.update(cx, |r, _| r.open_place(Place::Today));
+                draw(cx);
+                let today = root.read_with(cx, |r, _| r.today.clone());
+                if let Some(id) = today.read_with(cx, |t, _| t.todos().first().map(|i| i.id.clone())) {
+                    cx.update(|window, cx| today.update(cx, |t, cx| t.start_edit(&id, window, cx)));
+                }
+                draw(cx);
+            },
+        },
+        Case {
+            name: "a file's Share sheet",
+            set: |root, cx| {
+                open_thread(root, cx, "thr_28818");
+                cx.update(|window, cx| {
+                    root.update(cx, |r, cx| r.open_file_panel("file_2610", None, None, Some("thr_28818"), window, cx))
+                });
+                draw(cx);
+                let files = root.read_with(cx, |r, _| {
+                    r.panels.held.values().find_map(|p| match p {
+                        Panel::Card(super::panels::task_panels::Card::File(v, _)) => Some(v.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(v) = files {
+                    v.update(cx, |v, cx| v.run("files.share", cx));
+                }
+                draw(cx);
+            },
+        },
+        Case {
             name: "the ⌘K bar",
             set: |root, cx| {
                 open_thread(root, cx, "thr_28818");
@@ -531,8 +563,34 @@ impl gpui::Render for Host {
     }
 }
 
-/// A Settings window as ⌘, opens it (on a settings file of the test's own), and the inputs it shows, in a set order.
-fn settings_window(cx: &mut TestAppContext) -> (Entity<next_settings::SettingsView>, &mut VisualTestContext, Vec<Entity<TextInput>>) {
+/// A layout of the Settings window, and how it gets there.
+struct SettingsCase {
+    name: &'static str,
+    set: fn(&Entity<next_settings::SettingsView>, &mut VisualTestContext),
+}
+
+fn settings_cases() -> Vec<SettingsCase> {
+    vec![
+        SettingsCase { name: "Settings as it opens", set: |_, _| {} },
+        SettingsCase {
+            name: "Settings: Add MCP Server",
+            set: |v, cx| {
+                v.update(cx, |v, cx| {
+                    v.open_page(next_settings::pages::Page::Agents, cx);
+                    v.open_form(None, cx);
+                });
+                draw(cx);
+            },
+        },
+    ]
+}
+
+/// A Settings window as ⌘, opens it (on a settings file of the test's own) in `case`, and the inputs it shows, in a
+/// set order.
+fn settings_window<'a>(
+    cx: &'a mut TestAppContext,
+    case: &SettingsCase,
+) -> (Entity<next_settings::SettingsView>, &'a mut VisualTestContext, Vec<Entity<TextInput>>) {
     let before: HashSet<EntityId> = cx.update(|cx| text_input::made(cx).iter().map(|i| i.entity_id()).collect());
     let file = std::env::temp_dir().join(format!("next-typing-sweep-{}.toml", std::process::id()));
     let (host, vcx) = cx.add_window_view(move |window, cx| {
@@ -542,6 +600,8 @@ fn settings_window(cx: &mut TestAppContext) -> (Entity<next_settings::SettingsVi
     vcx.simulate_resize(gpui::size(px(880.), px(720.)));
     draw(vcx);
     let view = host.read_with(vcx, |h, _| h.0.clone().downcast::<next_settings::SettingsView>().ok().expect("the Settings view"));
+    (case.set)(&view, vcx);
+    draw(vcx);
     let inputs = shown_inputs(vcx, &before);
     (view, vcx, inputs)
 }
@@ -634,9 +694,9 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     }
 
     // the Settings window's inputs: its keys are its own (the main window's monitor doesn't see them)
-    {
+    for case in settings_cases() {
         let count = {
-            let (_, vcx, inputs) = settings_window(cx);
+            let (_, vcx, inputs) = settings_window(cx, &case);
             let n = inputs.len();
             close(vcx);
             n
@@ -645,7 +705,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
             let mut at = 0;
             let mut first = true;
             while at < keys.len() {
-                let (view, vcx, inputs) = settings_window(cx);
+                let (view, vcx, inputs) = settings_window(cx, &case);
                 let Some(input) = inputs.get(n).cloned() else {
                     close(vcx);
                     break;
@@ -657,7 +717,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                 draw(vcx);
                 if !vcx.update(|window, cx| input.focus_handle(cx).is_focused(window)) {
                     if first {
-                        unreachable.push(format!("Settings: {label}"));
+                        unreachable.push(format!("{}: {label}", case.name));
                     }
                     close(vcx);
                     break;
@@ -672,7 +732,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
                     BTreeMap::from([("Settings page", format!("{:?}", v.read(cx).page())), ("windows", format!("{}", cx.windows().len()))])
                 };
                 if let Some((key, what)) = type_keys(vcx, &input, &keys, &mut at, &mut typed_keys, &settings_state) {
-                    leaks.push(Leak { case: "the Settings window", input: label.clone(), key, what });
+                    leaks.push(Leak { case: case.name, input: label.clone(), key, what });
                 }
                 close(vcx);
             }
