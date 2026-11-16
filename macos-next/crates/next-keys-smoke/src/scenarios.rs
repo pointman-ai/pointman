@@ -2956,8 +2956,9 @@ fn g_finder_show_in_finder(cx: &mut TestAppContext) {
 }
 
 /// files' writes (VEL-46), from a file's page on the fixture. Share… opens the share sheet (iOS's Share to a Thread…)
-/// on the channel you came from, a new thread picked, its title the file's name, the words with the keys; ↓ picks the
-/// channel's newest thread and Return posts the words with the file at the version shown (CreatePost): the sheet goes and
+/// on the channel you came from, a new thread picked, its title the file's name, the words with the keys; ↓ there is the
+/// field's; ⇥ ⇥ to the list of threads, where ↓ picks the channel's newest thread and j does nothing, and Return posts the
+/// words with the file at the version shown (CreatePost): the sheet goes and
 /// the status says where. Esc sends nothing. Delete… asks first ("Delete this from the board?", Delete All Versions),
 /// the screen's keys waiting: Esc sends nothing, Return deletes it (DeleteFile), gone from the list at once and the next
 /// file open. One core turns down is back at the next poll, saying why. The Mac has no keys for either (they're its More
@@ -2998,8 +2999,17 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     });
     assert!(version.is_some(), "the version shown");
     s.type_text("The halo's gone");
+    // ↓ in the words is the field's (VEL-153): still a new thread
     s.press("down");
-    assert_eq!(node(&mut s, A_SHEET_THREAD0).and_then(|n| n.is_selected()), Some(true), "↓: the channel's newest thread");
+    assert!(node(&mut s, A_SHEET_TITLE).is_some(), "↓ in the words: still a new thread");
+    // ⇥ ⇥: past the title to the list of threads, where ↓ picks the channel's newest; a letter there goes nowhere
+    s.press("tab");
+    s.press("tab");
+    s.press("down");
+    assert_eq!(node(&mut s, A_SHEET_THREAD0).and_then(|n| n.is_selected()), Some(true), "↓ in the list: the channel's newest thread");
+    s.press("j");
+    assert!(s.cx.read_entity(&files, |f, _| f.sharing().is_some()), "j in the list: the sheet stays, nothing moved");
+    assert_eq!(node(&mut s, A_SHEET_THREAD0).and_then(|n| n.is_selected()), Some(true));
     assert!(node(&mut s, A_SHEET_TITLE).is_none(), "no title for a thread that's there");
     s.press("enter");
     assert_eq!(acts(&s), [format!("CreatePost {} file_9001", to.0)], "Return posts it");
