@@ -83,6 +83,9 @@ impl FilesView {
                         .on_click(cx.listener(|v, _, _, cx| v.toggle_pins(cx))),
                 )
             });
+        // VEL-147: over a Mac view (a video, a PDF) the controls go under it. The view hides them while it shows, and
+        // the frame held in its place while a menu covers it is drawn over them: the frame alone, as the view showed it.
+        let (under, over) = if self.viewed.get() { (Some(controls), None) } else { (None, Some(controls)) };
         div()
             .relative()
             .flex_1()
@@ -90,8 +93,9 @@ impl FilesView {
             .flex()
             .flex_col()
             .p(pt(Space::L))
+            .children(under)
             .child(div().flex_1().min_h_0().flex().flex_col().child(viewer))
-            .child(controls)
+            .children(over)
             .into_any_element()
     }
 
