@@ -1684,6 +1684,66 @@ mod tests {
         assert!(!acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "nothing stored");
     }
 
+    /// VEL-154: typing a header's name, ↓ lands on its "from" row; ⌫ there asks first, as Remove Server… does (Esc keeps
+    /// it, Return takes it off the form, nothing saved).
+    #[gpui::test]
+    fn backspace_on_a_header_asks_first_esc_keeps_it_return_takes_it_off(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-header-asks");
+        press(cx, "up");
+        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.0.key"));
+        press(cx, "enter");
+        cx.simulate_input("X");
+        press(cx, "down");
+        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.0.value"), "↓ out of its name: its from row");
+        press(cx, "backspace");
+        assert_eq!(draft(&v, cx).secrets.len(), 1, "⌫ asks first: the header's still there");
+        let tree = cx.update(|_, cx| v.read(cx).fragment(cx));
+        assert_eq!(tree.focus, Some(NodeId(A_REMOVE_YES)), "the question has the keys");
+        let asked: Vec<String> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Dialog).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        let key = draft(&v, cx).secrets[0].key.clone();
+        assert!(key.ends_with('X'), "what was typed is in its name: {key:?}");
+        assert_eq!(asked, [format!("Remove the header {key}?")]);
+        press(cx, "escape");
+        assert_eq!(draft(&v, cx).secrets.len(), 1, "Esc: kept");
+        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.0.value"));
+        press(cx, "backspace");
+        press(cx, "enter");
+        assert!(draft(&v, cx).secrets.is_empty(), "Return: off the form");
+        assert_eq!(at(&v, cx).as_deref(), Some("mcp.edit.secret.add"));
+        assert!(v.read_with(cx, |v, _| v.mcp_form().is_some()) && acts(&f).is_empty(), "the form stays, nothing saved");
+    }
+
+    /// VEL-154: out of New Secret's last field (Handles), ↓ and Return go to Store, never Cancel under it; while Store is
+    /// off (no value yet) the field keeps the keys. Cancel is the arrow up from Store.
+    #[gpui::test]
+    fn out_of_new_secrets_handles_down_goes_to_store_never_cancel(cx: &mut TestAppContext) {
+        let (f, v, cx) = on_a_headers_secret(cx, "mcp-new-secret-down");
+        press(cx, "enter");
+        assert_eq!(v.read_with(cx, |v, _| v.typing_in().map(str::to_string)).as_deref(), Some(NEW_VALUE));
+        press(cx, "down enter");
+        assert_eq!(v.read_with(cx, |v, _| v.typing_in().map(str::to_string)).as_deref(), Some(NEW_ACCESS), "typing in Handles");
+        cx.simulate_input("@boardsmith");
+        press(cx, "down");
+        assert_eq!(v.read_with(cx, |v, _| v.typing_in().map(str::to_string)).as_deref(), Some(NEW_ACCESS), "no value: Store's off, the field keeps the keys");
+        cx.simulate_input(" x");
+        assert_eq!(v.read_with(cx, |v, _| v.typing_in().map(str::to_string)).as_deref(), Some(NEW_ACCESS), "still typing in it");
+        press(cx, "up");
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_VALUE));
+        assert_eq!(new_secret(&v, cx).map(|n| n.access).as_deref(), Some("@boardsmith x"), "what was typed is kept");
+        press(cx, "enter");
+        cx.simulate_input("lin_123");
+        press(cx, "down enter");
+        press(cx, "down");
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_STORE), "↓ out of Handles: Store");
+        assert!(new_secret(&v, cx).is_some() && !acts(&f).iter().any(|a| a.starts_with("StoreSecret")), "nothing stored by the ↓");
+        press(cx, "up");
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_CANCEL), "Cancel: the arrow up from Store");
+        press(cx, "up enter");
+        press(cx, "enter");
+        assert_eq!(at(&v, cx).as_deref(), Some(NEW_STORE), "Return out of Handles: Store too");
+        assert!(new_secret(&v, cx).is_some(), "still open");
+    }
+
     /// Core turning it down: the form stays with core's words, and Store can go again.
     #[gpui::test]
     fn a_refused_new_secret_stays_with_cores_words(cx: &mut TestAppContext) {
