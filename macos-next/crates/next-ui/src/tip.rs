@@ -12,6 +12,10 @@ impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx).clone();
         div()
+            .relative()
+            // a file's Mac view under it (a help tag of a file panel's bar drops over its video) comes off while it
+            // shows (VEL-147)
+            .child(crate::cover())
             .px(pt(Space::XS + 2.))
             .py(pt(2.))
             .rounded(pt(Radius::CHIP))

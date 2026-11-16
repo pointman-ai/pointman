@@ -534,6 +534,8 @@ impl ProjectsView {
                         div()
                             .id("projects-task-menu")
                             .occlude()
+                            // a file's Mac view under it comes off while it's up (VEL-147)
+                            .child(next_ui::cover())
                             .flex()
                             .flex_col()
                             .mt(pt(Space::XS))

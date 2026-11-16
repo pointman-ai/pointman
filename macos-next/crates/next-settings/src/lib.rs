@@ -2049,6 +2049,8 @@ impl SettingsView {
                             div()
                                 .id("settings-menu")
                                 .occlude()
+                                // a file's Mac view under it comes off while it's up (VEL-147)
+                                .child(next_ui::cover())
                                 .mt(pt(Space::XS))
                                 .min_w(pt(160.))
                                 .max_h(pt(320.))

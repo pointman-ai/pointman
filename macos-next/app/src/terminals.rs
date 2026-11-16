@@ -270,9 +270,18 @@ mod mac {
             Some(next_terminal::sweep().into_any_element())
         }
 
-        /// For an element drawn over the panels (a menu): a terminal under it is masked out there.
+        /// For an element drawn over the panels (a menu): a terminal under it is masked out there, and a file's Mac
+        /// view (a video's player) comes off, its frame drawn in its place (VEL-147).
         pub fn cover() -> Option<AnyElement> {
-            Some(next_terminal::cover().into_any_element())
+            use gpui::{ParentElement, Styled};
+            Some(
+                gpui::div()
+                    .absolute()
+                    .inset_0()
+                    .child(next_terminal::cover())
+                    .child(next_files::native::cover())
+                    .into_any_element(),
+            )
         }
 
         #[cfg(test)]
@@ -316,6 +325,11 @@ mod mac {
         v.update(cx, |v, cx| v.wait_for(id, cx));
     }
 
+    /// Machines' Open terminal (VEL-146): a new shell on that machine in the panel, as its "Shell on …" row opens one
+    pub fn panel_open_shell(v: &Entity<TerminalPanelView>, machine: &str, window: &mut Window, cx: &mut App) {
+        v.update(cx, |v, cx| v.open_shell_on(machine, window, cx));
+    }
+
     /// what its strip says under the title (the pane has no bar of its own in a panel): the path, a session's keys
     pub fn panel_subtitle(v: &Entity<TerminalPanelView>, cx: &App) -> Option<String> {
         v.read(cx).pane().and_then(|p| p.read(cx).subtitle())
@@ -357,6 +371,11 @@ pub use elsewhere::panel_hand_over;
 // dd-panes
 #[cfg(target_os = "macos")]
 pub use mac::panel_wait_for;
+// VEL-146
+#[cfg(target_os = "macos")]
+pub use mac::panel_open_shell;
+#[cfg(not(target_os = "macos"))]
+pub use elsewhere::panel_open_shell;
 #[cfg(not(target_os = "macos"))]
 pub use elsewhere::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
 #[cfg(not(target_os = "macos"))]
@@ -422,7 +441,9 @@ mod elsewhere {
             None
         }
         pub fn cover() -> Option<AnyElement> {
-            None
+            // a file's Mac view (a video's player) under it comes off (VEL-147)
+            use gpui::IntoElement;
+            Some(next_files::native::cover().into_any_element())
         }
     }
 
@@ -484,6 +505,7 @@ mod elsewhere {
     }
     pub fn panel_let_go(_: &Entity<TerminalPanel>, _: &str, _: &mut App) {}
     pub fn panel_wait_for(_: &Entity<TerminalPanel>, _: &str, _: &mut App) {}
+    pub fn panel_open_shell(_: &Entity<TerminalPanel>, _: &str, _: &mut Window, _: &mut App) {}
     pub fn panel_subtitle(_: &Entity<TerminalPanel>, _: &App) -> Option<String> {
         None
     }

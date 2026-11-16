@@ -210,6 +210,14 @@ impl Root {
         true
     }
 
+    /// VEL-145: a run's Stop above the reply box (StopRun on that run); refused, the status line says why.
+    pub(crate) fn stop_run(&mut self, thread: &str, run: &str, cx: &mut Context<Self>) {
+        if let Err(why) = self.board.borrow_mut().stop_run(thread, run) {
+            self.status = why;
+        }
+        cx.notify();
+    }
+
     /// ⌥⌘↩, ⌥⌘X and ⌥⌘⌫ (task.*): on the task the keys are on, a project's board or a task's card in the focused panel,
     /// else the window's Projects screen; with none, the status line says to pick one.
     fn run_task_key(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
@@ -981,6 +989,7 @@ impl Root {
                             .id("row-menu")
                             .occlude()
                             .relative()
+                            .children(crate::terminals::Terminals::cover())
                             .child(track(&self.rects, A_ROW_MENU))
                             .min_w(pt(160.))
                             .p(pt(Space::XS))
@@ -1138,6 +1147,25 @@ mod tests {
         run(&root, cx, "thread.stop_sync");
         assert!(fixture.borrow().acts().iter().any(|a| a == "DeleteSync sync_4"));
         assert!(fixture.borrow().thread_info("thr_17421").is_some_and(|t| t.sync.as_option().is_none()));
+    }
+
+    /// VEL-145: Stop's keys are the Thread menu's Stop the Agent Working Here, as in the Mac app, whose Stop button shows
+    /// none either: ⌘. and ⌃C (keys.toml) each stop the run working in the open thread.
+    #[gpui::test]
+    fn cmd_period_and_ctrl_c_stop_the_agent_working_here(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, "thr_17421");
+        let working: next_board::StatusLine = serde_json::from_value(serde_json::json!(
+            {"member": {"id": "mem_9", "name": "scene"}, "state": "STATE_WORKING", "run": {"id": "run_7"}}
+        ))
+        .unwrap();
+        fixture.borrow_mut().set_status("thr_17421", vec![working]);
+        sync(&root, cx);
+        for key in ["cmd-.", "ctrl-c"] {
+            let before = fixture.borrow().acts().len();
+            cx.simulate_keystrokes(key);
+            draw(cx);
+            assert_eq!(fixture.borrow().acts()[before..].to_vec(), ["StopRun run_7"], "{key}");
+        }
     }
 
     /// A row's menu, as ThreadMenuItems: Mark as Read while it has something new, Mark Complete and Dismiss with

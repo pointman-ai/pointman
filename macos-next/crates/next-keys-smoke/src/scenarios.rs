@@ -3549,7 +3549,9 @@ fn g_statuspill_status_lines(cx: &mut TestAppContext) {
     s.fixture.borrow_mut().set_status(&thread, three.clone());
     s.update(|r, cx| r.sync_board(cx));
     s.draw();
-    let open = |s: &mut harness::Smoke, lines: &[next_board::StatusLine]| s.cx.update(|_, cx| status::pill_open(cx, &thread, lines));
+    let open = |s: &mut harness::Smoke, lines: &[next_board::StatusLine]| {
+        s.cx.update(|_, cx| status::pill_open(cx, &thread, &status::Set::new(lines.to_vec(), vec![])))
+    };
     // the rows drawn (each a status node), and the pill's words as VoiceOver reads them
     let rows = |s: &mut harness::Smoke| {
         s.nodes().iter().filter(|(id, n)| n.role() == Role::Status && (109_000..109_100).contains(&(id % 1_000_000_000))).count()
@@ -3567,7 +3569,7 @@ fn g_statuspill_status_lines(cx: &mut TestAppContext) {
     };
 
     // 1. one pill, folded; ⌥⌘S opens it, ⌥⌘S again folds it
-    assert_eq!(status::summary(&three), "1 late · 2 waiting");
+    assert_eq!(status::Set::new(three.clone(), vec![]).summary(), "1 late · 2 waiting");
     assert_eq!(does(&mut s, "opt+cmd+s"), "thread.status", "⌥⌘S is Show or Hide Agents at Work");
     assert_eq!((pill(&mut s), rows(&mut s), open(&mut s, &three)), (Some(("1 late, 2 waiting".into(), false)), 0, false), "one pill, folded");
     s.press("opt+cmd+s");

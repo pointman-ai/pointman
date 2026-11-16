@@ -6,8 +6,11 @@
 //! again.
 //!
 //! A terminal that's this Mac's opens at once; one opened on another device opens here once this Mac's device is in
-//! (`next_board::row_action`), after the machine-key check if it's new to this Mac. Next doesn't start new shells: the
-//! Mac app's per-machine "Shell on …" rows wait for that.
+//! (`next_board::row_action`), after the machine-key check if it's new to this Mac. After the board's terminals come
+//! the Mac app's "Shell on …" rows: a new shell on each of your machines, in the folder it last opened in (home at
+//! first), numbered after the terminals; a folder typed (~/… or /…) offers a shell there on each machine that takes
+//! terminals. While there's nothing to list it says why: loading, offline, failed (with Retry, ↩ too), or no machine
+//! yet.
 //!
 //! When the program ends, the panel does what your `app.panes.terminal.on_exit` says: Close (`PanelEvent::Close`; the
 //! window decides, as its last panel stays), or back to Open a terminal with no line to open it again. Done in the
@@ -20,7 +23,7 @@ use gpui::{
     WindowId, div, prelude::*, rems,
 };
 use next_board::{
-    APPROVE, KeyCheck, OnExit, RowAction, SharedBoard, Terminal, machine_away, pb, row_action, row_state,
+    APPROVE, KeyCheck, ListLoad, OnExit, RowAction, SharedBoard, Terminal, machine_away, pb, row_action, row_state,
 };
 use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{icon, palette};
@@ -38,9 +41,22 @@ pub const A_TP_NOTICE: u64 = 142_002;
 pub const A_TP_OPEN: u64 = 142_003;
 pub const A_TP_TRUST: u64 = 142_004;
 pub const A_TP_CANCEL: u64 = 142_005;
+/// what it says while it has no rows (loading, offline, failed, none), and failed's Retry
+pub const A_TP_STATE: u64 = 142_006;
+pub const A_TP_RETRY: u64 = 142_007;
+/// the label between the board's terminals and the machines' new shells
+pub const A_TP_SECTION: u64 = 142_008;
 /// Open a terminal's rows, by their place (the "again" row is the last)
 pub const A_TP_ROW0: u64 = 142_100;
 pub const A_TP_END: u64 = 143_000;
+
+/// The label over the machines' new shells when terminals are open above them, so a number can't seem to mean either
+/// (drawn in capitals, as Swift's section labels are).
+pub const NEW_SHELL: &str = "New shell";
+
+/// What Open a terminal says when none of your machines has a node yet: how to start one, and the key that opens it.
+pub const NONE: &str =
+    "No machine of yours has a node yet. Run pointman init on one, and its shell shows here: its number opens it.";
 
 /// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
 /// its edge at 0.6). // vel63-token
@@ -142,15 +158,93 @@ pub enum PanelEvent {
     Back,
 }
 
+/// What a row of Open a terminal opens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Opens {
+    /// one of the board's terminals (its place in the board's list)
+    Terminal(usize),
+    /// a new shell on a machine, in `folder` ("" for home); `typed`: the folder was typed, so the machine keeps it once
+    /// it opens (Terminals.swift's `saveFolder`)
+    Shell { machine: pb::MachineRef, folder: String, typed: bool },
+    /// Open … again
+    Again,
+}
+
 /// A row of Open a terminal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    /// the board's terminal it opens (its place in the board's list), or None: Open … again
-    pub terminal: Option<usize>,
+    pub opens: Opens,
+    /// its number key (1 to 9): the board's terminals, then the machines' shells, as the list is with nothing typed
+    pub number: Option<usize>,
     pub title: String,
     pub detail: String,
     /// why it can't open now
     pub unavailable: Option<String>,
+}
+
+/// A machine Open a terminal offers a shell on, as the Mac app's `model.machines` lists them (Nodes.machines): those
+/// with a Python node first, most recently seen first, then the rest in the nodes' order.
+#[derive(Clone, Debug, PartialEq)]
+struct Machine {
+    at: pb::MachineRef,
+    online: bool,
+    /// a node of it is on the stream, online, and takes terminals (MachineNodes.takesTerminals; core says 409 otherwise)
+    takes: bool,
+}
+
+fn machines(nodes: &[pb::Node]) -> Vec<Machine> {
+    let name = |n: &pb::Node| n.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| n.name.clone());
+    let mut pythons: Vec<&pb::Node> = nodes.iter().filter(|n| n.publishing.as_option().is_some()).collect();
+    pythons.sort_by_key(|n| std::cmp::Reverse(n.last_seen_at.as_option().map_or(0, |t| t.seconds)));
+    let mut order: Vec<String> = vec![];
+    for n in pythons.into_iter().chain(nodes.iter()) {
+        let m = name(n);
+        if !m.is_empty() && !order.contains(&m) {
+            order.push(m);
+        }
+    }
+    order
+        .into_iter()
+        .map(|m| {
+            let its: Vec<&pb::Node> = nodes.iter().filter(|n| name(n) == m).collect();
+            let at = its
+                .iter()
+                .find_map(|n| n.machine.as_option().filter(|r| !r.id.is_empty()).cloned())
+                .unwrap_or_else(|| pb::MachineRef { name: m.clone(), ..Default::default() });
+            let takes = its.iter().any(|n| n.via == pb::node::Via::VIA_STREAM && n.online && n.kinds.iter().any(|k| k == "terminal.open"));
+            Machine { online: its.iter().any(|n| n.online), takes, at }
+        })
+        .collect()
+}
+
+/// a machine's name as rows say it (its id when core gave no name)
+fn machine_name(m: &pb::MachineRef) -> &str {
+    if m.name.is_empty() { &m.id } else { &m.name }
+}
+
+/// The new shell a "Shell on …" row opens: its machine, a shell, its folder (none for home).
+fn shell_on(machine: &pb::MachineRef, folder: &str) -> Terminal {
+    let mut t = json!({"machine": {"id": machine.id, "name": machine.name}, "kind": "KIND_SHELL"});
+    if !folder.is_empty() {
+        t["folder"] = json!(folder);
+    }
+    serde_json::from_value(t).unwrap_or_default()
+}
+
+/// A shell this panel asked the board for: shown once the board lists a terminal it didn't have, on that machine, a
+/// shell, held by this Mac.
+#[derive(Clone, Debug)]
+struct Opening {
+    like: Terminal,
+    before: Vec<String>,
+}
+
+impl Opening {
+    fn is(&self, t: &Terminal) -> bool {
+        let m = &self.like.machine;
+        let same = (!m.id.is_empty() && m.id == t.machine.id) || (!m.name.is_empty() && m.name == t.machine.name);
+        same && t.kind == self.like.kind && !self.before.contains(&t.id)
+    }
 }
 
 pub struct TerminalPanelView {
@@ -170,6 +264,9 @@ pub struct TerminalPanelView {
     /// board says can't be done
     waiting: Option<(String, RowAction)>,
     refused: Option<String>,
+    /// a new terminal asked for from here (a machine's shell, or one like a terminal opened elsewhere): it shows once
+    /// the board has it
+    opening: Option<Opening>,
     /// a row the accessibility tree picked, opened on the next frame (which has the window)
     pending: bool,
 }
@@ -197,6 +294,7 @@ impl TerminalPanelView {
             at: 0,
             waiting: None,
             refused: None,
+            opening: None,
             pending: false,
         };
         v.at = v.preferred();
@@ -243,11 +341,15 @@ impl TerminalPanelView {
         }
     }
 
-    /// The board's terminals, then this panel's last one again: each with its number's place, and why it can't open.
+    /// The board's terminals, then a shell on each machine (or, with a folder typed, a shell there on each machine that
+    /// takes terminals), then this panel's last one again: each with its number, and why it can't open.
     pub fn rows(&self) -> Vec<Row> {
-        let q = self.query.to_lowercase();
+        let typed = self.query.trim();
+        let q = typed.to_lowercase();
+        let folder = (typed.starts_with('~') || typed.starts_with('/')).then(|| typed.to_string());
         let device = self.board.borrow().device_state();
         let nodes = self.board.borrow().nodes();
+        let number = |at: usize| (at < 9).then_some(at + 1);
         let mut out: Vec<Row> = vec![];
         for (i, t) in self.terminals.iter().enumerate() {
             let (title, machine) = row_title(t);
@@ -257,6 +359,8 @@ impl TerminalPanelView {
             let here = self.board.borrow().holds_terminal(&t.id);
             let away = machine_away(&t.machine, &nodes);
             let detail = match row_state(t, here, away, device.as_ref()) {
+                // its line is why it can't open, "<machine> is offline", which says both
+                _ if away => String::new(),
                 Some(state) => format!("{machine} · {state}"),
                 None => machine,
             };
@@ -266,7 +370,53 @@ impl TerminalPanelView {
                 RowAction::Away => Some(format!("{} is offline", t.machine.name)),
                 RowAction::Show | RowAction::OpenHere => None,
             };
-            out.push(Row { terminal: Some(i), title, detail, unavailable });
+            out.push(Row { opens: Opens::Terminal(i), number: number(i), title, detail, unavailable });
+        }
+        // a new shell needs this Mac's device in, as opening one from another device does
+        let shell_unavailable = |m: &Machine| -> Option<String> {
+            let name = machine_name(&m.at);
+            if !m.online {
+                return Some(format!("{name} is offline"));
+            }
+            if !m.takes {
+                return Some("no terminals yet".into());
+            }
+            match row_action(false, false, device.as_ref()) {
+                RowAction::Approve => Some(APPROVE.to_string()),
+                RowAction::Blocked(why) => Some(why),
+                _ => None,
+            }
+        };
+        let all = machines(&nodes);
+        match &folder {
+            Some(folder) => {
+                for m in all.iter().filter(|m| m.takes) {
+                    out.push(Row {
+                        opens: Opens::Shell { machine: m.at.clone(), folder: folder.clone(), typed: true },
+                        number: None,
+                        title: format!("Shell on {} in {folder}", machine_name(&m.at)),
+                        detail: String::new(),
+                        unavailable: shell_unavailable(m),
+                    });
+                }
+            }
+            None => {
+                for (j, m) in all.iter().enumerate() {
+                    let name = machine_name(&m.at);
+                    let title = format!("Shell on {name}");
+                    if !q.is_empty() && !title.to_lowercase().contains(&q) {
+                        continue;
+                    }
+                    let kept = crate::folders::saved(name);
+                    out.push(Row {
+                        number: number(self.terminals.len() + j),
+                        detail: if kept.is_empty() { "home".into() } else { kept.clone() },
+                        opens: Opens::Shell { machine: m.at.clone(), folder: kept, typed: false },
+                        title,
+                        unavailable: shell_unavailable(m),
+                    });
+                }
+            }
         }
         if let Some(again) = self.again.as_ref().filter(|_| q.is_empty()) {
             let open = self.terminals.iter().find(|t| again.matches(t));
@@ -275,20 +425,41 @@ impl TerminalPanelView {
                 let (what, machine) = row_title(t);
                 format!("{what} on {machine}")
             });
-            out.push(Row {
-                terminal: None,
-                title: format!("Open {} again", name.unwrap_or_else(|| again.title())),
-                detail: String::new(),
-                unavailable: open.is_none().then(|| "not open on its machine now".to_string()),
-            });
+            // a shell that isn't open now opens anew there, as the Mac app's does; an agent's session can't
+            let unavailable = match (open, self.again_shell(&all)) {
+                (None, None) => Some("not open on its machine now".to_string()),
+                (None, Some((m, _))) => shell_unavailable(&m),
+                (Some(_), _) => None,
+            };
+            out.push(Row { opens: Opens::Again, number: None, title: format!("Open {} again", name.unwrap_or_else(|| again.title())), detail: String::new(), unavailable });
         }
         out
+    }
+
+    /// Where the "New shell" label goes: before the first new shell's row, when one of the board's terminals is listed
+    /// above it (with only one group there's nothing to tell apart).
+    pub fn section_at(rows: &[Row]) -> Option<usize> {
+        let first = rows.iter().position(|r| matches!(r.opens, Opens::Shell { .. }))?;
+        rows[..first].iter().any(|r| matches!(r.opens, Opens::Terminal(_))).then_some(first)
+    }
+
+    /// Open … again's shell, when what it opened was a shell: its machine (as the nodes have it) and folder.
+    fn again_shell(&self, all: &[Machine]) -> Option<(Machine, String)> {
+        let again = self.again.as_ref().filter(|a| !a.session())?;
+        let m = again.word("machine")?;
+        let found = all.iter().find(|x| x.at.id == m || x.at.name == m).cloned();
+        let machine = found.unwrap_or_else(|| {
+            // a machine the nodes don't list: core finds it by id or name, and says if it can't
+            let at = if m.starts_with("machine_") { pb::MachineRef { id: m.to_string(), ..Default::default() } } else { pb::MachineRef { name: m.to_string(), ..Default::default() } };
+            Machine { at, online: true, takes: true }
+        });
+        Some((machine, again.word("folder").unwrap_or_default().to_string()))
     }
 
     /// the row picked first: Open … again while it has one (Swift's `preferred`)
     fn preferred(&self) -> usize {
         let rows = self.rows();
-        rows.iter().position(|r| r.terminal.is_none()).unwrap_or(0)
+        rows.iter().position(|r| r.opens == Opens::Again).unwrap_or(0)
     }
 
     /// Opens a row's terminal: shown here at once when its bytes are this Mac's, else Open here (once this Mac's device
@@ -296,13 +467,21 @@ impl TerminalPanelView {
     pub fn pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(r) = self.rows().get(row).cloned() else { return };
         self.at = row;
-        let ix = match r.terminal {
-            Some(ix) => Some(ix),
-            None => self.again.as_ref().and_then(|a| self.terminals.iter().position(|t| a.matches(t))),
+        let ix = match &r.opens {
+            Opens::Terminal(ix) => Some(*ix),
+            Opens::Shell { machine, folder, typed } => return self.open_shell(machine, folder, *typed, r.unavailable, cx),
+            Opens::Again => self.again.as_ref().and_then(|a| self.terminals.iter().position(|t| a.matches(t))),
         };
         let Some(t) = ix.and_then(|ix| self.terminals.get(ix)).cloned() else {
-            self.refused = r.unavailable;
-            cx.notify();
+            // Open … again, a shell no longer open: a new one there
+            let machines = machines(&self.board.borrow().nodes());
+            match (r.opens, r.unavailable, self.again_shell(&machines)) {
+                (Opens::Again, None, Some((m, folder))) => self.open_shell(&m.at, &folder, false, None, cx),
+                (_, why, _) => {
+                    self.refused = why;
+                    cx.notify();
+                }
+            }
             return;
         };
         self.refused = None;
@@ -312,14 +491,60 @@ impl TerminalPanelView {
         match row_action(here, away, device.as_ref()) {
             RowAction::Show => self.show(&t, window, cx),
             RowAction::OpenHere => {
+                let before = self.terminals.iter().map(|t| t.id.clone()).collect();
                 match self.board.borrow().open_terminal(&t) {
-                    Ok(()) => self.waiting = Some((t.id.clone(), RowAction::OpenHere)),
+                    Ok(()) => {
+                        self.waiting = Some((t.id.clone(), RowAction::OpenHere));
+                        // core gives the one opened here an id of its own
+                        self.opening = Some(Opening { like: t.clone(), before });
+                    }
                     Err(why) => self.refused = Some(why),
                 }
                 cx.notify();
             }
             other => {
                 self.waiting = Some((t.id.clone(), other));
+                cx.notify();
+            }
+        }
+    }
+
+    /// A new shell on `machine` in `folder` ("" for home), signed by this Mac's device: it shows once the board has it.
+    /// `typed`: the folder was typed, so the machine keeps it for its row.
+    fn open_shell(&mut self, machine: &pb::MachineRef, folder: &str, typed: bool, unavailable: Option<String>, cx: &mut Context<Self>) {
+        self.waiting = None;
+        if let Some(why) = unavailable {
+            self.refused = Some(why);
+            cx.notify();
+            return;
+        }
+        let like = shell_on(machine, folder);
+        let before = self.terminals.iter().map(|t| t.id.clone()).collect();
+        let opened = self.board.borrow().open_terminal(&like);
+        match opened {
+            Ok(()) => {
+                if typed {
+                    crate::folders::save(folder, machine_name(machine));
+                }
+                self.refused = None;
+                self.opening = Some(Opening { like, before });
+            }
+            Err(why) => {
+                self.refused = Some(why);
+                self.opening = None;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens a shell on a machine (Machines' Open terminal): its row's folder and checks, as picking it does.
+    pub fn open_shell_on(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.clear();
+        let row = self.rows().iter().position(|r| matches!(&r.opens, Opens::Shell { machine: m, .. } if m.name == machine || m.id == machine));
+        match row {
+            Some(row) => self.pick(row, window, cx),
+            None => {
+                self.refused = Some(format!("{machine} isn't one of your machines with a node"));
                 cx.notify();
             }
         }
@@ -333,6 +558,7 @@ impl TerminalPanelView {
         self.watch = Some(cx.observe_in(&p, window, |v, _, window, cx| v.check(window, cx)));
         self.pane = Some(p.clone());
         self.waiting = None;
+        self.opening = None;
         self.refused = None;
         self.query.clear();
         crate::remember_window(window);
@@ -367,6 +593,7 @@ impl TerminalPanelView {
             self.again = None;
         }
         self.waiting = None;
+        self.opening = None;
         self.refused = None;
         self.query.clear();
         self.at = self.preferred();
@@ -409,6 +636,13 @@ impl TerminalPanelView {
         if let Some(why) = &self.refused {
             return Some(why.clone());
         }
+        if let (None, Some(o)) = (&self.waiting, &self.opening) {
+            let m = machine_name(&o.like.machine);
+            return Some(match o.like.folder.as_deref().filter(|f| !f.is_empty()) {
+                Some(f) => format!("Opening a shell on {m} in {f}…"),
+                None => format!("Opening a shell on {m}…"),
+            });
+        }
         let (id, action) = self.waiting.as_ref()?;
         let t = self.terminals.iter().find(|t| &t.id == id)?;
         let (title, machine) = row_title(t);
@@ -419,6 +653,38 @@ impl TerminalPanelView {
             RowAction::Blocked(why) => why.clone(),
             RowAction::Show => return None,
         })
+    }
+
+    /// What Open a terminal says about its list, and whether it offers Retry: while there are no rows, why (loading,
+    /// offline, failed, no machine takes terminals yet, nothing matches what's typed); with rows, only that the list
+    /// is old (offline, failed), and with no terminal open, how to start one by its key.
+    pub fn state_line(&self) -> (Option<String>, bool) {
+        let rows = self.rows();
+        let load = self.board.borrow().terminals_load();
+        let opens = |r: &Row| r.unavailable.is_none() && matches!(r.opens, Opens::Shell { .. });
+        match load {
+            ListLoad::Failed { offline: true, .. } if rows.is_empty() => {
+                (Some("Offline: your machines show here once Pointman Next reaches the board again.".into()), false)
+            }
+            ListLoad::Failed { offline: true, .. } => (Some("Offline: these are your machines as they were.".into()), false),
+            ListLoad::Failed { why, .. } if rows.is_empty() => (Some(format!("Couldn't load your machines: {why}")), true),
+            ListLoad::Failed { why, .. } => (Some(format!("Couldn't load your machines again: {why}")), true),
+            ListLoad::Loading if rows.is_empty() => (Some("Loading your machines…".into()), false),
+            _ if rows.is_empty() && !self.query.is_empty() => (Some(format!("Nothing matches \"{}\"", self.query.trim())), false),
+            _ if rows.is_empty() => (Some(NONE.into()), false),
+            // the first shell that can open, by its key (the rows say why each other one can't)
+            _ if self.terminals.is_empty() && self.query.is_empty() => {
+                let first = rows.iter().find(|r| opens(r));
+                (first.and_then(|r| r.number.map(|n| format!("No shells open. {n} opens a {}.", r.title.replacen("Shell", "shell", 1)))), false)
+            }
+            _ => (None, false),
+        }
+    }
+
+    /// Retry: core's lists read again, Loading until they're here.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().reload_terminals();
+        cx.notify();
     }
 
     /// The board as it is now: its terminals (keeping the row picked), and a terminal opened here showing once it's this
@@ -434,6 +700,18 @@ impl TerminalPanelView {
             && let Some(t) = self.terminals.iter().find(|t| t.id == id).cloned()
         {
             self.show(&t, window, cx);
+            return;
+        }
+        let Some(o) = self.opening.clone() else { return };
+        // the new one, once core lists it and this Mac holds its key
+        let new = self.terminals.iter().find(|t| o.is(t) && self.board.borrow().holds_terminal(&t.id)).cloned();
+        if let Some(t) = new {
+            self.show(&t, window, cx);
+        } else if let Some(why) = self.board.borrow().open_problem() {
+            // it didn't open: why, in core's or the machine's words
+            self.opening = None;
+            self.waiting = None;
+            self.refused = Some(why);
         }
     }
 
@@ -450,6 +728,8 @@ impl TerminalPanelView {
             "up" if !ctrl => self.at = (self.at + n - 1) % n,
             "p" if ctrl => self.at = (self.at + n - 1) % n,
             _ if ctrl => return false,
+            // nothing to pick and the lists failed: ↩ is Retry
+            "enter" if self.rows().is_empty() && self.state_line().1 => self.retry(cx),
             "enter" => {
                 let at = self.at;
                 self.pick(at, window, cx);
@@ -469,9 +749,9 @@ impl TerminalPanelView {
             }
             _ => {
                 let typed = k.key_char.clone().unwrap_or_default();
-                // a row's number opens it (the board's first nine), while nothing's typed
+                // a row's number opens it (the board's terminals, then the machines' shells), while nothing's typed
                 if let Some(d) = typed.parse::<usize>().ok().filter(|d| (1..=9).contains(d) && self.query.is_empty()) {
-                    if let Some(row) = self.rows().iter().position(|r| r.terminal == Some(d - 1)) {
+                    if let Some(row) = self.rows().iter().position(|r| r.number == Some(d)) {
                         self.pick(row, window, cx);
                     }
                     return true;
@@ -523,13 +803,30 @@ impl Render for TerminalPanelView {
             pane.update(cx, |p, _| p.set_bare(true));
             return div().relative().size_full().flex().child(track(&self.rects, A_TP)).child(pane).into_any_element();
         }
-        let check = self.board.borrow().key_check().filter(|_| matches!(self.waiting, Some((_, RowAction::OpenHere))));
+        let check = self.board.borrow().key_check().filter(|_| matches!(self.waiting, Some((_, RowAction::OpenHere))) || self.opening.is_some());
         // KeyPicker's look (TerminalPanel.swift's opener): 30 pt rows, each with its number's badge and the terminal's
         // mark, the row Return picks in the accent (22%, its edge at 60%), the rest faint, one that can't open at half
         let mut list = div().flex().flex_col().gap(pt(Space::XS)).w_full();
-        for (pos, r) in self.rows().into_iter().enumerate() {
+        let rows = self.rows();
+        let empty = rows.is_empty();
+        let section = Self::section_at(&rows);
+        for (pos, r) in rows.into_iter().enumerate() {
+            if section == Some(pos) {
+                // Swift's section label (the projects card's): capitals in the label style, dim, over the rows' badges
+                list = list.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .px(pt(Space::S))
+                        .pt(pt(Space::S))
+                        .typed(TypeStyle::Label, &p)
+                        .text_color(p.dim)
+                        .child(track(&self.rects, A_TP_SECTION))
+                        .child(next_theme::tokens::label(NEW_SHELL)),
+                );
+            }
             let on = pos == self.at;
-            let number = r.terminal.filter(|i| *i < 9).map(|i| format!("{}", i + 1));
+            let number = r.number.map(|n| n.to_string());
             let line = match (&r.unavailable, r.detail.is_empty()) {
                 (Some(why), true) => Some(why.clone()),
                 (Some(why), false) => Some(format!("{} · {why}", r.detail)),
@@ -550,7 +847,11 @@ impl Render for TerminalPanelView {
                     .text_color(p.dim)
                     .child(n)
             });
-            let mark = if r.terminal.is_some() { "apple.terminal" } else { "arrow.clockwise" };
+            let mark = match &r.opens {
+                Opens::Terminal(_) | Opens::Shell { typed: false, .. } => "apple.terminal",
+                Opens::Shell { typed: true, .. } => "folder",
+                Opens::Again => "arrow.clockwise",
+            };
             let row = div()
                 .id(("terminal-panel-row", pos))
                 .relative()
@@ -597,7 +898,7 @@ impl Render for TerminalPanelView {
                 }));
             list = list.child(row);
         }
-        let empty = self.terminals.is_empty();
+        let (state, retry) = self.state_line();
         let field = div()
             .relative()
             .flex()
@@ -654,10 +955,24 @@ impl Render for TerminalPanelView {
                 .w_full()
                 .max_w(pt(320.))
                 .child(field)
-                .child(if empty {
-                    div().py(pt(Space::S)).typed(TypeStyle::Callout, &p).text_color(p.dim).child("No terminals open on your machines").into_any_element()
-                } else {
-                    list.into_any_element()
+                .when(!empty, |d| d.child(list))
+                // loading, offline, failed (with Retry), or none: in place of the rows; offline or failed with rows still
+                // here (what core gave last): under them
+                .when_some(state, |d, words| {
+                    d.child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .py(pt(Space::S))
+                            .typed(if empty { TypeStyle::Callout } else { TypeStyle::Caption }, &p)
+                            .text_color(p.dim)
+                            .text_center()
+                            .child(track(&self.rects, A_TP_STATE))
+                            .child(words),
+                    )
+                })
+                .when(retry, |d| {
+                    d.child(button("terminal-panel-retry", "Retry", A_TP_RETRY).on_click(cx.listener(|v, _, _, cx| v.retry(cx))))
                 })
                 .when_some(self.notice(), |d, why| {
                     let alert = self.refused.is_some() || matches!(self.waiting, Some((_, RowAction::Blocked(_))));
@@ -705,7 +1020,7 @@ impl Render for TerminalPanelView {
                             .typed(TypeStyle::Caption, &p)
                             .text_color(p.faint)
                             .text_center()
-                            .child("Your machines' terminals, as the Terminals screen lists them. A new shell isn't in Pointman Next yet."),
+                            .child("A shell is sealed between this Mac and its machine. An agent's session, opened from its thread, shows here too."),
                     ),
             )
             .into_any_element()
@@ -730,11 +1045,20 @@ impl Screen for TerminalPanelView {
                 nodes.push((NodeId(A_TP_FIELD), s));
                 kids.push(NodeId(A_TP_FIELD));
             }
-            for (pos, r) in self.rows().into_iter().enumerate() {
+            let rows = self.rows();
+            let section = Self::section_at(&rows);
+            for (pos, r) in rows.into_iter().enumerate() {
+                if let (true, Some(b)) = (section == Some(pos), rects.get(&A_TP_SECTION)) {
+                    let mut n = Node::new(Role::Heading);
+                    n.set_label(NEW_SHELL);
+                    n.set_bounds(arect(*b));
+                    nodes.push((NodeId(A_TP_SECTION), n));
+                    kids.push(NodeId(A_TP_SECTION));
+                }
                 let id = A_TP_ROW0 + pos as u64;
                 let Some(b) = rects.get(&id) else { continue };
                 let mut n = Node::new(Role::ListItem);
-                let number = r.terminal.filter(|i| *i < 9).map(|i| format!("{} ", i + 1)).unwrap_or_default();
+                let number = r.number.map(|n| format!("{n} ")).unwrap_or_default();
                 let mut label = format!("{number}{}", r.title);
                 if !r.detail.is_empty() {
                     label.push_str(&format!(", {}", r.detail));
@@ -756,7 +1080,14 @@ impl Screen for TerminalPanelView {
                 nodes.push((NodeId(A_TP_NOTICE), n));
                 kids.push(NodeId(A_TP_NOTICE));
             }
-            for (id, label) in [(A_TP_CANCEL, "Cancel"), (A_TP_TRUST, "They match: Trust")] {
+            if let (Some(b), (Some(words), _)) = (rects.get(&A_TP_STATE), self.state_line()) {
+                let mut n = Node::new(Role::Label);
+                n.set_label(words);
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(A_TP_STATE), n));
+                kids.push(NodeId(A_TP_STATE));
+            }
+            for (id, label) in [(A_TP_RETRY, "Retry"), (A_TP_CANCEL, "Cancel"), (A_TP_TRUST, "They match: Trust")] {
                 if let Some(b) = rects.get(&id) {
                     let mut n = Node::new(Role::Button);
                     n.set_label(label);
@@ -791,6 +1122,10 @@ impl Screen for TerminalPanelView {
                 self.answer(req.target_node.0 == A_TP_TRUST, cx);
                 true
             }
+            A_TP_RETRY => {
+                self.retry(cx);
+                true
+            }
             id if (A_TP_ROW0..A_TP_END).contains(&id) => {
                 // picked by the accessibility tree: it's opened on the next frame, which has the window
                 let row = (id - A_TP_ROW0) as usize;
@@ -813,7 +1148,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::{TestAppContext, VisualTestContext};
-    use next_board::{Board, DeviceState, FixtureBoard};
+    use next_board::{Board, Channel, Counts, DeviceState, FixtureBoard, Group, Pane, Post, Project, Task, Thread};
 
     use super::*;
     use crate::view::tests::Signing;
@@ -841,12 +1176,26 @@ mod tests {
     #[gpui::test]
     fn open_a_terminal_lists_the_boards_terminals_and_a_number_opens_one_with_the_keys(cx: &mut TestAppContext) {
         let (v, cx, heard) = open(cx, next_board::fixture(), None);
-        assert_eq!(titles(&v, cx), ["~/vel29", "@velocity's session", "~/pointman"]);
+        assert_eq!(titles(&v, cx), ["~/vel29", "@velocity's session", "~/pointman", "Shell on mac-m4", "Shell on jamess-macbook-air", "Shell on nixos"]);
         v.read_with(cx, |v, _| {
             let rows = v.rows();
             assert_eq!(rows[2].unavailable.as_deref(), Some("nixos is offline"), "nixos's node is offline: Away");
+            assert_eq!(rows[2].detail, "", "its line says it once: nixos is offline, not nixos · Away · nixos is offline");
             assert_eq!((rows[1].detail.as_str(), v.title_now()), ("jamess-macbook-air", "Terminal".to_string()));
+            // then a new shell on each machine, numbered after the terminals, in its folder (home at first)
+            let shells: Vec<_> = rows[3..].iter().map(|r| (r.number, r.detail.as_str(), r.unavailable.as_deref())).collect();
+            assert_eq!(shells, [(Some(4), "home", None), (Some(5), "home", None), (Some(6), "home", Some("nixos is offline"))]);
+            assert_eq!(v.state_line(), (None, false), "terminals open: nothing to say");
+            assert_eq!(TerminalPanelView::section_at(&rows), Some(3), "New shell between the terminals and the shells");
         });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let heading = v.read_with(cx, |v, cx| {
+            let nodes = v.fragment(cx).nodes;
+            let at = |id: u64| nodes.iter().position(|(n, _)| n.0 == id);
+            let heading = nodes.iter().find(|(id, _)| id.0 == A_TP_SECTION).map(|(_, n)| (n.role(), n.label().map(str::to_string)));
+            (heading, at(A_TP_ROW0 + 2) < at(A_TP_SECTION) && at(A_TP_SECTION) < at(A_TP_ROW0 + 3))
+        });
+        assert_eq!(heading, (Some((Role::Heading, Some(NEW_SHELL.to_string()))), true), "read between the two groups");
         // 2 opens velocity's session, which takes the keys
         cx.simulate_keystrokes("2");
         let pane = v.read_with(cx, |v, _| v.pane().cloned()).expect("the session shows");
@@ -867,7 +1216,7 @@ mod tests {
         cx.run_until_parked();
         v.read_with(cx, |v, _| assert!(v.pane().is_none()));
         assert_eq!(titles(&v, cx).last().map(String::as_str), Some("Open @velocity's session on jamess-macbook-air again"));
-        v.read_with(cx, |v, _| assert_eq!(v.at(), 3, "↩ opens it again"));
+        v.read_with(cx, |v, _| assert_eq!(v.at(), 6, "↩ opens it again"));
         assert!(cx.update(|window, cx| v.read(cx).focus.is_focused(window)), "the keys came back to the panel");
         cx.simulate_keystrokes("enter");
         v.read_with(cx, |v, cx| assert_eq!(v.shows(cx).as_deref(), Some("term_11")));
@@ -895,7 +1244,7 @@ mod tests {
         let (v, cx, heard) = open(cx, next_board::fixture(), None);
         cx.simulate_keystrokes("n i x");
         v.read_with(cx, |v, _| assert_eq!(v.query(), "nix"));
-        assert_eq!(titles(&v, cx), ["~/pointman"]);
+        assert_eq!(titles(&v, cx), ["~/pointman", "Shell on nixos"]);
         cx.simulate_keystrokes("enter");
         v.read_with(cx, |v, _| {
             assert!(v.pane().is_none(), "nixos is away: nothing opens");
@@ -903,7 +1252,7 @@ mod tests {
         });
         cx.simulate_keystrokes("escape");
         v.read_with(cx, |v, _| assert_eq!(v.query(), ""));
-        assert_eq!(titles(&v, cx).len(), 3);
+        assert_eq!(titles(&v, cx).len(), 6);
         cx.simulate_keystrokes("down down up");
         v.read_with(cx, |v, _| assert_eq!(v.at(), 1));
         assert!(heard.borrow().is_empty());
@@ -934,7 +1283,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(*heard.borrow(), [PanelEvent::Took("term_11".into())], "the panel stays");
         v.read_with(cx, |v, _| assert!(v.pane().is_none() && v.spec().is_none()));
-        assert_eq!(titles(&v, cx), ["~/vel29", "@velocity's session", "~/pointman"], "no Open … again");
+        assert_eq!(titles(&v, cx), ["~/vel29", "@velocity's session", "~/pointman", "Shell on mac-m4", "Shell on jamess-macbook-air", "Shell on nixos"], "no Open … again");
     }
 
     #[gpui::test]
@@ -990,7 +1339,7 @@ mod tests {
         );
         let (v, cx, _) = open(cx, next_board::fixture(), Some(kept.clone()));
         assert_eq!(titles(&v, cx).last().map(String::as_str), Some("Open @velocity's session on jamess-macbook-air again"));
-        v.read_with(cx, |v, _| assert_eq!(v.at(), 3, "picked first: ↩ opens it"));
+        v.read_with(cx, |v, _| assert_eq!(v.at(), 6, "picked first: ↩ opens it"));
         cx.simulate_keystrokes("enter");
         v.read_with(cx, |v, cx| {
             assert_eq!(v.shows(cx).as_deref(), Some("term_11"));
@@ -1023,5 +1372,184 @@ mod tests {
         let swift = Spec(json!({"kind": "terminal", "terminal": {"kind": "session", "machine": "jamess-macbook-air", "agent": {"name": "velocity"}}}).as_object().cloned().unwrap());
         assert!(swift.matches(session) && !swift.matches(shell));
         assert_eq!(swift.title(), "@velocity's session on jamess-macbook-air");
+    }
+
+    /// VEL-146: a board that signs, with the terminals, nodes and load it's given: what it's asked to open is kept, and
+    /// what it holds shows.
+    struct Shells {
+        fx: FixtureBoard,
+        terminals: RefCell<Vec<Terminal>>,
+        nodes: Vec<pb::Node>,
+        load: ListLoad,
+        reloads: usize,
+        opened: RefCell<Vec<Terminal>>,
+        held: RefCell<Vec<String>>,
+    }
+
+    impl Shells {
+        fn new(terminals: Vec<Terminal>, nodes: Vec<pb::Node>, load: ListLoad) -> Rc<RefCell<Shells>> {
+            Rc::new(RefCell::new(Shells {
+                fx: FixtureBoard::new(),
+                terminals: RefCell::new(terminals),
+                nodes,
+                load,
+                reloads: 0,
+                opened: RefCell::new(vec![]),
+                held: RefCell::new(vec![]),
+            }))
+        }
+    }
+
+    impl Board for Shells {
+        fn me(&self) -> String { self.fx.me() }
+        fn counts(&self) -> Counts { self.fx.counts() }
+        fn projects(&self) -> Vec<Project> { self.fx.projects() }
+        fn channels(&self) -> Vec<Channel> { self.fx.channels() }
+        fn groups(&self) -> Vec<Group> { self.fx.groups() }
+        fn threads(&self, c: &str) -> Vec<Thread> { self.fx.threads(c) }
+        fn inbox(&self) -> Vec<Thread> { self.fx.inbox() }
+        fn needs_you(&self) -> Vec<Thread> { self.fx.needs_you() }
+        fn tasks(&self, p: &str) -> Vec<Task> { self.fx.tasks(p) }
+        fn panes(&self) -> Vec<Pane> { self.fx.panes() }
+        fn posts(&self, t: &str) -> Vec<Post> { self.fx.posts(t) }
+        fn reply(&mut self, t: &str, text: &str) -> Option<Post> { self.fx.reply(t, text) }
+        fn read(&mut self, t: &str) { self.fx.read(t) }
+        fn terminals(&self) -> Vec<Terminal> { self.terminals.borrow().clone() }
+        fn terminals_load(&self) -> ListLoad { self.load.clone() }
+        fn reload_terminals(&mut self) {
+            self.reloads += 1;
+            self.load = ListLoad::Loading;
+        }
+        fn nodes(&self) -> Vec<pb::Node> { self.nodes.clone() }
+        fn device_state(&self) -> Option<DeviceState> { Some(DeviceState::In) }
+        fn holds_terminal(&self, id: &str) -> bool { self.held.borrow().iter().any(|h| h == id) }
+        fn open_terminal(&self, like: &Terminal) -> Result<(), String> {
+            self.opened.borrow_mut().push(like.clone());
+            Ok(())
+        }
+    }
+
+    /// what a shell open asked the board for: its machine's id, its kind, its folder
+    fn asked(t: &Terminal) -> (String, bool, Option<String>) {
+        (t.machine.id.clone(), t.kind == pb::terminal::Kind::KIND_SHELL, t.folder.clone())
+    }
+
+    /// No terminal open (James's, 16 Nov): a new shell on each machine, numbered from 1, and the line saying how to
+    /// start one by its key; 1 opens a shell on mac-m4, which shows once core lists it and this Mac holds it. A folder
+    /// typed offers a shell there on each machine that takes terminals, and the machine keeps it for its row.
+    #[gpui::test]
+    fn with_no_terminal_open_each_machine_offers_a_shell_and_its_number_opens_one(cx: &mut TestAppContext) {
+        let shells = Shells::new(vec![], FixtureBoard::new().nodes(), ListLoad::Loaded);
+        let board: SharedBoard = shells.clone();
+        let (v, cx, heard) = open(cx, board, None);
+        assert_eq!(titles(&v, cx), ["Shell on mac-m4", "Shell on jamess-macbook-air", "Shell on nixos"]);
+        v.read_with(cx, |v, _| {
+            let numbers: Vec<_> = v.rows().iter().map(|r| r.number).collect();
+            assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
+            assert_eq!(v.rows()[2].unavailable.as_deref(), Some("nixos is offline"));
+            assert_eq!(v.state_line(), (Some("No shells open. 1 opens a shell on mac-m4.".into()), false));
+            assert_eq!(TerminalPanelView::section_at(&v.rows()), None, "only shells: no label");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let label = v.read_with(cx, |v, cx| {
+            v.fragment(cx).nodes.into_iter().find(|(id, _)| id.0 == A_TP_ROW0).and_then(|(_, n)| n.label().map(str::to_string))
+        });
+        assert_eq!(label.as_deref(), Some("1 Shell on mac-m4, home"));
+
+        // 1: a shell on mac-m4, in its home
+        cx.simulate_keystrokes("1");
+        assert_eq!(shells.borrow().opened.borrow().iter().map(asked).collect::<Vec<_>>(), [("machine_1".to_string(), true, None)]);
+        v.read_with(cx, |v, _| assert_eq!(v.notice().as_deref(), Some("Opening a shell on mac-m4…")));
+        // core lists it, but this Mac doesn't hold it yet: still opening
+        let new: Terminal = serde_json::from_value(json!({"id": "term_20", "machine": {"id": "machine_1", "name": "mac-m4"}, "kind": "KIND_SHELL"})).unwrap();
+        shells.borrow().terminals.borrow_mut().push(new);
+        v.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| assert!(v.pane().is_none()));
+        shells.borrow().held.borrow_mut().push("term_20".into());
+        v.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        v.read_with(cx, |v, cx| assert_eq!(v.shows(cx).as_deref(), Some("term_20")));
+        assert_eq!(*heard.borrow(), [PanelEvent::Took("term_20".into())]);
+    }
+
+    /// A folder typed (~/… or /…): a shell there on each machine that takes terminals (nixos is offline), and once one
+    /// opens its machine keeps the folder for its row, as the Mac app's typed folder does.
+    #[gpui::test]
+    fn a_folder_typed_offers_a_shell_there_and_its_machine_keeps_it(cx: &mut TestAppContext) {
+        let shells = Shells::new(vec![], FixtureBoard::new().nodes(), ListLoad::Loaded);
+        let board: SharedBoard = shells.clone();
+        let (v, cx, _) = open(cx, board, None);
+        // typed as the field takes it (each key's character)
+        v.update(cx, |v, cx| {
+            v.query = "~/x".into();
+            v.at = 0;
+            cx.notify();
+        });
+        assert_eq!(titles(&v, cx), ["Shell on mac-m4 in ~/x", "Shell on jamess-macbook-air in ~/x"]);
+        v.read_with(cx, |v, _| assert!(v.rows().iter().all(|r| r.number.is_none()), "no numbers while a folder's typed"));
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(
+            shells.borrow().opened.borrow().iter().map(asked).collect::<Vec<_>>(),
+            [("machine_16530".to_string(), true, Some("~/x".to_string()))]
+        );
+        v.read_with(cx, |v, _| assert_eq!(v.notice().as_deref(), Some("Opening a shell on jamess-macbook-air in ~/x…")));
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, _| {
+            let air = v.rows().into_iter().find(|r| r.title == "Shell on jamess-macbook-air").unwrap();
+            assert_eq!(air.detail, "~/x", "the Air's shell opens there from now on");
+            assert_eq!(air.opens, Opens::Shell { machine: air_ref(), folder: "~/x".into(), typed: false });
+        });
+    }
+
+    fn air_ref() -> pb::MachineRef {
+        pb::MachineRef { id: "machine_16530".into(), name: "jamess-macbook-air".into(), ..Default::default() }
+    }
+
+    /// While there are no rows, the panel says why: loading, offline, failed with Retry (which reads the lists again),
+    /// or that none of your machines has a node yet, with how to start one.
+    #[gpui::test]
+    fn with_no_rows_it_says_loading_offline_failed_with_retry_or_none(cx: &mut TestAppContext) {
+        let shells = Shells::new(vec![], vec![], ListLoad::Loading);
+        let board: SharedBoard = shells.clone();
+        let (v, cx, _) = open(cx, board, None);
+        let state = |v: &Entity<TerminalPanelView>, cx: &mut VisualTestContext| v.read_with(cx, |v, _| v.state_line());
+        assert!(titles(&v, cx).is_empty());
+        assert_eq!(state(&v, cx), (Some("Loading your machines…".into()), false));
+
+        shells.borrow_mut().load = ListLoad::Failed { why: "core couldn't be reached".into(), offline: true };
+        assert_eq!(state(&v, cx), (Some("Offline: your machines show here once Pointman Next reaches the board again.".into()), false));
+
+        shells.borrow_mut().load = ListLoad::Failed { why: "Only the workspace's owners list their terminals.".into(), offline: false };
+        assert_eq!(state(&v, cx), (Some("Couldn't load your machines: Only the workspace's owners list their terminals.".into()), true));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let retry = v.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().any(|(id, n)| id.0 == A_TP_RETRY && n.label() == Some("Retry")));
+        assert!(retry, "Retry is in the tree");
+        assert!(v.update(cx, |v, cx| v.act(&ActionRequest { action: A11yAction::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(A_TP_RETRY), data: None }, cx)));
+        assert_eq!(shells.borrow().reloads, 1, "Retry reads them again");
+        assert_eq!(state(&v, cx), (Some("Loading your machines…".into()), false));
+        // and ↩ is Retry while there's nothing to pick
+        shells.borrow_mut().load = ListLoad::Failed { why: "busy".into(), offline: false };
+        cx.simulate_keystrokes("enter");
+        assert_eq!(shells.borrow().reloads, 2, "↩ reads them again");
+        assert_eq!(state(&v, cx), (Some("Loading your machines…".into()), false));
+        // not while offline: there's no Retry then
+        shells.borrow_mut().load = ListLoad::Failed { why: "core couldn't be reached".into(), offline: true };
+        cx.simulate_keystrokes("enter");
+        assert_eq!(shells.borrow().reloads, 2, "offline: ↩ does nothing");
+
+        shells.borrow_mut().load = ListLoad::Loaded;
+        assert_eq!(state(&v, cx), (Some(NONE.into()), false));
+        cx.simulate_keystrokes("z z");
+        assert_eq!(state(&v, cx), (Some("Nothing matches \"zz\"".into()), false));
+        cx.simulate_keystrokes("escape");
+
+        // a machine whose node is on the stream: its shell, and the line how to start it by its key
+        shells.borrow_mut().nodes = FixtureBoard::new().nodes();
+        assert_eq!(state(&v, cx), (Some("No shells open. 1 opens a shell on mac-m4.".into()), false));
+        // failed again with rows here: they stay, and the line says they're old, with Retry
+        shells.borrow_mut().load = ListLoad::Failed { why: "busy".into(), offline: false };
+        assert_eq!(titles(&v, cx).len(), 3);
+        assert_eq!(state(&v, cx), (Some("Couldn't load your machines again: busy".into()), true));
     }
 }

@@ -699,6 +699,9 @@ pub struct Panels {
     pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
     /// dd-files: the page panels that are artifacts, and what each follows (artifact.rs)
     pub artifacts: artifact::Artifacts,
+    /// VEL-147: the focused file panel's keys for its Mac view (Space, Return, Esc), as the window last drew, for the
+    /// status line
+    pub view_hints: Vec<(&'static str, &'static str)>,
     next: u64,
 }
 
@@ -741,6 +744,7 @@ impl Panels {
             near_top: None,
             laid: HashMap::new(),
             artifacts: Default::default(),
+            view_hints: vec![],
             next: 2,
         }
     }
@@ -1639,6 +1643,10 @@ impl Root {
             hints = hints
                 .children(key(self.key_symbol("instructions.done"), "done"))
                 .children(key(self.key_symbol("instructions.hide"), "hide instructions"));
+        }
+        // VEL-147: a file panel's keys for its Mac view (a video's Space and Return, and Esc once the player has them)
+        for (k, what) in self.panels.view_hints.clone() {
+            hints = hints.children(key(Some(k.to_string()), what));
         }
         if edited && let Some(l) = self.panels.current.and_then(|c| self.panels.layouts.get(c)) {
             hints = hints.child(format!("{} has changes", l.name)).children(key(self.key_symbol("panels.save_layout"), "save them"));
@@ -3069,6 +3077,11 @@ impl Root {
                 }
                 MachinesEvent::OpenTerminal { machine } => {
                     if let Some(panel) = r.terminal_panel(None, window, cx) {
+                        // VEL-146: the shell opens in the new panel at once, as its "Shell on …" row would
+                        let opens = match &panel {
+                            Panel::Terminal(v, _) => Some(v.clone()),
+                            _ => None,
+                        };
                         let axis = r.room_for_new();
                         let tile = r.panels.tiles.split(axis);
                         let key = r.panels.fresh_key();
@@ -3076,7 +3089,9 @@ impl Root {
                         r.panels.tiles.set_content(tile, Content::Host(key));
                         r.panels.pickers.remove(&tile);
                         r.enter_panel(false, window, cx);
-                        r.status = format!("A shell on {machine}: pick it in the new panel (opening it straight from Machines: not yet)");
+                        if let Some(v) = opens {
+                            terminals::panel_open_shell(&v, machine, window, cx);
+                        }
                     }
                 }
                 MachinesEvent::OpenSettings { .. } => r.open_settings(cx),
@@ -4424,6 +4439,10 @@ impl Root {
                     }
                     next_posts::ctx::PostEvent::OpenCall { call } => {
                         let _ = root.update(cx, |r, cx| r.card_open(&call, cx));
+                    }
+                    // VEL-145: a run's Stop above the panel's reply box (thread_writes.rs)
+                    next_posts::ctx::PostEvent::StopRun { thread, run } => {
+                        let _ = root.update(cx, |r, cx| r.stop_run(&thread, &run, cx));
                     }
                     // dd-posts: a post's menu, this panel taking the keys as a click on it does (post_menu.rs)
                     e @ (next_posts::ctx::PostEvent::Menu { .. } | next_posts::ctx::PostEvent::More { .. } | next_posts::ctx::PostEvent::Reactors { .. } | next_posts::ctx::PostEvent::Other { .. }) => {
@@ -6606,6 +6625,9 @@ impl gpui::Render for PanelDragView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx).clone();
         div()
+            .relative()
+            // a file's Mac view it's dragged over comes off while it's there (VEL-147)
+            .children(crate::terminals::Terminals::cover())
             .flex()
             .items_center()
             .w(pt(300.))
