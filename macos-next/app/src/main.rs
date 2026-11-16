@@ -49,6 +49,8 @@ fn main() {
         // where you left the window, on its screen, full screen if it was: the settings file's `[window]` (frame.rs,
         // VEL-78); none kept, centred at 1280×800. A bench run always opens at that first size and keeps none.
         let settings_file = next_theme::settings::path();
+        // reply boxes keep their drafts in `drafts.json` beside it; a test, never launched here, keeps none on disk
+        next_reply::drafts::keep_in(next_reply::drafts::Drafts::default_path());
         #[cfg(feature = "bench")]
         let keeps_frame = bench_out.is_none();
         #[cfg(not(feature = "bench"))]
