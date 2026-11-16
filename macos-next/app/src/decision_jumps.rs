@@ -114,6 +114,34 @@ fn a_cards_decision_in_a_side_thread_opens_the_side_thread_at_it(cx: &mut TestAp
     assert!(keys_in_side(&root, cx, &side_root), "the keys on it, in the side thread's posts");
 }
 
+/// The same from a card whose thread isn't open yet (Waiting on you's second: Today opens its first as it starts, and
+/// reading it takes it out of Waiting on you): its thread opens in place of the open one, with the side thread at the
+/// decision and the keys on it, and Today stays.
+#[gpui::test]
+fn a_card_for_a_thread_not_open_yet_opens_it_at_its_side_threads_decision(cx: &mut TestAppContext) {
+    let (mut thread, mut side_root, mut ask) = (String::new(), String::new(), String::new());
+    let board = next_board::fixture_with(|b| {
+        thread = b.needs_you()[1].id.clone();
+        side_root = b.posts(&thread)[0].id.clone();
+        b.add_side(&thread, &side_root, 2, "velocity", |i| format!("reply {i}"));
+        ask = b.add_side_ask(&thread, &side_root, "loupe", "Which build goes on the m4?", &["This one", "Wait"]);
+    });
+    let (root, cx) = today(board, cx);
+    let first = cards(&root, cx)[0].clone();
+    assert_ne!(first, thread, "a card after the first");
+    assert!(cards(&root, cx).contains(&thread), "its card is on Today");
+    assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(first), "the first card's thread is the open one");
+    click_card(&root, cx, &card_link(&thread, &ask));
+    root.read_with(cx, |r, _| {
+        assert_eq!(r.place, Place::Today, "Today stays");
+        assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "the card's thread beside it, in place of the first's");
+        assert_eq!(r.status, "", "nothing to say");
+        assert_eq!(r.area, Area::Thread);
+    });
+    assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask.clone()))], "its side thread, at the decision");
+    assert!(keys_in_side(&root, cx, &side_root), "the keys on it, in the side thread's posts");
+}
+
 /// A card whose decision is in the main stream: its thread open with the decision selected, the keys on it, and no
 /// side thread. A post not yet in the thread's posts (a live board still reading them) waits for them, then lands.
 #[gpui::test]
