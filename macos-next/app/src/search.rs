@@ -650,8 +650,13 @@ impl Root {
                     Some(post) => format!("messageboard://post/{post}"),
                     None => format!("messageboard://thread/{thread}"),
                 };
-                if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
-                    self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("thr_"));
+                if !self.open_link(&link, cx) {
+                    // VEL-144: found at once, with no panel showing the window's thread: it gets one
+                    if self.open_thread_found(&thread) {
+                        self.show_parked();
+                    } else {
+                        self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("thr_"));
+                    }
                 }
             }
             Hit::File { id, .. } => self.reveal_file(&id, cx),
