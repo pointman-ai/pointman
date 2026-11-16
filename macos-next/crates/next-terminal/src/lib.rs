@@ -25,6 +25,7 @@
 //! bytes (`received`) as it would, with nothing behind it.
 
 pub mod engine;
+pub mod folders;
 pub mod ghostty;
 pub mod host;
 pub mod panel;

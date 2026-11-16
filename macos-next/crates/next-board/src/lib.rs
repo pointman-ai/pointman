@@ -720,6 +720,13 @@ pub trait Board {
     fn terminals(&self) -> Vec<Terminal> {
         Vec::new()
     }
+    /// how far your terminals and the machines' nodes have come (Open a terminal says it while it has no rows): a board
+    /// with nothing to load has them
+    fn terminals_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// Retry after they failed: Loading until core answers
+    fn reload_terminals(&mut self) {}
     /// a terminal's bytes (the stream's `term` frames for it) and where what you type in it goes; None: the board has
     /// no stream for it (not open, or a board that doesn't carry terminals yet)
     fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {

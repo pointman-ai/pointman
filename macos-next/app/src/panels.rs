@@ -3070,6 +3070,11 @@ impl Root {
                 }
                 MachinesEvent::OpenTerminal { machine } => {
                     if let Some(panel) = r.terminal_panel(None, window, cx) {
+                        // VEL-146: the shell opens in the new panel at once, as its "Shell on …" row would
+                        let opens = match &panel {
+                            Panel::Terminal(v, _) => Some(v.clone()),
+                            _ => None,
+                        };
                         let axis = r.room_for_new();
                         let tile = r.panels.tiles.split(axis);
                         let key = r.panels.fresh_key();
@@ -3077,7 +3082,9 @@ impl Root {
                         r.panels.tiles.set_content(tile, Content::Host(key));
                         r.panels.pickers.remove(&tile);
                         r.enter_panel(false, window, cx);
-                        r.status = format!("A shell on {machine}: pick it in the new panel (opening it straight from Machines: not yet)");
+                        if let Some(v) = opens {
+                            terminals::panel_open_shell(&v, machine, window, cx);
+                        }
                     }
                 }
                 MachinesEvent::OpenSettings { .. } => r.open_settings(cx),

@@ -224,6 +224,9 @@ struct State {
     terminals: Vec<Terminal>,
     /// the workspace's nodes: whether each is online says whether its machine's terminals are Away
     nodes: Vec<Node>,
+    /// how the last ListTerminals and ListNodes went (`terminals_load`); None: core hasn't answered yet (Loading)
+    terminals_load: Option<ListLoad>,
+    nodes_load: Option<ListLoad>,
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
@@ -851,16 +854,45 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
 
 /// Your terminals open now, from all your devices (ListTerminals).
 fn terminals_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: pb::ListTerminalsResponse = call(client, "ListTerminals", json!({"page": {"limit": 200}}))?;
-    shared.state.lock().unwrap().terminals = got.terminals;
-    Ok(())
+    let got = call_as::<pb::ListTerminalsResponse>(client, "ListTerminals", json!({"page": {"limit": 200}}));
+    let mut st = shared.state.lock().unwrap();
+    match got {
+        Ok(got) => {
+            st.terminals = got.terminals;
+            st.terminals_load = Some(ListLoad::Loaded);
+            Ok(())
+        }
+        Err(e) => {
+            st.terminals_load = Some(failed(&e));
+            Err(e.to_string())
+        }
+    }
 }
 
-/// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away.
+/// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away, and Open a
+/// terminal's machines are theirs.
 fn nodes_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: pb::ListNodesResponse = call(client, "ListNodes", json!({"page": {"limit": 200}}))?;
-    awake::merge_nodes(&mut shared.state.lock().unwrap(), got.nodes);
-    Ok(())
+    match call_as::<pb::ListNodesResponse>(client, "ListNodes", json!({"page": {"limit": 200}})) {
+        Ok(got) => {
+            let mut st = shared.state.lock().unwrap();
+            awake::merge_nodes(&mut st, got.nodes);
+            st.nodes_load = Some(ListLoad::Loaded);
+            Ok(())
+        }
+        Err(e) => {
+            shared.state.lock().unwrap().nodes_load = Some(failed(&e));
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Open a terminal's state from the two lists it's made of: the first that failed, else Loading until both are in.
+fn both_loads(terminals: Option<&ListLoad>, nodes: Option<&ListLoad>) -> ListLoad {
+    match (terminals, nodes) {
+        (Some(f @ ListLoad::Failed { .. }), _) | (_, Some(f @ ListLoad::Failed { .. })) => f.clone(),
+        (Some(ListLoad::Loaded), Some(ListLoad::Loaded)) => ListLoad::Loaded,
+        _ => ListLoad::Loading,
+    }
 }
 
 /// Whether core has this Mac's device in: its state in ListDevices, by its fingerprint.
@@ -1727,6 +1759,25 @@ impl Board for LiveBoard {
 
     fn terminals(&self) -> Vec<Terminal> {
         self.shared.state.lock().unwrap().terminals.clone()
+    }
+
+    fn terminals_load(&self) -> ListLoad {
+        let st = self.shared.state.lock().unwrap();
+        both_loads(st.terminals_load.as_ref(), st.nodes_load.as_ref())
+    }
+
+    /// Retry after a failure says Loading until the answers; otherwise what's here stays while it's read again
+    fn reload_terminals(&mut self) {
+        let mut guard = self.shared.state.lock().unwrap();
+        let st = &mut *guard;
+        for load in [&mut st.terminals_load, &mut st.nodes_load] {
+            if matches!(load, Some(ListLoad::Failed { .. })) {
+                *load = None;
+            }
+        }
+        drop(guard);
+        self.shared.want(Want::Terminals);
+        self.shared.want(Want::Nodes);
     }
 
     fn device_state(&self) -> Option<DeviceState> {
@@ -4452,5 +4503,17 @@ mod tests {
         assert!(b.open_agent_shell(spec.as_object().unwrap()).unwrap_err().contains("thr_43983"));
         std::thread::sleep(Duration::from_millis(300));
         assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/terminals")));
+    }
+
+    /// VEL-146: Open a terminal's state from its two lists: the first that failed, else Loading until both are in.
+    #[test]
+    fn open_a_terminals_state_is_both_lists() {
+        let failed = ListLoad::Failed { why: "busy".into(), offline: false };
+        let offline = ListLoad::Failed { why: "unreachable".into(), offline: true };
+        assert_eq!(both_loads(None, None), ListLoad::Loading);
+        assert_eq!(both_loads(Some(&ListLoad::Loaded), None), ListLoad::Loading);
+        assert_eq!(both_loads(Some(&ListLoad::Loaded), Some(&ListLoad::Loaded)), ListLoad::Loaded);
+        assert_eq!(both_loads(Some(&failed), Some(&ListLoad::Loaded)), failed);
+        assert_eq!(both_loads(None, Some(&offline)), offline);
     }
 }
