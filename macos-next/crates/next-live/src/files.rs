@@ -228,6 +228,8 @@ mod tests {
                 ("GET", "/threads/thr_403/files") => {
                     (403, json!({"error": {"code": "permission_denied", "message": "not a member of this thread"}}))
                 }
+                // core's answer to no thread, as James's Next got it (VEL-159)
+                ("GET", "/threads//files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
                 ("GET", "/notes") if query.contains("after=n2") => (
                     200,
                     json!({"notes": [{"id": "note_3", "file": {"id": "file_7"}, "text": "no time", "author": {"id": "mem_5"}}],
@@ -328,10 +330,14 @@ mod tests {
         assert!(reads(&seen, "/notes").is_empty(), "no notes asked of a file that isn't there");
     }
 
+    fn thread_reads(seen: &next_device::stand_in::Seen) -> Vec<String> {
+        reads(seen, "/files").into_iter().filter(|p| p.contains("/threads/")).collect()
+    }
+
     /// VEL-159: a thread core hasn't got (or won't show) is read once and kept with no files, though a screen showing
-    /// it asks on every change of the board, its own failed read one of them; no thread asks core nothing.
+    /// it asks on every change of the board, its own failed read one of them.
     #[test]
-    fn a_thread_core_hasnt_got_is_asked_once_and_no_thread_not_at_all() {
+    fn a_thread_core_hasnt_got_is_asked_once() {
         let (b, seen) = board(&Core::default());
         for t in ["thr_404", "thr_403"] {
             assert!(b.thread_files(t).thread_files.is_empty());
@@ -339,16 +345,27 @@ mod tests {
         }
         // the Files screen's board_moved: asked again each time anything changes
         for _ in 0..10 {
-            for t in ["thr_404", "thr_403", ""] {
-                assert!(b.thread_files(t).thread_files.is_empty(), "{t:?}: none");
+            for t in ["thr_404", "thr_403"] {
+                assert!(b.thread_files(t).thread_files.is_empty(), "{t}: none");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(reads(&seen, "/threads/thr_404/files").len(), 1, "once");
         assert_eq!(reads(&seen, "/threads/thr_403/files").len(), 1, "once");
-        let threads: Vec<String> = reads(&seen, "/files").into_iter().filter(|p| p.contains("/threads/")).collect();
-        assert_eq!(threads.len(), 2, "no thread's files asked for \"\": {threads:?}");
+    }
+
+    /// VEL-159: no thread (a Files screen or file panel made before any thread was open) asks core nothing, however
+    /// often it's asked for.
+    #[test]
+    fn no_thread_asks_core_nothing() {
+        let (b, seen) = board(&Core::default());
+        for _ in 0..10 {
+            assert!(b.thread_files("").thread_files.is_empty());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(thread_reads(&seen).is_empty(), "no thread's files asked for: {:?}", thread_reads(&seen));
         assert!(!b.shared.state.lock().unwrap().thread_files.contains_key(""), "nothing kept for no thread");
     }
 
