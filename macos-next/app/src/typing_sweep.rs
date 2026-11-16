@@ -516,12 +516,26 @@ fn window<'a>(
     vcx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     let id = vcx.update(|window, _| window.window_handle().window_id());
     let monitor = vcx.update(|_, cx| crate::monitor_keys(root.clone(), id, cx));
-    // no draw before the layout's set: a window opens on Today, and an input drawn once keeps where it was drawn, so
-    // Today's Add a todo would look shown in every layout
     (case.set)(&root, vcx);
+    forget_where_drawn(vcx);
     draw(vcx);
     let inputs = shown_inputs(vcx, &before);
     (root, vcx, monitor, inputs)
+}
+
+/// Every input forgets where it was drawn, so the next frame says which are on screen: an input drawn once keeps where it
+/// was (a window opens on Today, so Add a todo would look shown in every layout, and a thread's reply box under
+/// Workflows, Traces or Files). Each is told it changed, so the views it's in draw afresh rather than from the cache
+/// (the list's column, the posts) and those on screen say where they are again.
+fn forget_where_drawn(vcx: &mut VisualTestContext) {
+    vcx.update(|_, cx| {
+        for i in text_input::made(cx) {
+            i.update(cx, |t, cx| {
+                t.forget_bounds();
+                cx.notify();
+            });
+        }
+    });
 }
 
 fn close(cx: &mut VisualTestContext) {
@@ -748,6 +762,7 @@ fn settings_window<'a>(
     draw(vcx);
     let view = host.read_with(vcx, |h, _| h.0.clone().downcast::<next_settings::SettingsView>().ok().expect("the Settings view"));
     (case.set)(&view, vcx);
+    forget_where_drawn(vcx);
     draw(vcx);
     let inputs = shown_inputs(vcx, &before);
     (view, vcx, inputs)

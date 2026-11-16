@@ -603,6 +603,12 @@ impl TextInput {
         self.last_bounds
     }
 
+    /// Forgets where it was last drawn, so `bounds` says only where a frame after this draws it (none if none does): a
+    /// test's way to tell the inputs on screen now from those drawn once and since covered or put away.
+    pub fn forget_bounds(&mut self) {
+        self.last_bounds = None;
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.content = text.to_string().into();
         self.selected_range = self.content.len()..self.content.len();
