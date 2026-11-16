@@ -195,9 +195,10 @@ fn answer_markdown(reply: &str, p: &next_theme::Palette, board: SharedBoard, thr
     next_posts::text::markdown(reply, &[], p, &ctx, "answer", 0, None)
 }
 
-/// The box, its drafts kept in a file next to the settings.
+/// The box, its drafts kept in the file the launch named (`drafts::keep_in`: `drafts.json` next to the settings), in
+/// memory when it named none (tests).
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
-    let v = view_with(board, Drafts::load(Drafts::default_path()), cx);
+    let v = view_with(board, Drafts::for_launch(), cx);
     let on = vim_setting(&std::fs::read_to_string(next_theme::settings::path()).unwrap_or_default());
     v.update(cx, |r, cx| {
         r.set_vim(on, cx);

@@ -4,8 +4,19 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub const KEEP_FOR: i64 = 30 * 86_400;
+
+/// The drafts file the app's launch names (main.rs). A box made with none named keeps its drafts in memory: a test, in
+/// any crate, never reads or writes your drafts without having to ask for that (VEL-148: one test's typing came back
+/// in the next run's box).
+static FILE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names the file every reply box keeps its drafts in from now on, once, at launch before the first window.
+pub fn keep_in(path: PathBuf) {
+    let _ = FILE.set(path);
+}
 
 /// where a reply box's draft is kept: its thread, and the side thread's root post when it's a side thread's box
 pub fn place(thread: &str, side: Option<&str>) -> String {
@@ -41,6 +52,11 @@ impl Drafts {
     /// kept in a file next to the settings: `drafts.json`
     pub fn default_path() -> PathBuf {
         next_theme::settings::path().with_file_name("drafts.json")
+    }
+
+    /// The file the launch named (`keep_in`), read; in memory only when it named none (tests).
+    pub fn for_launch() -> Drafts {
+        FILE.get().map(|p| Drafts::load(p.clone())).unwrap_or_default()
     }
 
     pub fn load(path: PathBuf) -> Drafts {
@@ -128,6 +144,16 @@ mod tests {
         assert_eq!(d.text("a"), "");
         d.save("/secrets add TOKEN", "a", 5);
         assert_eq!(d.text("a"), "/secrets add TOKEN", "the command without its value is only text");
+    }
+
+    /// No launch here: a box's drafts have no file, so nothing typed in a test reaches yours.
+    #[test]
+    fn with_no_launch_drafts_have_no_file() {
+        assert!(FILE.get().is_none(), "no test names a drafts file");
+        let mut d = Drafts::for_launch();
+        assert_eq!(d.path, None);
+        d.save("typed in a test", "thread-1", now());
+        assert_eq!(d.text("thread-1"), "typed in a test", "kept, in memory");
     }
 
     #[test]
