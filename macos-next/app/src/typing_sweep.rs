@@ -239,19 +239,6 @@ fn workflow_editor(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<En
     Some(v)
 }
 
-/// VEL-150: until a test can't write the real settings.toml, the layouts that can (the Settings window, Workflows and
-/// its editor, whose Graph/Steps is kept there) run only where this is set: the Air's lane, never a person's Mac.
-const SETTINGS_WRITERS: &str = "NEXT_SWEEP_SETTINGS";
-
-/// Whether the layouts that may write settings.toml run here (VEL-150).
-fn settings_writers_run() -> bool {
-    std::env::var(SETTINGS_WRITERS).is_ok_and(|v| v == "1")
-}
-
-/// The layouts left out without `SETTINGS_WRITERS`, and the code they'd sweep (so the check for unswept inputs skips it).
-const WRITER_CASES: [&str; 4] = ["Workflows", "a workflow's editor", "a workflow's editor on its file", "a workflow's editor on its step cards"];
-const WRITER_CODE: [&str; 2] = ["crates/next-settings/", "crates/next-workflows/"];
-
 /// A layout the inputs are swept in, and how the window gets there.
 struct Case {
     name: &'static str,
@@ -808,8 +795,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     let mut two_clicks: Vec<String> = vec![];
     let mut typed_keys = 0usize;
 
-    let writers = settings_writers_run();
-    for case in cases().into_iter().filter(|c| writers || !WRITER_CASES.contains(&c.name)) {
+    for case in cases() {
         let count = {
             let (_, vcx, monitor, inputs) = window(cx, &case);
             let n = inputs.len();
@@ -868,7 +854,7 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     }
 
     // the Settings window's inputs: its keys are its own (the main window's monitor doesn't see them)
-    for case in settings_cases().into_iter().filter(|_| writers) {
+    for case in settings_cases() {
         let count = {
             let (_, vcx, inputs) = settings_window(cx, &case);
             let n = inputs.len();
@@ -958,7 +944,6 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     let not_swept: Vec<&String> = in_code
         .iter()
         .filter(|site| !swept.contains(*site))
-        .filter(|site| writers || !WRITER_CODE.iter().any(|c| site.starts_with(c)))
         .collect();
     let mut report = format!(
         "typing sweep: {} keys ({} of them keys.toml's one-key shortcuts), {} inputs swept of {} made in the code, {} keys typed\n",
@@ -970,13 +955,6 @@ fn typing_in_any_input_never_triggers_a_shortcut(cx: &mut TestAppContext) {
     );
     for s in &swept {
         report += &format!("  swept: {s}\n");
-    }
-    if !writers {
-        report += &format!(
-            "  left out here (VEL-150: they can write settings.toml; set {SETTINGS_WRITERS}=1 on the Air): the Settings window, {}; and the inputs in {}\n",
-            WRITER_CASES.join(", "),
-            WRITER_CODE.join(", ")
-        );
     }
     if !leaks.is_empty() {
         report += &format!("\n{} LEAKS: a key typed into an input did something else\n", leaks.len());
