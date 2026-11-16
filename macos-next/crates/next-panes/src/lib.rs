@@ -943,9 +943,13 @@ impl PanesView {
             .child(track(&self.rects, base + T_TILE))
             .when(!lone, |d| d.child(header))
             .child(main)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |v, _, window, cx| {
-                window.focus(&v.focus);
-                v.focus_tile(id, cx);
+            // VEL-151: the tile takes the keys on the way down, before what's clicked in it: a field (a form's Note, a
+            // checklist's Add, a card's boxes) then takes them from it, so one click puts the caret there
+            .capture_any_mouse_down(cx.listener(move |v, e: &gpui::MouseDownEvent, window, cx| {
+                if e.button == MouseButton::Left {
+                    window.focus(&v.focus);
+                    v.focus_tile(id, cx);
+                }
             }))
             .into_any_element()
     }
@@ -2724,6 +2728,25 @@ mod tests {
         let all = ctls(&v, cx);
         assert_eq!(ctl(&all, "Release notes").toggled, Some(true), "taken back: {all:?}");
         assert_eq!(ctl(&all, "⚠ Notes are locked.").role, Role::Status);
+    }
+
+    /// VEL-151: one click in a pane's field puts the caret there. The tile takes the keys on the way down, so the field's
+    /// own click keeps them; the tile used to take them back after it, and no click ever reached the field.
+    #[gpui::test]
+    fn one_click_in_a_forms_note_puts_the_typing_there(cx: &mut TestAppContext) {
+        let (v, _fx, cx) = release(cx);
+        // tall enough that the form's Note, low in Release 18, is on screen to click
+        cx.simulate_resize(size(px(1200.), px(2400.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let note = v
+            .read_with(cx, |v, _| v.texts.values().flat_map(|m| m.iter()).find(|((b, f), _)| b == "form" && f == "note").map(|(_, (e, _))| e.clone()))
+            .expect("the note's box");
+        let spot = cx.update(|_, cx| note.read(cx).bounds()).expect("the note's box drawn").center();
+        cx.simulate_click(spot, gpui::Modifiers::none());
+        assert!(cx.update(|window, cx| note.focus_handle(cx).is_focused(window)), "one click: the note's box has the keys");
+        assert_eq!(at(&v, cx), Some(Control::Field { block: "form".into(), field: "note".into() }), "and the tile's pick is the note");
+        cx.simulate_input("ship it");
+        assert_eq!(ctl(&ctls(&v, cx), "Note").value.as_deref(), Some("ship it"), "what's typed goes in at once");
     }
 
     #[gpui::test]

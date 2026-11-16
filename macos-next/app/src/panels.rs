@@ -2092,16 +2092,15 @@ impl Root {
                 }
                 cx.notify();
             }))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |r, _, window, cx| {
-                    if r.panels.tiles.focused != id || r.area != Area::Thread {
-                        r.panels.tiles.focus(id);
-                        r.enter_panel(false, window, cx);
-                        cx.notify();
-                    }
-                }),
-            )
+            // VEL-151: a click takes the keys to this panel before what's clicked in it acts, so a text field clicked
+            // keeps them: one click puts the caret there, as in Slack, Mail and the Swift app (on the way down, not up)
+            .capture_any_mouse_down(cx.listener(move |r, e: &gpui::MouseDownEvent, window, cx| {
+                if e.button == gpui::MouseButton::Left && (r.panels.tiles.focused != id || r.area != Area::Thread) {
+                    r.panels.tiles.focus(id);
+                    r.enter_panel(false, window, cx);
+                    cx.notify();
+                }
+            }))
             .into_any_element()
     }
 
@@ -5394,6 +5393,38 @@ mod tests {
             Some(Panel::Thread(Some(slot))) => assert_eq!(slot.thread, first),
             _ => panic!("the first panel is a thread panel with its own views"),
         });
+    }
+
+    /// VEL-151: one click in the reply box of a thread panel without the keys puts the caret there, as in Slack, Mail and
+    /// the Swift app: the panel takes the keys on the way down and the box keeps them, so what's typed goes in at once.
+    #[gpui::test]
+    fn one_click_in_another_panels_reply_box_types_there(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        act(&root, cx, "panels.split_right");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + 2)).copied()).expect("the third row");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        draw(cx);
+        // the right panel is the active one, the keys in the list; the left keeps its thread and its own reply box
+        let (left, key) = root.read_with(cx, |r, _| {
+            let t = &r.panels.tiles.leaves()[0];
+            (t.id, t.content.key().expect("the first panel"))
+        });
+        let input = root.read_with(cx, |r, cx| match r.panels.held.get(&key) {
+            Some(Panel::Thread(Some(slot))) => slot.reply.read(cx).input().clone(),
+            _ => panic!("the first panel is a thread panel with its own reply box"),
+        });
+        assert_ne!(root.read_with(cx, |r, _| r.panels.tiles.focused), left, "the keys aren't in the left panel");
+        let at = cx.update(|_, cx| input.read(cx).bounds()).expect("its box drawn").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        draw(cx);
+        assert!(cx.update(|window, cx| input.focus_handle(cx).is_focused(window)), "one click: the box has the keys");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.tiles.focused, left, "and its panel");
+            assert_eq!(r.area, Area::Thread);
+        });
+        cx.simulate_input("hi");
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| input.read(cx).value().to_string()), "hi", "what's typed goes in at once");
     }
 
     /// The keys' pick shows as theirs (its mark in the accent, and Selected to VoiceOver) only in the thread panel that
