@@ -492,6 +492,14 @@ struct McpServerForm: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Remove \(s.key.isEmpty ? (http ? "this header" : "this variable") : s.key)")
             }
+            // ⌫ on its rows: the question first, as Remove Server…'s, from the row itself (it has the keys, so it's on screen)
+            .confirmationDialog(McpText.removeSecretTitle(key: s.key, http: http),
+                                isPresented: Binding(get: { removingSecret == id }, set: { if !$0 { removingSecret = nil } }),
+                                titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { removeSecret(id) }
+            } message: {
+                Text(McpText.removeSecretWhy)
+            }
             .secretForm(newSecretFor == id ? $newSecret : .constant(nil)) { Task { await stored(for: id) } }
             if let p = draft.keyProblem(s) {
                 Text(p).font(.caption).foregroundStyle(Tone.needsYou)
@@ -500,14 +508,6 @@ struct McpServerForm: View {
         Button(label) { addSecret() }
             .settingStop("mcp.edit.secret.add", activate: { addSecret() }, key: formKeys)
             .accessibilityIdentifier("mcp-add-secret")
-            // ⌫ on a header's or variable's rows: its question first, as Remove Server…'s
-            .confirmationDialog(McpText.removeSecretTitle(key: draft.secrets.first { $0.id == removingSecret }?.key ?? "", http: http),
-                                isPresented: Binding(get: { removingSecret != nil }, set: { if !$0 { removingSecret = nil } }),
-                                titleVisibility: .visible, presenting: removingSecret) { id in
-                Button("Remove", role: .destructive) { removeSecret(id) }
-            } message: { _ in
-                Text(McpText.removeSecretWhy)
-            }
     }
 
     /// A field with its name beside it: the Mac's form draws a TextField's title as its label; iOS's doesn't.
