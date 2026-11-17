@@ -2576,7 +2576,8 @@ mod tests {
         let labels = pick_rows(Pick::Labels, &raw, "", &ticked);
         assert_eq!(labels.iter().map(|r| (r.title.as_str(), r.ticked)).collect::<Vec<_>>(), [("bug", Some(false)), ("ios", Some(true)), ("Done", None)]);
         assert_eq!(titles(Pick::Labels, "zzz", &none), ["Done"], "Done stays");
-        assert_eq!(titles(Pick::Date, "2026-12-01", &none), ["Due 2026-12-01"]);
+        // (a day years off: one near today is also one of the offered days, as 2026-12-01 was two weeks from 17 Nov)
+        assert_eq!(titles(Pick::Date, "2031-02-03", &none), ["Due 2031-02-03"]);
         assert_eq!(titles(Pick::Date, "", &none).len(), 5, "today, tomorrow, a week, two weeks, none");
         assert!(is_day(&pick_rows(Pick::Date, &raw, "", &none)[0].id), "today as a day");
         assert_eq!(titles(Pick::Estimate, "2.5", &none), ["Estimate 2.5"]);
