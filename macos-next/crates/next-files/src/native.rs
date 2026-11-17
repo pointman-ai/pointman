@@ -164,10 +164,21 @@ pub async fn clicked(id: &str) {
     imp::clicked(id).await
 }
 
-/// Ready with where (window points, from the top left) the slot `id`'s view was right-clicked (VEL-166): a press on a Mac
-/// view never reaches GPUI, so its screen hears of it here and opens its file's menu; the view's own menu doesn't open.
+/// Ready with where (window points, from the top left) the slot `id`'s view was right-clicked, once its screen has
+/// said it wants them (`set_menu`, VEL-166): a press on a Mac view never reaches GPUI, so its screen hears of it here and
+/// opens its file's menu, and the view's own menu doesn't open. Other slots' right-clicks are their views' as ever.
 pub async fn menu_asked(id: &str) -> gpui::Point<gpui::Pixels> {
     imp::menu_asked(id).await
+}
+
+/// Whether the slot `id`'s right-clicks are its screen's file menu (a file panel's video) or its view's own.
+pub fn set_menu(id: &str, on: bool) {
+    imp::set_menu(id, on)
+}
+
+/// Whether the slot `id`'s right-clicks are its screen's file menu now (for tests and the trace).
+pub fn takes_menu(id: &str) -> bool {
+    imp::takes_menu(id)
 }
 
 /// A video slot's player: whether it's playing (None: no player there).
@@ -347,6 +358,10 @@ mod imp {
     pub async fn menu_asked(_: &str) -> gpui::Point<gpui::Pixels> {
         std::future::pending().await
     }
+    pub fn set_menu(_: &str, _: bool) {}
+    pub fn takes_menu(_: &str) -> bool {
+        false
+    }
     pub fn forget(_: &str) {}
     pub fn playing(_: &str) -> Option<bool> {
         None
@@ -443,7 +458,9 @@ mod imp {
         static KEYS: RefCell<Option<String>> = const { RefCell::new(None) };
         /// the slots clicked and not yet answered, and who waits for each
         static CLICKS: RefCell<HashMap<String, (bool, Option<std::task::Waker>)>> = RefCell::new(HashMap::new());
-        /// each slot's right-click not yet handed on (where), and who's waiting for it (VEL-166)
+        /// the slots whose right-clicks are their screen's file menu (set_menu), and each one's right-click not yet
+        /// handed on (where), and who's waiting for it (VEL-166)
+        static MENU_SLOTS: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
         static MENUS: RefCell<HashMap<String, (Option<gpui::Point<gpui::Pixels>>, Option<std::task::Waker>)>> =
             RefCell::new(HashMap::new());
         /// the stills done with, for GPUI's atlas to let go
@@ -658,9 +675,29 @@ mod imp {
         Clicked(id.to_string()).await
     }
 
-    /// A right-click on a slot's view (any of them), for `menu_asked`: taken, so the view's own menu doesn't open.
+    pub fn set_menu(id: &str, on: bool) {
+        MENU_SLOTS.with(|m| {
+            if let Ok(mut m) = m.try_borrow_mut() {
+                if on {
+                    m.insert(id.to_string());
+                } else {
+                    m.remove(id);
+                }
+            }
+        });
+    }
+
+    pub fn takes_menu(id: &str) -> bool {
+        MENU_SLOTS.with(|m| m.try_borrow().is_ok_and(|m| m.contains(id)))
+    }
+
+    /// A right-click on a slot's view whose screen wants it (`set_menu`), for `menu_asked`: taken, so the view's own menu
+    /// doesn't open. Any other slot's goes on to its view.
     fn menu_click(e: &NSEvent) -> bool {
         let Some(Some(id)) = under(e, true) else { return false };
+        if !takes_menu(&id) {
+            return false;
+        }
         let Some(at) = window_point(e) else { return false };
         let waiting = MENUS.with(|c| {
             let mut c = c.try_borrow_mut().ok()?;
@@ -706,6 +743,7 @@ mod imp {
                 c.remove(id);
             }
         });
+        set_menu(id, false);
         set_keys(id, false);
     }
 

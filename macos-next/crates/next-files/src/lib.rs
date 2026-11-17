@@ -323,9 +323,6 @@ pub struct FilesView {
     clicks: Option<gpui::Task<()>>,
     /// VEL-166: its Mac view's right-clicks (a click there never reaches GPUI), each its file's menu in a panel
     menu_asks: Option<gpui::Task<()>>,
-    /// VEL-165: where the pointer was at the last move this view saw: only a view drawn sees them, so a pinch somewhere
-    /// else isn't for it (a file panel hidden behind another keeps its last box)
-    pointer: Option<Point<Pixels>>,
     /// its Mac view's slot was drawn the last frame: Return gives it the keys, and the panel's hints say so
     viewed: Cell<bool>,
 }
@@ -475,7 +472,6 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             player_focus: cx.focus_handle(),
             clicks: None,
             menu_asks: None,
-            pointer: None,
             viewed: Cell::new(false),
         };
         // gone (its panel closed): its player stops and comes off the window now, not at the next frame
@@ -1061,9 +1057,7 @@ impl FilesView {
     /// A pinch at a point in the window: over the image it zooms it there (true), by `1 + by`.
     pub fn pinched(&mut self, by: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let Some((fit, bx, b)) = self.image_geometry() else { return false };
-        // the pointer last seen elsewhere: this view isn't drawn where the pinch is (a panel behind another)
-        let elsewhere = self.pointer.is_some_and(|p| f32::from(p.x - at.x).abs() > 2. || f32::from(p.y - at.y).abs() > 2.);
-        if elsewhere || !self.over_image(at, b) {
+        if !self.over_image(at, b) {
             return false;
         }
         let p = (f32::from(at.x - b.origin.x) - bx.0 / 2., f32::from(at.y - b.origin.y) - bx.1 / 2.);
@@ -1122,7 +1116,7 @@ impl FilesView {
         true
     }
 
-    /// VEL-166: the file's menu asked for in a file panel (a right-click on its image or its Mac view, the post menu's
+    /// VEL-166: the file's menu asked for in a file panel (a right-click on its image or its video, the post menu's
     /// key, VoiceOver's Show Menu): the app opens the thread's file menu for the version shown, at `at`, else at the
     /// viewer's middle. False: not a panel, a question's up, or no file.
     pub fn ask_menu(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) -> bool {
@@ -3387,7 +3381,6 @@ fn catcher(view: gpui::WeakEntity<FilesView>) -> impl IntoElement {
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
                     let _ = v.update(cx, |v, cx| {
-                        v.pointer = Some(e.position);
                         if v.panning.is_some() || v.comparing.as_ref().is_some_and(|c| c.dragging) {
                             v.dragged(e, cx);
                         }
@@ -3479,6 +3472,10 @@ impl Render for FilesView {
                 }
             }));
         }
+        // VEL-166: a file panel's video gives its right-click to the file's menu; a PDF's or Quick Look's view keeps its
+        // own (Copy, Look Up), and so does every Mac view on the Files screen
+        let video = self.file.as_ref().is_some_and(|f| matches!(kind_name(f), "video" | "timeline"));
+        native::set_menu(&self.viewer, self.file_only && video && !self.modal());
         if self.menu_asks.is_none() {
             let id = self.viewer.clone();
             self.menu_asks = Some(cx.spawn_in(window, async move |this, cx| {
@@ -4741,23 +4738,6 @@ mod tests {
         assert_ne!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())).as_deref(), Some("file_9001"), "at fit → is the next file");
     }
 
-    /// VEL-165: a pinch where this view didn't last see the pointer isn't its, as a file panel hidden behind another
-    /// sees no moves; where it did, or before any move, it is.
-    #[gpui::test]
-    fn a_pinch_away_from_the_pointer_this_view_last_saw_is_not_its(cx: &mut TestAppContext) {
-        let (v, cx) = panel(cx);
-        let b = rect(&v, cx, A_VIEWER).unwrap();
-        let at = b.origin + gpui::point(b.size.width * 0.4, b.size.height * 0.5);
-        // the pointer last seen in the panel's corner (a tab the panel was hidden from): a pinch on the image isn't its
-        cx.simulate_mouse_move(b.origin + gpui::point(px(4.), px(4.)), None, gpui::Modifiers::none());
-        assert!(!v.update(cx, |v, cx| v.pinched(0.5, at, cx)), "not where this view saw the pointer");
-        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
-        // the pointer on the image: it is
-        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
-        assert!(v.update(cx, |v, cx| v.pinched(0.5, at, cx)));
-        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1.5);
-    }
-
     /// The view's events, as it emits them.
     fn events(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Rc<std::cell::RefCell<Vec<FilesEvent>>> {
         let got = Rc::new(std::cell::RefCell::new(vec![]));
@@ -4808,6 +4788,26 @@ mod tests {
         assert!(!v.update(cx, |v, cx| v.ask_menu(None, cx)));
         cx.run_until_parked();
         assert_eq!(got.borrow().len(), 3, "the Files screen asks for none");
+    }
+
+    /// VEL-166: only a file panel's video gives its Mac view's right-click to the file's menu; a panel's image has no Mac
+    /// view, and on the Files screen every Mac view keeps its own menu (a PDF's Copy and Look Up among them).
+    #[gpui::test]
+    fn only_a_panels_video_takes_its_mac_views_right_click(cx: &mut TestAppContext) {
+        let (v, cx) = panel(cx);
+        let id = v.read_with(cx, |v, _| v.viewer_id().to_string());
+        assert!(!native::takes_menu(&id), "an image");
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        v.update(cx, |v, cx| v.open_file("file_9002", None, cx));
+        draw(cx);
+        assert_eq!(v.read_with(cx, |v, _| v.file().map(|f| f.name.clone())).as_deref(), Some("demo-cut.mp4"));
+        assert!(native::takes_menu(&id), "a panel's video");
+        v.update(cx, |v, cx| v.file_only(false, cx));
+        draw(cx);
+        assert!(!native::takes_menu(&id), "the Files screen's video keeps its view's menu");
     }
 
     #[gpui::test]

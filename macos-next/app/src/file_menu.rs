@@ -94,9 +94,10 @@ impl Root {
         self.open_items_menu(&thread, &post, at, items, cx);
     }
 
-    /// VEL-166: a file panel's menu (a right-click on its media, `.`, VoiceOver's Show Menu): the same items, in the same
-    /// order, as on the file in a thread, from the same `file_menu_items`. There's no post and no card: "Copied" goes to
-    /// the status line as ever, and Open as Panel brings this panel forward.
+    /// VEL-166: a file panel's menu (a right-click on its image or video, `.`, VoiceOver's Show Menu): the same items, in
+    /// the same order, as on the file in a thread, from the same `file_menu_items`. There's no post, so no card: Show in
+    /// Finder and Copy fetch and finish as there, "Copied" is in the status line as ever, a download that fails says so
+    /// there too (its card's Retry is the item again), Copy ID needs no post, and Open as Panel brings this panel forward.
     pub(crate) fn file_panel_menu(&mut self, thread: &str, file: &str, version: Option<String>, at: Point<Pixels>, cx: &mut Context<Self>) {
         let items = file_menu_items(thread, "", file, version, false);
         self.open_items_menu(thread, "", at, items, cx);
@@ -180,6 +181,10 @@ impl Root {
                     j.failed = true;
                 }
                 set_state(cx, &job.post, &job.file, Some(FileState::Failed));
+                // VEL-166: a file panel's (no post, so no card to say it, with its Retry): the status line says it
+                if job.post.is_empty() {
+                    self.status = format!("Couldn't download {}", job.name);
+                }
             } else {
                 let total = job.rendition.size.max(0) as u64;
                 set_state(cx, &job.post, &job.file, Some(FileState::Fetching { since: job.since, got: got.unwrap_or(0), total }));
