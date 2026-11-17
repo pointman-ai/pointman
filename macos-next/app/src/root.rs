@@ -1645,6 +1645,17 @@ impl Root {
         {
             return true;
         }
+        // and a file panel's, with the keys, as Swift's focused panel's viewer has them (ZoomsWithKeys); before VEL-165
+        // they zoomed the whole app over it
+        if matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size")
+            && let Some(panels::Panel::Card(panels::task_panels::Card::File(f, _))) = self.panels.focused_panel()
+            && f.focus_handle(cx).contains_focused(window, cx)
+        {
+            let f = f.clone();
+            if f.update(cx, |f, cx| f.run(id, cx)) {
+                return true;
+            }
+        }
         // Files' Share to a Thread…, Delete from Board… and More's (Jump To's actions, a menu's): the open file's
         if next_files::page_action(id) {
             match self.files.clone().filter(|_| self.place == Place::Files) {
@@ -5031,6 +5042,38 @@ mod tests {
         cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
         assert!(root.read_with(cx, |r, _| r.zoom) > app_zoom, "the app zooms");
         assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1.);
+    }
+
+    /// VEL-165: with a file panel holding the keys, ⌘+ ⌘− ⌘0 zoom its image, not the whole app.
+    #[gpui::test]
+    fn the_zoom_keys_zoom_a_file_panels_image_while_it_has_the_keys(cx: &mut TestAppContext) {
+        use panels::task_panels::Card;
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("thr_30002"), window, cx)));
+        let tile = tile.expect("a panel");
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear());
+        vcx.run_until_parked();
+        let v = root
+            .read_with(vcx, |r, _| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
+                Some(panels::Panel::Card(Card::File(v, _))) => Some(v.clone()),
+                _ => None,
+            })
+            .expect("a file panel");
+        let app_zoom = root.read_with(vcx, |r, _| r.zoom);
+        vcx.update(|window, cx| window.focus(&v.focus_handle(cx)));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        vcx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
+        assert_eq!(v.read_with(vcx, |v, _| v.zoom().scale), 1.5, "the panel's image, by half again");
+        assert_eq!(root.read_with(vcx, |r, _| r.zoom), app_zoom, "not the app");
+        vcx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.actual_size", window, cx))));
+        assert_eq!(v.read_with(vcx, |v, _| v.zoom().scale), 1., "back to fit");
+        assert_eq!(root.read_with(vcx, |r, _| r.zoom), app_zoom);
+        // the keys elsewhere: the app's zoom
+        vcx.update(|window, cx| window.focus(&root.read(cx).focus));
+        vcx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
+        assert!(root.read_with(vcx, |r, _| r.zoom) > app_zoom, "the app zooms");
+        assert_eq!(v.read_with(vcx, |v, _| v.zoom().scale), 1.);
     }
 
     #[gpui::test]

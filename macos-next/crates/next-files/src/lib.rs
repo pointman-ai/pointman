@@ -491,10 +491,12 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             }
         })
         .detach();
-        // a pinch over the image zooms it at the pointer (GPUI has no event for it: native reads them)
+        // a pinch over the image zooms it at the pointer (GPUI has no event for it: native reads them); every view has
+        // every pinch (VEL-165: a file panel's too), and zooms if it's over its own image
         cx.spawn(async move |this, cx| {
+            let feed = native::PinchFeed::new();
             loop {
-                let pinches = native::pinches().await;
+                let pinches = feed.next().await;
                 let ok = this.update(cx, |v, cx| {
                     for p in pinches {
                         v.pinched(p.by, p.at, cx);
@@ -1039,9 +1041,11 @@ impl FilesView {
         self.set_zoom(self.zoom.zoomed(one, p, fit, bx), cx);
     }
 
-    /// The point is over what shows of the image: the page cuts off what it has scrolled away.
+    /// The point is over what shows of the image: the page cuts off what it has scrolled away. A file panel has no
+    /// page (VEL-165: with none, nothing was ever over its image, and a scroll or a pinch never zoomed it): its image is
+    /// all there.
     fn over_image(&self, at: Point<Pixels>, b: Bounds<Pixels>) -> bool {
-        b.contains(&at) && self.rects.borrow().get(&A_PAGE).is_some_and(|page| page.contains(&at))
+        b.contains(&at) && (self.file_only || self.rects.borrow().get(&A_PAGE).is_some_and(|page| page.contains(&at)))
     }
 
     /// A pinch at a point in the window: over the image it zooms it there (true), by `1 + by`.
@@ -1056,7 +1060,9 @@ impl FilesView {
     }
 
     /// A scroll anywhere on the screen, before the page has it: over the image it zooms at the pointer or pans, as its
-    /// gesture's first move decides (zoom::ScrollLatch). True: taken, the page doesn't scroll.
+    /// gesture's first move decides (zoom::ScrollLatch). True: taken, the page doesn't scroll. In a file panel two
+    /// fingers pan and a wheel or ⌘ zooms (zoom::ScrollUse::in_panel), and a scroll over its image is never anything
+    /// else's: at fit, two fingers do nothing at all.
     fn scrolled(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
         let Some((fit, bx, b)) = self.image_geometry() else { return false };
         let over = self.over_image(e.position, b);
@@ -1070,14 +1076,18 @@ impl FilesView {
             TouchPhase::Ended => zoom::Phase::Ended,
         };
         let (zoomed_in, page_scrolled) = (self.zoom.zoomed_in(), f32::from(self.page.offset().y) < -2.);
-        let (option, command) = (e.modifiers.alt, e.modifiers.platform);
+        let (option, command, panel) = (e.modifiers.alt, e.modifiers.platform, self.file_only);
         let at = self.born.elapsed().as_secs_f64();
         let taken = self.latch.take(phase, precise, dx != 0. || dy != 0., over, at, || {
-            zoom::ScrollUse::over_media(dx, dy, option, command, zoomed_in, page_scrolled)
+            if panel {
+                zoom::ScrollUse::in_panel(dx, dy, option, command, precise, zoomed_in)
+            } else {
+                zoom::ScrollUse::over_media(dx, dy, option, command, zoomed_in, page_scrolled)
+            }
         });
         let p = (f32::from(e.position.x - b.origin.x) - bx.0 / 2., f32::from(e.position.y - b.origin.y) - bx.1 / 2.);
         match taken.used {
-            zoom::ScrollUse::Pass => return false,
+            zoom::ScrollUse::Pass => return panel && over,
             // a zoom doesn't coast
             zoom::ScrollUse::Zoom if !taken.momentum => {
                 self.set_zoom(self.zoom.zoomed(self.zoom.scale * zoom::scrolled(dy), p, fit, bx), cx)
@@ -1085,6 +1095,18 @@ impl FilesView {
             zoom::ScrollUse::Zoom => {}
             zoom::ScrollUse::Pan => self.set_zoom(self.zoom.panned((dx, dy), fit, bx), cx),
         }
+        true
+    }
+
+    /// An arrow on a zoomed-in image pans it, as a drag does (zoom::arrow_pan; ⌥ further): true, taken. At fit, or with
+    /// no image, the arrows are the screen's as ever (← → the thread's files).
+    fn arrow_key(&mut self, key: &str, option: bool, cx: &mut Context<Self>) -> bool {
+        if self.pin_mode || !self.zoom.zoomed_in() {
+            return false;
+        }
+        let Some((fit, bx, _)) = self.image_geometry() else { return false };
+        let Some(by) = zoom::arrow_pan(key, option, bx) else { return false };
+        self.set_zoom(self.zoom.panned(by, fit, bx), cx);
         true
     }
 
@@ -1784,6 +1806,12 @@ impl FilesView {
             return;
         }
         if mods == 0 && self.view_key(key, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // VEL-165: zoomed in, the arrows pan the image (⌥ further), before they're the thread's files
+        let option = e.keystroke.modifiers.alt;
+        if (mods == 0 || (option && mods == 1)) && self.arrow_key(key, option, cx) {
             cx.stop_propagation();
             return;
         }
@@ -4345,6 +4373,54 @@ mod tests {
         });
     }
 
+    /// A file panel (one file alone, file_panels' file_view: alone before it's ever drawn) in a window 600×700, with
+    /// render.jpg open and drawn, and its view.
+    fn panel(cx: &mut TestAppContext) -> (Entity<FilesView>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let v = view(next_board::fixture(), "thr_30002", cx);
+            v.update(cx, |v, cx| {
+                v.file_only(true, cx);
+                v.open_file("file_9001", None, cx);
+            });
+            Host(v)
+        });
+        cx.simulate_resize(gpui::size(px(600.), px(700.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        (v, cx)
+    }
+
+    /// A scroll of (`dx`, `dy`): a trackpad's (`precise`, in a gesture's `phase`) or a wheel's clicks (lines).
+    fn scroll_by(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, d: (f32, f32), precise: bool, phase: TouchPhase) {
+        cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: if precise {
+                ScrollDelta::Pixels(gpui::point(px(d.0), px(d.1)))
+            } else {
+                ScrollDelta::Lines(gpui::point(d.0, d.1))
+            },
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: phase,
+        });
+    }
+
+    /// A trackpad's two-finger gesture moving (`dx`, `dy`) once, start to end.
+    fn two_fingers(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, d: (f32, f32)) {
+        scroll_by(cx, at, (0., 0.), true, TouchPhase::Started);
+        scroll_by(cx, at, d, true, TouchPhase::Moved);
+        scroll_by(cx, at, (0., 0.), true, TouchPhase::Ended);
+    }
+
+    fn same_spot(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+    }
+
     /// The image's spot under a point in the window.
     fn spot_at(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext, at: Point<Pixels>) -> (f32, f32) {
         v.read_with(cx, |v, _| {
@@ -4514,6 +4590,90 @@ mod tests {
             assert_eq!(v.file().unwrap().name, "plan.pdf");
             assert!(!v.run("view.zoom_in", cx), "a PDF with no Mac view to zoom (a test has none): the app's");
         });
+    }
+
+    /// VEL-165: in a file panel (no page round its image) a wheel or a pinch over the image zooms it at the pointer,
+    /// zoomed in two fingers pan it and ⌘ zooms, and at fit two fingers do nothing at all: no zoom, no other file.
+    #[gpui::test]
+    fn in_a_panel_a_wheel_or_a_pinch_zooms_at_the_pointer_and_two_fingers_pan(cx: &mut TestAppContext) {
+        let (v, cx) = panel(cx);
+        assert_eq!(rect(&v, cx, A_PAGE), None, "a panel has no page");
+        let b = rect(&v, cx, A_VIEWER).expect("the viewer drawn");
+        let at = b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.5);
+        // a wheel's click in, at the pointer (the first scroll: a wheel's after a gesture's end would be its own turn
+        // only after a pause, zoom::PAUSE)
+        let before = spot_at(&v, cx, at);
+        scroll_by(cx, at, (0., 1.), false, TouchPhase::Moved);
+        assert!((v.read_with(cx, |v, _| v.zoom.scale) - zoom::scrolled(12.)).abs() < 1e-4, "a wheel's click zooms in");
+        assert!(same_spot(spot_at(&v, cx, at), before), "at the pointer");
+        // a pinch, at the pointer
+        assert!(v.update(cx, |v, cx| v.pinched(0.5, at, cx)), "a pinch over a panel's image is its");
+        assert!((v.read_with(cx, |v, _| v.zoom.scale) - zoom::scrolled(12.) * 1.5).abs() < 1e-4);
+        assert!(same_spot(spot_at(&v, cx, at), before), "still at the pointer");
+        // back at fit, two fingers any way: nothing at all
+        v.update(cx, |v, cx| assert!(v.run("view.actual_size", cx)));
+        cx.run_until_parked();
+        two_fingers(cx, at, (0., 30.));
+        two_fingers(cx, at, (0., -30.));
+        two_fingers(cx, at, (-40., 0.));
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.zoom, zoom::ImageZoom::default(), "at fit two fingers do nothing");
+            assert_eq!(v.file().map(|f| f.id.as_str()), Some("file_9001"), "and go to no other file");
+        });
+        // four times fit, about the middle: two fingers pan, down and sideways, and don't zoom
+        v.update(cx, |v, cx| v.set_zoom(zoom::ImageZoom { scale: 4., offset: (0., 0.) }, cx));
+        cx.run_until_parked();
+        two_fingers(cx, at, (0., 25.));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom { scale: 4., offset: (0., 25.) }, "two fingers pan");
+        two_fingers(cx, at, (-30., 0.));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom { scale: 4., offset: (-30., 25.) }, "sideways too");
+        // ⌘ with two fingers zooms, at the pointer
+        let before = spot_at(&v, cx, at);
+        scroll(cx, at, 0., TouchPhase::Started, true);
+        scroll(cx, at, 20., TouchPhase::Moved, true);
+        scroll(cx, at, 0., TouchPhase::Ended, true);
+        assert!(v.read_with(cx, |v, _| v.zoom.scale) > 4., "⌘ zooms");
+        assert!(same_spot(spot_at(&v, cx, at), before), "at the pointer");
+    }
+
+    /// VEL-165: in a file panel the zoom keys and the − Fit + buttons zoom its image, a drag pans it once zoomed in, and
+    /// so do the arrows (⌥ further), the keyboard's drag; at fit → is the next file, as ever. (At four times fit the
+    /// fixture's 960×540 picture has room every way for these moves: nothing here is clamped.)
+    #[gpui::test]
+    fn in_a_panel_a_drag_or_the_arrows_pan_the_zoomed_image(cx: &mut TestAppContext) {
+        let (v, cx) = panel(cx);
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        v.update(cx, |v, cx| {
+            assert!(v.run("view.zoom_in", cx), "⌘+ is the image's");
+            assert_eq!(v.zoom.scale, 1.5);
+            assert!(v.run("view.actual_size", cx));
+            assert_eq!(v.zoom, zoom::ImageZoom::default(), "⌘0: fit");
+            v.set_zoom(zoom::ImageZoom { scale: 4., offset: (0., 0.) }, cx);
+        });
+        cx.run_until_parked();
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        // a drag
+        let start = b.center();
+        cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(start + gpui::point(px(30.), px(-20.)), MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(start + gpui::point(px(30.), px(-20.)), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.offset), (30., -20.), "a drag pans");
+        // the arrows: a tenth of the box a press, ⌥ half
+        let bx = v.read_with(cx, |v, _| v.image_geometry().map(|(_, bx, _)| bx)).expect("an image");
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes("right");
+        let o = v.read_with(cx, |v, _| v.zoom.offset);
+        assert!((o.0 - (30. - bx.0 * 0.1)).abs() < 1e-3 && (o.1 + 20.).abs() < 1e-3, "→ looks right: {o:?}");
+        cx.simulate_keystrokes("alt-left");
+        let o2 = v.read_with(cx, |v, _| v.zoom.offset);
+        assert!((o2.0 - (o.0 + bx.0 * 0.5)).abs() < 1e-3 && (o2.1 - o.1).abs() < 1e-3, "⌥← half the box: {o2:?}");
+        assert_eq!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())).as_deref(), Some("file_9001"), "the same file");
+        // back to fit: → is the next file
+        v.update(cx, |v, cx| assert!(v.run("view.actual_size", cx)));
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        assert_ne!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())).as_deref(), Some("file_9001"), "at fit → is the next file");
     }
 
     #[gpui::test]

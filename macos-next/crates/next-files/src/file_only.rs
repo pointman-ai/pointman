@@ -63,18 +63,28 @@ impl FilesView {
             .border_1()
             .border_color(p.edge)
             .shadow_md()
-            .child(button("files-zoom-out", A_ZOOM_OUT, glyph("minus.magnifyingglass")).on_click(cx.listener(|v, _, _, cx| {
-                v.zoom_key(-1, cx);
-            })))
+            // VEL-165: each says its key in its help tag
+            .child(
+                button("files-zoom-out", A_ZOOM_OUT, glyph("minus.magnifyingglass"))
+                    .tooltip(next_ui::tip(Self::zoom_help("Zoom Out", "view.zoom_out")))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.zoom_key(-1, cx);
+                    })),
+            )
             .child(
                 button("files-zoom-fit", A_ZOOM_FIT, div().typed(TypeStyle::Callout, &p).font_weight(gpui::FontWeight::SEMIBOLD).child("Fit").into_any_element())
+                    .tooltip(next_ui::tip(Self::zoom_help("Fit", "view.actual_size")))
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.zoom_key(0, cx);
                     })),
             )
-            .child(button("files-zoom-in", A_ZOOM_IN, glyph("plus.magnifyingglass")).on_click(cx.listener(|v, _, _, cx| {
-                v.zoom_key(1, cx);
-            })))
+            .child(
+                button("files-zoom-in", A_ZOOM_IN, glyph("plus.magnifyingglass"))
+                    .tooltip(next_ui::tip(Self::zoom_help("Zoom In", "view.zoom_in")))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.zoom_key(1, cx);
+                    })),
+            )
             // the pins' eye, only while the version shown has pins
             .when(!self.pin_numbers().is_empty(), |d| {
                 d.child(div().w(gpui::px(1.)).h(pt(18.)).bg(p.edge)).child(
@@ -110,6 +120,16 @@ impl FilesView {
         let what = if self.pins_hidden { "Show Pins" } else { "Hide Pins" };
         let keys = next_actions::Keys::builtin().keys("files.toggle_pins").iter().map(|k| k.symbol()).collect::<Vec<_>>().join(" or ");
         if keys.is_empty() { what.to_string() } else { format!("{what} ({keys})") }
+    }
+
+    /// A zoom button's help tag (VEL-165): what it does and its key, the View menu's action's first (keys.toml's view.*),
+    /// its ⌘= said ⌘+ and its - said −, as every Mac app says them: "Zoom In (⌘+)".
+    pub fn zoom_help(what: &str, action: &str) -> String {
+        let key = next_actions::Keys::builtin().keys(action).first().map(|k| k.symbol().replace('=', "+").replace('-', "−"));
+        match key {
+            Some(k) => format!("{what} ({k})"),
+            None => what.to_string(),
+        }
     }
 
     /// Whether the eye has the pins hidden.
@@ -241,6 +261,10 @@ mod tests {
         v.update(cx, |v, cx| assert!(v.run("files.toggle_pins", cx)));
         assert!(v.read_with(cx, |v, _| v.pins_hidden()), "P hides them");
         assert_eq!(v.read_with(cx, |v, _| v.eye_help()), "Show Pins (P)");
+        // VEL-165: − Fit + say their keys, as the View menu does
+        assert_eq!(FilesView::zoom_help("Zoom Out", "view.zoom_out"), "Zoom Out (⌘−)");
+        assert_eq!(FilesView::zoom_help("Fit", "view.actual_size"), "Fit (⌘0)");
+        assert_eq!(FilesView::zoom_help("Zoom In", "view.zoom_in"), "Zoom In (⌘+)");
         assert_eq!(pins_drawn(cx), before);
     }
 }

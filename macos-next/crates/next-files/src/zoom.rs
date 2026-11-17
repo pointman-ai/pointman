@@ -131,6 +131,33 @@ impl ScrollUse {
         }
         if zoomed_in || dy > 0. { ScrollUse::Zoom } else { ScrollUse::Pass }
     }
+
+    /// Over an image in its own panel, where there's no page to scroll (VEL-165): a trackpad's two fingers pan it once
+    /// zoomed in, as Preview's do, and do nothing at fit; ⌘ zooms, a wheel's clicks zoom as on the page (in at fit,
+    /// sideways they pan), and ⌥ pans as there.
+    pub fn in_panel(dx: f32, dy: f32, option: bool, command: bool, precise: bool, zoomed_in: bool) -> ScrollUse {
+        if command {
+            return ScrollUse::Zoom;
+        }
+        if option || precise {
+            return if zoomed_in { ScrollUse::Pan } else { ScrollUse::Pass };
+        }
+        ScrollUse::over_media(dx, dy, false, false, zoomed_in, false)
+    }
+}
+
+/// An arrow key's pan of a zoomed-in image (VEL-165, the keyboard's drag): → looks further right, so the image moves
+/// left, and so on; a tenth of the box a press, ⌥ half of it. None: not an arrow.
+pub fn arrow_pan(key: &str, option: bool, bx: (f32, f32)) -> Option<(f32, f32)> {
+    let k = if option { 0.5 } else { 0.1 };
+    let (x, y) = (bx.0 * k, bx.1 * k);
+    Some(match key {
+        "left" => (x, 0.),
+        "right" => (-x, 0.),
+        "up" => (0., y),
+        "down" => (0., -y),
+        _ => return None,
+    })
 }
 
 /// Where a scroll event is in its gesture, as GPUI says it (its `TouchPhase`): a trackpad's gesture starts and ends;
@@ -318,6 +345,41 @@ mod tests {
         assert_eq!(over(0., 10., true, false, true, false), Pan, "⌥ zoomed in");
         assert_eq!(over(10., 2., false, false, true, false), Pan, "sideways zoomed in");
         assert_eq!(over(10., 2., false, false, false, false), Pass, "sideways at fit");
+    }
+
+    #[test]
+    fn in_a_panel_two_fingers_pan_and_a_wheel_or_command_zooms() {
+        use ScrollUse::*;
+        let panel = |dx, dy, opt, cmd, precise, zoomed| ScrollUse::in_panel(dx, dy, opt, cmd, precise, zoomed);
+        assert_eq!(panel(0., 10., false, false, true, true), Pan, "two fingers, zoomed in: pan");
+        assert_eq!(panel(0., -10., false, false, true, true), Pan, "either way");
+        assert_eq!(panel(10., 0., false, false, true, true), Pan, "and sideways");
+        assert_eq!(panel(0., 10., false, false, true, false), Pass, "two fingers at fit: nothing to pan");
+        assert_eq!(panel(0., 10., false, true, true, false), Zoom, "⌘: zoom");
+        assert_eq!(panel(0., -10., false, true, true, true), Zoom, "⌘ out");
+        assert_eq!(panel(0., 12., false, false, false, false), Zoom, "a wheel's click in, at fit");
+        assert_eq!(panel(0., -12., false, false, false, false), Pass, "out at fit: nowhere to go");
+        assert_eq!(panel(0., -12., false, false, false, true), Zoom, "out once zoomed in");
+        assert_eq!(panel(12., 0., false, false, false, true), Pan, "a wheel sideways, zoomed in");
+        assert_eq!(panel(0., 12., true, false, false, true), Pan, "⌥ pans");
+        assert_eq!(panel(0., 12., true, false, false, false), Pass, "⌥ at fit");
+    }
+
+    #[test]
+    fn an_arrow_pans_a_tenth_of_the_box_and_option_half() {
+        assert_eq!(arrow_pan("right", false, BOX), Some((-80., 0.)), "→ looks right: the image goes left");
+        assert_eq!(arrow_pan("left", false, BOX), Some((80., 0.)));
+        assert_eq!(arrow_pan("down", false, BOX), Some((0., -60.)));
+        assert_eq!(arrow_pan("up", false, BOX), Some((0., 60.)));
+        assert_eq!(arrow_pan("right", true, BOX), Some((-400., 0.)), "⌥: half the box");
+        assert_eq!(arrow_pan("l", false, BOX), None, "h and l stay the files'");
+        // panned as a drag is: never off the box
+        let z = ImageZoom { scale: 2., offset: (0., 0.) };
+        let mut at = z;
+        for _ in 0..20 {
+            at = at.panned(arrow_pan("right", false, BOX).unwrap(), FIT, BOX);
+        }
+        assert_eq!(at.offset, (-400., 0.), "as far right as it goes");
     }
 
     #[test]

@@ -24,7 +24,7 @@
 //! at the pointer (a scroll still scrolls its pages), and `zoom_key` is View › Actual Size, Zoom In and Zoom Out. The
 //! scrolls are read from the app's queue before the view has them (an AppKit monitor, as MediaEvents.swift's), each
 //! gesture's use kept to its end (zoom::ScrollLatch). The same monitor reads the window's pinches, which GPUI has no
-//! event for, and hands them on (`pinches`): over an image, the files screen zooms with them.
+//! event for, and hands them on to every Files view (`PinchFeed`): over its image, a view zooms with them.
 //!
 //! A video zooms into its frame, playing or paused, as ZoomingPlayerView does: a scroll or a pinch zooms at the pointer
 //! (by zoom::ScrollUse::over_media, as an image), a drag on the picture pans once zoomed in and a double-click there
@@ -238,9 +238,79 @@ pub struct Pinch {
     pub at: gpui::Point<gpui::Pixels>,
 }
 
-/// The window's pinches since last asked, once there are some (never, elsewhere than a Mac).
-pub async fn pinches() -> Vec<Pinch> {
-    imp::pinches().await
+/// One Files view's pinches (VEL-165): every pinch goes to every view, the Files screen's and each file panel's, and each
+/// zooms only if it's over its own image. With one queue for all of them, whichever view had asked last took them all,
+/// and a file panel's image never zoomed while another view had them.
+pub struct PinchFeed(u64);
+
+#[derive(Default)]
+struct PinchFeeds {
+    next: u64,
+    feeds: Vec<(u64, Vec<Pinch>, Option<std::task::Waker>)>,
+}
+
+thread_local! {
+    /// the views' feeds: the pinches not yet handed on to each, and its waiting
+    static FEEDS: std::cell::RefCell<PinchFeeds> = std::cell::RefCell::new(PinchFeeds::default());
+}
+
+impl PinchFeed {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> PinchFeed {
+        FEEDS.with(|f| {
+            let mut f = f.borrow_mut();
+            f.next += 1;
+            let id = f.next;
+            f.feeds.push((id, Vec::new(), None));
+            PinchFeed(id)
+        })
+    }
+
+    /// The window's pinches since this view last asked, once there are some (never, elsewhere than a Mac).
+    pub async fn next(&self) -> Vec<Pinch> {
+        std::future::poll_fn(|cx| {
+            FEEDS.with(|f| {
+                let mut f = f.borrow_mut();
+                let Some(feed) = f.feeds.iter_mut().find(|feed| feed.0 == self.0) else { return std::task::Poll::Pending };
+                if feed.1.is_empty() {
+                    feed.2 = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(std::mem::take(&mut feed.1))
+                }
+            })
+        })
+        .await
+    }
+}
+
+impl Drop for PinchFeed {
+    fn drop(&mut self) {
+        let id = self.0;
+        let _ = FEEDS.try_with(|f| {
+            if let Ok(mut f) = f.try_borrow_mut() {
+                f.feeds.retain(|feed| feed.0 != id);
+            }
+        });
+    }
+}
+
+/// A pinch to every view's feed; those waiting are woken once it's let go of.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn hand_on(p: Pinch) {
+    let waiting: Vec<std::task::Waker> = FEEDS.with(|f| {
+        let Ok(mut f) = f.try_borrow_mut() else { return vec![] };
+        f.feeds
+            .iter_mut()
+            .filter_map(|feed| {
+                feed.1.push(p);
+                feed.2.take()
+            })
+            .collect()
+    });
+    for w in waiting {
+        w.wake();
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -293,9 +363,6 @@ mod imp {
     pub fn set_muted(_: bool) {}
     pub fn zoom_key(_: &str, _: i32) -> bool {
         false
-    }
-    pub async fn pinches() -> Vec<Pinch> {
-        std::future::pending().await
     }
     pub fn set_page_scrolled(_: bool) {}
 }
@@ -359,8 +426,6 @@ mod imp {
         /// the scrolls over a PDF, from the app's queue, and the gesture's use so far
         static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         static LATCH: RefCell<zoom::ScrollLatch> = RefCell::new(zoom::ScrollLatch::default());
-        /// the pinches not yet handed on, and who's waiting for them
-        static PINCHES: RefCell<(Vec<Pinch>, Option<std::task::Waker>)> = const { RefCell::new((Vec::new(), None)) };
         /// the slot a scroll gesture zooms or pans, and the video a drag pans (with where it was, from the top left)
         static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
         static DRAG: RefCell<Option<(String, NSPoint)>> = const { RefCell::new(None) };
@@ -712,7 +777,8 @@ mod imp {
         });
     }
 
-    /// A pinch in the slots' window, kept for `pinches`, where GPUI reads a scroll (from the content's top left).
+    /// A pinch in the slots' window, handed on to every view's `PinchFeed`, where GPUI reads a scroll (from the
+    /// content's top left).
     fn pinched(e: &NSEvent) {
         let Some(m) = mtm() else { return };
         let at = PARENT.with(|p| {
@@ -724,38 +790,7 @@ mod imp {
             here.then(|| gpui::point(gpui::px(l.x as f32), gpui::px((h - l.y) as f32)))
         });
         let Some(at) = at else { return };
-        let waiting = PINCHES.with(|p| {
-            let mut p = p.try_borrow_mut().ok()?;
-            p.0.push(Pinch { by: e.magnification() as f32, at });
-            p.1.take()
-        });
-        // woken once it's let go of
-        if let Some(w) = waiting {
-            w.wake();
-        }
-    }
-
-    /// Ready with the pinches kept, once there are some.
-    struct Pinches;
-
-    impl std::future::Future for Pinches {
-        type Output = Vec<Pinch>;
-
-        fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Vec<Pinch>> {
-            PINCHES.with(|p| {
-                let mut p = p.borrow_mut();
-                if p.0.is_empty() {
-                    p.1 = Some(cx.waker().clone());
-                    std::task::Poll::Pending
-                } else {
-                    std::task::Poll::Ready(std::mem::take(&mut p.0))
-                }
-            })
-        }
-    }
-
-    pub async fn pinches() -> Vec<Pinch> {
-        Pinches.await
+        super::hand_on(Pinch { by: e.magnification() as f32, at });
     }
 
     /// The slot whose PDF or video (`any`: or Quick Look's view) shows under an event, in the slots' window: Some(None)
@@ -1341,5 +1376,32 @@ mod tests {
         assert_eq!(k, [0., -50., 300., 200.]);
         // scrolled out of sight
         assert!(frames(b(10., 100., 300., 200.), b(0., 400., 900., 300.), 700., false).is_none());
+    }
+
+    /// What a view's feed has now, without waiting.
+    fn now(feed: &PinchFeed) -> Option<Vec<Pinch>> {
+        let mut next = std::pin::pin!(feed.next());
+        match next.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+            std::task::Poll::Ready(pinches) => Some(pinches),
+            std::task::Poll::Pending => None,
+        }
+    }
+
+    /// VEL-165: every pinch goes to every Files view (the screen's and each file panel's), each once; a view gone takes
+    /// its feed with it.
+    #[test]
+    fn every_view_gets_every_pinch() {
+        let (screen, panel) = (PinchFeed::new(), PinchFeed::new());
+        assert_eq!(now(&screen), None, "nothing yet");
+        assert_eq!(now(&panel), None);
+        let p = Pinch { by: 0.25, at: point(px(10.), px(20.)) };
+        hand_on(p);
+        assert_eq!(now(&panel), Some(vec![p]), "the panel, though the screen asked first");
+        assert_eq!(now(&screen), Some(vec![p]), "and the screen");
+        assert_eq!(now(&panel), None, "each once");
+        drop(panel);
+        hand_on(p);
+        assert_eq!(FEEDS.with(|f| f.borrow().feeds.len()), 1, "the panel's feed went with it");
+        assert_eq!(now(&screen), Some(vec![p]));
     }
 }
