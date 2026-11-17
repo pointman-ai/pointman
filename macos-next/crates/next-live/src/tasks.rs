@@ -322,8 +322,9 @@ mod tests {
                 "rank": rank, "work": {"title": "A skill", "kind": "task", "state": {"kind": "task", "name": "Backlog", "category": category}, "revision": 1}})
         }
         let task = |n: u32| task_in(2, "SKILL", n, &format!("{n:04}"), "CATEGORY_BACKLOG");
-        let failed_once = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let failing = failed_once.clone();
+        // core out of reach for SKILL-400 until the test brings it back
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let still_down = down.clone();
         let (url, seen) = next_device::stand_in::core(move |method, path, _| {
             let route = path.split('?').next().unwrap_or(path);
             match (method, route) {
@@ -337,12 +338,12 @@ mod tests {
                 ("GET", "/v1/workspaces/ws_1/tasks:get") if path.contains("GTM-9") => {
                     (200, json!({"task": task_in(3, "GTM", 9, "0009", "CATEGORY_DONE")}))
                 }
-                // the first ask fails (core out of reach), the next is answered
+                // a 503 while core is down (each of the client's tries), answered once it's back
                 ("GET", "/v1/workspaces/ws_1/tasks:get") if path.contains("SKILL-400") => {
-                    if failing.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                        (200, json!({"task": task(400)}))
-                    } else {
+                    if still_down.load(std::sync::atomic::Ordering::SeqCst) {
                         (503, json!({"error": {"code": "unavailable", "message": "core is restarting"}}))
+                    } else {
+                        (200, json!({"task": task(400)}))
                     }
                 }
                 ("GET", "/v1/workspaces/ws_1/tasks") if path.contains("GTM") => {
@@ -390,12 +391,16 @@ mod tests {
         until("GTM-9 from GetTask", || super::loaded(&b.shared, "GTM-9").is_some());
         assert_eq!(refs(&b, "GTM"), ["GTM-1", "GTM-9"]);
         assert!(next_board::task_close::closed(&b.tasks("GTM")[1]), "in Done, as core has it");
-        // a failed ask isn't the end of it: asked again, it joins
+        // a failed ask isn't the end of it: asked again, it joins. One ask is the client's own tries of a read that
+        // gets a 5xx (pointman-client http.rs: TRIES, 3, 2 s then 4 s apart), so core stays down for all of them; the
+        // app adds none of its own until the next ask.
         b.want_task("SKILL-400");
-        until("the failed ask", || gets("SKILL-400") == 1 && !b.shared.state.lock().unwrap().asked.contains(&crate::Want::Task("SKILL-400".into())));
+        let pending = || b.shared.state.lock().unwrap().asked.contains(&crate::Want::Task("SKILL-400".into()));
+        until("the failed ask", || gets("SKILL-400") == 3 && !pending());
         assert!(super::loaded(&b.shared, "SKILL-400").is_none());
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
         b.want_task("SKILL-400");
         until("SKILL-400, asked again", || super::loaded(&b.shared, "SKILL-400").is_some());
-        assert_eq!(gets("SKILL-400"), 2);
+        assert_eq!(gets("SKILL-400"), 4, "asked once more, answered the first time");
     }
 }
