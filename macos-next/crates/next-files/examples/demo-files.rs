@@ -11,8 +11,11 @@ fn main() {
             view.update(cx, |v, cx| v.select(ix, cx));
         }
         cx.subscribe(&view, |v, e: &next_files::FilesEvent, cx| {
-            let next_files::FilesEvent::OpenPost { thread, post } = e;
-            v.update(cx, |v, cx| v.say(&format!("Would open {post} in {thread}"), cx));
+            let said = match e {
+                next_files::FilesEvent::OpenPost { thread, post } => format!("Would open {post} in {thread}"),
+                next_files::FilesEvent::Menu { file, .. } => format!("Would open {file}'s menu"),
+            };
+            v.update(cx, |v, cx| v.say(&said, cx));
         })
         .detach();
         next_ui::a11y::add_screen(cx, &view);

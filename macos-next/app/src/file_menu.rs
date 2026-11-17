@@ -19,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{ClipboardItem, Context, EntityId, Window};
+use gpui::{ClipboardItem, Context, EntityId, Pixels, Point, Window};
 use next_board::Rendition;
 use next_posts::tiles::{FileState, set_state, state_of};
 
@@ -92,6 +92,14 @@ impl Root {
         let Some(thread) = thread.or_else(|| self.current_thread()) else { return };
         let items = file_menu_items(&thread, &post, &file, version, page);
         self.open_items_menu(&thread, &post, at, items, cx);
+    }
+
+    /// VEL-166: a file panel's menu (a right-click on its media, `.`, VoiceOver's Show Menu): the same items, in the same
+    /// order, as on the file in a thread, from the same `file_menu_items`. There's no post and no card: "Copied" goes to
+    /// the status line as ever, and Open as Panel brings this panel forward.
+    pub(crate) fn file_panel_menu(&mut self, thread: &str, file: &str, version: Option<String>, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let items = file_menu_items(thread, "", file, version, false);
+        self.open_items_menu(thread, "", at, items, cx);
     }
 
     /// `.` (post.menu) on the window's posts: a ringed file's menu, else the selected post's; none selected, the newest

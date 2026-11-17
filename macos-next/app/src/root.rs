@@ -3281,7 +3281,8 @@ impl Root {
                     next_files::native::attach(window);
                     let v = next_files::view(self.board.clone(), &thread, cx);
                     cx.subscribe(&v, |r: &mut Root, _, e: &next_files::FilesEvent, cx| {
-                        let next_files::FilesEvent::OpenPost { thread, .. } = e;
+                        // a file panel's menu (VEL-166) isn't the Files screen's
+                        let next_files::FilesEvent::OpenPost { thread, .. } = e else { return };
                         r.open_thread_by_id(thread);
                         cx.notify();
                     })
@@ -5074,6 +5075,51 @@ mod tests {
         vcx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
         assert!(root.read_with(vcx, |r, _| r.zoom) > app_zoom, "the app zooms");
         assert_eq!(v.read_with(vcx, |v, _| v.zoom().scale), 1.);
+    }
+
+    /// VEL-166: a right-click on a file panel's image, or `.` with the panel holding the keys, opens the thread's own
+    /// file menu (file_menu.rs): the same items in the same order; Esc closes it and the panel keeps the keys.
+    #[gpui::test]
+    fn a_file_panels_right_click_or_dot_opens_the_threads_file_menu(cx: &mut TestAppContext) {
+        use panels::task_panels::Card;
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        let tile = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_9001", None, None, Some("thr_30002"), window, cx)));
+        let tile = tile.expect("a panel");
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear());
+        vcx.run_until_parked();
+        let v = root
+            .read_with(vcx, |r, _| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
+                Some(panels::Panel::Card(Card::File(v, _))) => Some(v.clone()),
+                _ => None,
+            })
+            .expect("a file panel");
+        let titles = |vcx: &mut gpui::VisualTestContext| {
+            root.read_with(vcx, |r, _| r.post_menu.as_ref().map(|m| m.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>()))
+        };
+        let threads: Vec<String> = file_menu::titles().into_iter().map(String::from).collect();
+        // a right-click on its image
+        let image = v.read_with(vcx, |v, _| v.image_bounds()).expect("its image drawn");
+        vcx.simulate_mouse_down(image.center(), gpui::MouseButton::Right, gpui::Modifiers::none());
+        vcx.simulate_mouse_up(image.center(), gpui::MouseButton::Right, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(titles(vcx), Some(threads.clone()), "the thread's file menu, in its order");
+        assert_eq!(root.read_with(vcx, |r, _| r.post_menu.as_ref().map(|m| m.at)), Some(image.center()), "at the pointer");
+        // Esc closes it
+        vcx.update(|window, cx| assert!(root.update(cx, |r, cx| r.on_key(&Keystroke::parse("escape").unwrap(), window, cx))));
+        assert_eq!(titles(vcx), None);
+        // the panel with the keys: `.` is the panel's, not the window's, and opens the same menu
+        root.update(vcx, |r, _| r.area = Area::Thread);
+        vcx.update(|window, cx| window.focus(&v.focus_handle(cx)));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        vcx.update(|window, cx| assert!(!root.update(cx, |r, cx| r.on_key(&Keystroke::parse(".").unwrap(), window, cx)), "the window lets it go on"));
+        vcx.simulate_keystrokes(".");
+        vcx.run_until_parked();
+        assert_eq!(titles(vcx), Some(threads), "`.`: the same menu");
+        // Esc: closed, and the panel still has the keys
+        vcx.update(|window, cx| assert!(root.update(cx, |r, cx| r.on_key(&Keystroke::parse("escape").unwrap(), window, cx))));
+        assert_eq!(titles(vcx), None);
+        vcx.update(|window, cx| assert!(v.focus_handle(cx).contains_focused(window, cx), "the panel keeps the keys"));
     }
 
     #[gpui::test]

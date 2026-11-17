@@ -205,6 +205,9 @@ impl Item {
 pub enum FilesEvent {
     /// open a post where it is (a post the file is on, a note's discussion)
     OpenPost { thread: String, post: String },
+    /// VEL-166: a file panel's file menu, at `at` in the window: the thread's own (the app's file_menu.rs), for the
+    /// version shown
+    Menu { file: String, version: Option<String>, at: Point<Pixels> },
 }
 
 /// An image's fitted size, its box's size, and the box in the window.
@@ -318,6 +321,11 @@ pub struct FilesView {
     player_focus: FocusHandle,
     /// waits for clicks on its Mac view (which GPUI never sees), once it's drawn in a window
     clicks: Option<gpui::Task<()>>,
+    /// VEL-166: its Mac view's right-clicks (a click there never reaches GPUI), each its file's menu in a panel
+    menu_asks: Option<gpui::Task<()>>,
+    /// VEL-165: where the pointer was at the last move this view saw: only a view drawn sees them, so a pinch somewhere
+    /// else isn't for it (a file panel hidden behind another keeps its last box)
+    pointer: Option<Point<Pixels>>,
     /// its Mac view's slot was drawn the last frame: Return gives it the keys, and the panel's hints say so
     viewed: Cell<bool>,
 }
@@ -466,6 +474,8 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             viewer: format!("{VIEWER}-{}", cx.entity_id()),
             player_focus: cx.focus_handle(),
             clicks: None,
+            menu_asks: None,
+            pointer: None,
             viewed: Cell::new(false),
         };
         // gone (its panel closed): its player stops and comes off the window now, not at the next frame
@@ -1051,7 +1061,9 @@ impl FilesView {
     /// A pinch at a point in the window: over the image it zooms it there (true), by `1 + by`.
     pub fn pinched(&mut self, by: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let Some((fit, bx, b)) = self.image_geometry() else { return false };
-        if !self.over_image(at, b) {
+        // the pointer last seen elsewhere: this view isn't drawn where the pinch is (a panel behind another)
+        let elsewhere = self.pointer.is_some_and(|p| f32::from(p.x - at.x).abs() > 2. || f32::from(p.y - at.y).abs() > 2.);
+        if elsewhere || !self.over_image(at, b) {
             return false;
         }
         let p = (f32::from(at.x - b.origin.x) - bx.0 / 2., f32::from(at.y - b.origin.y) - bx.1 / 2.);
@@ -1108,6 +1120,26 @@ impl FilesView {
         let Some(by) = zoom::arrow_pan(key, option, bx) else { return false };
         self.set_zoom(self.zoom.panned(by, fit, bx), cx);
         true
+    }
+
+    /// VEL-166: the file's menu asked for in a file panel (a right-click on its image or its Mac view, the post menu's
+    /// key, VoiceOver's Show Menu): the app opens the thread's file menu for the version shown, at `at`, else at the
+    /// viewer's middle. False: not a panel, a question's up, or no file.
+    pub fn ask_menu(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) -> bool {
+        if !self.file_only || self.modal() {
+            return false;
+        }
+        let Some(file) = self.file.as_ref().map(|f| f.id.clone()) else { return false };
+        let at = at.or_else(|| self.rects.borrow().get(&A_VIEWER).map(|b| b.center())).unwrap_or_default();
+        let version = self.shown_version().map(|v| v.id.clone());
+        cx.emit(FilesEvent::Menu { file, version, at });
+        true
+    }
+
+    /// The post menu's key (keys.toml's post.menu, `.`): in a thread it opens a ringed file's menu, so in a file panel
+    /// it opens its file's.
+    fn is_menu_key(&self, stroke: &Stroke) -> bool {
+        self.keys.keys("post.menu").iter().any(|t| t.steps.len() == 1 && t.steps[0] == *stroke)
     }
 
     /// A press on the image, zoomed in and not placing a pin: a drag from it pans.
@@ -1816,6 +1848,11 @@ impl FilesView {
             return;
         }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
+        // VEL-166: in a file panel, `.` is its file's menu, as on a file ringed in a thread
+        if self.is_menu_key(&stroke) && self.ask_menu(None, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Outcome::Act(id) = self.keys.feed(&stroke, "files", false, false, Instant::now())
             && self.run(&id, cx)
         {
@@ -2173,6 +2210,15 @@ impl FilesView {
                     .child(picture)
                     .children(pins)
                     .children(hint)
+                    // VEL-166: in a file panel, a right-click is the file's menu
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|v, e: &MouseDownEvent, _, cx| {
+                            if v.ask_menu(Some(e.position), cx) {
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, e: &MouseDownEvent, window, cx| {
@@ -3341,6 +3387,7 @@ fn catcher(view: gpui::WeakEntity<FilesView>) -> impl IntoElement {
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
                     let _ = v.update(cx, |v, cx| {
+                        v.pointer = Some(e.position);
                         if v.panning.is_some() || v.comparing.as_ref().is_some_and(|c| c.dragging) {
                             v.dragged(e, cx);
                         }
@@ -3427,6 +3474,17 @@ impl Render for FilesView {
                         cx.notify();
                     });
                     if focused.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        if self.menu_asks.is_none() {
+            let id = self.viewer.clone();
+            self.menu_asks = Some(cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    let at = native::menu_asked(&id).await;
+                    if this.update(cx, |v, cx| v.ask_menu(Some(at), cx)).is_err() {
                         break;
                     }
                 }
@@ -3659,6 +3717,12 @@ impl Screen for FilesView {
                 if add(id, role, label, click, &mut nodes) {
                     page.push(NodeId(id));
                 }
+            }
+            // VEL-166: in a file panel, VoiceOver's Show Menu on the viewer is its file's menu
+            if self.file_only
+                && let Some((_, n)) = nodes.iter_mut().find(|(id, _)| id.0 == A_VIEWER)
+            {
+                n.add_action(A11yAction::ShowContextMenu);
             }
             if self.here.is_some() && add(A_FINDER, Role::Button, "Show in Finder".into(), true, &mut nodes) {
                 page.push(NodeId(A_FINDER));
@@ -4070,6 +4134,7 @@ impl Screen for FilesView {
                     self.set_split(*n as f32 / 100., cx);
                 }
             }
+            (A11yAction::ShowContextMenu, A_VIEWER) => return self.ask_menu(None, cx),
             (A11yAction::Click, A_VIEWER) => {
                 // a click on the image from outside: a pin at its middle, in pin mode
                 if self.pin_mode {
@@ -4674,6 +4739,75 @@ mod tests {
         cx.simulate_keystrokes("right");
         cx.run_until_parked();
         assert_ne!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())).as_deref(), Some("file_9001"), "at fit → is the next file");
+    }
+
+    /// VEL-165: a pinch where this view didn't last see the pointer isn't its, as a file panel hidden behind another
+    /// sees no moves; where it did, or before any move, it is.
+    #[gpui::test]
+    fn a_pinch_away_from_the_pointer_this_view_last_saw_is_not_its(cx: &mut TestAppContext) {
+        let (v, cx) = panel(cx);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let at = b.origin + gpui::point(b.size.width * 0.4, b.size.height * 0.5);
+        // the pointer last seen in the panel's corner (a tab the panel was hidden from): a pinch on the image isn't its
+        cx.simulate_mouse_move(b.origin + gpui::point(px(4.), px(4.)), None, gpui::Modifiers::none());
+        assert!(!v.update(cx, |v, cx| v.pinched(0.5, at, cx)), "not where this view saw the pointer");
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
+        // the pointer on the image: it is
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        assert!(v.update(cx, |v, cx| v.pinched(0.5, at, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1.5);
+    }
+
+    /// The view's events, as it emits them.
+    fn events(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Rc<std::cell::RefCell<Vec<FilesEvent>>> {
+        let got = Rc::new(std::cell::RefCell::new(vec![]));
+        let keep = got.clone();
+        cx.update(|_, cx| cx.subscribe(v, move |_, e: &FilesEvent, _| keep.borrow_mut().push(e.clone())).detach());
+        got
+    }
+
+    /// VEL-166: in a file panel, a right-click on the image, `.` (the post menu's key, a ringed file's menu in a thread)
+    /// and VoiceOver's Show Menu on the viewer each ask the app for the file's menu, for the version shown; on the Files
+    /// screen they don't (its More menu is its own).
+    #[gpui::test]
+    fn in_a_panel_a_right_click_dot_or_show_menu_asks_for_the_files_menu(cx: &mut TestAppContext) {
+        let (v, cx) = panel(cx);
+        let got = events(&v, cx);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let version = v.read_with(cx, |v, _| v.shown_version().map(|x| x.id.clone()));
+        let menu = |at: Point<Pixels>| FilesEvent::Menu { file: "file_9001".into(), version: version.clone(), at };
+        // a right-click on the image: at the pointer
+        let at = b.origin + gpui::point(b.size.width * 0.6, b.size.height * 0.5);
+        cx.simulate_mouse_down(at, MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(*got.borrow(), [menu(at)], "a right-click");
+        // `.` with the panel focused: at the viewer's middle
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes(".");
+        cx.run_until_parked();
+        assert_eq!(got.borrow().last(), Some(&menu(b.center())), "the post menu's key");
+        // VoiceOver's Show Menu on the viewer, which says it has one
+        let viewer = v.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().find(|(n, _)| *n == NodeId(A_VIEWER)).map(|(_, n)| n));
+        assert!(viewer.expect("the viewer's node").supports_action(A11yAction::ShowContextMenu));
+        let show = accesskit::ActionRequest {
+            action: A11yAction::ShowContextMenu,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: NodeId(A_VIEWER),
+            data: None,
+        };
+        assert!(v.update(cx, |v, cx| v.act(&show, cx)));
+        assert_eq!(got.borrow().len(), 3, "Show Menu");
+        // the Files screen: none of them
+        v.update(cx, |v, cx| v.file_only(false, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        cx.simulate_mouse_down(b.center(), MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(b.center(), MouseButton::Right, gpui::Modifiers::none());
+        assert!(!v.update(cx, |v, cx| v.ask_menu(None, cx)));
+        cx.run_until_parked();
+        assert_eq!(got.borrow().len(), 3, "the Files screen asks for none");
     }
 
     #[gpui::test]

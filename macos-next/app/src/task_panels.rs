@@ -337,9 +337,17 @@ impl Root {
         let thread = spec.thread.clone().or_else(|| self.last_thread.clone()).unwrap_or_default();
         let v = next_files::view(self.board.clone(), &thread, cx);
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
-        cx.subscribe_in(&v, window, |r: &mut Root, _, e: &next_files::FilesEvent, _window, cx| {
-            let next_files::FilesEvent::OpenPost { thread, .. } = e;
-            r.open_thread_by_id(thread);
+        let menu_thread = thread.clone();
+        cx.subscribe_in(&v, window, move |r: &mut Root, _, e: &next_files::FilesEvent, _window, cx| {
+            match e {
+                next_files::FilesEvent::OpenPost { thread, .. } => {
+                    r.open_thread_by_id(thread);
+                }
+                // VEL-166: a right-click on its media (or `.`): the thread's own file menu (file_menu.rs)
+                next_files::FilesEvent::Menu { file, version, at } => {
+                    r.file_panel_menu(&menu_thread, file, version.clone(), *at, cx);
+                }
+            }
             cx.notify();
         })
         .detach();

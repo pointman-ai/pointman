@@ -164,6 +164,12 @@ pub async fn clicked(id: &str) {
     imp::clicked(id).await
 }
 
+/// Ready with where (window points, from the top left) the slot `id`'s view was right-clicked (VEL-166): a press on a Mac
+/// view never reaches GPUI, so its screen hears of it here and opens its file's menu; the view's own menu doesn't open.
+pub async fn menu_asked(id: &str) -> gpui::Point<gpui::Pixels> {
+    imp::menu_asked(id).await
+}
+
 /// A video slot's player: whether it's playing (None: no player there).
 pub fn playing(id: &str) -> Option<bool> {
     imp::playing(id)
@@ -338,6 +344,9 @@ mod imp {
     pub async fn clicked(_: &str) {
         std::future::pending().await
     }
+    pub async fn menu_asked(_: &str) -> gpui::Point<gpui::Pixels> {
+        std::future::pending().await
+    }
     pub fn forget(_: &str) {}
     pub fn playing(_: &str) -> Option<bool> {
         None
@@ -434,6 +443,9 @@ mod imp {
         static KEYS: RefCell<Option<String>> = const { RefCell::new(None) };
         /// the slots clicked and not yet answered, and who waits for each
         static CLICKS: RefCell<HashMap<String, (bool, Option<std::task::Waker>)>> = RefCell::new(HashMap::new());
+        /// each slot's right-click not yet handed on (where), and who's waiting for it (VEL-166)
+        static MENUS: RefCell<HashMap<String, (Option<gpui::Point<gpui::Pixels>>, Option<std::task::Waker>)>> =
+            RefCell::new(HashMap::new());
         /// the stills done with, for GPUI's atlas to let go
         static DROPS: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
     }
@@ -646,12 +658,50 @@ mod imp {
         Clicked(id.to_string()).await
     }
 
+    /// A right-click on a slot's view (any of them), for `menu_asked`: taken, so the view's own menu doesn't open.
+    fn menu_click(e: &NSEvent) -> bool {
+        let Some(Some(id)) = under(e, true) else { return false };
+        let Some(at) = window_point(e) else { return false };
+        let waiting = MENUS.with(|c| {
+            let mut c = c.try_borrow_mut().ok()?;
+            let w = c.entry(id).or_default();
+            w.0 = Some(at);
+            w.1.take()
+        });
+        if let Some(w) = waiting {
+            w.wake();
+        }
+        true
+    }
+
+    pub async fn menu_asked(id: &str) -> gpui::Point<gpui::Pixels> {
+        std::future::poll_fn(|cx| {
+            MENUS.with(|c| {
+                let mut c = c.borrow_mut();
+                let w = c.entry(id.to_string()).or_default();
+                match w.0.take() {
+                    Some(at) => std::task::Poll::Ready(at),
+                    None => {
+                        w.1 = Some(cx.waker().clone());
+                        std::task::Poll::Pending
+                    }
+                }
+            })
+        })
+        .await
+    }
+
     pub fn forget(id: &str) {
         let gone = SLOTS.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.remove(id)));
         if let Some(slot) = gone {
             remove(&slot);
         }
         CLICKS.with(|c| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.remove(id);
+            }
+        });
+        MENUS.with(|c| {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.remove(id);
             }
@@ -762,6 +812,8 @@ mod imp {
                         note_click(ev);
                         pressed(ev)
                     }
+                    // VEL-166: a right-click on a slot's view is its file's menu, the app's, not the view's
+                    NSEventType::RightMouseDown => menu_click(ev),
                     _ => pressed(ev),
                 };
                 if taken { std::ptr::null_mut() } else { e.as_ptr() }
@@ -771,6 +823,7 @@ mod imp {
                 | NSEventMask::LeftMouseDown
                 | NSEventMask::LeftMouseDragged
                 | NSEventMask::LeftMouseUp
+                | NSEventMask::RightMouseDown
                 | NSEventMask::KeyDown
                 | NSEventMask::KeyUp;
             *m.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
@@ -780,17 +833,21 @@ mod imp {
     /// A pinch in the slots' window, handed on to every view's `PinchFeed`, where GPUI reads a scroll (from the
     /// content's top left).
     fn pinched(e: &NSEvent) {
-        let Some(m) = mtm() else { return };
-        let at = PARENT.with(|p| {
+        let Some(at) = window_point(e) else { return };
+        super::hand_on(Pinch { by: e.magnification() as f32, at });
+    }
+
+    /// Where an event is in the slots' window, in GPUI's points from its content's top left: None in another window.
+    fn window_point(e: &NSEvent) -> Option<gpui::Point<gpui::Pixels>> {
+        let m = mtm()?;
+        PARENT.with(|p| {
             let p = p.try_borrow().ok()?;
             let parent = p.as_ref()?;
             let here = e.window(m).zip(parent.window()).is_some_and(|(a, b)| std::ptr::eq(&*a, &*b));
             let l = e.locationInWindow();
             let h = parent.bounds().size.height;
             here.then(|| gpui::point(gpui::px(l.x as f32), gpui::px((h - l.y) as f32)))
-        });
-        let Some(at) = at else { return };
-        super::hand_on(Pinch { by: e.magnification() as f32, at });
+        })
     }
 
     /// The slot whose PDF or video (`any`: or Quick Look's view) shows under an event, in the slots' window: Some(None)
