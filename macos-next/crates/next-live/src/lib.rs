@@ -120,6 +120,8 @@ enum Want {
     Threads(String),
     Posts(String),
     Tasks(String),
+    /// dd-tasks (VEL-164): one task by its id or ref that no held list has, for a link or a search result (GetTask)
+    Task(String),
     /// a project's epics (task_writes.rs)
     Epics(String),
     /// dd-tasks (VEL-104): the open initiatives, for the Roadmap's headings (ListInitiatives; task_close.rs)
@@ -1064,6 +1066,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::WorkflowSchema => workflow_writes::schema_of(shared, client),
         Want::WorkflowEvents(n) => workflow_writes::events_of(shared, client, n),
         Want::Tasks(p) => tasks_of(shared, client, p),
+        Want::Task(t) => task_of(shared, client, t),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Initiatives => task_close::initiatives_of(shared, client),
         Want::Run(r) => task_close::run_of(shared, client, r),
@@ -1256,10 +1259,32 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
     Ok(())
 }
 
+/// A project's open tasks, every page of them (VEL-164: SKILL had 212, and one past the first 200 couldn't be opened).
 fn tasks_of(shared: &Shared, client: &Client, project: &str) -> Result<(), String> {
-    let got: pb::ListTasksResponse =
-        call(client, "ListTasks", json!({"project": reference(project, "project_"), "page": {"limit": 200}}))?;
-    shared.state.lock().unwrap().tasks.insert(project.to_string(), got.tasks);
+    let mut tasks = vec![];
+    let mut after: Option<String> = None;
+    for _ in 0..MOST_PAGES {
+        let mut page = json!({"limit": 200});
+        if let Some(a) = &after {
+            page["after"] = json!(a);
+        }
+        let got: pb::ListTasksResponse = call(client, "ListTasks", json!({"project": reference(project, "project_"), "page": page}))?;
+        tasks.extend(got.tasks);
+        match got.page.next.clone().filter(|n| !n.is_empty()) {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
+    shared.state.lock().unwrap().tasks.insert(project.to_string(), tasks);
+    Ok(())
+}
+
+/// GetTask: one task no held list has (a link's, a search result's: VEL-164), kept as an item event's task is.
+fn task_of(shared: &Shared, client: &Client, task: &str) -> Result<(), String> {
+    let got: pb::GetTaskResponse = call(client, "GetTask", json!({"task": reference(task, "task_")}))?;
+    if let Some(t) = got.task.into_option() {
+        tasks::keep(shared, t);
+    }
     Ok(())
 }
 
@@ -1532,6 +1557,23 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(
             P::ChannelUpdated(_) | P::ChannelDeleted(_) | P::ChannelRestored(_) | P::ProjectUpdated(_) | P::ProjectArchived(_),
         ) => shared.want(Want::Lists),
+        // dd-tasks (VEL-164): a task made, changed or moved, as it is now, in its project's list (a task made since
+        // the list was read couldn't be opened from a link or a search)
+        Some(P::ItemCreated(i)) => {
+            if let Some(pb::__buffa::oneof::event::item_created::Item::Task(t)) = &i.item {
+                tasks::keep(shared, Task::clone(t));
+            }
+        }
+        Some(P::ItemUpdated(i)) => {
+            if let Some(pb::__buffa::oneof::event::item_updated::Item::Task(t)) = &i.item {
+                tasks::keep(shared, Task::clone(t));
+            }
+        }
+        Some(P::ItemMoved(i)) => {
+            if let Some(pb::__buffa::oneof::event::item_moved::Item::Task(t)) = &i.item {
+                tasks::keep(shared, Task::clone(t));
+            }
+        }
         // what waits on you changed: Needs you, Asked of you and the records again, with their names (notify.rs)
         Some(P::NeedsYouChanged(_)) => shared.want(Want::Attention),
         // a call started, changed (live, someone in or out, a mute or a hand) or ended: each carries the Call (calls.rs)
@@ -1659,6 +1701,11 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    /// GetTask once, on the loader (VEL-164): the task joins its project's list when core answers.
+    fn want_task(&self, task: &str) {
+        self.shared.want_once(Want::Task(task.to_string()));
     }
 
     fn workflows(&self) -> Vec<next_board::pb::Workflow> {

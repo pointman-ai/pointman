@@ -24,6 +24,32 @@ pub(crate) fn loaded(shared: &Shared, task: &str) -> Option<Task> {
     st.tasks.values().flatten().find(|t| t.id == task || t.r#ref == task).cloned()
 }
 
+/// A task as core has it now (an item event's, GetTask's: VEL-164): in place in each list that holds it, onto its
+/// project's held list (by the project's id or key) when it isn't there yet, and off another project's when it has
+/// moved. A project whose list isn't held takes it when the list is read, whole.
+pub(crate) fn keep(shared: &Shared, task: Task) {
+    if task.id.is_empty() {
+        return;
+    }
+    let (id, key) = task.project.as_option().map(|p| (p.id.clone(), p.name.clone())).unwrap_or_default();
+    let its = |project: &str| (!id.is_empty() && project == id) || (!key.is_empty() && project.eq_ignore_ascii_case(&key));
+    {
+        let mut st = shared.state.lock().unwrap();
+        for (project, list) in st.tasks.iter_mut() {
+            let at = list.iter().position(|t| t.id == task.id);
+            match at {
+                Some(i) if its(project.as_str()) || (id.is_empty() && key.is_empty()) => list[i] = task.clone(),
+                Some(i) => {
+                    list.remove(i);
+                }
+                None if its(project.as_str()) => list.push(task.clone()),
+                None => {}
+            }
+        }
+    }
+    shared.changed();
+}
+
 /// The task's thread as the cache has it, when it has one.
 pub(crate) fn known(shared: &Shared, task: &str) -> Option<String> {
     loaded(shared, task).as_ref().and_then(thread_of)
@@ -251,5 +277,53 @@ mod tests {
         let w = writes(&seen);
         assert_eq!(w.len(), 1, "{w:?}");
         assert_eq!(w[0].1["thread"], json!({"id": "thr_43983"}));
+    }
+
+    /// VEL-164: SKILL-336 couldn't be opened from a link or a search: Next read a project's first 200 open tasks once
+    /// (SKILL had 212), never took core's word of a task made since, and never asked core for one it didn't hold. Now
+    /// every page is read, a task made since joins its project's list from its event, and one asked for by its ref
+    /// (a link's) does when core answers. No GetTask for a task the list holds already.
+    #[test]
+    fn a_projects_tasks_are_every_page_and_a_task_made_since_or_asked_for_joins_them() {
+        fn task(n: u32) -> Value {
+            json!({"id": format!("task_{n}"), "ref": format!("SKILL-{n}"), "project": {"id": "project_2", "name": "SKILL"},
+                "work": {"title": "A skill", "kind": "task", "state": {"kind": "task", "name": "Backlog", "category": "CATEGORY_BACKLOG"}, "revision": 1}})
+        }
+        let (url, seen) = next_device::stand_in::core(move |method, path, _| {
+            let route = path.split('?').next().unwrap_or(path);
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/projects") => (200, json!({"projects": [{"id": "project_2", "key": "SKILL"}]})),
+                // GetTask by a ref: the twin, the ref in the query
+                ("GET", "/v1/workspaces/ws_1/tasks:get") if path.contains("SKILL-336") => (200, json!({"task": task(336)})),
+                ("GET", "/v1/workspaces/ws_1/tasks") if path.contains("p2") => (200, json!({"tasks": (201..=212).map(task).collect::<Vec<_>>()})),
+                ("GET", "/v1/workspaces/ws_1/tasks") => {
+                    (200, json!({"tasks": (1..=200).map(task).collect::<Vec<_>>(), "page": {"next": "p2"}}))
+                }
+                ("GET", _) => (200, json!({})),
+                _ => (404, json!({"error": {"code": "not_found", "message": format!("no {method} {route} here")}})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        let refs = |b: &LiveBoard| b.tasks("SKILL").into_iter().map(|t| t.r#ref).collect::<Vec<_>>();
+        b.tasks("SKILL");
+        until("both pages", || b.tasks("SKILL").len() == 212);
+        assert_eq!(refs(&b).last().map(String::as_str), Some("SKILL-212"), "the second page after the first");
+        // made since the list was read: core's event puts it in, at once
+        crate::apply(&b.shared, serde_json::from_value(json!({"itemCreated": {"task": task(213)}})).unwrap());
+        assert!(refs(&b).contains(&"SKILL-213".to_string()), "a task made since is in its project's list");
+        // changed: in place, not twice
+        let mut moved = task(213);
+        moved["work"]["state"] = json!({"kind": "task", "name": "Todo", "category": "CATEGORY_TODO"});
+        crate::apply(&b.shared, serde_json::from_value(json!({"itemMoved": {"move": {"id": "move_1"}, "task": moved}})).unwrap());
+        let held: Vec<_> = b.tasks("SKILL").into_iter().filter(|t| t.r#ref == "SKILL-213").collect();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].work.state.name, "Todo");
+        // one the list hasn't got (made while the stream was away): asked for by its ref, it joins when core answers
+        b.want_task("SKILL-336");
+        until("SKILL-336 from GetTask", || refs(&b).contains(&"SKILL-336".to_string()));
+        let gets = seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("tasks:get")).count();
+        assert_eq!(gets, 1, "asked once");
     }
 }

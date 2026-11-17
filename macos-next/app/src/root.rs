@@ -1041,6 +1041,9 @@ impl Root {
             }
             Link::Task(task) => {
                 if self.task_place(&task).is_none() {
+                    // VEL-164: one no list here holds (made since its project was read): core is asked for it, and
+                    // the link waits for it as for a project's tasks still coming
+                    self.board.borrow().want_task(&task);
                     self.pending_link = Some((link.to_string(), Instant::now()));
                     self.status = format!("Opening {task}…");
                     return false;
@@ -6203,6 +6206,45 @@ mod tests {
         vcx.update(|window, cx| root.update(cx, |root, cx| root.open_reference(&r, window, cx)));
         assert_eq!(status(&root, vcx), "Couldn't find ZZ-1 on this board");
         assert_eq!(card_shown(&root, vcx).len(), 1);
+    }
+
+    /// VEL-164: SKILL-336, made after Next read its project's tasks, said "Couldn't find" from a post's link and from a
+    /// search result. A task no list here holds: core is asked for it (once), the link waits, and its card opens beside
+    /// the thread when it comes, from a post's link and from a search result alike.
+    #[gpui::test]
+    fn a_task_made_since_its_project_was_read_opens_from_a_link_and_from_search(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        // made after VEL's list was read, as SKILL-336 was: a live board doesn't hold it until core is asked
+        fx.borrow_mut().tasks_later = vec!["VEL-33".into()];
+        let board: SharedBoard = fx.clone();
+        let (root, vcx) = planning(board.clone(), cx);
+        assert!(board.borrow().tasks("VEL").iter().all(|t| t.r#ref != "VEL-33"), "not in VEL's list");
+        // a post's link
+        tap(&root, vcx, "pointman://item/VEL-33");
+        root.update(vcx, |r, cx| r.sync_board(cx));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(*fx.borrow().tasks_asked.borrow(), ["VEL-33"], "core asked for it, once");
+        assert_eq!(card_shown(&root, vcx).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["VEL-33"]);
+        assert_eq!(status(&root, vcx), "");
+        assert!(root.read_with(vcx, |r, _| r.pending_link.is_none()), "nothing left waiting");
+        // a search result for another (core's search finds tasks Next doesn't hold): the same
+        root.update(vcx, |r, cx| {
+            r.search.field.update(cx, |f, cx| f.set_text("VEL-34", cx));
+            r.search_typed(cx);
+        });
+        vcx.executor().advance_clock(search::PAUSE * 2);
+        vcx.run_until_parked();
+        let ix = root.read_with(vcx, |r, _| {
+            r.search.rows().iter().position(|h| matches!(h, search::Hit::Task { task_ref, .. } if task_ref == "VEL-34")).expect("VEL-34 found")
+        });
+        fx.borrow_mut().tasks_later.push("VEL-34".into());
+        assert!(board.borrow().tasks("VEL").iter().all(|t| t.r#ref != "VEL-34"), "not in VEL's list");
+        root.update(vcx, |r, cx| r.search_open(ix, cx));
+        root.update(vcx, |r, cx| r.sync_board(cx));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(*fx.borrow().tasks_asked.borrow(), ["VEL-33", "VEL-34"]);
+        assert!(card_shown(&root, vcx).iter().any(|(_, t)| t == "VEL-34"), "{:?}", card_shown(&root, vcx));
+        assert_eq!(status(&root, vcx), "");
     }
 
     /// A file in a panel beside the thread (an asset link, an agent's pane): its Files screen on that file, kept as
