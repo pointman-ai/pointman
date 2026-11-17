@@ -190,6 +190,17 @@ impl Entry {
         self.blocked_by = None;
     }
 
+    /// A tool's start or end, counted (MB-941); false for any other event. Never below 0: a start that comes after
+    /// its own end stays counted, the safe side (no clock until the turn's end).
+    fn tool(&mut self, event: &str) -> bool {
+        match event {
+            "PreToolUse" => self.tools += 1,
+            "PostToolUse" | "PostToolUseFailure" => self.tools = self.tools.saturating_sub(1),
+            _ => return false,
+        }
+        true
+    }
+
     fn view(&self) -> (Hooked, Option<Kind>, Option<String>) {
         (self.state, self.kind, self.msg.clone())
     }
@@ -317,7 +328,7 @@ impl Status {
     /// The waker started (or is starting) `handle` as session `session_id`, in a pane (`resident`) or as a run.
     pub fn expect(&self, session_id: &str, handle: &str, resident: bool) {
         let mut g = self.inner.lock().unwrap();
-        let agent = Agent { handle: handle.to_string(), resident, at: now(), tools_hooked: true };
+        let agent = Agent { handle: handle.to_string(), resident, at: now(), tools_hooked: false };
         if g.agents.get(session_id).is_some_and(|a| a.handle == agent.handle && a.resident == resident) {
             return;
         }
@@ -326,6 +337,19 @@ impl Status {
         drop(g);
         self.save(kept);
         self.sync(&[handle.to_string()]);
+    }
+
+    /// As [`Status::expect`], for a session this node starts now: with this build's hooks, which say when a tool
+    /// starts, so its quiet between tools is measured (MB-941). Not one it's only told of as it starts, whose hooks
+    /// may be an older build's.
+    pub fn started(&self, session_id: &str, handle: &str, resident: bool) {
+        self.expect(session_id, handle, resident);
+        let mut g = self.inner.lock().unwrap();
+        if g.agents.get_mut(session_id).is_some_and(|a| !std::mem::replace(&mut a.tools_hooked, true)) {
+            let kept = self.kept(&g);
+            drop(g);
+            self.save(kept);
+        }
     }
 
     /// The agent the waker started as session `session_id`.
@@ -384,7 +408,17 @@ impl Status {
             fx.handles.push(a.handle.clone());
         }
         let fresh = !g.sessions.contains_key(&id);
+        if r.event == "PreToolUse" {
+            if let Some(a) = g.agents.get_mut(&id) {
+                a.tools_hooked = true; // its hooks say when a tool starts (MB-941)
+            }
+        }
         if g.sessions.get(&id).is_some_and(|e| r.seq < e.seq) {
+            // a tool's start or end still counts: the three are async, and one tool's end and the next one's start
+            // fire together, so either can come second (MB-941). Nothing else of it does
+            if g.sessions.get_mut(&id).is_some_and(|e| e.tool(&r.event)) {
+                fx.keep = true;
+            }
             debug!("status: an older {} for a session, dropped", r.event);
             return false;
         }
@@ -397,6 +431,9 @@ impl Status {
         let before = entry.view();
         entry.seq = r.seq;
         entry.at = now();
+        if entry.tool(&r.event) {
+            fx.keep = true; // a node started next knows a tool's going, so isn't hung
+        }
         if r.subagent.is_some() {
             entry.subagent_at = entry.at;
         }
@@ -428,20 +465,11 @@ impl Status {
                 entry.last_tool = Some(tool);
                 entry.block(kind, Some(msg), r.subagent.clone());
             }
-            "PreToolUse" => {
-                entry.tools += 1;
-                if let Some(a) = g.agents.get_mut(&id) {
-                    a.tools_hooked = true;
-                }
-                fx.keep = true; // a node started next knows a tool's going, so isn't hung
-            }
             "PostToolUse" | "PostToolUseFailure" => {
                 // a tool ran: whatever its call asked was answered (and the model's working)
                 if entry.state == Hooked::Blocked && entry.blocked_by == r.subagent {
                     entry.unblock(Hooked::Working);
                 }
-                entry.tools = entry.tools.saturating_sub(1);
-                fx.keep = true;
                 problems = Problems::default();
             }
             "Notification" => {
@@ -881,7 +909,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pointman-status-quiet-{}", now_nanos()));
         let file = dir.join("status.json");
         let mut t = T::new(Some(file.clone()));
-        t.status.expect("s1", "loupe", true);
+        t.status.started("s1", "loupe", true);
         t.agent("s1", "SessionStart", json!({"source": "startup"}));
         assert_eq!(t.status.quiet_since("w1:p1"), None, "idle");
         t.agent("s1", "UserPromptSubmit", json!({}));
@@ -905,6 +933,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The three tool hooks are async, so one tool's end and the next one's start can come in either order, and the
+    /// older is dropped as any older report is: its count still changes (cairn's review, MB-941). Never below 0, so a
+    /// start that comes after its own end leaves the clock off: the safe side.
+    #[test]
+    fn tool_starts_and_ends_count_in_any_order() {
+        let mut t = T::new(None);
+        t.status.started("s1", "loupe", true);
+        t.agent("s1", "UserPromptSubmit", json!({}));
+        let at = |seq: u64, event: &str| {
+            let r = json!({"event": event, "session_id": "s1", "seq": seq, "pane": "w1:p1", "tool": "Bash"});
+            t.status.report(serde_json::from_value(r).unwrap()).unwrap();
+        };
+        let s = now_nanos();
+        at(s + 1, "PreToolUse"); // a's start
+        at(s + 3, "PreToolUse"); // b's start, before
+        at(s + 2, "PostToolUse"); // a's end: older, dropped, counted
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "b's going");
+        at(s + 4, "PostToolUse");
+        assert!(t.status.quiet_since("w1:p1").is_some(), "both ended");
+        at(s + 6, "PostToolUse"); // c's end, before
+        at(s + 5, "PreToolUse"); // c's start
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "counted as going: the safe side");
+    }
+
     /// A session an older build started has no PreToolUse among its hooks (MB-941), so its quiet could be a long
     /// tool's: it has no clock, however long it works (a node started after the update finds it so), until it says
     /// a tool started.
@@ -913,7 +965,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pointman-status-older-{}", now_nanos()));
         let file = dir.join("status.json");
         let mut t = T::new(Some(file.clone()));
-        t.status.expect("s1", "loupe", true);
+        t.status.started("s1", "loupe", true);
         t.agent("s1", "UserPromptSubmit", json!({}));
         // as an older build kept it: its agent without the field
         let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -926,6 +978,11 @@ mod tests {
         t.agent("s1", "PreToolUse", json!({"tool": "Bash"}));
         t.agent("s1", "PostToolUse", json!({"tool": "Bash"}));
         assert!(t.status.quiet_since("w1:p1").is_some(), "now they have");
+        // with nothing kept at all, a session the node is only told of at start has none either
+        let mut t = T::new(None);
+        t.status.expect("s1", "loupe", true);
+        t.agent("s1", "UserPromptSubmit", json!({}));
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "its hooks may be an older build's");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

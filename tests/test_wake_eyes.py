@@ -8,7 +8,7 @@ import time
 
 from messageboard.server import db
 from tests.test_core_wakes import LIMIT, UNTIL, core, general, node, thread  # noqa: F401  (core is a fixture)
-from tests.test_wake_events import call, done, posts, warm, woken
+from tests.test_wake_events import call, done, posts, wakes, warm, woken
 
 
 def reacted(core, post: int, emoji: str) -> list[str]:
@@ -107,10 +107,12 @@ def test_a_refused_wake_has_none_a_failed_run_says_why_and_a_limit_says_so(core)
         assert UNTIL in note
 
 
-def test_a_hung_run_gives_back_what_it_didnt_answer_and_it_wakes_the_agent_again(core):
+def test_a_hung_run_gives_back_what_it_didnt_answer_once(core):
     """MB-941: a run its node ended as hung (`give_back`: its session went quiet mid-turn, so never read what it was
-    given). What it didn't answer loses its 👀, its thread is told it wakes the agent again, and it does, in a new run,
-    at once; what it answered stays its own. A spawned agent's isn't dropped as never started."""
+    given, and its node put it away). What it didn't answer loses its 👀, its thread is told it wakes the agent again,
+    and it does, at once, in a new run that starts its session again: core doesn't still take the session as open and
+    prompt it. What it answered stays its own. A run that hangs on the same post again doesn't give it back twice: its
+    thread is asked to mention it, as for any failed run, and nothing wakes it a third time."""
     c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
     ch = general(c, james)
     with node(c, mac) as ws:
@@ -118,6 +120,9 @@ def test_a_hung_run_gives_back_what_it_didnt_answer_and_it_wakes_the_agent_again
         loft = thread(c, james, ch, "Loft", "@scene relight the loft")["id"]
         wake = woken(core, ws)
         took(c, mac, wake)
+        report = {"machine": "studio", "sessions": [{"handle": "scene", "state": "working",
+                                                     "session_id": wake["params"]["session"]["id"]}]}
+        assert c.post("/api/agent/resident", headers=mac, json=report).status_code == 200
         barn = thread(c, james, ch, "Barn", "@scene and the barn")["id"]
         prompt = woken(core, ws)
         assert prompt["kind"] == "agent.prompt"
@@ -128,11 +133,20 @@ def test_a_hung_run_gives_back_what_it_didnt_answer_and_it_wakes_the_agent_again
         why = "@scene's session said nothing for 30 min mid-turn, with no tool going"
         c.patch(f"/api/runs/{run}", headers=mac, json={"status": "failed", "error": why, "give_back": True})
         assert eyes(core, loft) == ["scene"] and eyes(core, barn) == []
-        assert notes(core, barn) == [f"🔇 `@scene`'s run failed: `{why}`, so nothing answered this yet. It's woken "
-                                     "again for it."]
+        hung = f"🔇 `@scene`'s run failed: `{why}`, so nothing answered this yet. It's woken again for it."
+        assert notes(core, barn) == [hung]
         again = woken(core, ws)
-        assert again["kind"] == "agent.wake" and again["params"]["run_id"] != run
+        assert again["kind"] == "agent.wake" and again["params"]["run_id"] != run, "its session's gone: started again"
         assert "and the barn" in again["params"]["prompt"] and "relight the loft" not in again["params"]["prompt"]
+        # it hangs on the barn again: given back once only
+        took(c, mac, again)
+        c.patch(f"/api/runs/{again['params']['run_id']}", headers=mac,
+                json={"status": "failed", "error": why, "give_back": True})
+        assert eyes(core, barn) == []
+        assert notes(core, barn) == [hung, f"🔇 `@scene`'s run failed: `{why}`, so nothing answered this. Mention it "
+                                           "again to try once more."]
+        time.sleep(1.0)
+        assert len(wakes(core)) == core["taken"], "nothing woke it a third time"
 
 
 def test_a_run_whose_end_came_first_gets_none(core):

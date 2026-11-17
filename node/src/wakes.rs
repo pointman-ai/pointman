@@ -1788,7 +1788,7 @@ impl Waker {
             }
         }
         if let (Some(status), true) = (self.status.get(), spec.hooks()) {
-            status.expect(&wake.session_id, &wake.handle, false);
+            status.started(&wake.session_id, &wake.handle, false);
         }
         let mut system = wake.prompt.trim().to_string();
         if let Some(i) = j.instructions.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
@@ -1984,7 +1984,7 @@ impl Waker {
         }
         if let (Some(status), true) = (self.status.get(), spec.hooks()) {
             // its hooks report as this session id from its first moment
-            status.expect(&wake.session_id, &wake.handle, wake.resident);
+            status.started(&wake.session_id, &wake.handle, wake.resident);
         }
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
@@ -2850,7 +2850,7 @@ impl Waker {
         }
         self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
         if let (Some(status), Some(id)) = (self.status.get(), &id) {
-            status.expect(id, handle, true);
+            status.started(id, handle, true);
         }
         let (pane, state) = self
             .start_again(l, argv, prepared)
@@ -2956,7 +2956,7 @@ impl Waker {
                 };
                 let prepared = me.runs.prepare(l.info()).await;
                 if let Some(status) = me.status.get() {
-                    status.expect(&id, &handle, true);
+                    status.started(&id, &handle, true);
                 }
                 match me.start_again(l, argv, prepared).await {
                     Ok((pane, state)) => {

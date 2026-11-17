@@ -3764,12 +3764,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 waking.run_ended(conn, run)
                 # a 👀 on what it didn't answer comes off, and the thread is told why (James, 649 [14207])
                 unanswered = waking.eyes_back(conn, run) if r["status"] not in ("done", "failed", "cancelled") else []
+                # hung: its session never read them, so they wake it again (once)
+                again = waking.give_back_run(conn, run, unanswered) if give else []
                 if limit:
                     unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the thread
                 elif unanswered:
-                    unheard.unanswered(conn, run, unanswered, again=give)
-                if give and unanswered:
-                    waking.give_back_run(conn, run, unanswered)     # its session never read them: they wake it again
+                    unheard.unanswered(conn, run, unanswered, again)
                 if fields["status"] == "done" and not limit:
                     unheard.worked(conn, r["member_id"])
         return one_run(conn, rid)

@@ -367,15 +367,26 @@ def eyes_back(conn, run) -> list[int]:
     return gone
 
 
-def give_back_run(conn, run, posts: list[int]) -> None:
-    """A run its node ended as hung (MB-941): its session went quiet mid-turn, so never read what it was given. Each
-    wake and prompt that carried one of `posts` (what it didn't answer: eyes_back's) is given back, as a refused one
-    is, and they wake the agent in a new run now, as wake_again's do. Inside the caller's transaction."""
-    back = [r for r, post in _took(conn, run) if post in posts]
-    for r in back:
+def give_back_run(conn, run, posts: list[int]) -> list[int]:
+    """A run its node ended as hung (MB-941): its session went quiet mid-turn, so never read what it was given, and its
+    node put it away first. So it isn't taken as open from now on, nor its channel as there: what wakes the agent next
+    starts it again, resumed, rather than going into a session that's gone before its node's next report says so.
+    Each wake and prompt that carried one of `posts` (what it didn't answer: eyes_back's) is given back, as a refused
+    one is, and they wake the agent in a new run now, as wake_again's do. Once: a post a hung run gave back before
+    isn't again (core_wakes.hung_through), so an agent that hangs every time isn't woken for it every half hour.
+    Inside the caller's transaction. The posts given back."""
+    conn.execute("DELETE FROM resident_sessions WHERE member_id = ? AND machine_id = ?",
+                 (run["member_id"], run["machine_id"]))
+    end_leases(conn, "id = ?", (run["member_id"],))
+    row = conn.execute("SELECT hung_through FROM core_wakes WHERE member_id = ?", (run["member_id"],)).fetchone()
+    back = [(r, post) for r, post in _took(conn, run) if post in posts and post > ((row and row["hung_through"]) or 0)]
+    for r, _ in back:
         give_back(conn, r)
     if back:
-        wake_again(conn, back[-1])
+        wake_again(conn, back[-1][0])
+        conn.execute("UPDATE core_wakes SET hung_through = ? WHERE member_id = ?",
+                     (max(post for _, post in back), run["member_id"]))
+    return [post for _, post in back]
 
 
 def run_ended(conn, run) -> None:
