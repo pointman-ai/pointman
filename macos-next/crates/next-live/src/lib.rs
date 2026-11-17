@@ -1279,12 +1279,22 @@ fn tasks_of(shared: &Shared, client: &Client, project: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// GetTask: one task no held list has (a link's, a search result's: VEL-164), kept as an item event's task is.
+/// GetTask: one task no held list has (a link's, a search result's: VEL-164), kept as an item event's task is. Its
+/// project's list is read first when it isn't held, by the key a link looks under: `keep` only puts a task in a held
+/// list, and a closed task, which ListTasks never brings, has no other way in.
 fn task_of(shared: &Shared, client: &Client, task: &str) -> Result<(), String> {
     let got: pb::GetTaskResponse = call(client, "GetTask", json!({"task": reference(task, "task_")}))?;
-    if let Some(t) = got.task.into_option() {
-        tasks::keep(shared, t);
+    let Some(t) = got.task.into_option() else { return Ok(()) };
+    let unread = {
+        let st = shared.state.lock().unwrap();
+        tasks::project_of(&st.projects, &t)
+            .and_then(|id| st.projects.iter().find(|p| p.id == id).map(|p| p.key.clone()))
+            .filter(|key| !key.is_empty() && !st.tasks.contains_key(key))
+    };
+    if let Some(key) = unread {
+        tasks_of(shared, client, &key)?;
     }
+    tasks::keep(shared, t);
     Ok(())
 }
 

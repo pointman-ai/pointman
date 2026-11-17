@@ -2142,8 +2142,11 @@ pub struct FixtureBoard {
     /// a test's (VEL-164): these tasks (refs) aren't in their project's list until core is asked for one (`want_task`),
     /// as a live board's task made since its project's list was read
     pub tasks_later: Vec<String>,
-    /// the tasks `want_task` asked core for, once each, in order
+    /// every task `want_task` asked core for, in order (twice when asked twice)
     pub tasks_asked: std::cell::RefCell<Vec<String>>,
+    /// a test's (VEL-164): this many of the first asks fail (offline, a timeout), as a live board's GetTask can; the
+    /// task stays out of its list until it's asked again
+    pub tasks_failing: usize,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -2482,7 +2485,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(),
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -3029,19 +3032,18 @@ impl Board for FixtureBoard {
     fn tasks(&self, project: &str) -> Vec<Task> {
         let key = self.key_of(project);
         let asked = self.tasks_asked.borrow();
-        let here = |t: &Task| !self.tasks_later.contains(&t.r#ref) || asked.contains(&t.r#ref);
+        // core's answers: the asks after the ones that failed
+        let here = |t: &Task| !self.tasks_later.contains(&t.r#ref) || asked.iter().skip(self.tasks_failing).any(|a| *a == t.r#ref);
         let mut tasks: Vec<Task> =
             self.tasks.iter().filter(|t| t.project.as_option().is_some_and(|p| p.name == key) && here(t)).cloned().collect();
         tasks.sort_by(|a, b| a.rank.cmp(&b.rank));
         tasks
     }
 
-    /// Core answers at once: a task held back (`tasks_later`) joins its list, and the board's version moves.
+    /// Core answers at once (or fails, `tasks_failing`): a task held back (`tasks_later`) joins its list, and the
+    /// board's version moves either way, as a live board's does when its loader has tried.
     fn want_task(&self, task: &str) {
-        let mut asked = self.tasks_asked.borrow_mut();
-        if !asked.iter().any(|t| t == task) {
-            asked.push(task.to_string());
-        }
+        self.tasks_asked.borrow_mut().push(task.to_string());
     }
 
     fn epics(&self, project: &str) -> Vec<Epic> {

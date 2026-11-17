@@ -730,7 +730,7 @@ impl Root {
             return;
         }
         if let Some((link, since)) = self.pending_link.take() {
-            if !self.open_link(&link, cx) {
+            if !self.open_link_from(&link, false, cx) {
                 self.say_opening(&link, since, cx);
                 self.pending_link = Some((link, since));
             }
@@ -980,6 +980,13 @@ impl Root {
     /// (a thread, a post, a task, a channel) open here, in Pointman Next. False: it names something the board hasn't
     /// found yet (a post's thread, a project's tasks still loading), so it waits (`pending_link`).
     pub fn open_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
+        self.open_link_from(link, true, cx)
+    }
+
+    /// `tapped`: the person's (a tap, a key, a search result), which may ask core for what the board hasn't got. False:
+    /// a waiting link tried again as the board moves (`pending_link`), which asks nothing more (VEL-164: one GetTask a
+    /// tap, not one at every change of the board while it waits, a failed one too).
+    fn open_link_from(&mut self, link: &str, tapped: bool, cx: &mut Context<Self>) -> bool {
         use links::Link;
         self.pending_link = None;
         self.status.clear();
@@ -1041,9 +1048,11 @@ impl Root {
             }
             Link::Task(task) => {
                 if self.task_place(&task).is_none() {
-                    // VEL-164: one no list here holds (made since its project was read): core is asked for it, and
-                    // the link waits for it as for a project's tasks still coming
-                    self.board.borrow().want_task(&task);
+                    // VEL-164: one no list here holds (made since its project was read, or closed): core is asked
+                    // for it once a tap, and the link waits for it as for a project's tasks still coming
+                    if tapped {
+                        self.board.borrow().want_task(&task);
+                    }
                     self.pending_link = Some((link.to_string(), Instant::now()));
                     self.status = format!("Opening {task}…");
                     return false;
@@ -6244,6 +6253,38 @@ mod tests {
         vcx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(*fx.borrow().tasks_asked.borrow(), ["VEL-33", "VEL-34"]);
         assert!(card_shown(&root, vcx).iter().any(|(_, t)| t == "VEL-34"), "{:?}", card_shown(&root, vcx));
+        assert_eq!(status(&root, vcx), "");
+    }
+
+    /// VEL-164: a task's GetTask that fails (offline, a timeout) is asked once a tap, not again at every change of the
+    /// board while the link waits; the link says it couldn't find it after the wait, and the next tap asks again and
+    /// opens it. Before, the waiting link asked again at every change, its own failed answer included, for 10 s.
+    #[gpui::test]
+    fn a_failed_ask_for_a_task_is_once_a_tap_and_the_next_tap_asks_again(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().tasks_later = vec!["VEL-33".into()];
+        fx.borrow_mut().tasks_failing = 1;
+        let board: SharedBoard = fx.clone();
+        let (root, vcx) = planning(board.clone(), cx);
+        tap(&root, vcx, "pointman://item/VEL-33");
+        assert_eq!(status(&root, vcx), "Opening VEL-33…");
+        // the failed answer moves the board, and the link is tried again: nothing more is asked
+        for _ in 0..3 {
+            root.update(vcx, |r, cx| r.sync_board(cx));
+        }
+        assert_eq!(*fx.borrow().tasks_asked.borrow(), ["VEL-33"], "asked once for the tap");
+        assert!(card_shown(&root, vcx).is_empty());
+        root.update(vcx, |r, cx| {
+            r.pending_link.as_mut().unwrap().1 -= PENDING_LINK + std::time::Duration::from_millis(1);
+            r.sync_board(cx);
+        });
+        assert_eq!(status(&root, vcx), "Couldn't find VEL-33 on this board");
+        // tapped again: asked again, and core answers this time
+        tap(&root, vcx, "pointman://item/VEL-33");
+        root.update(vcx, |r, cx| r.sync_board(cx));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(*fx.borrow().tasks_asked.borrow(), ["VEL-33", "VEL-33"]);
+        assert_eq!(card_shown(&root, vcx).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["VEL-33"]);
         assert_eq!(status(&root, vcx), "");
     }
 

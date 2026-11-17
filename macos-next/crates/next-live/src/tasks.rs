@@ -24,30 +24,60 @@ pub(crate) fn loaded(shared: &Shared, task: &str) -> Option<Task> {
     st.tasks.values().flatten().find(|t| t.id == task || t.r#ref == task).cloned()
 }
 
-/// A task as core has it now (an item event's, GetTask's: VEL-164): in place in each list that holds it, onto its
-/// project's held list (by the project's id or key) when it isn't there yet, and off another project's when it has
-/// moved. A project whose list isn't held takes it when the list is read, whole.
+/// A task as core has it now (an item event's, GetTask's: VEL-164): at its place in its project's held list, and off
+/// another project's when it has moved. Core's task names its project by id alone (`project_2`), while the app holds a
+/// project's list by its key (SKILL) or its id, so a list's project is found among the projects. A list whose project
+/// can't be told keeps the task where it is and never takes a new one. Its place is core's order, rank then id
+/// (ListTasks' `ORDER BY rank, id`), so the board's columns, which keep the list's order, show it where a fresh read
+/// would. A project whose list isn't held takes it when the list is read, whole (GetTask reads that list first:
+/// `task_of`).
 pub(crate) fn keep(shared: &Shared, task: Task) {
     if task.id.is_empty() {
         return;
     }
-    let (id, key) = task.project.as_option().map(|p| (p.id.clone(), p.name.clone())).unwrap_or_default();
-    let its = |project: &str| (!id.is_empty() && project == id) || (!key.is_empty() && project.eq_ignore_ascii_case(&key));
     {
-        let mut st = shared.state.lock().unwrap();
-        for (project, list) in st.tasks.iter_mut() {
+        let mut guard = shared.state.lock().unwrap();
+        let st = &mut *guard;
+        let mine = project_of(&st.projects, &task);
+        for (held, list) in st.tasks.iter_mut() {
             let at = list.iter().position(|t| t.id == task.id);
-            match at {
-                Some(i) if its(project.as_str()) || (id.is_empty() && key.is_empty()) => list[i] = task.clone(),
-                Some(i) => {
-                    list.remove(i);
-                }
-                None if its(project.as_str()) => list.push(task.clone()),
-                None => {}
+            let here = match (&mine, list_project(&st.projects, held)) {
+                (Some(m), Some(l)) => *m == l,
+                // can't tell: it stays where it is
+                _ => at.is_some(),
+            };
+            if let Some(i) = at {
+                list.remove(i);
+            }
+            if here {
+                let to = list.partition_point(|t| order(t) <= order(&task));
+                list.insert(to, task.clone());
             }
         }
     }
     shared.changed();
+}
+
+/// The id of the task's project: core's id, else the project its key (a ref's name) names.
+pub(crate) fn project_of(projects: &[pb::Project], task: &Task) -> Option<String> {
+    let p = task.project.as_option()?;
+    if !p.id.is_empty() {
+        return Some(p.id.clone());
+    }
+    projects.iter().find(|x| !p.name.is_empty() && x.key.eq_ignore_ascii_case(&p.name)).map(|x| x.id.clone())
+}
+
+/// The id of the project a held list is (held by the project's key or its id, as the app asked for it).
+fn list_project(projects: &[pb::Project], held: &str) -> Option<String> {
+    match projects.iter().find(|p| p.id == held || p.key.eq_ignore_ascii_case(held)) {
+        Some(p) => Some(p.id.clone()),
+        None => held.starts_with("project_").then(|| held.to_string()),
+    }
+}
+
+/// Where core puts a task in a project's list: by rank, then by its number (task_12 before task_112).
+fn order(t: &Task) -> (&str, u64) {
+    (t.rank.as_str(), t.id.rsplit('_').next().and_then(|n| n.parse().ok()).unwrap_or(u64::MAX))
 }
 
 /// The task's thread as the cache has it, when it has one.
@@ -281,21 +311,43 @@ mod tests {
 
     /// VEL-164: SKILL-336 couldn't be opened from a link or a search: Next read a project's first 200 open tasks once
     /// (SKILL had 212), never took core's word of a task made since, and never asked core for one it didn't hold. Now
-    /// every page is read, a task made since joins its project's list from its event, and one asked for by its ref
-    /// (a link's) does when core answers. No GetTask for a task the list holds already.
+    /// every page is read, a task made or changed since takes its place in its project's list from its event (core names
+    /// the project by id alone; the list is held by its key), and one asked for by its ref (a link's) joins when core
+    /// answers. No GetTask for a task the list holds already.
     #[test]
     fn a_projects_tasks_are_every_page_and_a_task_made_since_or_asked_for_joins_them() {
-        fn task(n: u32) -> Value {
-            json!({"id": format!("task_{n}"), "ref": format!("SKILL-{n}"), "project": {"id": "project_2", "name": "SKILL"},
-                "work": {"title": "A skill", "kind": "task", "state": {"kind": "task", "name": "Backlog", "category": "CATEGORY_BACKLOG"}, "revision": 1}})
+        // as core's typed answers have it: the project by id only, a rank, open unless said
+        fn task_in(project: u32, key: &str, n: u32, rank: &str, category: &str) -> Value {
+            json!({"id": format!("task_{project}{n:04}"), "ref": format!("{key}-{n}"), "project": {"id": format!("project_{project}")},
+                "rank": rank, "work": {"title": "A skill", "kind": "task", "state": {"kind": "task", "name": "Backlog", "category": category}, "revision": 1}})
         }
+        let task = |n: u32| task_in(2, "SKILL", n, &format!("{n:04}"), "CATEGORY_BACKLOG");
+        let failed_once = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let failing = failed_once.clone();
         let (url, seen) = next_device::stand_in::core(move |method, path, _| {
             let route = path.split('?').next().unwrap_or(path);
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/projects") => (200, json!({"projects": [{"id": "project_2", "key": "SKILL"}]})),
+                ("GET", "/v1/workspaces/ws_1/projects") => {
+                    (200, json!({"projects": [{"id": "project_2", "key": "SKILL"}, {"id": "project_3", "key": "GTM"}]}))
+                }
                 // GetTask by a ref: the twin, the ref in the query
                 ("GET", "/v1/workspaces/ws_1/tasks:get") if path.contains("SKILL-336") => (200, json!({"task": task(336)})),
+                // closed, in a project whose list isn't held: ListTasks never brings it
+                ("GET", "/v1/workspaces/ws_1/tasks:get") if path.contains("GTM-9") => {
+                    (200, json!({"task": task_in(3, "GTM", 9, "0009", "CATEGORY_DONE")}))
+                }
+                // the first ask fails (core out of reach), the next is answered
+                ("GET", "/v1/workspaces/ws_1/tasks:get") if path.contains("SKILL-400") => {
+                    if failing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        (200, json!({"task": task(400)}))
+                    } else {
+                        (503, json!({"error": {"code": "unavailable", "message": "core is restarting"}}))
+                    }
+                }
+                ("GET", "/v1/workspaces/ws_1/tasks") if path.contains("GTM") => {
+                    (200, json!({"tasks": [task_in(3, "GTM", 1, "0001", "CATEGORY_BACKLOG")]}))
+                }
                 ("GET", "/v1/workspaces/ws_1/tasks") if path.contains("p2") => (200, json!({"tasks": (201..=212).map(task).collect::<Vec<_>>()})),
                 ("GET", "/v1/workspaces/ws_1/tasks") => {
                     (200, json!({"tasks": (1..=200).map(task).collect::<Vec<_>>(), "page": {"next": "p2"}}))
@@ -304,26 +356,46 @@ mod tests {
                 _ => (404, json!({"error": {"code": "not_found", "message": format!("no {method} {route} here")}})),
             }
         });
+        let gets = |of: &str| seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("tasks:get") && p.contains(of)).count();
         let b = LiveBoard::open(&url, "tok");
-        until("the first load", || b.loaded());
-        let refs = |b: &LiveBoard| b.tasks("SKILL").into_iter().map(|t| t.r#ref).collect::<Vec<_>>();
+        until("the first load", || b.loaded() && b.projects().len() == 2);
+        let refs = |b: &LiveBoard, key: &str| b.tasks(key).into_iter().map(|t| t.r#ref).collect::<Vec<_>>();
         b.tasks("SKILL");
         until("both pages", || b.tasks("SKILL").len() == 212);
-        assert_eq!(refs(&b).last().map(String::as_str), Some("SKILL-212"), "the second page after the first");
-        // made since the list was read: core's event puts it in, at once
-        crate::apply(&b.shared, serde_json::from_value(json!({"itemCreated": {"task": task(213)}})).unwrap());
-        assert!(refs(&b).contains(&"SKILL-213".to_string()), "a task made since is in its project's list");
-        // changed: in place, not twice
-        let mut moved = task(213);
-        moved["work"]["state"] = json!({"kind": "task", "name": "Todo", "category": "CATEGORY_TODO"});
-        crate::apply(&b.shared, serde_json::from_value(json!({"itemMoved": {"move": {"id": "move_1"}, "task": moved}})).unwrap());
+        assert_eq!(refs(&b, "SKILL").last().map(String::as_str), Some("SKILL-212"), "the second page after the first");
+        // made since the list was read: core's event puts it in at once, at its rank (between SKILL-100 and SKILL-101)
+        let mut made = task(213);
+        made["rank"] = json!("0100.5");
+        crate::apply(&b.shared, serde_json::from_value(json!({"itemCreated": {"task": made.clone()}})).unwrap());
+        assert_eq!(refs(&b, "SKILL")[99..102], ["SKILL-100", "SKILL-213", "SKILL-101"], "at its rank, not at the end");
+        // moved to another state: in place, not twice
+        made["work"]["state"] = json!({"kind": "task", "name": "Todo", "category": "CATEGORY_TODO"});
+        crate::apply(&b.shared, serde_json::from_value(json!({"itemMoved": {"move": {"id": "move_1"}, "task": made}})).unwrap());
         let held: Vec<_> = b.tasks("SKILL").into_iter().filter(|t| t.r#ref == "SKILL-213").collect();
         assert_eq!(held.len(), 1);
-        assert_eq!(held[0].work.state.name, "Todo");
+        assert_eq!(held[0].work.as_option().and_then(|w| w.state.as_option()).map(|s| s.name.as_str()), Some("Todo"));
+        assert_eq!(refs(&b, "SKILL")[100], "SKILL-213", "where it was");
+        // changed: kept in place in the list held by its key, though core names its project by id
+        let mut renamed = task(5);
+        renamed["work"]["title"] = json!("Renamed");
+        crate::apply(&b.shared, serde_json::from_value(json!({"itemUpdated": {"task": renamed}})).unwrap());
+        assert_eq!(b.tasks("SKILL").len(), 213, "nothing taken off");
+        assert_eq!(b.tasks("SKILL")[4].work.as_option().map(|w| w.title.clone()).as_deref(), Some("Renamed"));
         // one the list hasn't got (made while the stream was away): asked for by its ref, it joins when core answers
         b.want_task("SKILL-336");
-        until("SKILL-336 from GetTask", || refs(&b).contains(&"SKILL-336".to_string()));
-        let gets = seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("tasks:get")).count();
-        assert_eq!(gets, 1, "asked once");
+        until("SKILL-336 from GetTask", || refs(&b, "SKILL").contains(&"SKILL-336".to_string()));
+        assert_eq!(gets("SKILL-336"), 1, "asked once");
+        // closed, its project's list not held: that list is read, and the closed task joins it, after the open one
+        b.want_task("GTM-9");
+        until("GTM-9 from GetTask", || super::loaded(&b.shared, "GTM-9").is_some());
+        assert_eq!(refs(&b, "GTM"), ["GTM-1", "GTM-9"]);
+        assert!(next_board::task_close::closed(&b.tasks("GTM")[1]), "in Done, as core has it");
+        // a failed ask isn't the end of it: asked again, it joins
+        b.want_task("SKILL-400");
+        until("the failed ask", || gets("SKILL-400") == 1 && !b.shared.state.lock().unwrap().asked.contains(&crate::Want::Task("SKILL-400".into())));
+        assert!(super::loaded(&b.shared, "SKILL-400").is_none());
+        b.want_task("SKILL-400");
+        until("SKILL-400, asked again", || super::loaded(&b.shared, "SKILL-400").is_some());
+        assert_eq!(gets("SKILL-400"), 2);
     }
 }
