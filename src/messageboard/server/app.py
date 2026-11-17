@@ -381,6 +381,7 @@ class RunPatch(BaseModel):
     steps: int | None = None
     taken: list[int] | None = None   # posts handed to the running session (wake.py deliver): 👀, and out of the inbox
     limit: RunLimit | None = None    # with failed: it stopped at its account's usage or spend limit (unheard.py)
+    give_back: bool | None = None    # with failed: its session never read what it took (hung, MB-941): it wakes again
 
 
 class PushRegisterIn(BaseModel):
@@ -3742,6 +3743,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                  "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, r["member_id"], db.now()))
         limit = fields.pop("limit", None)
         limit = limit if fields.get("status") == "failed" else None
+        give = bool(fields.pop("give_back", None)) and fields.get("status") == "failed"
         if fields.get("status") in ("done", "failed", "cancelled"):
             fields["finished_at"] = db.now()
         if "activity" in fields or "steps" in fields:
@@ -3749,9 +3751,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])
-        if fields.get("status") == "failed" and r["status"] != "failed" and not limit and not r["call_pane"]:
+        if fields.get("status") == "failed" and r["status"] != "failed" and not (limit or give or r["call_pane"]):
             # a spawned agent that never got going is dropped, and its spawner told (one out of usage isn't: it
-            # works once the limit resets; nor one in a voice call, VOICE-6, which speaks rather than posts)
+            # works once the limit resets; nor one that hung, which wakes again; nor one in a voice call, VOICE-6,
+            # which speaks rather than posts)
             with db.transaction(conn):
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
         if fields.get("status") in ("done", "failed", "cancelled"):
@@ -3764,7 +3767,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 if limit:
                     unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the thread
                 elif unanswered:
-                    unheard.unanswered(conn, run, unanswered)
+                    unheard.unanswered(conn, run, unanswered, again=give)
+                if give and unanswered:
+                    waking.give_back_run(conn, run, unanswered)     # its session never read them: they wake it again
                 if fields["status"] == "done" and not limit:
                     unheard.worked(conn, r["member_id"])
         return one_run(conn, rid)

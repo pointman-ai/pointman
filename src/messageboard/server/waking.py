@@ -329,18 +329,24 @@ def took(conn, request) -> int | None:
     return post if made else None
 
 
+def _took(conn, run) -> list[tuple[dict, int]]:
+    """The run's wakes and prompts that put a 👀 on a post (took), each with that post."""
+    out = []
+    for r in conn.execute("""SELECT * FROM requests WHERE member_id = ? AND status = 'done'
+                             AND kind IN ('agent.wake', 'agent.prompt') AND created_at >= ?""",
+                          (run["member_id"], (run["started_at"] or 0) - 1)):
+        p = json.loads(r["params"] or "{}") or {}
+        if p.get("run_id") == run["id"] and p.get("eyes"):
+            out.append((r, p["eyes"]))
+    return out
+
+
 def eyes_back(conn, run) -> list[int]:
     """A run of the agent's ended (done, failed, cancelled: a limit is a failed one): each 👀 core put on a post
     for it (took) comes off when the agent didn't answer it, with nothing posted in that post's thread after it
     (its side threads too) and no ✅ on it, so a 👀 still there means it answered. A run that ended done chose not
     to (a thanks, an FYI): its 👀 becomes a 👍, "seen, nothing to say" (James, 649 [14448]). The posts it came off."""
-    eyed = set()
-    for r in conn.execute("""SELECT params FROM requests WHERE member_id = ? AND status = 'done'
-                             AND kind IN ('agent.wake', 'agent.prompt') AND created_at >= ?""",
-                          (run["member_id"], (run["started_at"] or 0) - 1)):
-        p = json.loads(r["params"] or "{}") or {}
-        if p.get("run_id") == run["id"] and p.get("eyes"):
-            eyed.add(p["eyes"])
+    eyed = {post for _, post in _took(conn, run)}
     gone = []
     for post in sorted(eyed):
         m = conn.execute("SELECT id, thread_id FROM messages WHERE id = ?", (post,)).fetchone()
@@ -359,6 +365,17 @@ def eyes_back(conn, run) -> list[int]:
                 conn.execute("""INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👍', ?)
                                 ON CONFLICT DO NOTHING""", (post, run["member_id"], db.now()))
     return gone
+
+
+def give_back_run(conn, run, posts: list[int]) -> None:
+    """A run its node ended as hung (MB-941): its session went quiet mid-turn, so never read what it was given. Each
+    wake and prompt that carried one of `posts` (what it didn't answer: eyes_back's) is given back, as a refused one
+    is, and they wake the agent in a new run now, as wake_again's do. Inside the caller's transaction."""
+    back = [r for r, post in _took(conn, run) if post in posts]
+    for r in back:
+        give_back(conn, r)
+    if back:
+        wake_again(conn, back[-1])
 
 
 def run_ended(conn, run) -> None:

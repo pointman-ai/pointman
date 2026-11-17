@@ -198,12 +198,13 @@ def limited(conn, run, limit: dict) -> int | None:
     return _say(conn, me, run["channel_id"], run["thread_id"], m["handle"], "usage_limit", text, now)
 
 
-def unanswered(conn, run, posts: list[int]) -> list[int]:
+def unanswered(conn, run, posts: list[int], again: bool = False) -> list[int]:
     """A run that failed or was stopped without answering these posts, their 👀 taken off (waking.eyes_back): said
     in each one's thread, why in its words, so a 👀 gone isn't a silence (James, 649 [14207]). A run that ended done
     without a word chose not to answer (a thanks, an FYI): its 👀 became a 👍, which says it (waking.eyes_back;
     James, 649 [14448]). A run at a limit is said by limited(), and a spawned agent that never got going by its
-    spawn's own word (spawning.never_started, which drops it first). The posts made."""
+    spawn's own word (spawning.never_started, which drops it first). `again`: its node ended it as hung, and these
+    wake it again (waking.give_back_run, MB-941), so nobody need mention it. The posts made."""
     if run["status"] not in ("failed", "cancelled"):
         return []
     m = conn.execute("SELECT handle, despawned_at FROM members WHERE id = ?", (run["member_id"],)).fetchone()
@@ -214,8 +215,10 @@ def unanswered(conn, run, posts: list[int]) -> list[int]:
     if run["status"] == "failed":
         # its words in code, so nothing in them @mentions anyone
         error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
-        why, text = "run_failed", (f"`@{h}`'s run failed" + (f": `{error}`" if error else "")
-                                   + ", so nothing answered this. Mention it again to try once more.")
+        why, text = "run_hung" if again else "run_failed", (
+            f"`@{h}`'s run failed" + (f": `{error}`" if error else "")
+            + (", so nothing answered this yet. It's woken again for it." if again
+               else ", so nothing answered this. Mention it again to try once more."))
     else:
         why, text = "run_stopped", f"`@{h}`'s run was stopped before it answered this."
     made, now = [], db.now()

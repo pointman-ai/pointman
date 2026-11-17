@@ -122,6 +122,18 @@
                 ]
               }
             ],
+            "PreToolUse": [
+              {
+                "hooks": [
+                  {
+                    "async": true,
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' PreToolUse || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
             "SessionEnd": [
               {
                 "hooks": [

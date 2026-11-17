@@ -146,6 +146,10 @@ struct Entry {
     /// turn ends, while the session looks idle.
     #[serde(default)]
     subagent_at: f64,
+    /// Its tool calls going now: started (PreToolUse) and not yet ended. While one is, its quiet is that tool's,
+    /// never a hang (MB-941).
+    #[serde(default)]
+    tools: u32,
     /// A person's session's limit or failure (an agent's are by handle).
     #[serde(default)]
     problems: Problems,
@@ -164,6 +168,7 @@ impl Entry {
             seq,
             at: now(),
             subagent_at: 0.0,
+            tools: 0,
             problems: Problems::default(),
         }
     }
@@ -176,6 +181,9 @@ impl Entry {
     }
 
     fn unblock(&mut self, to: Hooked) {
+        if to == Hooked::Idle {
+            self.tools = 0; // its turn is over: no tool of it goes on
+        }
         self.state = to;
         self.kind = None;
         self.msg = None;
@@ -194,6 +202,10 @@ struct Agent {
     /// In a pane, taking prompts (else a `claude -p` run, which never waits on anyone).
     resident: bool,
     at: f64,
+    /// It says when a tool starts (PreToolUse, MB-941): this node started it with hooks that have it, or it has said
+    /// so. One an older build started never does, so its quiet could be a tool's: it's never taken for hung.
+    #[serde(default)]
+    tools_hooked: bool,
 }
 
 /// A session that ended, and the seq of its end: a report from before it (a hook that came late) is dropped, so
@@ -305,7 +317,7 @@ impl Status {
     /// The waker started (or is starting) `handle` as session `session_id`, in a pane (`resident`) or as a run.
     pub fn expect(&self, session_id: &str, handle: &str, resident: bool) {
         let mut g = self.inner.lock().unwrap();
-        let agent = Agent { handle: handle.to_string(), resident, at: now() };
+        let agent = Agent { handle: handle.to_string(), resident, at: now(), tools_hooked: true };
         if g.agents.get(session_id).is_some_and(|a| a.handle == agent.handle && a.resident == resident) {
             return;
         }
@@ -364,7 +376,7 @@ impl Status {
                     "status: @{handle} carries on as a new session after its {}",
                     r.source.as_deref().unwrap_or("restart")
                 );
-                g.agents.insert(id.clone(), Agent { handle, resident: true, at: now() });
+                g.agents.insert(id.clone(), Agent { handle, resident: true, at: now(), tools_hooked: false });
             }
         }
         let agent = g.agents.get(&id).cloned();
@@ -416,11 +428,20 @@ impl Status {
                 entry.last_tool = Some(tool);
                 entry.block(kind, Some(msg), r.subagent.clone());
             }
+            "PreToolUse" => {
+                entry.tools += 1;
+                if let Some(a) = g.agents.get_mut(&id) {
+                    a.tools_hooked = true;
+                }
+                fx.keep = true; // a node started next knows a tool's going, so isn't hung
+            }
             "PostToolUse" | "PostToolUseFailure" => {
                 // a tool ran: whatever its call asked was answered (and the model's working)
                 if entry.state == Hooked::Blocked && entry.blocked_by == r.subagent {
                     entry.unblock(Hooked::Working);
                 }
+                entry.tools = entry.tools.saturating_sub(1);
+                fx.keep = true;
                 problems = Problems::default();
             }
             "Notification" => {
@@ -562,6 +583,16 @@ impl Status {
         let g = self.inner.lock().unwrap();
         let id = self.session_in(&g, pane)?;
         g.sessions.get(&id).map(|e| e.subagent_at).filter(|at| *at > 0.0)
+    }
+
+    /// When the session in the node's pane last said anything, while it's working with no tool going: the model has
+    /// the turn, and one quiet that long is hung (MB-941). None when it's idle, blocked, in a tool, hasn't reported,
+    /// or never says when a tool starts (an older build's), whose quiet could be a tool's.
+    pub fn quiet_since(&self, pane: &str) -> Option<f64> {
+        let g = self.inner.lock().unwrap();
+        let id = self.session_in(&g, pane)?;
+        g.agents.get(&id).filter(|a| a.tools_hooked)?;
+        g.sessions.get(&id).filter(|e| e.state == Hooked::Working && e.tools == 0).map(|e| e.at)
     }
 
     /// Claude Code's process in the node's pane and its session id, as its hooks last said.
@@ -840,6 +871,62 @@ mod tests {
         // the end: released, and nothing left
         t.agent("s1", "SessionEnd", json!({"reason": "prompt_input_exit"}));
         assert_eq!(t.status.state_of_pane("w1:p1"), None);
+    }
+
+    /// The clock a hung session is measured by (MB-941): from what it last said, only while it works with no tool
+    /// going. A tool's start stops it and the last one's end starts it again (two at once too), a person's question
+    /// stops it, a turn's end clears a tool whose end never came, and a node started next knows a tool's going.
+    #[test]
+    fn a_working_session_is_quiet_only_between_tools() {
+        let dir = std::env::temp_dir().join(format!("pointman-status-quiet-{}", now_nanos()));
+        let file = dir.join("status.json");
+        let mut t = T::new(Some(file.clone()));
+        t.status.expect("s1", "loupe", true);
+        t.agent("s1", "SessionStart", json!({"source": "startup"}));
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "idle");
+        t.agent("s1", "UserPromptSubmit", json!({}));
+        let asked = t.status.quiet_since("w1:p1").expect("the model has the turn");
+        t.agent("s1", "PreToolUse", json!({"tool": "Bash"}));
+        t.agent("s1", "PreToolUse", json!({"tool": "Read"}));
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "a tool's going");
+        t.agent("s1", "PostToolUse", json!({"tool": "Read"}));
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "the other still is");
+        let again = Status::new(Some(file.clone()));
+        assert_eq!(again.state_of_pane("w1:p1").map(|s| s.0), Some(State::Working), "kept");
+        assert_eq!(again.quiet_since("w1:p1"), None, "and its tool with it");
+        t.agent("s1", "PostToolUseFailure", json!({"tool": "Bash"}));
+        assert!(t.status.quiet_since("w1:p1").unwrap() >= asked, "from the last tool's end");
+        t.agent("s1", "PermissionRequest", json!({"tool": "Bash"}));
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "waiting on a person");
+        t.agent("s1", "PreToolUse", json!({"tool": "Bash"}));
+        t.agent("s1", "Stop", json!({}));
+        t.agent("s1", "UserPromptSubmit", json!({}));
+        assert!(t.status.quiet_since("w1:p1").is_some(), "nothing left open from the turn before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A session an older build started has no PreToolUse among its hooks (MB-941), so its quiet could be a long
+    /// tool's: it has no clock, however long it works (a node started after the update finds it so), until it says
+    /// a tool started.
+    #[test]
+    fn an_older_builds_session_has_no_quiet_clock_until_it_says_a_tool_started() {
+        let dir = std::env::temp_dir().join(format!("pointman-status-older-{}", now_nanos()));
+        let file = dir.join("status.json");
+        let mut t = T::new(Some(file.clone()));
+        t.status.expect("s1", "loupe", true);
+        t.agent("s1", "UserPromptSubmit", json!({}));
+        // as an older build kept it: its agent without the field
+        let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        kept["agents"]["s1"].as_object_mut().unwrap().remove("tools_hooked");
+        std::fs::write(&file, kept.to_string()).unwrap();
+        let mut t = T::new(Some(file.clone()));
+        t.status.expect("s1", "loupe", true); // the node at start, saying whose each session it knows is
+        assert_eq!(t.status.state_of_pane("w1:p1").map(|s| s.0), Some(State::Working));
+        assert_eq!(t.status.quiet_since("w1:p1"), None, "its hooks never say a tool started");
+        t.agent("s1", "PreToolUse", json!({"tool": "Bash"}));
+        t.agent("s1", "PostToolUse", json!({"tool": "Bash"}));
+        assert!(t.status.quiet_since("w1:p1").is_some(), "now they have");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A hook that started before its session ended but came after (ss-oai, #board-eng [9213]): dropped, so
