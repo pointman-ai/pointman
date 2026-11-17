@@ -96,8 +96,8 @@ pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(S
                 v = &v[n.as_str()];
             }
             let values = match v {
-                Value::Array(items) => items.iter().map(plain).collect::<Option<Vec<_>>>(),
-                v => plain(v).map(|t| vec![t]),
+                Value::Array(items) => items.iter().map(|v| plain(v).or_else(|| day(v))).collect::<Option<Vec<_>>>(),
+                v => plain(v).or_else(|| day(v)).map(|t| vec![t]),
             };
             let values = values.with_context(|| format!("--{}: {given:?} doesn't go in a query", kebab(&f.name)))?;
             // a reference by its field's name, either half: core reads which by its shape (`task=MB-12`, `task=task_412`)
@@ -117,6 +117,17 @@ pub fn plain(v: &Value) -> Option<String> {
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
     }
+}
+
+/// A google.type.Date as a query has it (`2026-11-17`): the request holds it as its JSON object (`{year, month, day}`),
+/// and core reads a day in a query as its ISO text.
+pub fn day(v: &Value) -> Option<String> {
+    let o = v.as_object()?;
+    if o.is_empty() || o.keys().any(|k| !matches!(k.as_str(), "year" | "month" | "day")) {
+        return None;
+    }
+    let n = |k: &str| o.get(k).map_or(Some(0), Value::as_u64);
+    Some(format!("{:04}-{:02}-{:02}", n("year")?, n("month")?, n("day")?))
 }
 
 /// Core's answer read as the method's response (fields and enum values a later core added skipped), in standard JSON.

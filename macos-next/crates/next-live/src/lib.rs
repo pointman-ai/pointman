@@ -50,6 +50,7 @@ pub mod board;
 pub mod sign_in;
 pub mod test_board;
 pub mod terminal;
+mod telemetry;
 mod traces;
 mod workflow_writes;
 mod writes;
@@ -361,6 +362,9 @@ struct Shared {
     /// threads' traces, and what their loader is asked for (traces.rs)
     traces: Mutex<traces::Traces>,
     trace_asks: Mutex<Sender<traces::Ask>>,
+    /// the telemetry board, and what its loader is asked for (telemetry.rs)
+    telemetry: Mutex<telemetry::Telemetry>,
+    telemetry_asks: Mutex<Sender<telemetry::Ask>>,
     /// what's been done in panes from here, and what came of it (panes.rs)
     inputs: Mutex<panes::Inputs>,
     /// the stream ended, or core turned its token down and it waits for another (pointman-client's auth.rs): nothing
@@ -486,6 +490,7 @@ impl LiveBoard {
         let (post_tx, post_rx) = channel();
         let (events, up) = client.stream(None);
         let (trace_tx, trace_rx) = channel();
+        let (telemetry_tx, telemetry_rx) = channel();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             version: AtomicU64::new(1),
@@ -503,6 +508,8 @@ impl LiveBoard {
             open_problem: Mutex::new(None),
             traces: Mutex::default(),
             trace_asks: Mutex::new(trace_tx),
+            telemetry: Mutex::default(),
+            telemetry_asks: Mutex::new(telemetry_tx),
             inputs: Mutex::default(),
             stream_gone: AtomicBool::new(false),
             stream_down: AtomicBool::new(false),
@@ -531,6 +538,11 @@ impl LiveBoard {
         std::thread::Builder::new()
             .name("live-traces".into())
             .spawn(move || keep::kept(&s, "live-traces", || traces::load_loop(&s, &c, &trace_rx)))
+            .unwrap();
+        let (s, c) = (shared.clone(), client.clone());
+        std::thread::Builder::new()
+            .name("live-telemetry".into())
+            .spawn(move || keep::kept(&s, "live-telemetry", || telemetry::load_loop(&s, &c, &telemetry_rx)))
             .unwrap();
         calls::init(&shared, &client);
         let s = shared.clone();
@@ -2139,6 +2151,30 @@ impl Board for LiveBoard {
     fn refresh(&mut self) {
         self.shared.want(Want::Everything);
         traces::refresh(&self.shared);
+        telemetry::refresh(&self.shared);
+    }
+
+    fn telemetry(&self, days: i32, group_by: &str) -> Option<pb::Telemetry> {
+        telemetry::board(&self.shared, days, group_by)
+    }
+
+    fn telemetry_problem(&self, days: i32, group_by: &str) -> Option<String> {
+        telemetry::problem(&self.shared, days, group_by)
+    }
+
+    fn reload_telemetry(&mut self, days: i32, group_by: &str) {
+        telemetry::reload(&self.shared, days, group_by)
+    }
+
+    fn set_telemetry_layout(&mut self, panels: Vec<pb::PanelPlace>) {
+        if self.withheld("the telemetry layout", None).is_some() {
+            return;
+        }
+        telemetry::set_layout(&self.shared, panels)
+    }
+
+    fn telemetry_events(&self, events: &str, days: i32) -> Option<Vec<pb::TelemetryEvent>> {
+        telemetry::events(&self.shared, events, days)
     }
 
     fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {

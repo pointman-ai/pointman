@@ -31,6 +31,11 @@ const A_PANEL0: u64 = 165_100;
 const PANEL_STRIDE: u64 = 10;
 pub const A_END: u64 = 169_900;
 
+/// how often the board is looked at for an answer from core
+const WATCH: Duration = Duration::from_millis(500);
+/// the looks between two asks of core: a minute
+const RELOAD_TICKS: u32 = 120;
+
 pub const PERIODS: [(i32, &str); 3] = [(1, "Today"), (7, "7 days"), (30, "30 days")];
 pub const BREAKDOWNS: [&str; 5] = ["agent", "model", "client", "machine", "total"];
 
@@ -38,8 +43,12 @@ pub struct TelemetryView {
     board: SharedBoard,
     days: i32,
     by: &'static str,
+    /// the grouping `data` was read for
+    shown_by: &'static str,
     data: Option<pb::Telemetry>,
     error: Option<String>,
+    /// the board's version when it was last read
+    seen: u64,
     /// the Add Panel list is open
     adding: bool,
     rects: Rects,
@@ -50,11 +59,22 @@ pub struct TelemetryView {
 
 pub fn new(board: SharedBoard, cx: &mut App) -> Entity<TelemetryView> {
     cx.new(|cx| {
-        // core's numbers move slowly: once a minute
+        // core's numbers move slowly: asked again once a minute, as Swift's TelemetryView. Between, a board that has
+        // changed (an answer from core is here) is read again.
         let ticker = cx.spawn(async move |this: gpui::WeakEntity<TelemetryView>, cx: &mut gpui::AsyncApp| {
+            let mut ticks = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |v, cx| v.reload(cx)).is_err() {
+                cx.background_executor().timer(WATCH).await;
+                ticks += 1;
+                let minute = ticks.is_multiple_of(RELOAD_TICKS);
+                let ok = this.update(cx, |v, cx| {
+                    if minute {
+                        v.reload(cx);
+                    } else if v.board.borrow().version() != v.seen {
+                        v.read(cx);
+                    }
+                });
+                if ok.is_err() {
                     return;
                 }
             }
@@ -63,29 +83,49 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<TelemetryView> {
             board,
             days: 7,
             by: "agent",
+            shown_by: "agent",
             data: None,
             error: None,
+            seen: 0,
             adding: false,
             rects: Rects::default(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             _ticker: ticker,
         };
-        v.reload(cx);
+        v.read(cx);
         v
     })
 }
 
 impl TelemetryView {
+    /// Asks core again (Reload, Try Again, the minute's tick), and shows what the board has meanwhile.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let got = self.board.borrow().telemetry(self.days, self.by);
-        match got {
+        self.board.borrow_mut().reload_telemetry(self.days, self.by);
+        self.read(cx);
+    }
+
+    /// Shows what the board has for these days and grouping: its telemetry, why core didn't answer, or (neither yet)
+    /// that it's loading. Another period's numbers aren't left under this one's name.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let board = self.board.borrow();
+        self.seen = board.version();
+        match board.telemetry(self.days, self.by) {
             Some(t) => {
                 self.data = Some(t);
                 self.error = None;
             }
-            None => self.error = Some("Couldn't load telemetry.".into()),
+            None => {
+                self.error = board.telemetry_problem(self.days, self.by);
+                if self.data.as_ref().is_some_and(|t| t.days != self.days) || self.shown_by != self.by {
+                    self.data = None;
+                }
+            }
         }
+        if self.data.is_some() {
+            self.shown_by = self.by;
+        }
+        drop(board);
         cx.notify();
     }
 
@@ -100,7 +140,7 @@ impl TelemetryView {
     pub fn set_days(&mut self, days: i32, cx: &mut Context<Self>) {
         if self.days != days {
             self.days = days;
-            self.reload(cx);
+            self.read(cx);
         }
     }
 
@@ -108,7 +148,7 @@ impl TelemetryView {
         let Some(b) = BREAKDOWNS.iter().find(|b| **b == by) else { return };
         if self.by != *b {
             self.by = b;
-            self.reload(cx);
+            self.read(cx);
         }
     }
 
@@ -151,14 +191,14 @@ impl TelemetryView {
         layout.push(place);
         self.board.borrow_mut().set_telemetry_layout(layout);
         self.adding = false;
-        self.reload(cx);
+        self.read(cx);
     }
 
     /// Takes a panel off the board.
     pub fn remove(&mut self, panel: &str, cx: &mut Context<Self>) {
         let layout: Vec<pb::PanelPlace> = self.current().into_iter().filter(|p| p.panel != panel).collect();
         self.board.borrow_mut().set_telemetry_layout(layout);
-        self.reload(cx);
+        self.read(cx);
     }
 
     /// Does one of its actions (`actions()`). False: not one of its.
@@ -549,5 +589,110 @@ mod tests {
         });
         v.update(cx, |v, cx| v.add("cpu", cx));
         v.read_with(cx, |v, _| assert_eq!(v.data().unwrap().panels.last().unwrap().panel, "cpu"));
+    }
+
+    /// A board as a live one is to telemetry: none until core's answer comes (its version going up when it does), or
+    /// why core didn't answer; a reload asks again.
+    #[derive(Default)]
+    struct Slow {
+        here: Option<pb::Telemetry>,
+        why: Option<String>,
+        version: u64,
+        reloads: Vec<(i32, String)>,
+    }
+
+    impl next_board::Board for Slow {
+        fn me(&self) -> String {
+            "james".into()
+        }
+        fn counts(&self) -> next_board::Counts {
+            next_board::Counts::default()
+        }
+        fn projects(&self) -> Vec<next_board::Project> {
+            vec![]
+        }
+        fn channels(&self) -> Vec<next_board::Channel> {
+            vec![]
+        }
+        fn groups(&self) -> Vec<next_board::Group> {
+            vec![]
+        }
+        fn threads(&self, _: &str) -> Vec<next_board::Thread> {
+            vec![]
+        }
+        fn inbox(&self) -> Vec<next_board::Thread> {
+            vec![]
+        }
+        fn needs_you(&self) -> Vec<next_board::Thread> {
+            vec![]
+        }
+        fn tasks(&self, _: &str) -> Vec<next_board::Task> {
+            vec![]
+        }
+        fn panes(&self) -> Vec<next_board::Pane> {
+            vec![]
+        }
+        fn posts(&self, _: &str) -> Vec<next_board::Post> {
+            vec![]
+        }
+        fn reply(&mut self, _: &str, _: &str) -> Option<next_board::Post> {
+            None
+        }
+        fn read(&mut self, _: &str) {}
+        fn version(&self) -> u64 {
+            self.version
+        }
+        fn telemetry(&self, days: i32, _: &str) -> Option<pb::Telemetry> {
+            self.here.clone().filter(|t| t.days == days)
+        }
+        fn telemetry_problem(&self, _: i32, _: &str) -> Option<String> {
+            self.why.clone()
+        }
+        fn reload_telemetry(&mut self, days: i32, by: &str) {
+            self.reloads.push((days, by.to_string()));
+            self.why = None;
+        }
+    }
+
+    #[gpui::test]
+    fn a_live_boards_telemetry_is_loading_until_it_comes_and_a_failure_says_why_until_a_retry(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let slow = std::rc::Rc::new(std::cell::RefCell::new(Slow::default()));
+        let board: SharedBoard = slow.clone();
+        let v = cx.update(|cx| new(board, cx));
+        // asked for, not here: loading, not an error
+        v.read_with(cx, |v, _| assert!(v.data().is_none() && v.error.is_none(), "loading: {:?}", v.error));
+        // core's answer comes: the next look shows it
+        let week = next_board::fixture().borrow().telemetry(7, "agent").unwrap();
+        {
+            let mut b = slow.borrow_mut();
+            b.here = Some(week.clone());
+            b.version += 1;
+        }
+        cx.executor().advance_clock(WATCH + Duration::from_millis(10));
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| assert_eq!(v.data().map(|t| t.days), Some(7), "shown once it's here"));
+        assert!(slow.borrow().reloads.is_empty(), "a look isn't an ask of core");
+        // another period: its numbers aren't here yet, and the week's aren't left under its name
+        v.update(cx, |v, cx| v.set_days(30, cx));
+        v.read_with(cx, |v, _| assert!(v.data().is_none() && v.error.is_none(), "the month is loading"));
+        // core doesn't answer for it: why, in its words
+        {
+            let mut b = slow.borrow_mut();
+            b.why = Some("telemetry is resting".into());
+            b.version += 1;
+        }
+        cx.executor().advance_clock(WATCH + Duration::from_millis(10));
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| assert_eq!(v.error.as_deref(), Some("telemetry is resting")));
+        // Try Again asks core again: loading once more
+        v.update(cx, |v, cx| v.reload(cx));
+        assert_eq!(slow.borrow().reloads, vec![(30, "agent".to_string())]);
+        v.read_with(cx, |v, _| assert!(v.error.is_none()));
+        // and a minute on it asks by itself, as Swift's panel
+        let n = slow.borrow().reloads.len();
+        cx.executor().advance_clock(Duration::from_secs(61));
+        cx.run_until_parked();
+        assert!(slow.borrow().reloads.len() > n, "asked again within a minute");
     }
 }

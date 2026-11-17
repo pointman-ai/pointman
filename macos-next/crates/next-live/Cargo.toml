@@ -30,6 +30,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# this machine's offset from UTC (telemetry.rs: localtime_r); already built for the rest
+libc = "0.2"
 
 # a picture made ready as Swift's Uploader makes it (image_prep.rs): ImageIO's 4096 px JPEG and 640 px thumbnail; next-files'
 # own versions, so nothing new is built

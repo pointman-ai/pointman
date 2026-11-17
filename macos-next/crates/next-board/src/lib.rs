@@ -1263,9 +1263,18 @@ pub trait Board {
         pb::TracesView::default()
     }
     /// the telemetry board (`GetTelemetry {days, group_by}`): `group_by` is agent, model, client, machine or total
+    /// None: not here. `telemetry_problem` says whether it's on its way or core didn't answer.
     fn telemetry(&self, _days: i32, _group_by: &str) -> Option<pb::Telemetry> {
         None
     }
+    /// why `telemetry` has none for these days and grouping, in core's words; None: it's on its way (the board has
+    /// changed, `version()`, once it's here). A board with no telemetry at all couldn't load it.
+    fn telemetry_problem(&self, _days: i32, _group_by: &str) -> Option<String> {
+        Some("Couldn't load telemetry.".into())
+    }
+    /// asks core for these days and grouping again (the panel's Reload, and its minute's tick): what `telemetry` has
+    /// stays until the answer
+    fn reload_telemetry(&mut self, _days: i32, _group_by: &str) {}
     /// the telemetry board's panels, in order (`UpdateTelemetryLayout`); none: the default
     fn set_telemetry_layout(&mut self, _panels: Vec<pb::PanelPlace>) {}
 

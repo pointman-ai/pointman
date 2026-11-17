@@ -318,6 +318,20 @@ mod tests {
         assert!(url.contains("task_412"), "{url}");
     }
 
+    /// A day in a read goes in the query as its ISO text, as core reads it there (the request holds it as an object).
+    #[test]
+    fn a_day_goes_in_a_query_as_its_iso_text() {
+        let day = |d: u32| json!({"year": 2026, "month": 11, "day": d});
+        let (verb, url, body) =
+            routed("ListTelemetryEvents", json!({"workspace": {"id": "ws_1"}, "events": "agents", "fromDay": day(5), "toDay": day(17), "tz": 480}));
+        assert_eq!((verb.as_str(), body), ("GET", false));
+        assert!(url.starts_with("/v1/workspaces/ws_1/telemetry/events?"), "{url}");
+        assert!(url.contains("from_day=2026-11-05") && url.contains("to_day=2026-11-17") && url.contains("tz=480"), "{url}");
+        assert_eq!(crate::route::day(&json!({"year": 2026, "month": 1, "day": 2})).as_deref(), Some("2026-01-02"));
+        assert_eq!(crate::route::day(&json!({"id": "thr_1"})), None, "not a day");
+        assert_eq!(crate::route::day(&json!({})), None);
+    }
+
     #[test]
     fn core_errors_say_what_core_said() {
         let e = status_error(404, r#"{"error": {"code": "not_found", "message": "no such thread"}}"#);

@@ -23,6 +23,7 @@ pub(crate) fn kept(shared: &Shared, name: &str, body: impl FnMut()) {
 fn forget_asked(shared: &Shared) {
     shared.state.lock().unwrap().asked.clear();
     shared.traces.lock().unwrap().asked.clear();
+    shared.telemetry.lock().unwrap().asked.clear();
     shared.changed();
 }
 
