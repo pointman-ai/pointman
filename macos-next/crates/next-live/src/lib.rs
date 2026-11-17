@@ -2219,6 +2219,10 @@ impl Board for LiveBoard {
         telemetry::problem(&self.shared, days, group_by)
     }
 
+    fn telemetry_version(&self) -> u64 {
+        telemetry::version(&self.shared)
+    }
+
     fn reload_telemetry(&mut self, days: i32, group_by: &str) {
         telemetry::reload(&self.shared, days, group_by)
     }

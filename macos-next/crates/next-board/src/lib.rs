@@ -1270,10 +1270,16 @@ pub trait Board {
     fn telemetry(&self, _days: i32, _group_by: &str) -> Option<pb::Telemetry> {
         None
     }
-    /// why `telemetry` has none for these days and grouping, in core's words; None: it's on its way (the board has
-    /// changed, `version()`, once it's here). A board with no telemetry at all couldn't load it.
-    fn telemetry_problem(&self, _days: i32, _group_by: &str) -> Option<String> {
-        Some("Couldn't load telemetry.".into())
+    /// why core's last answer for these days and grouping isn't in `telemetry`, in its words: with none there, it
+    /// couldn't be loaded; with some, those are from an earlier read. None: it's here, or on its way (telemetry has
+    /// changed, `telemetry_version()`, once it is). A board with no telemetry at all couldn't load it.
+    fn telemetry_problem(&self, days: i32, group_by: &str) -> Option<String> {
+        self.telemetry(days, group_by).is_none().then(|| "Couldn't load telemetry.".into())
+    }
+    /// goes up when what `telemetry` or `telemetry_problem` answer may have changed; the rest of the board changing
+    /// doesn't move it where a board can tell (a live one)
+    fn telemetry_version(&self) -> u64 {
+        self.version()
     }
     /// asks core for these days and grouping again (the panel's Reload, and its minute's tick): what `telemetry` has
     /// stays until the answer

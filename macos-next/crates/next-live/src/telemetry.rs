@@ -51,6 +51,14 @@ pub(crate) struct Telemetry {
     events_failed: HashMap<(String, i32), Instant>,
     /// asked for and not yet loaded: asking again is once (cleared when its loader comes back from a panic, keep.rs)
     pub(crate) asked: HashSet<Ask>,
+    /// goes up when a board, why one failed, or a panel's events may have changed: what the panel watches, so the
+    /// rest of the board changing (a post, a read) doesn't make it read again
+    version: u64,
+}
+
+/// Telemetry's own count of changes (`Board::telemetry_version`).
+pub(crate) fn version(shared: &Shared) -> u64 {
+    shared.telemetry.lock().unwrap().version
 }
 
 /// The board for `days` grouped by `by`: as kept, or asked for, and none yet (`problem` says whether core failed).
@@ -69,7 +77,8 @@ pub(crate) fn board(shared: &Shared, days: i32, by: &str) -> Option<pb::Telemetr
     None
 }
 
-/// Why the board for `days` by `by` isn't here: core's words, or None while it's on its way.
+/// Why core's last answer for the board for `days` by `by` isn't here (one kept is from an earlier read): core's
+/// words, or None when it is, or is on its way.
 pub(crate) fn problem(shared: &Shared, days: i32, by: &str) -> Option<String> {
     shared.telemetry.lock().unwrap().failed.get(&(days, by.to_string())).cloned()
 }
@@ -77,7 +86,9 @@ pub(crate) fn problem(shared: &Shared, days: i32, by: &str) -> Option<String> {
 /// Asks core for the board again: what's kept stays until its answer.
 pub(crate) fn reload(shared: &Shared, days: i32, by: &str) {
     let mut t = shared.telemetry.lock().unwrap();
-    t.failed.remove(&(days, by.to_string()));
+    if t.failed.remove(&(days, by.to_string())).is_some() {
+        t.version += 1;
+    }
     ask(shared, &mut t, Ask::Board(days, by.to_string()));
 }
 
@@ -86,6 +97,7 @@ pub(crate) fn refresh(shared: &Shared) {
     let mut t = shared.telemetry.lock().unwrap();
     t.failed.clear();
     t.events_failed.clear();
+    t.version += 1;
 }
 
 /// A panel's events for the last `days` days: as kept (asked again when old), or asked for, and none yet.
@@ -118,6 +130,7 @@ pub(crate) fn set_layout(shared: &Shared, panels: Vec<pb::PanelPlace>) {
         b.layout = panels.clone();
     }
     t.stale.extend(keys);
+    t.version += 1;
     // (never deduplicated against one on its way: the last layout sent is the one kept)
     let _ = shared.telemetry_asks.lock().unwrap().send(Ask::Layout(panels.iter().map(|p| (p.panel.clone(), p.size.to_i32())).collect()));
     drop(t);
@@ -192,6 +205,7 @@ pub(crate) fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Ask
                 t.stale.extend(keys);
             }
         }
+        shared.telemetry.lock().unwrap().version += 1;
         shared.changed();
     }
 }

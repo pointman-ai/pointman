@@ -31,9 +31,10 @@ const A_PANEL0: u64 = 165_100;
 const PANEL_STRIDE: u64 = 10;
 pub const A_END: u64 = 169_900;
 
-/// how often the board is looked at for an answer from core
+/// how often telemetry's count of changes is looked at for an answer from core (one number compared; the board is
+/// read again only when it has moved)
 const WATCH: Duration = Duration::from_millis(500);
-/// the looks between two asks of core: a minute
+/// the looks between two asks of core while it's shown: a minute
 const RELOAD_TICKS: u32 = 120;
 
 pub const PERIODS: [(i32, &str); 3] = [(1, "Today"), (7, "7 days"), (30, "30 days")];
@@ -47,8 +48,14 @@ pub struct TelemetryView {
     shown_by: &'static str,
     data: Option<pb::Telemetry>,
     error: Option<String>,
-    /// the board's version when it was last read
+    /// the board's count of telemetry's changes when it was last read
     seen: u64,
+    /// drawn since the ticker last asked whether it is: only a panel that's shown is drawn
+    drawn: bool,
+    /// the ticker asked to be drawn, and the next look sees whether it was (`Shown`)
+    shown: Shown,
+    /// looks since core was last asked by the ticker
+    ticks: u32,
     /// the Add Panel list is open
     adding: bool,
     rects: Rects,
@@ -57,24 +64,27 @@ pub struct TelemetryView {
     _ticker: gpui::Task<()>,
 }
 
+/// Whether the panel is on screen, as its ticker knows it. Nothing tells a view it's hidden (the window keeps its
+/// Telemetry screen once made, and a panel may sit behind another), so each minute it asks to be drawn and sees
+/// whether it was: a hidden one isn't, and stops asking core until it's drawn again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    /// drawn when last asked (or new, and about to be)
+    Yes,
+    /// asked to be drawn a look ago
+    Asked,
+    /// wasn't drawn when asked: hidden
+    No,
+}
+
 pub fn new(board: SharedBoard, cx: &mut App) -> Entity<TelemetryView> {
     cx.new(|cx| {
-        // core's numbers move slowly: asked again once a minute, as Swift's TelemetryView. Between, a board that has
-        // changed (an answer from core is here) is read again.
+        // core's numbers move slowly: asked again once a minute while it's shown, as Swift's TelemetryView. Between,
+        // telemetry that has changed (an answer from core is here) is read again.
         let ticker = cx.spawn(async move |this: gpui::WeakEntity<TelemetryView>, cx: &mut gpui::AsyncApp| {
-            let mut ticks = 0u32;
             loop {
                 cx.background_executor().timer(WATCH).await;
-                ticks += 1;
-                let minute = ticks.is_multiple_of(RELOAD_TICKS);
-                let ok = this.update(cx, |v, cx| {
-                    if minute {
-                        v.reload(cx);
-                    } else if v.board.borrow().version() != v.seen {
-                        v.read(cx);
-                    }
-                });
-                if ok.is_err() {
+                if this.update(cx, |v, cx| v.look(cx)).is_err() {
                     return;
                 }
             }
@@ -87,6 +97,9 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<TelemetryView> {
             data: None,
             error: None,
             seen: 0,
+            drawn: false,
+            shown: Shown::Yes,
+            ticks: 0,
             adding: false,
             rects: Rects::default(),
             focus: cx.focus_handle(),
@@ -99,6 +112,37 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<TelemetryView> {
 }
 
 impl TelemetryView {
+    /// The ticker's look, twice a second. Shown: core is asked again each minute, and telemetry that has changed is
+    /// read. Hidden: core isn't asked, until the look after it's drawn again, which asks at once (its numbers may be
+    /// hours old).
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.ticks += 1;
+        match self.shown {
+            Shown::Asked if self.drawn => {
+                self.shown = Shown::Yes;
+                self.ticks = 0;
+                self.reload(cx);
+            }
+            Shown::Asked => self.shown = Shown::No,
+            Shown::No if self.drawn => {
+                self.shown = Shown::Yes;
+                self.ticks = 0;
+                self.reload(cx);
+            }
+            Shown::Yes if self.ticks >= RELOAD_TICKS => {
+                // (a view that isn't in the window isn't drawn for this)
+                self.drawn = false;
+                self.shown = Shown::Asked;
+                cx.notify();
+            }
+            _ => {
+                if self.board.borrow().telemetry_version() != self.seen {
+                    self.read(cx);
+                }
+            }
+        }
+    }
+
     /// Asks core again (Reload, Try Again, the minute's tick), and shows what the board has meanwhile.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().reload_telemetry(self.days, self.by);
@@ -106,14 +150,15 @@ impl TelemetryView {
     }
 
     /// Shows what the board has for these days and grouping: its telemetry, why core didn't answer, or (neither yet)
-    /// that it's loading. Another period's numbers aren't left under this one's name.
+    /// that it's loading. Another period's numbers aren't left under this one's name. Numbers kept from before a
+    /// read core refused stay, and say so.
     fn read(&mut self, cx: &mut Context<Self>) {
         let board = self.board.borrow();
-        self.seen = board.version();
+        self.seen = board.telemetry_version();
         match board.telemetry(self.days, self.by) {
             Some(t) => {
                 self.data = Some(t);
-                self.error = None;
+                self.error = board.telemetry_problem(self.days, self.by).map(|why| format!("Couldn't reload: {why} These are the last numbers read."));
             }
             None => {
                 self.error = board.telemetry_problem(self.days, self.by);
@@ -392,6 +437,7 @@ impl Focusable for TelemetryView {
 
 impl Render for TelemetryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drawn = true;
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -597,8 +643,12 @@ mod tests {
     struct Slow {
         here: Option<pb::Telemetry>,
         why: Option<String>,
+        /// the whole board's count of changes, and telemetry's own
         version: u64,
+        telemetry_version: u64,
         reloads: Vec<(i32, String)>,
+        /// how often its telemetry was read
+        reads: std::cell::Cell<u32>,
     }
 
     impl next_board::Board for Slow {
@@ -642,7 +692,11 @@ mod tests {
         fn version(&self) -> u64 {
             self.version
         }
+        fn telemetry_version(&self) -> u64 {
+            self.telemetry_version
+        }
         fn telemetry(&self, days: i32, _: &str) -> Option<pb::Telemetry> {
+            self.reads.set(self.reads.get() + 1);
             self.here.clone().filter(|t| t.days == days)
         }
         fn telemetry_problem(&self, _: i32, _: &str) -> Option<String> {
@@ -667,7 +721,7 @@ mod tests {
         {
             let mut b = slow.borrow_mut();
             b.here = Some(week.clone());
-            b.version += 1;
+            b.telemetry_version += 1;
         }
         cx.executor().advance_clock(WATCH + Duration::from_millis(10));
         cx.run_until_parked();
@@ -680,7 +734,7 @@ mod tests {
         {
             let mut b = slow.borrow_mut();
             b.why = Some("telemetry is resting".into());
-            b.version += 1;
+            b.telemetry_version += 1;
         }
         cx.executor().advance_clock(WATCH + Duration::from_millis(10));
         cx.run_until_parked();
@@ -689,10 +743,110 @@ mod tests {
         v.update(cx, |v, cx| v.reload(cx));
         assert_eq!(slow.borrow().reloads, vec![(30, "agent".to_string())]);
         v.read_with(cx, |v, _| assert!(v.error.is_none()));
-        // and a minute on it asks by itself, as Swift's panel
+        // never drawn (no window has it): a minute on, core isn't asked for it
         let n = slow.borrow().reloads.len();
-        cx.executor().advance_clock(Duration::from_secs(61));
+        cx.executor().advance_clock(Duration::from_secs(185));
         cx.run_until_parked();
-        assert!(slow.borrow().reloads.len() > n, "asked again within a minute");
+        assert_eq!(slow.borrow().reloads.len(), n, "a panel nobody sees asks core nothing");
+    }
+
+    struct Host(Entity<TelemetryView>, bool);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().when(self.1, |d| d.child(self.0.clone()))
+        }
+    }
+
+    /// `n` looks of the ticker, the window drawn after each as a window with something to draw is.
+    fn looks(cx: &mut gpui::VisualTestContext, n: u32) {
+        for _ in 0..n {
+            cx.executor().advance_clock(WATCH);
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear();
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn core_is_asked_each_minute_only_while_the_panel_is_shown_and_at_once_when_it_is_again(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let slow = std::rc::Rc::new(std::cell::RefCell::new(Slow::default()));
+        slow.borrow_mut().here = Some(next_board::fixture().borrow().telemetry(7, "agent").unwrap());
+        let board: SharedBoard = slow.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(new(board, cx), true));
+        let reloads = || slow.borrow().reloads.len();
+        // shown: asked again each minute, as Swift's panel
+        looks(cx, RELOAD_TICKS + 2);
+        assert_eq!(reloads(), 1, "a minute shown: asked once");
+        looks(cx, RELOAD_TICKS + 2);
+        assert_eq!(reloads(), 2, "and the next minute");
+        // hidden (another screen is in the window): not asked, however long
+        host.update(cx, |h, cx| {
+            h.1 = false;
+            cx.notify();
+        });
+        looks(cx, RELOAD_TICKS * 5);
+        assert_eq!(reloads(), 2, "hidden: core isn't asked");
+        // shown again: asked at the next look, not a minute on
+        host.update(cx, |h, cx| {
+            h.1 = true;
+            cx.notify();
+        });
+        looks(cx, 2);
+        assert_eq!(reloads(), 3, "shown again: asked at once");
+        looks(cx, RELOAD_TICKS + 2);
+        assert_eq!(reloads(), 4, "and each minute after");
+    }
+
+    #[gpui::test]
+    fn the_board_changing_elsewhere_doesnt_read_telemetry_again(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let slow = std::rc::Rc::new(std::cell::RefCell::new(Slow::default()));
+        slow.borrow_mut().here = Some(next_board::fixture().borrow().telemetry(7, "agent").unwrap());
+        let board: SharedBoard = slow.clone();
+        let v = cx.update(|cx| new(board, cx));
+        let reads = slow.borrow().reads.get();
+        // posts, reads, typing: the board's count goes up at every look, telemetry's doesn't
+        for _ in 0..20 {
+            slow.borrow_mut().version += 1;
+            cx.executor().advance_clock(WATCH);
+            cx.run_until_parked();
+        }
+        assert_eq!(slow.borrow().reads.get(), reads, "telemetry wasn't read (and copied) again");
+        // telemetry's own change is read at the next look
+        slow.borrow_mut().telemetry_version += 1;
+        cx.executor().advance_clock(WATCH);
+        cx.run_until_parked();
+        assert!(slow.borrow().reads.get() > reads);
+        v.read_with(cx, |v, _| assert!(v.data().is_some()));
+    }
+
+    #[gpui::test]
+    fn a_reload_core_refuses_says_so_beside_the_numbers_it_keeps(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let slow = std::rc::Rc::new(std::cell::RefCell::new(Slow::default()));
+        slow.borrow_mut().here = Some(next_board::fixture().borrow().telemetry(7, "agent").unwrap());
+        let board: SharedBoard = slow.clone();
+        let v = cx.update(|cx| new(board, cx));
+        v.read_with(cx, |v, _| assert!(v.data().is_some() && v.error.is_none()));
+        // a reload, and core says no: the week's numbers stay (the board keeps them), with why
+        v.update(cx, |v, cx| v.reload(cx));
+        {
+            let mut b = slow.borrow_mut();
+            b.why = Some("telemetry is resting.".into());
+            b.telemetry_version += 1;
+        }
+        cx.executor().advance_clock(WATCH);
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| {
+            assert!(v.data().is_some(), "the numbers stay");
+            assert_eq!(v.error.as_deref(), Some("Couldn't reload: telemetry is resting. These are the last numbers read."));
+        });
+        // Try Again, and core answers: the word goes
+        v.update(cx, |v, cx| v.reload(cx));
+        v.read_with(cx, |v, _| assert!(v.data().is_some() && v.error.is_none(), "{:?}", v.error));
     }
 }
