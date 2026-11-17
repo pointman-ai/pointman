@@ -778,17 +778,30 @@ mod tests {
         let board: SharedBoard = slow.clone();
         let (host, cx) = cx.add_window_view(|_, cx| Host(new(board, cx), true));
         let reloads = || slow.borrow().reloads.len();
+        // (the window is drawn only round the minute's look: 900 draws of the whole board took this test past a
+        // minute, beside the trace's frame-time test)
+        let quiet = |cx: &mut gpui::VisualTestContext, n: u32| {
+            for _ in 0..n {
+                cx.executor().advance_clock(WATCH);
+                cx.run_until_parked();
+            }
+        };
         // shown: asked again each minute, as Swift's panel
-        looks(cx, RELOAD_TICKS + 2);
+        quiet(cx, RELOAD_TICKS - 2);
+        looks(cx, 4);
         assert_eq!(reloads(), 1, "a minute shown: asked once");
-        looks(cx, RELOAD_TICKS + 2);
+        quiet(cx, RELOAD_TICKS - 3);
+        looks(cx, 4);
         assert_eq!(reloads(), 2, "and the next minute");
         // hidden (another screen is in the window): not asked, however long
         host.update(cx, |h, cx| {
             h.1 = false;
             cx.notify();
         });
-        looks(cx, RELOAD_TICKS * 5);
+        quiet(cx, RELOAD_TICKS - 3);
+        looks(cx, 4);
+        quiet(cx, RELOAD_TICKS * 4);
+        looks(cx, 4);
         assert_eq!(reloads(), 2, "hidden: core isn't asked");
         // shown again: asked at the next look, not a minute on
         host.update(cx, |h, cx| {
@@ -797,7 +810,8 @@ mod tests {
         });
         looks(cx, 2);
         assert_eq!(reloads(), 3, "shown again: asked at once");
-        looks(cx, RELOAD_TICKS + 2);
+        quiet(cx, RELOAD_TICKS - 2);
+        looks(cx, 4);
         assert_eq!(reloads(), 4, "and each minute after");
     }
 
