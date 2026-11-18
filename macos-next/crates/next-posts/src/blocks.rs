@@ -1154,23 +1154,23 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     move |cx| c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx),
                 ));
             }
-            // Other…: your own words as the answer, in the reply box (DecisionCard.swift's yourWords)
-            if open && me_decides {
+            // Other…: your own words as the answer, in the reply box (DecisionCard.swift's yourWords). An open card holds
+            // its line from the first frame, empty while it isn't yours: a board that learns late who you are (VEL-170)
+            // only fills it, so the card keeps its height and its options stay where the pointer is. Before, the line
+            // came in then, the card grew by it and the list moved the options (23px on the Air) under a click aimed at one.
+            if open {
                 let (c3, post) = (ctx.clone(), bx.post.to_string());
+                let k = key.clone();
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("{key}-other")))
-                        .debug_selector({
-                            let k = key.clone();
-                            move || format!("decision-other {k}")
-                        })
+                        .debug_selector(move || if me_decides { format!("decision-other {k}") } else { format!("decision-other-held {k}") })
                         .pl(pt(8.))
                         .text_size(rems(0.8125))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.accent)
-                        .cursor_pointer()
-                        .child("Other…")
-                        .on_click(move |_, _, cx| c3.emit(PostEvent::Other { post: post.clone() }, cx)),
+                        .when(me_decides, |d| d.cursor_pointer().child("Other…").on_click(move |_, _, cx| c3.emit(PostEvent::Other { post: post.clone() }, cx)))
+                        .when(!me_decides, |d| d.invisible().child("\u{a0}")),
                 );
             }
             if let Some(text) = a.answer.as_option().and_then(|x| x.text.clone()).filter(|_| chosen.is_none()) {
@@ -1233,8 +1233,13 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 }));
             }
             // no machine or pane to sign for (with a key to sign with): say so, where Swift says nothing
-            if open && me_decides && ctx.board.borrow().signs() && !next_board::posts::signs_answer(q, &ctx.board.borrow().nodes()) {
-                col = col.child(small(p, format!("{}.", next_board::posts::UNSIGNED)).debug_selector(|| format!("question-unsigned {key}")));
+            // held, empty, while it isn't yours, as Other… is: the card's height doesn't change when who you are arrives
+            if open && ctx.board.borrow().signs() && !next_board::posts::signs_answer(q, &ctx.board.borrow().nodes()) {
+                col = col.child(if me_decides {
+                    small(p, format!("{}.", next_board::posts::UNSIGNED)).debug_selector(|| format!("question-unsigned {key}"))
+                } else {
+                    small(p, format!("{}.", next_board::posts::UNSIGNED)).invisible().debug_selector(|| format!("question-unsigned-held {key}"))
+                });
             }
             // who chose what, as Swift's QuestionCard says it
             if let (2, Some(ans), Some(n)) = (state, answer, chosen) {
