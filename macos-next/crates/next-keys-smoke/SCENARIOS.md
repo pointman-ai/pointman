@@ -26,6 +26,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 1d | main.swift:4349 | pastes, `z`, `shift+enter` | reply box | every paste goes in whole, no stall over 3 s | `s01d_a_paste_goes_in_whole` | pass |
 | 1e | main.swift:4297 | clicks | a thread panel | Other… opens its field, not the picture; a face opens the profile | `s01e_decision_card_other_click` | ignored: decision cards' Other… field and profiles |
 | 1f | main.swift:4305 | `shift+enter`, `opt+enter` | decision card's field | ⇧↩ ⌥↩ are new lines, not a send | `s01f_decision_card_own_words_newlines` | ignored: decision cards' Other… field |
+| 1g | none (Next's own, VEL-158) | `2`, `escape`, `1 enter`, `2 enter` | a decision's post, in its thread and its side thread | a number picks its option, Esc lets go, ↩ sends it as a click does | `s01g_decision_number_keys` | new: not run yet |
 | 2 | main.swift:4446 | `j`, `k k`, `shift+g`, `g g`, `l`, `enter` | thread list | j/k move, G bottom, gg top, l into posts, ↩ reply box | `s02_thread_list_keys` | pass |
 | | | | | | `s02_enter_on_the_list_replies` | pass |
 | | | | | | `s02_l_goes_into_the_posts` | pass |

@@ -286,6 +286,10 @@ impl Root {
             cx.notify();
             return Some(true);
         }
+        // VEL-158: a number, ↩ or Esc on the selected reply's decision, before the posts' own keys
+        if self.decision_key(&posts, &stroke.key, stroke.mods == 0, cx) {
+            return Some(true);
+        }
         match self.keys.feed(stroke, "post", false, false, now) {
             Outcome::Act(id) => {
                 let done = self.run_side(&key, &id, window, cx);

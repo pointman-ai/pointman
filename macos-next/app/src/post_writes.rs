@@ -44,9 +44,35 @@ impl Root {
         Some((thread, post))
     }
 
+    /// VEL-158: a key on `view`'s selected post for its decision (decide_keys.rs): a number picks an option, ↩ sends
+    /// the pick as its click does (`answer_ask`), Esc lets go. False: not the decision's key.
+    pub(crate) fn decision_key(&mut self, view: &gpui::Entity<next_posts::ThreadView>, key: &str, plain: bool, cx: &mut Context<Self>) -> bool {
+        use next_posts::decide_keys::DecisionKey;
+        if !plain {
+            return false;
+        }
+        match view.update(cx, |v, cx| v.decision_key(key, cx)) {
+            None => return false,
+            Some(DecisionKey::Picked { option, .. }) => self.status = format!("Option {option} picked: ↩ to send it, ⎋ to let go"),
+            Some(DecisionKey::LetGo) => self.status = "Nothing picked".into(),
+            Some(DecisionKey::Send { post, option }) => {
+                self.status.clear();
+                self.answer_ask(&post, option, cx);
+            }
+        }
+        cx.notify();
+        true
+    }
+
     /// A or N on the selected post while its permission card is open: Approve or Not now, as the Mac's `cardKey`
     /// (ThreadView.swift; James, 5179 [5994]), which keys.toml leaves to the card. False: another key, or no such card.
+    /// The thread's decision keys (VEL-158) come first.
     pub(super) fn card_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if let Some(v) = self.posts_view.clone()
+            && self.decision_key(&v, &ks.key, ks.modifiers.number_of_modifiers() == 0, cx)
+        {
+            return true;
+        }
         if ks.modifiers.number_of_modifiers() != 0 || !matches!(ks.key.as_str(), "a" | "n") {
             return false;
         }

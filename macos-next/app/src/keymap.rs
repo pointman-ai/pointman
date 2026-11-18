@@ -38,7 +38,14 @@ fn fixed(group: &str) -> Vec<Line> {
     match group {
         "sidebar" => vec![line("sidebar.arrows", &["↑↓"], "Move through it")],
         "list" => vec![line("list.arrows", &["↑↓"], "Move through the threads")],
-        "post" => vec![line("post.tab", &["⇧⇥"], "From the reply box: select the newest post")],
+        "post" => vec![
+            line("post.tab", &["⇧⇥"], "From the reply box: select the newest post"),
+            // VEL-158: a decision's keys, the card's own (decide_keys.rs), as A and N are a permission card's
+            line("post.decision_pick", &["1–9"], "On a decision: pick that option"),
+            line("post.decision_send", &["↩"], "On a decision: send the option picked"),
+            line("post.decision_let_go", &["⎋"], "On a decision: let go of the option picked"),
+            line("post.permission", &["A", "N"], "On a permission: Approve, Not now"),
+        ],
         _ => vec![],
     }
 }

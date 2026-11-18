@@ -21,6 +21,7 @@ pub mod call_card;
 /// dd-files: a chart post and its open-in-window button
 pub mod chart_post;
 pub mod ctx;
+pub mod decide_keys;
 pub mod fmt;
 pub mod fold;
 pub mod grid;

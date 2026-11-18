@@ -387,3 +387,82 @@ fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_a_side_thread(c
     click_option(cx, &ask, 1);
     assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (2, Some(2)), "known now: the click answers it, with its second option");
 }
+
+// ---- VEL-158: a decision answered from the keyboard, in a thread and in a side thread
+
+/// The option picked by key in `view`, if any.
+fn picked(view: &Entity<next_posts::ThreadView>, cx: &mut VisualTestContext) -> Option<(String, i32)> {
+    view.read_with(cx, |v, _| v.picked())
+}
+
+/// Keys typed, then the frames after them drawn.
+fn keys(cx: &mut VisualTestContext, k: &str) {
+    cx.simulate_keystrokes(k);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+}
+
+/// VEL-158 (loupe, thread 1018 [66372]: James's keyboard-only rule): with the keys on a decision's post in the thread,
+/// its option's number picks it, drawn picked; Esc lets go; ↩ sends the pick as a click does. A number past its options
+/// picks nothing, and in the reply box a number is typed, not picked.
+#[gpui::test]
+fn a_decisions_number_picks_and_return_sends_it_in_the_thread(cx: &mut TestAppContext) {
+    let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (thread, ask) = {
+        let mut b = fixture.borrow_mut();
+        let thread = b.needs_you()[0].id.clone();
+        let ask = b.add_ask(&thread, "loupe", "Once SKILL-359 is checked, may I promote production?", &["Yes, promote when it's checked", "No, wait for me"]);
+        (thread, ask)
+    };
+    let (root, cx) = today(fixture.clone(), cx);
+    click_card(&root, cx, &card_link(&thread, &ask));
+    let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
+    assert_eq!(view.read_with(cx, |v, _| v.selected().map(|i| v.posts()[i].id.clone())), Some(ask.clone()), "the decision selected");
+    keys(cx, "3");
+    assert_eq!(picked(&view, cx), None, "3: past its two options, nothing picked");
+    keys(cx, "2");
+    assert_eq!(picked(&view, cx), Some((ask.clone(), 2)), "2 picks its second option");
+    assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Option 2 picked: ↩ to send it, ⎋ to let go");
+    assert_eq!(ask_state(&fixture, &thread, None, &ask), (1, None), "picked, not sent");
+    keys(cx, "escape");
+    assert_eq!(picked(&view, cx), None, "Esc lets go");
+    assert_eq!(ask_state(&fixture, &thread, None, &ask), (1, None), "nothing sent");
+    keys(cx, "1");
+    keys(cx, "enter");
+    assert_eq!(ask_state(&fixture, &thread, None, &ask), (2, Some(1)), "↩ sends option 1, as its click does");
+    // answered: a number is the posts' again, and in the reply box it's typed
+    keys(cx, "i");
+    keys(cx, "2");
+    assert_eq!(picked(&view, cx), None);
+    assert_eq!(root.read_with(cx, |r, cx| r.reply.read(cx).text(cx)), "2", "typed in the reply box");
+}
+
+/// The same in a side thread: the card opens it at the decision with the keys on it (VEL-156), and the number and ↩
+/// answer it there.
+#[gpui::test]
+fn a_decisions_number_picks_and_return_sends_it_in_a_side_thread(cx: &mut TestAppContext) {
+    let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (thread, side_root, ask) = {
+        let mut b = fixture.borrow_mut();
+        let thread = b.needs_you()[0].id.clone();
+        let side_root = b.posts(&thread)[0].id.clone();
+        let ask = b.add_side_ask(&thread, &side_root, "loupe", "Once SKILL-359 is checked, may I promote production?", &["Yes, promote when it's checked", "No, wait for me"]);
+        (thread, side_root, ask)
+    };
+    let (root, cx) = today(fixture.clone(), cx);
+    click_card(&root, cx, &card_link(&thread, &ask));
+    assert!(keys_in_side(&root, cx, &side_root), "the keys in the side thread's posts");
+    let view = root.read_with(cx, |r, _| {
+        let held = r.panels.held.values().filter_map(|p| match p {
+            Panel::Side(s) => Some(s),
+            _ => None,
+        });
+        r.panels.inside.values().chain(held).find(|s| s.root == side_root).map(|s| s.posts.clone())
+    });
+    let view = view.expect("its side thread");
+    keys(cx, "2");
+    assert_eq!(picked(&view, cx), Some((ask.clone(), 2)), "2 picks its second option");
+    assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (1, None), "picked, not sent");
+    keys(cx, "enter");
+    assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (2, Some(2)), "↩ sends it");
+}

@@ -289,6 +289,44 @@ fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
     assert!((after_reopen - closed - steps).abs() < 40.0, "as short as before: open {after_reopen}, folded {closed}, the steps {steps}");
 }
 
+/// 1g. VEL-158: with the keys on an open decision's post, its option's number picks it (the status line says which), Esc
+/// lets go of it, ↩ sends it as a click does; the same in a side thread
+#[gpui::test]
+fn s01g_decision_number_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    let (thread, ask, side_root, side_ask) = {
+        let mut b = s.fixture.borrow_mut();
+        let thread = next_board::Board::needs_you(&*b)[0].id.clone();
+        let ask = b.add_ask(&thread, "loupe", "Ship it?", &["Yes", "No"]);
+        let side_root = next_board::Board::posts(&*b, &thread)[0].id.clone();
+        let side_ask = b.add_side_ask(&thread, &side_root, "loupe", "And the docs?", &["Now", "Later"]);
+        (thread, ask, side_root, side_ask)
+    };
+    s.update(|r, cx| r.sync_board(cx));
+    let link = |p: &str| format!("messageboard://thread/{}?post={}", thread.trim_start_matches("thr_"), p.trim_start_matches("post_"));
+    let state = |s: &mut harness::Smoke, root: Option<&str>, id: &str| {
+        let b = s.fixture.borrow();
+        let posts = match root {
+            Some(r) => next_board::Board::side_posts(&*b, &thread, r),
+            None => next_board::Board::posts(&*b, &thread),
+        };
+        let a = next_board::posts::ask_of(posts.iter().find(|p| p.id == id).expect("the decision")).expect("its ask").clone();
+        (a.state.to_i32(), a.answer.as_option().and_then(|x| x.choice))
+    };
+    tap_link(&mut s, &link(&ask));
+    assert!(landed(&mut s, &ask), "the decision selected, the keys on it");
+    s.press("2");
+    assert_eq!(s.read(|r| r.status.clone()), "Option 2 picked: ↩ to send it, ⎋ to let go");
+    s.press("escape");
+    assert_eq!(s.read(|r| r.status.clone()), "Nothing picked");
+    assert_eq!(state(&mut s, None, &ask), (1, None), "nothing sent");
+    s.press("1 enter");
+    assert_eq!(state(&mut s, None, &ask), (2, Some(1)), "↩ sends option 1");
+    tap_link(&mut s, &link(&side_ask));
+    s.press("2 enter");
+    assert_eq!(state(&mut s, Some(&side_root), &side_ask), (2, Some(2)), "in its side thread: 2, ↩ sends option 2");
+}
+
 needs! {
     /// 1e. a click on a decision card's Other… opens its field, not the picture under it; a face opens the profile
     s01e_decision_card_other_click => "needs decision cards' Other… field and profiles";

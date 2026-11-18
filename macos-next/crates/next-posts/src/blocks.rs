@@ -1136,12 +1136,15 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
     match &a.kind {
         Some(Kind::Choice(c)) => {
             let chosen = a.answer.as_option().and_then(|x| x.choice);
+            // VEL-158: the option a key picked, filled, until ↩ sends it or Esc lets go
+            let picked = ctx.state.borrow().picked.as_ref().filter(|(p, _)| p == bx.post && open && me_decides).map(|(_, n)| *n);
             for (i, opt) in c.options.iter().enumerate() {
                 let n = i as i32 + 1;
                 let on = chosen == Some(n);
                 let rec = c.pick == Some(n) && open;
+                let pick = picked == Some(n);
                 let (c2, post) = (ctx.clone(), bx.post.to_string());
-                let label = format!("{n}  {opt}{}{}", if rec { "  ★ recommended" } else { "" }, if on { "  ✓" } else { "" });
+                let label = format!("{n}  {opt}{}{}{}", if rec { "  ★ recommended" } else { "" }, if on { "  ✓" } else { "" }, if pick { "  ↩ to send" } else { "" });
                 col = col.child(button(
                     p,
                     SharedString::from(format!("{key}-o{i}")),
@@ -1149,7 +1152,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     label,
                     on || rec,
                     open && me_decides,
-                    false,
+                    pick,
                     move |cx| c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx),
                 ));
             }
