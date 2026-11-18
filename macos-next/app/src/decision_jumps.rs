@@ -332,8 +332,8 @@ fn ask_state(fixture: &Rc<RefCell<FixtureBoard>>, thread: &str, side_root: Optio
 /// the frames after it drawn. Clicked only once two frames draw it in the same place, as a person clicks what's on the
 /// screen: gpui keeps each frame's debug bounds from two frames back where a cached view isn't painted again, so one
 /// read can be where the option was before the card changed (VEL-170: a click aimed at option 1 answered option 2 on
-/// the Air). Panics: the option wasn't drawn, or it was still moving.
-fn click_option(cx: &mut VisualTestContext, ask: &str, n: usize) {
+/// the Air). Panics: the option wasn't drawn, or it was still moving. Gives where it was clicked.
+fn click_option(cx: &mut VisualTestContext, ask: &str, n: usize) -> gpui::Bounds<gpui::Pixels> {
     let sel: &'static str = Box::leak(format!("ask-button {ask}-b1-o{n}").into_boxed_str());
     let mut seen = Vec::new();
     for _ in 0..2 {
@@ -347,6 +347,7 @@ fn click_option(cx: &mut VisualTestContext, ask: &str, n: usize) {
     for _ in 0..2 {
         cx.update(|window, cx| window.draw(cx).clear());
     }
+    seen[1]
 }
 
 /// VEL-170 (James, thread 1018 [70067]: "I can't click on choice cards"): a board that hasn't learned who you are (its
@@ -367,14 +368,17 @@ fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_the_main_stream
     let (root, cx) = today(fixture.clone(), cx);
     click_card(&root, cx, &card_link(&thread, &ask));
     assert_eq!(root.read_with(cx, |r, cx| r.posts_view.as_ref().and_then(|v| v.read(cx).selected().map(|i| v.read(cx).posts()[i].id.clone()))), Some(ask.clone()), "the decision, in the main stream");
-    click_option(cx, &ask, 0);
+    let before = click_option(cx, &ask, 0);
     assert_eq!(ask_state(&fixture, &thread, None, &ask), (1, None), "not known who you are: the click sends nothing");
     // a load gets through: the board's version moves, and the window's poll draws the posts again
     fixture.borrow_mut().learn_me();
     root.update(cx, |r, cx| r.sync_board(cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
-    click_option(cx, &ask, 0);
+    let after = click_option(cx, &ask, 0);
+    // once drawn, a card's options don't move: who you are arriving fills the card's held Other… line, it doesn't grow
+    // the card (the Air's run: option 1 drawn 23px from where it was, under a click aimed at it)
+    assert_eq!(before, after, "option 1 where it was drawn before the board knew who you are");
     assert_eq!(ask_state(&fixture, &thread, None, &ask), (2, Some(1)), "known now: the click answers it, with its first option");
 }
 
@@ -394,14 +398,15 @@ fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_a_side_thread(c
     let (root, cx) = today(fixture.clone(), cx);
     click_card(&root, cx, &card_link(&thread, &ask));
     assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask.clone()))], "its side thread, at the decision");
-    click_option(cx, &ask, 1);
+    let before = click_option(cx, &ask, 1);
     assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (1, None), "not known who you are: the click sends nothing");
     // a load gets through: the board's version moves, and the window's poll draws the posts again
     fixture.borrow_mut().learn_me();
     root.update(cx, |r, cx| r.sync_board(cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
-    click_option(cx, &ask, 1);
+    let after = click_option(cx, &ask, 1);
+    assert_eq!(before, after, "option 2 where it was drawn before the board knew who you are");
     assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (2, Some(2)), "known now: the click answers it, with its second option");
 }
 
