@@ -1082,8 +1082,9 @@ fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, l
         .border_color(edge)
         .text_color(fg)
         .text_size(rems(0.8125))
+        .debug_selector(move || selector)
         .when(wraps, |d| d.min_w_0())
-        .when(!wraps, |d| d.flex_none().debug_selector(move || selector))
+        .when(!wraps, |d| d.flex_none())
         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(!enabled, |d| d.opacity(0.55))
         .when(enabled, |d| d.cursor_pointer().on_click(move |_, _, cx| f(cx)))
@@ -1093,11 +1094,26 @@ fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, l
         .into_any_element()
 }
 
+/// Whether the reader is one the decision waits on (or it names nobody), as DecisionCard.swift's `yours`: by member id
+/// first, then by handle. Who you are is read from the board as the card draws, not from when the thread was opened:
+/// a board that learns it late (its first load failed, VEL-170) makes the options clickable the next frame. Not
+/// known yet: not yours, so nothing is sent that core would refuse.
+pub(crate) fn decides_me(decides: &[pb::MemberRef], ctx: &PostCtx) -> bool {
+    let (me, me_id) = {
+        let b = ctx.board.borrow();
+        (b.me(), b.me_id())
+    };
+    decides.is_empty()
+        || decides.iter().any(|m| {
+            (!me_id.is_empty() && m.id == me_id) || (!me.is_empty() && (m.name == me || ctx.member_handle(&m.id, &m.name) == me))
+        })
+}
+
 fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
     use pb::__buffa::oneof::ask::Kind;
     let (p, ctx) = (bx.p, bx.ctx);
     let state = a.state.to_i32();
-    let me_decides = a.decides.is_empty() || a.decides.iter().any(|m| m.name == ctx.me || ctx.member_handle(&m.id, &m.name) == ctx.me);
+    let me_decides = decides_me(&a.decides, ctx);
     let open = state == 1;
     let asker = ctx.member_handle(&a.asker.as_option().map(|m| m.id.clone()).unwrap_or_default(), &a.asker.as_option().map(|m| m.name.clone()).unwrap_or_default());
     let who: Vec<String> = a.decides.iter().map(|m| format!("@{}", ctx.member_handle(&m.id, &m.name))).collect();

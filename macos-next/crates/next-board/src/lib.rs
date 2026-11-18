@@ -688,6 +688,10 @@ pub fn row_state(t: &Terminal, here: bool, away: bool, device: Option<&DeviceSta
 pub trait Board {
     /// who you are, as posts say it
     fn me(&self) -> String;
+    /// your member id (GetMe's), as a decision names who decides (VEL-170); empty until core has said
+    fn me_id(&self) -> String {
+        String::new()
+    }
     fn counts(&self) -> Counts;
     fn projects(&self) -> Vec<Project>;
     /// channels and DMs (`Channel.kind`), newest activity first
@@ -2139,6 +2143,9 @@ pub struct FixtureBoard {
     pub config_device: Option<String>,
     /// a test's: the first load never comes, as a live board's offline or signed out (links from outside wait: VEL-95)
     pub never_loads: bool,
+    /// a test's (VEL-170): core hasn't said who you are, as a live board's whose first load failed (`me` and `me_id`
+    /// empty) until a load gets through
+    pub me_unknown: bool,
     /// a test's: side threads show their first post alone until `sides_come`, as a live board's do while it loads them
     /// (it asks as one opens: VEL-95); where a reply is (`post_side_of`) is known meanwhile, as GetPost says it
     pub sides_later: bool,
@@ -2491,7 +2498,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2999,7 +3006,11 @@ fn synth(author: &str, texts: &[&str]) -> Vec<Post> {
 
 impl Board for FixtureBoard {
     fn me(&self) -> String {
-        "james".into()
+        if self.me_unknown { String::new() } else { "james".into() }
+    }
+
+    fn me_id(&self) -> String {
+        if self.me_unknown { String::new() } else { "mem_2".into() }
     }
 
     fn counts(&self) -> Counts {

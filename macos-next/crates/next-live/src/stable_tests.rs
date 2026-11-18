@@ -200,3 +200,55 @@ fn back_after_a_break_or_a_sign_in_is_live_at_once_with_no_event_from_core() {
     drop(items);
     following.join().unwrap();
 }
+
+/// VEL-170: a first load that fails before core says who you are (core answering 500, as during the night of 17 Nov,
+/// MB-933) is asked for again until it gets through: the board learns your handle and member id with no relaunch
+/// and no event. Before, a failed load was logged and never asked again, and every decision stayed someone else's.
+#[test]
+fn a_first_load_that_fails_before_core_says_who_you_are_is_asked_again_until_it_does() {
+    const REFUSED: usize = 5;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let me_asks = asked.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = vec![];
+            let mut chunk = [0u8; 4096];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = conn.read(&mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let head = String::from_utf8_lossy(&buf).to_string();
+            let path = head.split(' ').nth(1).unwrap_or("").split('?').next().unwrap_or("").to_string();
+            // the event stream connects and hears nothing, as a real core's does between events: no gap, so nothing
+            // there asks for a full load again (the stream's own reload is VEL-87's, not this test's)
+            if path == "/v1/stream" {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(60));
+                    drop(conn);
+                });
+                continue;
+            }
+            let (status, body) = match path.as_str() {
+                // the first five: core's 500, as its full disk gave it (the client tries a read 3 times itself: whole
+                // loads fail, not one try)
+                "/v1/me" if me_asks.fetch_add(1, Ordering::SeqCst) < REFUSED => (500, json!({"error": {"code": "internal", "message": "Internal Server Error"}})),
+                "/v1/me" => (200, json!({"me": {"id": "mem_2", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                _ => (200, json!({})),
+            };
+            let body = body.to_string();
+            let _ = write!(conn, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let b = LiveBoard::with_client(Client::new(&url, "tok"));
+    wait_for("who you are, after the refusals", || b.me() == "james");
+    assert_eq!(b.me_id(), "mem_2", "your member id with it: a decision names who decides by it");
+    assert_eq!(asked.load(Ordering::SeqCst), REFUSED + 1, "asked again after each failed load, until it got through");
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(asked.load(Ordering::SeqCst), REFUSED + 1, "known: not asked again");
+}

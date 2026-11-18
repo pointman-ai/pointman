@@ -16,6 +16,11 @@ use super::notify::RowItem;
 use super::panels::Panel;
 use super::*;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use next_board::FixtureBoard;
+
 /// The window on `board`, at Today (where it opens), the window's handle with the keys.
 fn today(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     cx.update(|cx| {
@@ -305,4 +310,80 @@ fn a_decision_stays_waiting_on_you_once_its_thread_is_read_until_its_answered(cx
         assert!(b.needs_items().iter().all(|i| i.thread != thread), "its row goes");
         assert_eq!(b.counts().needs_you, before.needs_you - 1);
     });
+}
+
+// ---- VEL-170: a decision's options clicked when the board learned late who you are
+
+/// The state of the decision `ask` in `thread` (its side thread under `side_root`, if it's in one), and its choice.
+fn ask_state(fixture: &Rc<RefCell<FixtureBoard>>, thread: &str, side_root: Option<&str>, ask: &str) -> (i32, Option<i32>) {
+    let b = fixture.borrow();
+    let posts = match side_root {
+        Some(r) => b.side_posts(thread, r),
+        None => b.posts(thread),
+    };
+    let p = posts.into_iter().find(|p| p.id == ask).expect("the decision");
+    let a = next_board::posts::ask_of(&p).expect("its ask").clone();
+    (a.state.to_i32(), a.answer.as_option().and_then(|x| x.choice))
+}
+
+/// Its option `n` (from 0) clicked with the pointer where the card draws it (its ask is the post's second block), then
+/// the frames after it drawn. Err: the option wasn't drawn.
+fn click_option(cx: &mut VisualTestContext, ask: &str, n: usize) {
+    let sel: &'static str = Box::leak(format!("ask-button {ask}-b1-o{n}").into_boxed_str());
+    let at = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}: drawn")).center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+}
+
+/// VEL-170 (James, thread 1018 [70067]: "I can't click on choice cards"): a board that hasn't learned who you are (its
+/// first load failed while core answered 500: `me` and `me_id` empty) draws the decision as someone else's, and a click
+/// sends nothing. Once a load gets through, the same card, still open, answers on a click, with no thread opened again:
+/// the card reads who you are as it draws. Before, it kept the name from when the thread opened, and the board never
+/// asked again (next-live's `me_again` now does).
+#[gpui::test]
+fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_the_main_stream(cx: &mut TestAppContext) {
+    let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (thread, ask) = {
+        let mut b = fixture.borrow_mut();
+        b.me_unknown = true;
+        let thread = b.needs_you()[0].id.clone();
+        let ask = b.add_ask(&thread, "loupe", "Once SKILL-359 is checked, may I promote production?", &["Yes, promote when it's checked", "No, wait for me"]);
+        (thread, ask)
+    };
+    let (root, cx) = today(fixture.clone(), cx);
+    click_card(&root, cx, &card_link(&thread, &ask));
+    assert_eq!(root.read_with(cx, |r, cx| r.posts_view.as_ref().and_then(|v| v.read(cx).selected().map(|i| v.read(cx).posts()[i].id.clone()))), Some(ask.clone()), "the decision, in the main stream");
+    click_option(cx, &ask, 0);
+    assert_eq!(ask_state(&fixture, &thread, None, &ask), (1, None), "not known who you are: the click sends nothing");
+    fixture.borrow_mut().me_unknown = false;
+    cx.update(|window, cx| window.draw(cx).clear());
+    click_option(cx, &ask, 0);
+    assert_eq!(ask_state(&fixture, &thread, None, &ask), (2, Some(1)), "known now: the click answers it, with its first option");
+}
+
+/// The same in a side thread: the card opens its side thread at the decision (VEL-156), and its option answers on a
+/// click once the board knows who you are, through the side thread's own handler (sides.rs).
+#[gpui::test]
+fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_a_side_thread(cx: &mut TestAppContext) {
+    let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (thread, side_root, ask) = {
+        let mut b = fixture.borrow_mut();
+        b.me_unknown = true;
+        let thread = b.needs_you()[0].id.clone();
+        let side_root = b.posts(&thread)[0].id.clone();
+        let ask = b.add_side_ask(&thread, &side_root, "loupe", "Once SKILL-359 is checked, may I promote production?", &["Yes, promote when it's checked", "No, wait for me"]);
+        (thread, side_root, ask)
+    };
+    let (root, cx) = today(fixture.clone(), cx);
+    click_card(&root, cx, &card_link(&thread, &ask));
+    assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask.clone()))], "its side thread, at the decision");
+    click_option(cx, &ask, 1);
+    assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (1, None), "not known who you are: the click sends nothing");
+    fixture.borrow_mut().me_unknown = false;
+    cx.update(|window, cx| window.draw(cx).clear());
+    click_option(cx, &ask, 1);
+    assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (2, Some(2)), "known now: the click answers it, with its second option");
 }

@@ -94,7 +94,7 @@ mod types {
 }
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::Arc;
 use std::time::Duration;
@@ -341,6 +341,8 @@ struct Shared {
     state: Mutex<State>,
     version: AtomicU64,
     stopped: AtomicBool,
+    /// VEL-170: the full loads failed in a row before core said who you are (`me_again`'s wait grows with them)
+    me_tries: AtomicU32,
     wants: Mutex<Sender<Want>>,
     /// what a screen waits on (a thread's posts and side threads, a channel's threads, Today): a loader of their own
     /// (VEL-64, VEL-66), so they don't wait behind the first load
@@ -497,6 +499,7 @@ impl LiveBoard {
             state: Mutex::new(State::default()),
             version: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
+            me_tries: AtomicU32::new(0),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
             first: Mutex::default(),
@@ -839,6 +842,30 @@ fn last_post_of(t: &Thread, linked: &pb::Linked) -> Option<LastPost> {
     Some(LastPost { author: who.handle.clone(), author_name, preview: next_board::preview_line(&p.preview), at })
 }
 
+/// The first wait before a full load is asked again while core hasn't said who you are; it doubles with each failure.
+#[cfg(not(test))]
+const ME_AGAIN: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const ME_AGAIN: Duration = Duration::from_millis(40);
+/// The longest wait between those loads.
+const ME_AGAIN_MOST: Duration = Duration::from_secs(60);
+
+/// VEL-170: a full load that ended before core said who you are (GetMe, its first call, failed: core answering 500)
+/// is asked for again, after 2 s, 4 s, … up to a minute, until it gets through. Nothing else loads `me`: a wake only
+/// reconnects the stream, which goes on after its last event. A board that never learned who you are draws every
+/// decision as someone else's, its options dim and unclickable, until the app is quit (James, thread 1018 [70067]).
+fn me_again(shared: &Arc<Shared>) {
+    let n = shared.me_tries.fetch_add(1, Ordering::Relaxed).min(10);
+    let wait = ME_AGAIN.saturating_mul(1 << n).min(ME_AGAIN_MOST);
+    let s = shared.clone();
+    let _ = std::thread::Builder::new().name("live-me-again".into()).spawn(move || {
+        std::thread::sleep(wait);
+        if !s.stopped.load(Ordering::Relaxed) && s.state.lock().unwrap().me.is_empty() {
+            s.want(Want::Everything);
+        }
+    });
+}
+
 fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
     loop {
         let Ok(first) = rx.recv() else { return };
@@ -865,6 +892,13 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
                     // (said where a person can find it: the app has nowhere to show it yet)
                     eprintln!("pointman-next: {want:?}: {e}");
                     st.error = Some(e)
+                }
+            }
+            if want == Want::Everything {
+                if st.me.is_empty() {
+                    me_again(shared);
+                } else {
+                    shared.me_tries.store(0, Ordering::Relaxed);
                 }
             }
             shared.changed();
@@ -1388,7 +1422,12 @@ fn follow(
             Ok(Heard::Event(event)) => apply(&shared, event),
             Ok(Heard::Frame(frame)) => route(&shared, frame),
             // core welcomed it again after a break (or a sign-in): live now, before any event (stream_down, above)
-            Ok(Heard::Back) => {}
+            // VEL-170: and if no load has said who you are yet, one is asked for now that core answers
+            Ok(Heard::Back) => {
+                if shared.state.lock().unwrap().me.is_empty() {
+                    shared.want(Want::Everything);
+                }
+            }
             // behind, or reconnected: what's cached may be stale
             Err(pointman_client::Error::Gap(_)) => {
                 shared.want(Want::Everything);
@@ -1609,6 +1648,10 @@ impl Board for LiveBoard {
 
     fn me(&self) -> String {
         self.shared.state.lock().unwrap().me.clone()
+    }
+
+    fn me_id(&self) -> String {
+        self.shared.state.lock().unwrap().me_id.clone()
     }
 
     fn counts(&self) -> Counts {
