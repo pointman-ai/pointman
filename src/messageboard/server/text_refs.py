@@ -13,7 +13,7 @@ people write it, and core finds what it names when it's written or edited, store
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote
 
 from . import board, db, projects, refkinds
 
@@ -59,8 +59,8 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
     if host == "channel" and path.isdigit():
         row = conn.execute("SELECT id FROM channels WHERE id = ? AND workspace_id = ?", (int(path), ws)).fetchone()
         return ("channel", path) if row else None
-    if host == "asset" and path.isdigit():
-        return ("file", path)
+    if host == "asset" and (n := path.removeprefix("file_")).isdigit():     # asset/12, or its id (file_12; MB-923)
+        return ("file", n)
     if host == "workflow" and path:
         return _workflow(conn, ws, path, (query.get("run") or [""])[0])
     if host == "project" and path:

@@ -8,6 +8,9 @@
 PATH = "the system's: where `claude`, uv and the rest are found; runs and extensions get it too"
 HOME = "the system's: `~` in every path here"
 USER = "the system's: who a permission was removed by, and what `init` suggests"
+USERNAME = "the system's, on Windows: the account's name, as USER elsewhere"
+COMPUTERNAME = "the system's, on Windows: the computer's name, the machine's name when agent.toml has none"
+PATHEXT = "the system's, on Windows: the file extensions that run, for finding a program on PATH and an extension's binary"
 SHELL = "the system's: a terminal's shell when the account names none"
 LANG = "the system's: passed on to terminals and resident sessions (`en_US.UTF-8` when unset) and extensions"
 LC_ALL = "the system's: passed on to extensions"
@@ -27,6 +30,7 @@ DAILIES_CACHE = "the older name of MB_CACHE"
 POINTMAN_ATTACH_TICKET = "set by the Mac app for the `pointman attach` it starts"
 POINTMAN_RUN_START_GRACE = "tests: seconds a run may print nothing at start before it counts as stuck (120)"
 POINTMAN_CODEX_SESSION = "set by the node for a Codex keeper: Pointman's session UUID, mapped to the Codex conversation"
+POINTMAN_ZCODE_SESSIONS = "set by the node for a ZCode keeper: the absolute private pairing folder prepared for this wake, independent of ZCode's storage setting"
 MB_RUN_LOGS = "set by the node in each Claude Code run: its runs' logs folder, where `pointman secrets run` notes what it gives the run (as hashes) for its trace to hide (MB-669)"
 POINTMAN_TRACE_RETRY_MS = "tests: the first wait in ms before a run's trace tries core again (1000), doubling each time"
 
@@ -193,6 +197,13 @@ key = "local.trust_offline_minutes"
 type = "int"
 default = 60
 doc = "How long a device that joined your network stays trusted on this machine while core can't be asked (the node's stream to core is down): by the local API an app on this Mac uses without core (docs/dev/node-local.md) and by signed requests. A device that left can't be told then, so keep it short. 0: only devices pinned here count while core is away."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "local.vault_offline_minutes"
+type = "int"
+default = 10
+doc = "How long the seals of the vault this node keeps are still used once core can't be reached (the node's stream to core is down), from when it went: an extension's secret then opens here without asking core (docs/dev/node-local.md, the vault cache). A revoke can't reach this machine meanwhile, so keep it short. 0 to 60; 0: none is used while core is away. With core up, each is checked when core says the vault changed, and kept an hour at most."
 source = "node/src/config.rs"
 
 [[group.setting]]
@@ -363,13 +374,6 @@ how = "`pointman config set node.<key>` and `unset` write it; edit it by hand"
 notes = "This machine's own settings, `node.*` on the command line (`pointman config set node.<key>`). The node looks at the file every 2 s (keep_awake) and at each reading of the disk (every minute), so a change takes effect without a restart. A key it doesn't know is an error, shown in node health."
 
 [[group.setting]]
-key = "keep_awake"
-type = "bool"
-default = false
-doc = "Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake (MB-577). The display still sleeps, and closing the lid still does. Node health shows `keeps this Mac awake` while it holds it. Only a Mac's node does it: elsewhere it does nothing, and says so."
-source = "node/src/awake.rs"
-
-[[group.setting]]
 key = "disk_warn_gb"
 type = "number"
 default = 50
@@ -382,6 +386,85 @@ type = "number"
 default = 20
 doc = "Under this many GB left on the disk home is on, node health's `disk` part fails (MB-746)."
 source = "node/src/health/disk.rs"
+
+[[group.setting]]
+key = "keep_awake.mode"
+type = "enum"
+default = "off"
+values = ["off", "working", "always", "schedule"]
+doc = "When the node keeps this machine from sleeping while it's idle (MB-781, docs/dev/keep-awake.md): `off`, the system decides; `working`, while an agent run, an extension job or a call goes here, and `linger` after, and for `linger` after a terminal's last input or output; `always`, while the node runs (the old `keep_awake = true`, which the node moves to this once); `schedule`, within `windows`. A Mac's node holds a `PreventUserIdleSystemSleep` assertion (as `caffeinate -i`), a Linux node a logind `sleep:idle` lock. Node health's `node/awake` says what it does and why, and who else holds the machine awake."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.linger"
+type = "string"
+default = "10m"
+doc = "How long `working` keeps the machine awake after the last work here ends: `90s`, `10m`, `1h30m`."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.windows[].days"
+type = "list"
+values = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+doc = "A `[[keep_awake.windows]]` window's days, for `schedule`: the days it starts on."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.windows[].from"
+type = "string"
+doc = "When the window starts, in this machine's own time: `08:00`."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.windows[].to"
+type = "string"
+doc = "When it ends: `23:00`, or `24:00` for midnight. One that ends before it starts goes on past midnight."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.on_battery"
+type = "bool"
+default = false
+doc = "Let the mode keep it awake on battery too; a session holds on battery anyway. Even then it stops under `stop_below_percent` and in Low Power Mode."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.stop_below_percent"
+type = "int"
+default = 20
+doc = "On battery, stop under this much charge left, 0 to 100. A session started under it carries on."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.display"
+type = "bool"
+default = false
+doc = "Keep the display awake too (`PreventUserIdleDisplaySleep` on a Mac), not only the machine."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.session.awake"
+type = "bool"
+doc = "`[keep_awake.session]`, over the mode for a while: true keeps the machine awake, false lets it sleep. Must be written."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.session.until"
+type = "string"
+doc = "When the session ends, a TOML date and time (`2026-11-01T09:00:00Z`; with no zone, this machine's). Unset: until it's removed. The node removes the session when it ends."
+source = "node/src/awake/mod.rs"
+
+[[group.setting]]
+key = "keep_awake.session.by"
+type = "string"
+doc = "Who started it: a handle (`james`)."
+source = "node/src/awake/decide.rs"
+
+[[group.setting]]
+key = "keep_awake.session.why"
+type = "string"
+doc = "What for, in a few words (200 characters at most)."
+source = "node/src/awake/decide.rs"
 
 # ------------------------------------------------------------------------------------------- environment
 
@@ -724,6 +807,22 @@ key = "--shell"
 type = "path"
 default_doc = "your login shell"
 doc = "The shell terminals open."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--session-start-secs"
+type = "int"
+default = 60
+doc = "Seconds a resident session's shell has to start its program (an rc file waiting for input never does) before the session is put away and its run fails saying why."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--session-settle-ms"
+type = "int"
+default = 15000
+doc = "How long starting a resident session waits for it to get past starting up, in milliseconds."
 source = "node/src/main.rs"
 hidden = true
 

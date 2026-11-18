@@ -3,6 +3,9 @@
 //! sends the logs already on disk (traces.rs). A stand-in `claude` plays the session, echoing each prompt as Claude
 //! Code's `--replay-user-messages` does.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::io::Read;
@@ -159,41 +162,56 @@ async fn a_runs_events_reach_core_in_order_and_masked_then_its_log() {
     assert_eq!(end["body"]["status"], "done", "{end}");
     until(&traces, 15.0, "its log attached", |t| t.logs.contains_key("run_5")).await;
 
-    let t = traces.lock().unwrap();
-    assert_eq!(
-        t.kinds("run_5"),
-        [
-            "KIND_SYSTEM",
-            "KIND_SYSTEM",
-            "KIND_PROMPT",
-            "KIND_TOOL_CALL",
-            "KIND_TOOL_RESULT",
-            "KIND_PROMPT",
-            "KIND_TOOL_CALL",
-            "KIND_TOOL_RESULT",
-            "KIND_TURN_END"
-        ]
-    );
-    let events = &t.events["run_5"];
-    whole(events);
-    // masked before it left: the key in the prompt by its shape, the run's token by its name in the node's env
-    assert_eq!(events[2]["text"], format!("You are @scene. Relight the loft with {SECRET}."));
-    assert_eq!(events[4]["text"], format!("SERVICE_TOKEN is {SECRET}"));
-    assert_eq!(events[5]["text"], "Also the sky.");
-    assert_eq!(events[3]["tool"], "Bash");
-    assert_eq!(events[4]["call"], events[3]["call"]);
-    // a new session (--session-id): all of its total is this turn's
-    assert_eq!(events[8]["costUsd"].as_f64(), Some(0.25), "{}", events[8]);
-    let all = Value::Array(events.clone()).to_string();
-    assert!(!all.contains(SERVICE_TOKEN) && !all.contains(GH_KEY), "{all}");
+    {
+        let t = traces.lock().unwrap();
+        assert_eq!(
+            t.kinds("run_5"),
+            [
+                "KIND_SYSTEM",
+                "KIND_SYSTEM",
+                "KIND_PROMPT",
+                "KIND_TOOL_CALL",
+                "KIND_TOOL_RESULT",
+                "KIND_PROMPT",
+                "KIND_TOOL_CALL",
+                "KIND_TOOL_RESULT",
+                "KIND_TURN_END"
+            ]
+        );
+        let events = &t.events["run_5"];
+        whole(events);
+        // masked before it left: the key in the prompt by its shape, the run's token by its name in the node's env
+        assert_eq!(events[2]["text"], format!("You are @scene. Relight the loft with {SECRET}."));
+        assert_eq!(events[4]["text"], format!("SERVICE_TOKEN is {SECRET}"));
+        assert_eq!(events[5]["text"], "Also the sky.");
+        assert_eq!(events[3]["tool"], "Bash");
+        assert_eq!(events[4]["call"], events[3]["call"]);
+        // a new session (--session-id): all of its total is this turn's
+        assert_eq!(events[8]["costUsd"].as_f64(), Some(0.25), "{}", events[8]);
+        let all = Value::Array(events.clone()).to_string();
+        assert!(!all.contains(SERVICE_TOKEN) && !all.contains(GH_KEY), "{all}");
 
-    // its whole log, masked and gzipped, in the workspace's bytes
-    let sha = &t.logs["run_5"];
-    let log = gunzip(&blobs.lock().unwrap()[sha]);
-    assert_eq!(log.lines().count(), 9, "{log}");
-    assert!(log.contains(SECRET) && !log.contains(SERVICE_TOKEN) && !log.contains(GH_KEY), "{log}");
-    assert!(t.uploads.values().any(|s| s == sha), "through /v1's uploads, which grant the workspace its bytes");
-    drop(t);
+        // its whole log, masked and gzipped, in the workspace's bytes
+        let sha = &t.logs["run_5"];
+        let log = gunzip(&blobs.lock().unwrap()[sha]);
+        assert_eq!(log.lines().count(), 9, "{log}");
+        assert!(log.contains(SECRET) && !log.contains(SERVICE_TOKEN) && !log.contains(GH_KEY), "{log}");
+        assert!(t.uploads.values().any(|s| s == sha), "through /v1's uploads, which grant the workspace its bytes");
+
+        // what it's doing (VEL-9): its first step in a PATCH, at once; its second with its events, which go anyway
+        let patched: Vec<Value> = core
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["method"] == "PATCH" && f["path"] == "/v1/node/runs/5" && f["body"]["activity"].is_string())
+            .map(|f| f["body"].clone())
+            .collect();
+        assert_eq!(patched, [json!({"activity": "Bash", "steps": 1})]);
+        let doing: Vec<&Value> = t.doing.iter().filter(|(r, _)| r == "run_5").map(|(_, d)| d).collect();
+        assert_eq!(doing.last(), Some(&&json!({"activity": "Bash", "steps": 2})), "{doing:?}");
+        assert!(doing.windows(2).all(|w| w[0] != w[1]), "once each, when it changed: {doing:?}");
+    }
 
     let args = std::fs::read_to_string(setup.bin.join("args")).unwrap();
     assert!(args.lines().any(|a| a == "--replay-user-messages"), "{args}");

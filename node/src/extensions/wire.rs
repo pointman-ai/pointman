@@ -85,6 +85,8 @@ requests! {
     OauthLoadRequest => "oauth.load", OauthLoadResponse;
     OauthSaveRequest => "oauth.save", OauthSaveResponse;
     OauthPeopleRequest => "oauth.people", OauthPeopleResponse;
+    OauthSharedClientRequest => "oauth.shared_client", OauthSharedClientResponse;
+    OauthTokenRequest => "oauth.token", OauthTokenResponse;
     AgentsJoinRequest => "agents.join", AgentsJoinResponse;
     AgentsSayRequest => "agents.say", AgentsSayResponse;
     AgentsInterruptRequest => "agents.interrupt", AgentsInterruptResponse;
@@ -100,6 +102,8 @@ notifications! {
     AgentsToolRequest => "agents.tool";
     AgentsTurnRequest => "agents.turn";
     AgentsLeftRequest => "agents.left";
+    NotesChangedRequest => "notes.changed";
+    SyncsChangedRequest => "syncs.changed";
     ProgressRequest => "progress";
     OutputRequest => "output";
     DoneRequest => "done";
@@ -150,6 +154,8 @@ pub enum Call {
     OauthLoad(OauthLoadRequest),
     OauthSave(OauthSaveRequest),
     OauthPeople(OauthPeopleRequest),
+    OauthSharedClient(OauthSharedClientRequest),
+    OauthToken(OauthTokenRequest),
     AgentsJoin(AgentsJoinRequest),
     AgentsSay(AgentsSayRequest),
     AgentsInterrupt(AgentsInterruptRequest),
@@ -171,6 +177,8 @@ pub enum Reply {
     OauthLoad(OauthLoadResponse),
     OauthSave(OauthSaveResponse),
     OauthPeople(OauthPeopleResponse),
+    OauthSharedClient(OauthSharedClientResponse),
+    OauthToken(OauthTokenResponse),
     AgentsJoin(AgentsJoinResponse),
     AgentsSay(AgentsSayResponse),
     AgentsInterrupt(AgentsInterruptResponse),
@@ -193,6 +201,8 @@ impl Reply {
             Reply::OauthLoad(r) => serde_json::to_value(r),
             Reply::OauthSave(r) => serde_json::to_value(r),
             Reply::OauthPeople(r) => serde_json::to_value(r),
+            Reply::OauthSharedClient(r) => serde_json::to_value(r),
+            Reply::OauthToken(r) => serde_json::to_value(r),
             Reply::AgentsJoin(r) => serde_json::to_value(r),
             Reply::AgentsSay(r) => serde_json::to_value(r),
             Reply::AgentsInterrupt(r) => serde_json::to_value(r),
@@ -248,6 +258,8 @@ pub fn call(method: &str, params: Value) -> Result<Option<Call>, String> {
         "oauth.load" => Call::OauthLoad(read(method, params)?),
         "oauth.save" => Call::OauthSave(read(method, params)?),
         "oauth.people" => Call::OauthPeople(read(method, params)?),
+        "oauth.shared_client" => Call::OauthSharedClient(read(method, params)?),
+        "oauth.token" => Call::OauthToken(read(method, params)?),
         "agents.join" => Call::AgentsJoin(read(method, params)?),
         "agents.say" => Call::AgentsSay(read(method, params)?),
         "agents.interrupt" => Call::AgentsInterrupt(read(method, params)?),
@@ -272,6 +284,8 @@ impl Call {
             Call::OauthLoad(_) => "oauth.load",
             Call::OauthSave(_) => "oauth.save",
             Call::OauthPeople(_) => "oauth.people",
+            Call::OauthSharedClient(_) => "oauth.shared_client",
+            Call::OauthToken(_) => "oauth.token",
             Call::AgentsJoin(_) => "agents.join",
             Call::AgentsSay(_) => "agents.say",
             Call::AgentsInterrupt(_) => "agents.interrupt",
@@ -406,7 +420,7 @@ mod tests {
         assert_eq!(&serde_json::to_value(&msg).unwrap(), wire, "{what}: written back as it was read");
     }
 
-    /// Which messages a method's params and result are: every one of the 58, from the same table the node speaks.
+    /// Which messages a method's params and result are: every one of the 62, from the same table the node speaks.
     fn check(method: &str, params: &Value, result: Option<&Value>) -> bool {
         let r = |what: &str| format!("{method} {what}");
         match method {
@@ -498,6 +512,8 @@ mod tests {
             "agents.tool" => same::<AgentsToolRequest>(&r("params"), params),
             "agents.turn" => same::<AgentsTurnRequest>(&r("params"), params),
             "agents.left" => same::<AgentsLeftRequest>(&r("params"), params),
+            "notes.changed" => same::<NotesChangedRequest>(&r("params"), params),
+            "syncs.changed" => same::<SyncsChangedRequest>(&r("params"), params),
             "progress" => same::<ProgressRequest>(&r("params"), params),
             "output" => same::<OutputRequest>(&r("params"), params),
             "done" => same::<DoneRequest>(&r("params"), params),
@@ -560,6 +576,14 @@ mod tests {
                 same::<OauthPeopleRequest>(&r("params"), params);
                 same::<OauthPeopleResponse>(&r("result"), result.expect("an answer"));
             }
+            "oauth.shared_client" => {
+                same::<OauthSharedClientRequest>(&r("params"), params);
+                same::<OauthSharedClientResponse>(&r("result"), result.expect("an answer"));
+            }
+            "oauth.token" => {
+                same::<OauthTokenRequest>(&r("params"), params);
+                same::<OauthTokenResponse>(&r("result"), result.expect("an answer"));
+            }
             "agents.join" => {
                 same::<AgentsJoinRequest>(&r("params"), params);
                 same::<AgentsJoinResponse>(&r("result"), result.expect("an answer"));
@@ -595,7 +619,7 @@ mod tests {
         }
         let known: BTreeSet<String> = REQUESTS.iter().chain(NOTIFICATIONS).map(|m| m.to_string()).collect();
         assert_eq!(seen, known, "one fixture for each method");
-        assert_eq!(known.len(), 58);
+        assert_eq!(known.len(), 62);
     }
 
     #[test]

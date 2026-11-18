@@ -10,6 +10,8 @@ server/traces.py now, over every machine's runs.
 - **Each batch of a running run is a run.events event** (run_event_batches names its seqs): Event.run_events, with
   each text cut to 2 KB, only to the streams whose traces_held names the run or its thread (v1/events.read), never a
   long poll. A finished run's (a backfill's) makes none.
+- **What a running run is doing** (its activity and steps) comes with its events once it changed, rather than in a
+  PATCH a step (VEL-9), and is kept as the run's, as update_run keeps it.
 - **Words are kept from most readers:** a run's text (its prompt, what it wrote and thought, tool inputs and results)
   is for the person whose agent it is (oauth.person_of: up its spawners) and the workspace's owners and admins.
   Everyone else who sees the run's thread gets the shape: kinds, tools, timings, tokens, cost (RunEvent.withheld).
@@ -23,7 +25,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 
 from pointman.v1 import refs_pb2, traces_pb2, traces_service_pb2 as ts, waterfall_pb2
 from google.protobuf import timestamp_pb2
@@ -251,6 +252,17 @@ def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEven
                             (x.w.id, row["channel_id"], rid)).fetchone()[0]
             c.execute("INSERT INTO run_event_batches (event_id, run_id, first_seq, last_seq) VALUES (?, ?, ?, ?)",
                       (eid, rid, new[0].seq, at))
+        doing = {f: getattr(req, f) for f in ("activity", "steps") if req.HasField(f)}
+        if "activity" in doing:
+            doing["activity"] = plain(doing["activity"])
+        if doing:
+            # what it's doing, as PATCH …/runs/{id} says it (VEL-9): while it's going, when it changed; activity_at
+            # moves the channel's rev, so open apps show it. After the event log's lock, as above
+            sets = ", ".join(f"{f} = ?" for f in doing)
+            changed = " OR ".join(f"{f} IS DISTINCT FROM ?" for f in doing)
+            c.execute(f"""UPDATE agent_runs SET {sets}, activity_at = ?
+                          WHERE id = ? AND status IN ('running', 'cancelling') AND ({changed})""",
+                      (*doing.values(), core_db.now(), rid, *doing.values()))
     return ts.AppendRunEventsResponse(last=at)
 
 

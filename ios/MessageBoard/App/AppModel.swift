@@ -39,6 +39,21 @@ enum Route: Hashable {
     case secret(String)                      // by its name (github-token): the vault
 }
 
+#if os(macOS)
+/// A link to a route on the Mac: no page fills the window (MB-737), so it opens the route's panel beside the others.
+/// The iPhone and iPad have a RouteLink of their own (SplitView.swift); a view shared with them pushes with a
+/// NavigationLink there, as it did.
+struct RouteLink<Label: View>: View {
+    let route: Route
+    @ViewBuilder var label: () -> Label
+    @Environment(Navigator.self) private var nav: Navigator?
+
+    var body: some View {
+        Button { nav?.open(route) } label: { label() }
+    }
+}
+#endif
+
 #if os(iOS)
 /// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
 /// threads. Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, thread 5179
@@ -287,6 +302,12 @@ final class AppModel {
     }
     /// how many posts are waiting on you (needsYouCache's, which views don't watch), for Today's badge
     private(set) var needsPosts = 0
+    /// Asked of you (MB-849): agents' questions and requests that @mention you, and posts that name you, oldest first,
+    /// from GET …/asked, the launch and each needs_you.changed. The top of the Inbox's For you, in orange; lower than
+    /// Needs you, so never on its badge. Nil until it's known.
+    private(set) var asked: [NeedsYouItem]?
+    /// set to show the Inbox's For you at Asked of you (Today's Asked ring): the Inbox goes there, then sets it back
+    var showAsked = false
     /// Today's badge (MB-575; James, thread 649 [17188]): what's in its Waiting on you, while Today shows that section.
     /// Core makes that section (its first three cards) and the Needs you ring from the list GET …/needs-you answers and
     /// needs_you.changed brings (docs/dev/today.md), so this is that list's count, the ring's number, moving with the event.
@@ -329,15 +350,22 @@ final class AppModel {
     /// the runs and machine keys the machines' health was last worked out from: run events move the runs
     @ObservationIgnored private var healthRuns: [AgentRun] = []
     @ObservationIgnored private var healthKeys: [MachineKey] = []
+    /// who approved each machine's key, by machine (MB-782: who may change its settings)
+    var machineApprovers: [String: String] = [:]
     /// core sends Needs you itself (needs_you.changed, and its count with each post's): it isn't asked for
     @ObservationIgnored private(set) var needsYouInEvents = false
 
     /// "Moved to james.pointman.network" after following the board to its new address.
     var notice: String?
+    /// why a sign-in link didn't open or finish here (MB-820, MB-832): shown with one Close
+    var signInRefusal: String?
     /// each side thread's root's poster, by root, as the side thread loaded it: its name before its thread has loaded
     var sideRoots: [Int: String] = [:]
     /// the newest agent.updated's agent, as core has it now: an open profile takes it (its voice picked on another device)
     var agentUpdated: BoardV1.Agent?
+    /// the last `job.updated` (a count with it, so the same job twice still shows): a Keep awake page waiting on its change reads that job
+    struct JobTick: Equatable { var id: Int; var count: Int }
+    var jobTick: JobTick?
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
@@ -371,6 +399,8 @@ final class AppModel {
     var archiveAsked: ArchiveAsk?
     /// a task Duplicate of… or Delete… was asked on: its picker or its confirm shows (Support/Projects.swift, MB-576)
     var taskAsked: TaskAsk?
+    /// Link to Task… asked on a post (Support/LinkTask.swift): its picker shows while this is set
+    var linkAsked: LinkTaskAsk?
     /// a pointman://workspace/<name> link to sign in to (the console's Open; openWorkspace(_:), SignInViews.swift)
     var workspaceLink: WorkspaceLink?
     private var following: URL?
@@ -588,10 +618,13 @@ final class AppModel {
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
         }
-        // The Keychain is read off the main thread (MB-739): `loadKeychain` sets the board when it's done, and the
-        // window shows nothing until then. Tests and unpaired launches have nothing to wait for.
+        // The Keychain is read off the main thread (MB-739), from now, not once the main actor gets to it: on 31 Oct the
+        // reads hadn't started 10 s into a launch whose window was stuck (MB-738), and Settings asked first, so it got nil
+        // for the account and read who signed this build on the main thread. `loadKeychain` sets the board when they're
+        // done, and the window shows nothing until then. Tests and unpaired launches have nothing to wait for.
         if PairedBoard.usable, UserDefaults.standard.url(forKey: "serverURL") != nil {
-            Task { await loadKeychain() }
+            let reads = Task.detached(priority: .userInitiated) { await Self.readKeychain() }
+            Task { await loadKeychain(after: reads) }
         } else {
             keychainLoaded = true
         }
@@ -685,12 +718,15 @@ final class AppModel {
 
     /// At launch: reads every item the app keeps (the token, the account, the device key, the trusted machines) once,
     /// off the main thread, so a Keychain prompt waits in the background and the window never does (MB-739).
-    func loadKeychain() async {
+    nonisolated static func readKeychain() async {
         await Keychain.preload(["token", "pointman-account"])
-        await Task.detached(priority: .userInitiated) {
-            DeviceKey.preload()
-            MachineTrust.preload()
-        }.value
+        DeviceKey.preload()
+        MachineTrust.preload()
+    }
+
+    /// Once `reads` (readKeychain) are done: the board, if this device has one.
+    func loadKeychain(after reads: Task<Void, Never>) async {
+        await reads.value
         if api == nil, let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
             api = API(baseURL: url, token: token)
         }
@@ -909,6 +945,7 @@ final class AppModel {
         let before = inboxUnread
         if let inbox = l.inbox, inbox.unread != inboxUnread { inboxUnread = inbox.unread }
         if let n = l.needsYou { keepNeedsYou(n) }
+        if let a = l.asked { keepAsked(a) }
         prefetchLists(inboxChanged: inboxUnread != before)
         keepBoard()
         if let s = l.status {
@@ -1009,6 +1046,7 @@ final class AppModel {
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
                     gaps += 1
                     Task { await loadNeedsRecords() }           // a needs_you.changed may be in the gap
+                    if asked != nil { Task { await loadAsked() } }   // its Asked of you too (MB-849)
                     Task { await loadApprovals() }              // and an approval.created
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     Task { await refreshThemes(force: true) }   // and a themes.updated
@@ -1269,9 +1307,13 @@ final class AppModel {
             if let a = e.approval { keepApproval(a) }
         case "needs_you.changed":
             if let records = e.needsRecords { keepNeedsRecords(records) }
+            if let list = e.asked { keepAsked(list) }
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true
             keepNeedsYou(list)
+        case "job.updated":
+            if let id = e.job?.id { jobTick = JobTick(id: id, count: (jobTick?.count ?? 0) + 1) }
+            return false
         case "run.updated":                                 // the runs behind the machines' health, then on as before
             if let run = e.run {
                 healthRuns.removeAll { $0.id == run.id }
@@ -1358,6 +1400,26 @@ final class AppModel {
     func keepNeedsYou(_ list: [NeedsYouItem]) {
         if list != needsYouCache { needsYouCache = list; needsYouRev += 1 }
         countNeedsYou()
+    }
+
+    /// Asked of you as core sent it (GET …/asked, the launch, or a needs_you.changed).
+    func keepAsked(_ list: [NeedsYouItem]) {
+        if list != asked { asked = list }
+    }
+
+    /// Asked of you from core, once the Inbox is shown (the events keep it after that). A core before MB-849 has no
+    /// such list: nothing's asked apart, so it stays empty.
+    func loadAsked() async {
+        guard let api else { return }
+        let board = boardGeneration
+        do {
+            let list = try await api.asked()
+            guard board == boardGeneration else { return }
+            keepAsked(list)
+        } catch let e as BoardV1.Failure where Self.noRoute(e) {
+            guard board == boardGeneration else { return }
+            keepAsked([])
+        } catch {}
     }
 
     /// The badge: the posts waiting on you, the records, and the approvals, less those marked complete or dismissed here.
@@ -1494,7 +1556,9 @@ final class AppModel {
     /// The post's Needs you item, when it's in your Needs you now (a post's own menu in a thread offers the acts).
     func needsItem(post id: Int) -> NeedsTarget? {
         _ = needsYouRev                                          // redrawn when the list moves (the cache isn't watched)
-        guard needsYouCache?.contains(where: { $0.id == id }) == true, !hidesNeeds(.post(id)) else { return nil }
+        // in Needs you, or in Asked of you (MB-849)
+        guard needsYouCache?.contains(where: { $0.id == id }) == true || asked?.contains(where: { $0.id == id }) == true,
+              !hidesNeeds(.post(id)) else { return nil }
         return .post(id)
     }
 
@@ -1623,15 +1687,6 @@ final class AppModel {
         return read
     }
 
-    /// A followed side thread as its row shows it: none new while it's being marked read here.
-    func shown(_ f: SideFollow) -> SideFollow {
-        guard f.unread > 0, readPending.contains(where: { if case .side(f.root.id, _, _) = $0.target { true } else { false } })
-        else { return f }
-        var read = f
-        read.unread = 0
-        return read
-    }
-
     /// Core's counts for a channel, less what's being marked read here: an event's or a list's, sent before core had it.
     func lessReading(_ c: Channel) -> Channel {
         var out = c
@@ -1753,6 +1808,7 @@ final class AppModel {
         channelCache = [:]
         inboxCache = nil
         needsYouCache = nil
+        asked = nil
         coreRecords = []
         needsRecords = []
         Task { await loadNeedsRecords() }                // asked again now, not when the events next go round
@@ -1821,6 +1877,7 @@ final class AppModel {
             lastStatusAt = Date()
             healthRuns = await runs ?? []
             healthKeys = await keys ?? []
+            machineApprovers = Dictionary(healthKeys.compactMap { k in k.approvedBy.map { (k.machine, $0) } }, uniquingKeysWith: { a, _ in a })
             checkMachines()
         } catch {
             statusError = LoadFailure(error)

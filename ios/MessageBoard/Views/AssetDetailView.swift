@@ -85,16 +85,25 @@ struct AssetDetailView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(asset?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if isCurrent { ToolbarItem(placement: .topBarTrailing) { menu } } }
+        .toolbar {
+            if isCurrent {
+                if let save = Saveable.of(version, api: model.api) {           // the file itself onto the phone (MB-915)
+                    ToolbarItem(placement: .topBarTrailing) { SaveMenu(item: save) }
+                }
+                ToolbarItem(placement: .topBarTrailing) { menu }
+            }
+        }
         .task { await load(); await loadDiscussions() }
         .refreshable { await load(); await loadDiscussions() }
         .task(id: isCurrent ? version?.id : nil) { if isCurrent { loadMedia() } }
         .onChange(of: isCurrent) { _, now in if !now { player.player.pause() } }
         .onDisappear { player.player.pause() }
         .sheet(item: $zoom) { file in
-            let images = gallery.compactMap { m in m.version?.pictureFile.map { GalleryImage(id: m.id, file: $0) } }
+            let images = gallery.compactMap { m in
+                m.version?.pictureFile.map { GalleryImage(id: m.id, file: $0, save: Saveable.of(m.version, api: model.api)) }
+            }
             let here = images.first { $0.file.sha256 == file.sha256 }
-            ZoomGallery(images: here == nil ? [GalleryImage(id: "only", file: file)] : images,
+            ZoomGallery(images: here == nil ? [GalleryImage(id: "only", file: file, save: Saveable.of(version, api: model.api))] : images,
                         start: here?.id ?? "only") { id in if id != here?.id && id != "only" { onShow(id) } }
         }
         .fullScreenCover(item: $fullPage) { url in FullScreenPage(url: url, title: asset?.title ?? "") }
@@ -193,10 +202,10 @@ struct AssetDetailView: View {
                             Button { versionId = ver.id } label: {
                                 VStack(spacing: 1) {
                                     Text("v\(ver.number)").font(.caption.weight(.bold))
-                                    Text(Fmt.ago(ver.createdAt)).font(.system(size: 9))
+                                    Text(Fmt.ago(ver.createdAt)).font(.mono(.caption2))
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
+                                .background(on ? Tone.new : Color.secondary.opacity(0.15), in: Capsule())   // ink's own fill (MB-868)
                                 .foregroundStyle(on ? Tone.ink : Color.primary)
                             }
                             .buttonStyle(.plain)
@@ -209,7 +218,7 @@ struct AssetDetailView: View {
                     } label: {
                         Label("Compare with v\(other.number)", systemImage: "square.split.2x1")
                     }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
                 }
             }
             HStack(spacing: 12) {
@@ -279,7 +288,7 @@ struct AssetDetailView: View {
             HStack(spacing: 8) {
                 if isTimed {
                     Toggle(isOn: $stampTime) {
-                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.caption.monospacedDigit())
+                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.mono(.caption))
                     }
                     .toggleStyle(.button).controlSize(.small)
                 }
@@ -298,7 +307,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
-                .inkButton().controlSize(.small)
+                .inkButton().controlSize(.small).font(.smallControl)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }
@@ -322,13 +331,13 @@ struct AssetDetailView: View {
                                     Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(Fmt.ago(m.createdAt)).font(.caption2).foregroundStyle(.secondary)
+                                Text(Fmt.ago(m.createdAt)).font(.mono(.caption2)).foregroundStyle(.secondary)
                             }
                             Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
                                 .font(.callout).lineLimit(3).multilineTextAlignment(.leading)
                             if m.replyCount > 0 {
                                 Text("\(m.replyCount) \(m.replyCount == 1 ? "reply" : "replies")")
-                                    .font(.caption.weight(.medium)).foregroundStyle(.tint)
+                                    .font(.caption.weight(.medium)).foregroundStyle(Tone.new)
                             }
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -408,7 +417,7 @@ struct AssetDetailView: View {
         Menu {
             ShowInCallItem { CallShow.file(assetId) }       // first while you're in a call (VOICE-16)
             if let link = version?.link {                 // a design: where it lives (Open in Claude)
-                Link(destination: link.url) { Label(link.label, systemImage: "arrow.up.right.square") }
+                Link(destination: link.url) { Label(link.label, systemImage: "arrow.up.right.square") }.tint(Tone.new)
             }
             if let v = version, let main = mainFile(v) {
                 if offline {
@@ -589,15 +598,15 @@ struct NoteRow: View {
                 HStack(spacing: 6) {
                     if let t = note.timecode {
                         Button { onSeek(t) } label: {
-                            Text(Fmt.timecode(t)).font(.caption.monospacedDigit().weight(.semibold))
+                            Text(Fmt.timecode(t)).font(.mono(.caption).weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plain).foregroundStyle(Tone.new)
                     }
                     if let pinIndex {
                         Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
-                            .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
+                            .frame(width: 18, height: 18).background(Tone.new, in: Circle())   // ink's own fill (MB-868)
                     }
                     if let otherVersion {                       // shows the file at that version (MB-660)
                         Button { onVersion() } label: { Text("v\(otherVersion)").font(.caption2).foregroundStyle(Tone.new) }
@@ -625,7 +634,7 @@ struct NoteRow: View {
                         Button { model.openLink(.thread(mid, focus: mid)) } label: {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption2.weight(.medium))
                         }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plain).foregroundStyle(Tone.new)
                     }
                 }
             }

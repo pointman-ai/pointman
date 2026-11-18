@@ -178,6 +178,38 @@ def test_a_runs_node_appends_its_events_in_order_and_once_each(core):
         {"first_seq": 0, "last_seq": 2}, {"first_seq": 3, "last_seq": 3}]  # a live event a batch, of what was new
 
 
+def test_a_running_runs_activity_comes_with_its_events_once_it_changed(core):
+    """VEL-9: a run's later steps ride on the append its node makes anyway, not a PATCH each, and are kept as the
+    run's while it's going."""
+    rid = run(core, status="running")
+
+    def send(seq, kind, **doing):
+        return ok(core["c"].post(f"{WS}/runs/{rid}/events:append", headers=core["mac"],
+                                 json={"events": [{"seq": seq, "kind": kind}], **doing}))
+
+    def now():
+        return sql(core, "SELECT activity, steps, activity_at FROM agent_runs WHERE id = ?", (RUN,))[0]
+
+    send(0, "KIND_PROMPT")
+    assert now() == {"activity": None, "steps": None, "activity_at": None}         # nothing said
+    send(1, "KIND_TOOL_CALL", activity="Reading wake.py", steps=1)
+    first = now()
+    assert (first["activity"], first["steps"]) == ("Reading wake.py", 1) and first["activity_at"]
+    send(2, "KIND_TOOL_RESULT", activity="Reading wake.py", steps=1)
+    assert now()["activity_at"] == first["activity_at"]                          # the same again: nothing written
+    send(3, "KIND_TOOL_CALL", activity="Running the tests", steps=2)
+    assert (now()["activity"], now()["steps"]) == ("Running the tests", 2)
+    assert sorted(r["activity"] for r in sql(core, "SELECT activity FROM run_activity WHERE run_id = ?", (RUN,))) == [
+        "Reading wake.py", "Running the tests"]                                     # its history, as a PATCH keeps it
+    too_long = core["c"].post(f"{WS}/runs/{rid}/events:append", headers=core["mac"],
+                              json={"events": [{"seq": 4, "kind": "KIND_TEXT"}], "activity": "x" * 301})
+    assert "activity" in ok(too_long, 422)["error"]["message"]                     # as PATCH's 300
+
+    sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (RUN,))
+    send(4, "KIND_TURN_END", activity="Posting on the board", steps=3)             # a batch sent after its end
+    assert (now()["activity"], now()["steps"]) == ("Running the tests", 2)
+
+
 def test_a_finished_runs_events_make_no_live_event(core):
     """A backfill's, or a batch sent after its run ended: an app reads it again with GetTrace on run.updated."""
     events = sent(core)

@@ -65,8 +65,8 @@ def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
 
 
 def test_everything_in_needs_you_notifies(env):  # noqa: F811
-    """The two never disagree: each post in a person's Needs you (a decision, a request, an agent's question) is in
-    their inbox marked `alert`."""
+    """The two never disagree: each post in a person's Needs you (a decision) or asked of them (a request, an
+    agent's question: Asked of you's since MB-849) is in their inbox marked `alert`."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     t = start(c, james)
     asked = say(c, scene, t["id"], "@james which model?")
@@ -80,7 +80,9 @@ def test_everything_in_needs_you_notifies(env):  # noqa: F811
     finally:
         conn.close()
     needs = [x["post"]["id"] for x in c.get(f"{W}/needsYou", headers=james).json().get("items", [])]
-    assert {asked["id"], question["id"], request["id"]} <= set(needs) and len(needs) == 4
+    asks = [x["post"]["id"] for x in c.get(f"{W}/asked", headers=james).json().get("items", [])]
+    assert needs == [asked["id"]] and {question["id"], request["id"]} <= set(asks) and len(asks) == 3
+    needs += asks
     got = alerts(c, james)
     assert all(got[p][1] for p in needs), {p: got.get(p) for p in needs}
 

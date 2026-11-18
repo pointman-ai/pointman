@@ -3,6 +3,9 @@
 //! attaching on the listener, a second device taking over, and the node's reports on the typed API. The engine is a
 //! stand-in (a small Python package speaking node/engine's seam), never Silero, Parakeet or Kokoro.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;

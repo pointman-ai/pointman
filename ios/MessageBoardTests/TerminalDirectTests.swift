@@ -17,6 +17,17 @@ import XCTest
 final class TerminalDirectTests: XCTestCase {
     static let key = SymmetricKey(data: Data(0..<32))
 
+    // These dial fakes, so the race lists the LAN addresses and iroh; a build under test lists none otherwise (MB-788).
+    override func setUp() async throws {
+        try await super.setUp()
+        TermAttach.network = { true }
+    }
+
+    override func tearDown() async throws {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
+        try await super.tearDown()
+    }
+
     // MARK: - the attach, as the node has it
 
     /// HKDF-SHA256(key, no salt, "pointman-term-attach-v1"), and HMAC-SHA256 of "app" ‖ node's challenge ‖
@@ -669,6 +680,9 @@ final class TerminalDirectTests: XCTestCase {
     /// `pointman/term/1`, and the app's IrohLink attaching over the stream after its empty first line. Both
     /// bound as IrohPaths binds the app's, n0's nothing: the Minimal preset, a key of its own, no relay listed.
     func testIrohForReal() async throws {
+        #if os(macOS)
+        throw XCTSkip("A real iroh endpoint is a UDP bind past loopback: macOS asks to find devices on local networks (MB-788)")
+        #endif
         func endpoint(_ alpns: [Data]) async throws -> Endpoint {
             let builder = EndpointBuilder()
             builder.applyMinimal()
@@ -1004,6 +1018,53 @@ final class TerminalDirectTests: XCTestCase {
         let end = Date().addingTimeInterval(seconds)
         while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
     }
+
+    // MB-788: a harness dials 127.0.0.1 and core only; the shipped app is unchanged.
+    func testOnlyTheSignedPointmanAppReachesBeyondThisMac() {
+        let team = "ABCDE12345"
+        XCTAssertTrue(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: team), "Pointman")
+        XCTAssertTrue(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macDev, underTests: false, team: team), "its Debug build")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: true, team: team), "tests, any id")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: nil), "ad hoc")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: PairedBoard.macApp, underTests: false, team: ""), "ad hoc")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: "ai.aurelio.keyssmoke.app.56ddbb2c", underTests: false, team: team), "keys-smoke")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: "ai.aurelio.renderbench.app.1234", underTests: false, team: team), "the bench")
+        XCTAssertFalse(DirectNetwork.usesTheNetwork(bundle: nil, underTests: false, team: team))
+        #if os(macOS)
+        XCTAssertFalse(DirectNetwork.reachesBeyondThisMac, "this test host")
+        #endif
+    }
+
+    func testAHarnessDialsLoopbackAddressesOnly() {
+        XCTAssertTrue(DirectInfo.isLoopback("127.0.0.1"))
+        XCTAssertTrue(DirectInfo.isLoopback("[::1]"))
+        XCTAssertFalse(DirectInfo.isLoopback("192.168.1.20"))
+        XCTAssertFalse(DirectInfo.isLoopback("fd7a::1"))
+    }
+
+    #if os(macOS)
+    func testATestBuildListsNoLanPlaceUnlessATestSaysSo() {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
+        XCTAssertFalse(TermAttach.network(), "fails closed under tests")
+        TermAttach.network = { true }
+    }
+    #endif
+
+    func testRaceWithoutTheNetworkTriesNeitherALanAddressNorIroh() async {
+        let dialed = NSLock()
+        nonisolated(unsafe) var hosts: [String] = []
+        let info = DirectInfo(port: 7744, addrs: ["192.168.1.20", "fd7a::1"], iroh: "ab", relay: nil)
+        let won = await TermAttach.race(info, id: "term_1", key: TermAttach.key(Self.key), mine: [], dial: { url in
+            dialed.withLock { hosts.append(url.host ?? "") }
+            return FakePath(host: url.host ?? "", node: .refuses, key: Self.key, terminal: "term_1")
+        }, iroh: { _, _ in
+            dialed.withLock { hosts.append("iroh") }
+            throw TerminalProblem("no")
+        }, network: false)
+        XCTAssertNil(won)
+        XCTAssertEqual(dialed.withLock { hosts }, [], "nothing dialed beyond this Mac")
+    }
+
 }
 
 private extension Data {

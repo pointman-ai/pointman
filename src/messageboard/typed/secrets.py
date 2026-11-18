@@ -13,7 +13,7 @@ import anyio
 
 from pointman.v1 import common_pb2, refs_pb2, secrets_pb2, secrets_service_pb2
 
-from ..server import board, db, names as core_names, secret_requests, vault
+from ..server import board, db, names as core_names, oauth, secret_requests, vault
 from ..server.v1 import secrets as v1_sec
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
@@ -83,6 +83,13 @@ def handle(c, ref) -> str:
     return h
 
 
+def pane_into(out: secrets_pb2.SignIn, pane: dict | None) -> None:
+    """A sign-in's pane to sign in in (EXT-156), {open, target}, onto its SignIn."""
+    if pane:
+        out.pane.open = pane["open"]
+        out.pane.target.update(pane.get("target") or {})
+
+
 def sign_in_pb(q) -> secrets_pb2.SignIn:
     out = SignIn(state=value(SignIn.State, q.state, "STATE_"), waits=q.waits)
     if q.id:
@@ -90,12 +97,13 @@ def sign_in_pb(q) -> secrets_pb2.SignIn:
     if q.job:
         out.job.id = q.job
     for name, field in (("url", "url"), ("prompt", "prompt"), ("code", "code"), ("item", "secret"),
-                        ("version", "version"), ("error", "error")):
+                        ("version", "version"), ("error", "error"), ("note", "note")):
         if getattr(q, name) is not None:
             if field == "secret":
                 out.secret.name = q.item
             else:
                 setattr(out, field, getattr(q, name))
+    pane_into(out, q.pane)
     return out
 
 
@@ -170,7 +178,10 @@ def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
     the vault already, a decision for whoever stored it)."""
     try:
         with db.transaction(x.c):
-            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id))
+            fields = [{"name": f.name, "plain": f.plain, "optional": f.optional,
+                       **({"title": f.title} if f.HasField("title") else {})} for f in req.fields]
+            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id),
+                                          fields)
             board.in_thread(x.c, x.p.member_id, mid, "posting")
             stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
     except board.BoardError as e:
@@ -210,6 +221,18 @@ def GetSignIn(req: secrets_service_pb2.GetSignInRequest, x: Call):
 def AnswerSignIn(req: secrets_service_pb2.AnswerSignInRequest, x: Call):
     q = v1_sec.sign_in_code(req.sign_in.id, checked(ExtensionSignInCode, code=req.code), w=x.w, p=x.p, c=x.c)
     return secrets_service_pb2.AnswerSignInResponse(sign_in=sign_in_pb(q))
+
+
+def CheckSignIn(req: secrets_service_pb2.CheckSignInRequest, x: Call):
+    v1_sec.check_sign_in(req.hash, w=x.w, p=x.p, c=x.c)
+    return secrets_service_pb2.CheckSignInResponse()
+
+
+async def FinishSignIn(req: secrets_service_pb2.FinishSignInRequest, x: Call):
+    """Its node's job, once it's done or for oauth.CALLBACK_WAIT seconds, as the callback page used to wait (MB-820)."""
+    rid, sid = v1_sec.finish_sign_in(req.token, w=x.w, p=x.p, c=x.c)
+    await finished(x, rid, oauth.CALLBACK_WAIT)
+    return secrets_service_pb2.FinishSignInResponse(sign_in=sign_in_pb(v1_sec.finished_sign_in(x.c, rid, sid)))
 
 
 # ---------------------------------------------------------------- on the caller's own machine (TYPES-14)
@@ -503,4 +526,4 @@ IMPLS = {**{f"SecretService.{fn.__name__}": fn
             for fn in (ListSecrets, GetSecret, UpdateSecret, RevokeSecret, RevealSecret, AskSecret, ShareSecret,
                        StoreSecret, SaveSecret, UseSecret)},
          **{f"SecretVersionService.{fn.__name__}": fn for fn in (CreateSecretVersion, SealSecretVersion)},
-         **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn)}}
+         **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn, FinishSignIn, CheckSignIn)}}

@@ -13,6 +13,8 @@ struct ThreadView: View {
     @Environment(\.inPanel) private var inPanel
     /// the panel's strip shows all the time (`app.panes.bar`): it has the title, so the thread needn't
     @Environment(\.panelBar) private var bar
+    /// the window's toolbar has the thread's More menu, over this view (ThreadMenuAbove): the view only says what's in it
+    @Environment(\.threadMenuAbove) private var menuAbove
     let threadId: Int
     var focus: Int?
     /// what the thread is about, above its posts in place of its title bar: an item's task card
@@ -71,6 +73,8 @@ struct ThreadView: View {
     @State private var dropping = false
     /// the post picked with the keyboard, while the posts have the keys (PostKeys.swift)
     @State private var selected: Int?
+    /// the item h/l have ringed on it (PostItems, MB-682): its id; nil, the post itself
+    @State private var ringed: String?
     /// a jump here (PostJumps, a quote's click, the post it opened at): the post and the ask, the post it landed on (marked
     /// until you scroll it away, pick another or reply) and its flash, and the last ask whose post wasn't in the main stream
     @State private var landing = JumpLanding()
@@ -109,6 +113,8 @@ struct ThreadView: View {
     @State private var stack = 0
     /// the posts' room in the panel, under its title and over the reply box: a short thread fills it (`page`)
     @State private var room: CGFloat = 0
+    /// a moment after core's first answer: from then on a post from someone else never moves the view (MB-854)
+    @State private var opened = false
     /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
     @State private var loadedThrough: Int?
@@ -130,11 +136,20 @@ struct ThreadView: View {
     /// time a resize fell from 1.2-1.3 s to 0.75 s (thread 1018 [10086]). On the iPhone it's still PostEntry.window.
     private static let window = 40
 
+    /// Up to this many posts are drawn all at once, in a plain stack, rather than lazily (VEL-17). A lazy stack places
+    /// the posts it hasn't drawn by an estimate from those it has, and a few posts of very different heights threw it out
+    /// by thousands of points: two posts with a picture then three lines opened at the top, went to the end with no row
+    /// drawn, and checkDrawn started the stack over 250 ms later (0.45 s an open where 0.07 s draws it, the Air's
+    /// render-bench); opened at the end, two tall posts then three short ones put the end past the posts and drew none.
+    /// A few posts drawn at once cost little, and their stack knows its height, so the thread opens at its real end.
+    private static let eager = 8
+
     /// the thread itself; `body` adds what keeps it current (in two parts, so it type-checks in time)
     private var page: some View {
         ScrollViewReader { proxy in
+            let eager = shownPosts(from: start).count <= Self.eager
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                PostsStack(eager: eager) {
                     if let lead { lead }
                     if let sync = thread?.sync { syncNotice(sync) }
                     let start = start
@@ -152,6 +167,7 @@ struct ThreadView: View {
                                       highlighted: m.id == landed, landed: m.id == landed, pulse: pulse && m.id == landed,
                                       selected: postsFocused && m.id == selected,
                                       reacting: reacting && postsFocused && m.id == selected,
+                                      ring: postsFocused && m.id == selected ? ringed : nil,
                                       threadTask: thread?.task?.id,
                                       onQuote: { id in go(to: id) },
                                       onSide: { openSide(m) },
@@ -181,20 +197,26 @@ struct ThreadView: View {
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
                                     onEdit: { edit(post) },
-                                    onDelete: { _ = model.unqueue(post.id, in: threadId) })
+                                    onDelete: { model.discard(post.id, in: threadId) })
                     }
                     Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
-                        .onAppear { endShown = true }
+                        .onAppear { if !eager { endShown = true } }        // drawn at once, it's in view by geometry (below)
                         .onDisappear { endShown = false }
                 }
                 // where a short thread sits: at the bottom, as tall as the room it has, so it's clicked where it's drawn.
                 // Put there by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top
                 // (James, thread 1018 [10811]): clicks on its lower posts did nothing, and higher up they acted on what
-                // was drawn further down. Not where it opens: at the newest post, followsNewest scrolls there (an
-                // anchor at the bottom of the stack's estimate drew no rows, macaudit's harness, 9175 [9280])
+                // was drawn further down.
                 .frame(minHeight: focus == nil && lead == nil ? room : nil, alignment: .bottom)
                 .id(stack)
             }
+            // where a few posts open: at their end, so the first frame draws the newest (VEL-17). Only a stack drawn at once:
+            // a lazy one's end is its estimate's, and there the anchor drew no rows (9175 [9280]; keys-smoke, two tall
+            // posts then three short), so followsNewest takes a long thread to its end
+            .defaultScrollAnchor(eager && focus == nil && lead == nil ? .bottom : nil, for: .initialOffset)
+            .onScrollGeometryChange(for: Bool.self) { g in        // a stack drawn at once: its end in view (readToEnd)
+                g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 9
+            } action: { _, now in if eager { endShown = now } }
             .onScrollGeometryChange(for: CGFloat.self) { g in
                 max(0, g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(.down)
             } action: { _, now in room = now }
@@ -235,12 +257,7 @@ struct ThreadView: View {
                 }
                 if !Task.isCancelled { land(post) }
             }
-            .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
-                if let jump, jump.thread == threadId { go(to: jump.inThread) }
-            }
-            .onChange(of: ThreadOpens.shared.latest) { _, open in    // opened again while it's open (its row in the list)
-                if let open, open.thread == threadId, open.root == nil { reopened(open) }
-            }
+            .modifier(OpenAsks(threadId: threadId, go: { go(to: $0) }, reopened: { reopened($0) }))
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
                     try? await Task.sleep(for: .milliseconds(300))
@@ -249,7 +266,8 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
-            .followsNewest($following, newest: posts.last?.id, proxy: proxy)
+            .followsNewest($following, newest: posts.last?.id, mine: model.me != nil && posts.last?.author?.id == model.me?.id,
+                          opening: !opened, proxy: proxy)
             .onChange(of: firstUnread) { _, now in if now != nil, focus == nil { following = false } }   // it opens there
             .onChange(of: selected) { _, now in if landed != nil, now != landed { unland() } }   // you picked another
             .onChange(of: following) { _, now in if now { keepWindow() } }
@@ -271,7 +289,8 @@ struct ThreadView: View {
                 postsFocused = true
                 if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
             }
-            .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
+            .onChange(of: postsFocused) { _, now in if !now { reacting = false; ringed = nil } }
+            .onChange(of: selected) { _, _ in ringed = nil }        // the ring is the picked post's
             .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘J
                 if note.object as? ThreadCommand == .jumpToLatest, nav?.thread == threadId {
                     landing.post = nil                      // a jump still placing itself stops
@@ -300,7 +319,7 @@ struct ThreadView: View {
                                  sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
                                  onEditLast: {
                                      editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
-                                 }, sendsWhileUploading: true) {
+                                 }, onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) {
                             guard let id = send() else { return }
                             unland()
                             Task {
@@ -332,8 +351,11 @@ struct ThreadView: View {
         }
         .modifier(ThreadWindowTitle(on: !inPanel, title: title ?? thread?.title ?? "Thread",
                                     subtitle: model.channels.first { $0.id == thread?.channelId }?.title ?? ""))
+        .preference(key: ThreadMenuKey.self, value: inPanel || !menuAbove ? nil
+                    : ThreadMoreItems(thread: threadId, channel: thread?.channelId, rename: mine && lead == nil && archive == nil,
+                                      archived: thread != nil && lead == nil ? archive != nil : nil, syncs: thread?.sync != nil))
         .toolbar {
-            if !inPanel { ToolbarItem {
+            if !inPanel && !menuAbove { ToolbarItem {
                 Menu {
                     Button("Copy Link") {
                         Pasteboard.copy(PostActions.thread(threadId))
@@ -402,6 +424,8 @@ struct ThreadView: View {
             case .startCall:                                // ⇧⌘H's picker, under the title bar's Call (VOICE-16)
                 if archive != nil { model.notice = "Unarchive the thread to start a call in it" }
                 else if lead == nil { callPicking = true } else { CallStartAsks.shared.asked = CallStartAsk(thread: threadId) }
+            case .stopSync:                                 // the More menu over the thread (ThreadMenuAbove)
+                if let sync = thread?.sync { Task { await stopSync(sync) } }
             case .attach, .jumpToLatest, .markRead:
                 break                                   // the composer, the scroll view and the list
             }
@@ -483,6 +507,7 @@ struct ThreadView: View {
             try? await Task.sleep(for: wait)
             guard shown, !posts.isEmpty, drawn.ids.isEmpty, drawn.rebuilds < 3 else { return }
             drawn.rebuilds += 1
+            DrawnRows.restarts += 1
             stack += 1
         }
     }
@@ -524,7 +549,7 @@ struct ThreadView: View {
             // a call here (VOICE-16, CallStart.swift): Call and its picker, Join, or the call's time; not in an archived one
             if archive == nil || CallButtonState(thread: threadId, calls: model.callPlace) != .start {
                 CallButton(thread: threadId, posts: posts, picking: $callPicking)
-                    .buttonStyle(.bordered).controlSize(.small).fixedSize()
+                    .buttonStyle(.bordered).controlSize(.small).font(.smallControl).fixedSize()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -537,7 +562,7 @@ struct ThreadView: View {
     private func titleWords(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !(inPanel && bar == .always) {                    // a strip that's always there has it
-                Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
+                Text(t.title).font(.title2.bold()).tracking(TypeStyle.title2.kern).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
             }
             // each piece whole, onto the next line where they don't fit: as separate texts in a narrow panel each wrapped
             // on its own ("board-" over "eng", "13" over "replies"). (One line cut short would hold the window wider:
@@ -609,7 +634,7 @@ struct ThreadView: View {
         } label: {
             Label("Show \(min(start, Self.window)) earlier posts", systemImage: "arrow.up")
         }
-        .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+        .font(.footnote.weight(.semibold)).foregroundStyle(Tone.new)
         .buttonStyle(.plain).clickable()
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
@@ -637,7 +662,7 @@ struct ThreadView: View {
             Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Auto-synced from the Mac").font(.callout.weight(.semibold))
-                Text(sync.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                Text(sync.path).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                     .textSelection(.enabled)
             }
             Spacer()
@@ -645,9 +670,9 @@ struct ThreadView: View {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (sync.path as NSString).expandingTildeInPath)])
                 }
-                .controlSize(.small)
+                .controlSize(.small).font(.smallControl)
             }
-            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
+            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small).font(.smallControl)
         }
         .padding(10)
         .statusCard(Tone.working)
@@ -672,6 +697,8 @@ struct ThreadView: View {
     /// post that must show isn't in them (the one you were sent to, the first unread; ThreadPages.swift).
     private func load() async {
         guard let api = model.api else { return }
+        // what came since the cache is part of opening it: it doesn't stop followsNewest (offline too: the cache is all)
+        defer { if !opened { Task { try? await Task.sleep(for: .seconds(1)); opened = true } } }
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
             let runEvents = model.liveRuns[threadId]   // and runs that started or ended meanwhile (LiveRuns)
@@ -808,7 +835,7 @@ struct ThreadView: View {
     }
 
     /// The keys while a post is selected (Slack's): move, react, edit, delete, reply, copy, leave, each
-    /// keys.toml's post.* with yours over them.
+    /// keys.toml's post.* with yours over them; h/l ring its items, ↩ opening the ringed one and Esc letting it go (MB-682).
     private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
         let ids = posts.map(\.id)
         guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
@@ -816,6 +843,13 @@ struct ThreadView: View {
             reacting = false
             selected = id
             if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
+            return .handled
+        }
+        if ringed != nil, press.modifiers.isEmpty, press.key == .return || press.key == .escape {
+            // the ring's ↩ and Esc, whatever the post's own keys: open the ringed item as a click would, or back to the post
+            if press.key == .return, let item = items(of: m).first(where: { $0.id == ringed }) { open(item) }
+            else { PostRing.say("Back to the post") }
+            ringed = nil
             return .handled
         }
         let plain = !press.modifiers.contains(.command)                  // menu shortcuts go through
@@ -835,6 +869,7 @@ struct ThreadView: View {
             return plain ? cardKey(press, m) : .ignored
         }
         PostKeys.took(id, in: threadId)
+        if selected == nil, PostKeys.picksFirst(id) { return select(ids.last) }   // none picked (Esc from the box): the newest first
         if PinKeys.press(id, m, model: model) { return .handled }       // ⇧P, ⌥⇧P: pin it (MB-624)
         if ShowInCallKeys.press(id, m, model: model) { return .handled } // C: show it in your call (VOICE-16)
         if FoldKeys.press(id, m, model: model) { return .handled }       // z: open its folded files (MB-685)
@@ -847,14 +882,27 @@ struct ThreadView: View {
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))
         case "post.first": return select(ids.first)
         case "post.last": return select(ids.last)
-        case "post.react": reacting = true
+        case "post.react": reacting = true; ringed = nil
         case "post.edit":
             if mine { editing = m } else { model.notice = "You can only edit your own posts" }
         case "post.delete":
             if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
+        case "post.open_side":                          // ↩: its side thread to read, else one started (MB-682)
+            openSide(m, typing: m.side == nil && m.sideOf == nil)
         case "post.reply": openSide(m)
         case "post.quote":
             if m.sideOf == nil { quoteInThread(m) } else { openSide(m) }
+        case "post.item_next", "post.item_previous":    // h/l: the ring on to its next item, or the one before (MB-682)
+            let all = items(of: m)
+            guard let item = PostItems.step(all, from: ringed, by: id == "post.item_next" ? 1 : -1) else {
+                model.notice = "That post has nothing to open"
+                return .handled
+            }
+            ringed = item.id
+            if item.kind == .words, PostShape.isLong(m.body), !OpenPosts.shared.isOpen(m.id), landed != m.id {
+                withAnimation(.snappy(duration: 0.2)) { OpenPosts.shared.toggle(m.id) }    // its words, shown more
+            }
+            PostRing.say(PostItems.said(item, in: all))
         case "post.follow": Task { await toggleFollow(m) }
         case "post.copy_link":
             Pasteboard.copy(PostActions.link(m))
@@ -869,6 +917,7 @@ struct ThreadView: View {
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.link_task": model.askLinkTask(m)       // Link to Task… (MB-536)
         case "post.workflow":                           // its first workflow, as its chip opens it (MB-657)
             if let link = WorkflowRefs.links(in: MessageText.attributed(m.body)).first { openURL(link) }
             else { model.notice = "That post doesn't link a workflow" }
@@ -944,10 +993,35 @@ struct ThreadView: View {
 
     // MARK: replies (Support/Replies.swift)
 
-    /// A post's side thread, beside the thread, its reply box ready (Reply, Return, the line under a root).
-    private func openSide(_ m: Message) {
+    /// A post's side thread, beside the thread (Reply, Return, the line under a root): `typing`, its reply box ready; else
+    /// its posts with the keys, to read (Return on a post that has one: MB-682).
+    private func openSide(_ m: Message, typing: Bool = true) {
         postsFocused = false
-        SideThreads.open(SideRef(thread: threadId, root: Replies.root(of: m)))
+        SideThreads.open(SideRef(thread: threadId, root: Replies.root(of: m)), typing: typing, reading: !typing)
+    }
+
+    /// Esc in the reply box (MB-682, James, thread 5179 [23634]): the posts take the keys with none picked, the draft kept;
+    /// k or ↑ then picks the newest.
+    private func toPostsUnpicked() {
+        reacting = false
+        selected = nil
+        ringed = nil
+        postsFocused = true
+    }
+
+    /// The selected post's items, as h/l ring them: its face where its row draws one (not under its last by the same person).
+    private func items(of m: Message) -> [PostItem] {
+        let shown = shownPosts(from: start), i = shown.firstIndex { $0.id == m.id }
+        let face = PostEntry.showsHeader(m, after: i.flatMap { $0 > 0 ? shown[$0 - 1] : nil }, firstUnread: firstUnread)
+        return PostItems.of(m, threadTask: thread?.task?.id, face: face, model: model)
+    }
+
+    /// ↩ on a ringed item: what a click on it does (a task's card gives its Posts the keys, as T does).
+    private func open(_ item: PostItem) {
+        if let route = item.route { nav?.open(route); return }
+        guard let url = item.url else { return }
+        if case .item? = AppModel.route(for: url) { nav?.cardKeys = true }
+        openURL(url)
     }
 
     /// Quote in Thread: the reply box answers the post in the main stream, its quote over the box.
@@ -1123,6 +1197,66 @@ private struct ThreadWindowTitle: ViewModifier {
     }
 }
 
+/// The thread's More menu in the window's toolbar, over a single thread (PanelBody). A thread's view is a new one for
+/// each thread (`.id(thread)`), and while the menu was in it, every open made the toolbar's content again and AppKit
+/// laid the toolbar out again: about a fifth of the main thread's time in an open (VEL-2). Over it, the item stays and
+/// only its menu changes; the thread says what's in it (ThreadMoreItems) and does Rename and Stop Auto-Sync itself.
+struct ThreadMenuAbove: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.inPanel) private var inPanel
+    @State private var items: ThreadMoreItems?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.threadMenuAbove, true)
+            .onPreferenceChange(ThreadMenuKey.self) { now in MainActor.assumeIsolated { items = now } }
+            .toolbar {
+                if !inPanel { ToolbarItem { menu } }
+            }
+    }
+
+    private var menu: some View {
+        Menu {
+            if let items {
+                Button("Copy Link") {
+                    Pasteboard.copy(PostActions.thread(items.thread))
+                    model.notice = "Copied the thread's link"
+                }
+                if items.rename {                           // an item's thread keeps its ref and title
+                    Button("Rename…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.rename) }
+                }
+                ArchiveItem(thread: items.thread, channel: items.channel, archived: items.archived)     // MB-638
+                if items.syncs {
+                    Divider()
+                    Button("Stop Auto-Sync", role: .destructive) {
+                        NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.stopSync)
+                    }
+                }
+            }
+        } label: { Label("More", systemImage: "ellipsis.circle") }
+    }
+}
+
+/// What the More menu over a thread offers, from the thread: Rename while it's yours and open, Archive or Unarchive
+/// once that's known, Stop Auto-Sync while it syncs.
+struct ThreadMoreItems: Equatable {
+    let thread: Int
+    let channel: Int?
+    let rename: Bool
+    let archived: Bool?
+    let syncs: Bool
+}
+
+private struct ThreadMenuKey: PreferenceKey {
+    static let defaultValue: ThreadMoreItems? = nil
+    static func reduce(value: inout ThreadMoreItems?, nextValue: () -> ThreadMoreItems?) { value = value ?? nextValue() }
+}
+
+extension EnvironmentValues {
+    /// the thread's More menu is in the window's toolbar over this view (ThreadMenuAbove), not the thread's own
+    @Entry var threadMenuAbove = false
+}
+
 /// What Add to Chat picked on the page above the thread (PagePane), into the reply, with the reply
 /// box taking the keys and its caret after it.
 private struct PageAdditions: ViewModifier {
@@ -1224,6 +1358,25 @@ struct MessageAttachmentsView: View {
     }
 }
 
+/// The asks to jump to a post or open a thread, watched in a modifier of their own (VEL-2): read in ThreadView's scroll
+/// view, each click on a thread (an open ask) evaluated the open thread's scroll view again, just before the new thread
+/// took its place.
+private struct OpenAsks: ViewModifier {
+    let threadId: Int
+    let go: (Int) -> Void
+    let reopened: (ThreadOpen) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
+                if let jump, jump.thread == threadId { go(jump.inThread) }
+            }
+            .onChange(of: ThreadOpens.shared.latest) { _, open in    // opened again while it's open (its row in the list)
+                if let open, open.thread == threadId, open.root == nil { reopened(open) }
+            }
+    }
+}
+
 /// A post in a thread with what goes above it: a day divider, the new-posts line, what happened just before it.
 /// Drawn again only when what it shows changes, as on the iPhone (ThreadPostRow there, e907440f): the lazy stack
 /// asks for its rows again as it lays them out (a resize, a zoom), and each row's actions were new closures every
@@ -1238,6 +1391,8 @@ private struct ThreadPostRow: View, Equatable {
     let pulse: Bool
     let selected: Bool
     let reacting: Bool
+    /// the item h/l have ringed on it (MB-682)
+    let ring: String?
     /// the task the thread is about: its replies about it leave their chip off
     let threadTask: String?
     let onQuote: (Int) -> Void
@@ -1253,7 +1408,7 @@ private struct ThreadPostRow: View, Equatable {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
             && a.landed == b.landed && a.pulse == b.pulse && a.selected == b.selected && a.reacting == b.reacting
-            && a.threadTask == b.threadTask && a.happened.map(\.id) == b.happened.map(\.id)
+            && a.ring == b.ring && a.threadTask == b.threadTask && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
     var body: some View {
@@ -1265,7 +1420,7 @@ private struct ThreadPostRow: View, Equatable {
             MessageRow(message: m, showHeader: row.showHeader, highlighted: highlighted, selected: selected,
                        quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
                        onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask, ring: ring)
                 .landedMark(landed && !selected, pulse: pulse)
                 .overlay(alignment: .bottomTrailing) {
                     if reacting { ReactKeysHint().padding(.trailing, 16) }
@@ -1274,8 +1429,24 @@ private struct ThreadPostRow: View, Equatable {
     }
 }
 
+/// A thread's posts one under another: all drawn at once (`eager`, a few), or lazily as the view reaches them.
+private struct PostsStack<Content: View>: View {
+    let eager: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if eager {
+            VStack(alignment: .leading, spacing: 0) { content }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) { content }
+        }
+    }
+}
+
 /// A thread's post rows on screen, and how often its lazy stack was started over for drawing none (ThreadView.checkDrawn).
 final class DrawnRows {
     var ids = Set<Int>()
     var rebuilds = 0
+    /// every thread's restarts since launch (keys-smoke's newest check: an open that comes up blank starts one)
+    @MainActor static var restarts = 0
 }

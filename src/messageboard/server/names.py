@@ -99,7 +99,7 @@ def _names(c, kind: str, ns, ws: int | None = None) -> dict[int, str]:
                                           (*ns, *args))}
 
 
-def _ids(c, kind: str, names, ws: int | None = None) -> dict[str, int]:
+def _ids(c, kind: str, names, ws: int | None = None, strict: bool = True) -> dict[str, int]:
     from . import answer
     _, table, col = KINDS[kind]
     want = {n: _clean(kind, n) for n in names if n}
@@ -113,10 +113,11 @@ def _ids(c, kind: str, names, ws: int | None = None) -> dict[str, int]:
                                                     f"({','.join('?' * len(vals))}){scope}", (*vals, *args)))
         if known is not None:
             known.update(have)
-    for given, clean in want.items():
-        if clean not in have:
-            raise NotFound(kind, given)
-    return {given: have[clean] for given, clean in want.items()}
+    if strict:
+        for given, clean in want.items():
+            if clean not in have:
+                raise NotFound(kind, given)
+    return {given: have[clean] for given, clean in want.items() if clean in have}
 
 
 # ---------------------------------------------------------------- a reference: its number
@@ -151,17 +152,18 @@ def secret_names(c, ws: int, ids) -> dict[int, str]:
     return _names(c, "secret", ids, ws)
 
 
-def member_ids(c, names) -> dict[str, int]:
-    """{name as given: number}; NotFound for the first that names nobody."""
-    return _ids(c, "member", names)
-
-
 def machine_ids(c, names) -> dict[str, int]:
     return _ids(c, "machine", names)
 
 
 def secret_ids(c, ws: int, names) -> dict[str, int]:
     return _ids(c, "secret", names, ws)
+
+
+def found_ids(c, kind: str, names, ws: int | None = None) -> dict[str, int]:
+    """{name as given: number} for those of `names` there are (a member, a machine, or a secret of workspace ws), in
+    one statement: the others are left out, not NotFound."""
+    return _ids(c, kind, names, ws, strict=False)
 
 
 # ---------------------------------------------------------------- the stores' own

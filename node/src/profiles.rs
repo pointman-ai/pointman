@@ -447,6 +447,7 @@ mod tests {
         assert!(parse_notes(Some(&serde_json::json!(["x"]))).unwrap_err().contains("notes"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn paths_stay_inside_the_package() {
         let dir = scratch("inside");

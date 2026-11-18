@@ -22,12 +22,12 @@
 //!   and an older `pointman` without `hook` (or none at all) mustn't.
 
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
+use crate::ipc::blocking::UnixStream;
 use crate::socketwire;
 use crate::types::pointman::node::v1::SocketSessionReportRequest;
 
@@ -138,6 +138,7 @@ fn parent_and_name(pid: u32) -> Option<(u32, String)> {
 }
 
 /// Claude Code's pid: the hook's parent, or the parent's parent when that's the shell running the command.
+#[cfg(unix)]
 fn claude_pid() -> Option<u32> {
     let parent = std::os::unix::process::parent_id();
     match parent_and_name(parent) {
@@ -147,6 +148,12 @@ fn claude_pid() -> Option<u32> {
         Some(_) => Some(parent),
         None => None,
     }
+}
+
+/// Windows: a process's parent isn't read yet (MB-358), so no pid, as when it can't be read.
+#[cfg(windows)]
+fn claude_pid() -> Option<u32> {
+    None
 }
 
 /// stdin, read whole (up to [`MAX_STDIN`]) within `within`; None when it took longer.
@@ -477,6 +484,7 @@ mod tests {
         assert!(merge(&mut odd, &ours).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_hook_sends_one_line_and_waits_for_the_answer() {
         let dir = std::env::temp_dir().join(format!("pointman-hook-{}", std::process::id()));
@@ -517,6 +525,7 @@ mod tests {
         assert_eq!(one_line(&"x".repeat(10), 5), "xxxx…");
     }
 
+    #[cfg(unix)]
     #[test]
     fn this_process_has_a_parent_with_a_name() {
         let (ppid, name) = parent_and_name(std::process::id()).unwrap();

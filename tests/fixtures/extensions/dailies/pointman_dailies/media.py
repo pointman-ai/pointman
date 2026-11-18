@@ -358,7 +358,7 @@ def build_file(src: Path, progress: Progress, work: Path | None = None) -> Build
             print(f"as_is {src.name}: no playable copy ({e}); sharing the original alone", file=sys.stderr, flush=True)
     if work is not None and src.suffix.lower() == ".pdf":
         # a PDF is posted as it is anyway (a document's file is the original, plus a page's thumb), so
-        # as_is costs it nothing, and as "other" the apps couldn't show it (James, thread 649 [4352]: the W-9)
+        # as_is costs it nothing, and as "other" the apps couldn't show it
         doc = build_document(src, work, progress)
         return Build("document", doc.files, {**doc.meta, "as_is": True})
     progress("file", None)

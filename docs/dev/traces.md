@@ -44,6 +44,10 @@ deleted takes its events, their words, its log's row and its summary with it.
 - **In order, once each.** A batch follows on from the run's last seq + 1. One that starts later is refused with 409,
   whose error carries `last`. A seq core has keeps its first copy, so a retry is safe. Gaps or disorder inside a
   batch are 422. Each answer says the run's `last`.
+- **What it's doing.** A batch can carry the run's `activity` and `steps`, read from the same log lines, once they
+  changed: kept as the run's while it's going, as `PATCH /v1/node/runs/{id}` keeps them. The node sends a traced run's
+  first step by PATCH, at once, and its later ones this way, not a call each (VEL-9). A batch waits 2 s from its first
+  event for more.
 - **A log** is uploaded first (CreateUpload, the bytes, CompleteUpload: nodes may), then named by its sha256. Only
   bytes this workspace has are taken. A run's log isn't garbage-collected (`db.blob_in_use`).
 - **Whose words.** A run's prompt, text, thinking, tool inputs and results are for the person whose agent it is

@@ -100,6 +100,8 @@ pub struct ChannelArgs {
     #[arg(long, default_value = channel::NAME, hide_default_value = true,
           help = "the name it has in Claude Code's MCP config (default message-board-channel)")]
     pub name: String,
+    #[arg(long, help = "the node's socket, told each post's thread (default this machine's node)")]
+    pub socket: Option<PathBuf>,
 }
 
 // ---------------------------------------------------------------- agent.toml
@@ -620,6 +622,7 @@ fn build(cfg: &Setup, src: &Path, rel: &str, root: &Path, work: &Path, report: b
     }
 }
 
+#[cfg(unix)]
 fn check_disk(dir: &Path, min_free_gb: f64) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
@@ -635,6 +638,12 @@ fn check_disk(dir: &Path, min_free_gb: f64) -> Result<()> {
             py_g(min_free_gb)
         );
     }
+    Ok(())
+}
+
+/// Windows: free space isn't checked yet (MB-358), as when it can't be read.
+#[cfg(windows)]
+fn check_disk(_dir: &Path, _min_free_gb: f64) -> Result<()> {
     Ok(())
 }
 
@@ -1110,7 +1119,8 @@ fn py_repr(v: &Value) -> String {
 // ---------------------------------------------------------------- channel
 
 pub fn channel(a: ChannelArgs) -> Result<()> {
-    channel::run(&a.name)
+    let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+    channel::run(&a.name, Some(socket))
 }
 
 #[cfg(test)]

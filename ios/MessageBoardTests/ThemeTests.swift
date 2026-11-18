@@ -108,7 +108,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(registry.builtIns.count, files.count, "each loads")
         XCTAssertEqual(registry.theme(LookDefaults.day)?.scheme, .light, "Automatic's by day")
         XCTAssertEqual(registry.theme(LookDefaults.night)?.scheme, .dark, "and by night")
-        XCTAssertEqual(registry.theme("dawn")?.scheme, .light, "kept by day where it was set up before Day")
+        XCTAssertEqual(registry.theme("dawn")?.scheme, .light, "Dawn and Pulse stay, to pick")
         XCTAssertEqual(registry.theme("pulse")?.scheme, .dark, "and by night")
         XCTAssertEqual(Array(registry.builtIns.map(\.id).prefix(12)),
                        ["night", "day", "dawn", "pulse", "dusk", "aurora", "loft", "hackerman",
@@ -121,8 +121,8 @@ final class ThemeTests: XCTestCase {
         let registry = ThemeRegistry(cache: nil)
         func theme(_ id: String) throws -> Theme { try XCTUnwrap(registry.theme(id), id) }
         let kinds = { (id: String) in try theme(id).scene?.layers.map(\.kind) ?? [] }
-        XCTAssertEqual(try kinds("night"), ["sun", "pixels", "sun"], "First Light's glow, the lattice, the lead")
-        XCTAssertEqual(try kinds("day"), ["sun", "pixels", "sun"])
+        XCTAssertEqual(try kinds("night"), ["pixels"], "brand v2: the lattice alone, no glow")
+        XCTAssertEqual(try kinds("day"), ["pixels"])
         XCTAssertEqual(try kinds("dawn"), ["sun", "ridge", "ridge", "ridge"])
         XCTAssertEqual(try kinds("pulse"), ["sun", "stars", "ridge", "ridge", "ridge"])
         XCTAssertEqual(try kinds("aurora"), ["stars", "ribbon", "ribbon", "ribbon", "ridge", "ridge", "ridge"])
@@ -341,9 +341,9 @@ final class ThemeTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: "backgroundOn.catppuccin-mocha"))
     }
 
-    /// Brand v1 (thread 7991 [8914]): a new device's Automatic is Day and Night; one set up before keeps Dawn
-    /// and Pulse, written down once, and what anyone picked stays.
-    func testPeopleKeepTheThemeTheyHave() throws {
+    /// Brand v2 (thread 31330 [31542], MB-800): Night and Day are everyone's who hasn't picked. Brand v1's pin, exactly
+    /// Dawn and Pulse under Automatic, moves to them once; any other pair, and a theme picked for good, stay.
+    func testBrandV1PinMovesOnce() throws {
         func fresh(_ set: [String: Any]) throws -> (UserDefaults, () -> Void) {
             let name = "themes-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -353,32 +353,41 @@ final class ThemeTests: XCTestCase {
             return (defaults, { defaults.removePersistentDomain(forName: name) })
         }
         func automatic(_ d: UserDefaults) -> [String?] { [d.string(forKey: LookDefaults.dayKey), d.string(forKey: LookDefaults.nightKey)] }
+        let pin: [String: Any] = ["serverURL": URL(string: "https://board.example")!, LookDefaults.dayKey: "dawn", LookDefaults.nightKey: "pulse"]
 
         let (new, done1) = try fresh([:])
         defer { done1() }
         Look.migrate(new)
-        XCTAssertEqual(automatic(new), ["day", "night"], "a new device")
-        new.set(URL(string: "https://board.example")!, forKey: "serverURL")      // then pairs
+        XCTAssertEqual(automatic(new), [nil, nil], "a new device writes nothing: Automatic shows Day and Night")
+        new.set("dawn", forKey: LookDefaults.dayKey)
+        new.set("pulse", forKey: LookDefaults.nightKey)
         Look.migrate(new)
-        XCTAssertEqual(automatic(new), ["day", "night"], "pairing later changes nothing")
+        XCTAssertEqual(automatic(new), ["dawn", "pulse"], "the pair picked by hand later stays")
 
-        let (paired, done2) = try fresh(["serverURL": URL(string: "https://board.example")!, Look.key: "automatic"])
+        let (pinned, done2) = try fresh(pin)
         defer { done2() }
-        Look.migrate(paired)
-        XCTAssertEqual(automatic(paired), ["dawn", "pulse"], "set up before: what it showed")
+        Look.migrate(pinned)
+        XCTAssertEqual(automatic(pinned), ["day", "night"], "v1's pin moves to Day and Night")
+        pinned.set("dawn", forKey: LookDefaults.dayKey)
+        pinned.set("pulse", forKey: LookDefaults.nightKey)
+        Look.migrate(pinned)
+        XCTAssertEqual(automatic(pinned), ["dawn", "pulse"], "once: picked again, it stays")
 
-        let (signedOut, done3) = try fresh(["deviceName": "James's iPhone"])
+        let (onAutomatic, done3) = try fresh(pin.merging([Look.key: "automatic"]) { $1 })
         defer { done3() }
-        Look.migrate(signedOut)
-        XCTAssertEqual(automatic(signedOut), ["dawn", "pulse"], "signed out since: its name stays")
+        Look.migrate(onAutomatic)
+        XCTAssertEqual(automatic(onAutomatic), ["day", "night"], "Automatic written down moves too")
 
-        let (picked, done4) = try fresh(["serverURL": URL(string: "https://board.example")!, LookDefaults.nightKey: "hackerman"])
+        let (forGood, done4) = try fresh(pin.merging([Look.key: "hackerman"]) { $1 })
         defer { done4() }
-        Look.migrate(picked)
-        XCTAssertEqual(automatic(picked), ["dawn", "hackerman"], "one picked stays")
-        picked.set("night", forKey: LookDefaults.nightKey)
-        Look.migrate(picked)
-        XCTAssertEqual(automatic(picked), ["dawn", "night"], "and so does Night, picked later")
+        Look.migrate(forGood)
+        XCTAssertEqual(automatic(forGood), ["dawn", "pulse"], "a theme picked for good: nothing moves")
+        XCTAssertEqual(forGood.string(forKey: Look.key), "hackerman")
+
+        let (onePicked, done5) = try fresh(pin.merging([LookDefaults.nightKey: "hackerman"]) { $1 })
+        defer { done5() }
+        Look.migrate(onePicked)
+        XCTAssertEqual(automatic(onePicked), ["dawn", "hackerman"], "one picked by hand: the pair stays")
     }
 
     // MARK: the review (configurate, 5827 [6372])

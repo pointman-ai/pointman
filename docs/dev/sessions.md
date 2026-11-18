@@ -79,6 +79,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
 | `session.list` | | `{ok, sessions: [{agent: {id, name}, pane, state, since, state_since}]}`; `since` is when the session began, `state_since` when the node first saw it in its state (what it tells core, so Chat and Agents agree); `agent` is left out for a session whose agent the node doesn't know |
 | `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
+| `session.thread` | `agent`, `thread` | `{ok, moved}`: the board's channel put a post from `thread` into the agent's session, so that's its latest thread (extensions' `agents.sessions`, EXT-131), as a prompt's is; `moved` false when it was there already or the node didn't start the agent |
 | `session.screen` | `pane` | `{ok, screen, state, cols, rows, paste}`: its terminal now, row by row with its colours (ANSI), rows joined by `\n`; `paste` when its program has bracketed paste on |
 | `session.keys` | `pane`, `keys` | `{ok, state}`: `keys` typed in as a keyboard sends them; refused once the session has exited |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
@@ -88,6 +89,10 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 - **Starting:** `argv` runs in `folder` with `env` added, from your login shell (so with your environment).
   Of what Claude Code asks once at start, the node answers only what it asked for itself (loading the board's
   channel); a new folder's trust question it never does: the session is `blocked`, and says which question.
+  Its shell has 60 s to start the program (`session-exec` takes the launch file). One that hasn't is waiting at
+  its startup for what nobody here types, an rc file's question such as oh-my-zsh's "Would you like to update?
+  [Y/n]" (MB-801): the session is put away, and its run fails with what the terminal showed last
+  (`@scout's shell didn't start its program within 60 s; its terminal shows "…"`).
 - **State** comes from the session itself: every Claude Code session the node starts has the node's
   hooks (below), so it says when it's `working` (a turn), `idle` (waiting for input) or `blocked` (on a
   permission, a question or a sign-in). One that hasn't reported yet is `working` (starting up). `exited` once
@@ -420,6 +425,9 @@ yet; then the rest, and the Python waker retires agent by agent.
   by saying so and where what it knew is (recall_memories, MEMORY.md, list_tasks, get_thread). Every model
   call re-reads the whole session, so a long one costs that much each call. Resident sessions, and
   clients that don't say it, carry on as before.
+- **A call starts fresh, every time** (VOICE-49; James, thread 22556 [42608]): an agent's live session in a voice
+  call is a new session, kept as its one session from then on, primed with its 10 newest posts (docs/dev/call.md,
+  "Live sessions"), so its first words don't wait on its whole session loading.
 - **One run at a time:** while an agent's run goes, posts from any thread go into it (`agent.prompt`
   with that run). After it, an open session gets `agent.prompt` with a new run; otherwise `agent.wake`
   resumes the session.

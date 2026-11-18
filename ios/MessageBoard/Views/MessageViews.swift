@@ -9,42 +9,15 @@ struct Avatar: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill((member?.color ?? .gray).gradient)
-                .frame(width: size, height: size)
-                .overlay {
-                    if let picture = member?.avatar {
-                        RemoteImage(file: picture, maxPixel: size * 3)
-                            .frame(width: size, height: size)
-                            .clipShape(Circle())
-                    } else if member?.handle == "mac" {
-                        Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
-                            .foregroundStyle(.white)
-                    } else {
-                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            // An agent's client logo in the star's place (MB-742): its circle while it loads, the star if it can't be had;
-            // the star (a session's terminal) for an agent with no client. Only a face with a client loads the catalogue.
+            AvatarFace(member: member, size: size)          // brand v2: the shape says person or agent, no star
+            // An agent's client logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
+            // client loads the catalogue.
             if let client = ClientAvatarBadge.client(member) {
-                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { star }
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { EmptyView() }
                     .offset(x: size * 0.08, y: size * 0.08)
-            } else if member?.isAgent == true && member?.handle != "mac" {
-                star.offset(x: size * 0.08, y: size * 0.08)
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
-    }
-
-    /// An agent's star (a session's terminal).
-    private var star: some View {
-        Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
-            .font(.system(size: size * 0.28, weight: .bold))
-            .foregroundStyle(Tone.ink)
-            .padding(size * 0.07)
-            .background(Color.accentColor, in: Circle())
-            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
     }
 }
 
@@ -112,6 +85,7 @@ struct MessageText: View {
         var out = (try? AttributedString(markdown: timed, options: opts)) ?? AttributedString(text)
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
+        LinkColour.mark(&out)                                          // links blue, names not (MB-803)
         return out
     }
 
@@ -150,6 +124,9 @@ enum TextMemo {
         /// the post's time and the reader's zone, for its UTC times (MB-690)
         var posted: Date? = nil
         var zone: String = TimeZone.current.identifier
+        /// the theme it was made in (ActiveLook's revision): its links hold that theme's blue (LinkColour), so a switch of
+        /// theme makes it again, not a link left in the last one's (MB-803: Pulse's near-white by Day)
+        var look: Int = ActiveLook.shared.revision
     }
 
     private struct Made {
@@ -193,8 +170,9 @@ enum TextMemo {
     }
 
     /// Made as MessageText.attributed makes it by default: a list's preview of a post.
-    static func attributed(_ text: String) -> AttributedString {
-        attributed(text, .init(titles: [:], me: nil, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
+    /// `me`: your handle, so a mention of you is red, as in the thread (MentionsOfYou)
+    static func attributed(_ text: String, me: String? = nil) -> AttributedString {
+        attributed(text, .init(titles: [:], me: me, here: nil, links: ExtensionLinks.rules, tasks: TaskRefs.keys),
                    thread: { _ in nil }).text
     }
 }
@@ -229,6 +207,8 @@ struct MessageRow: View {
     var sideRoot = false
     /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
     @Environment(\.threadArchived) private var archived
+    /// set in a card's sheet (CardSheet): what it asks (Link to task…) shows over it
+    @Environment(\.closeCardSheet) private var closeCardSheet
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
@@ -263,12 +243,12 @@ struct MessageRow: View {
         layout {
             profileLink {                                    // the name and a robot's mark (EXT-83): its profile (MB-660)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).tracking(TypeStyle.headline.kern)
                     if let robot = message.author, robot.isRobot { RobotMark(member: robot) }
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                 if message.editedAt != nil && !message.isDailies {
                     Text("edited").font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -323,7 +303,7 @@ struct MessageRow: View {
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
                 } else if !message.body.isEmpty && message.question == nil && message.permission == nil {   // a question or permission card says it all
                     PostBody(message: message, expanded: expanded)
-                        .font(message.isDailies ? .subheadline : .body)
+                        .typeStyle(message.isDailies ? .subheadline : .body)     // body: 17 pt on 1.55, tracked -0.01 em
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)
@@ -360,10 +340,10 @@ struct MessageRow: View {
                             Text("\(message.replyCount) repl\(message.replyCount == 1 ? "y" : "ies")")
                                 .font(.caption.weight(.semibold))
                             if let t = message.lastReplyAt {
-                                Text(Fmt.ago(t)).font(.caption).foregroundStyle(.secondary)
+                                Text(Fmt.ago(t)).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                         }
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Tone.new)
                     }
                     .buttonStyle(.plain)
                 }
@@ -444,12 +424,19 @@ struct MessageRow: View {
                 }
             }
         }
+        if model.canLinkTask(message), !archived {      // Link to task…, and Unlink for each task it was given (MB-536)
+            Button { model.askLinkTask(message, inSheet: closeCardSheet != nil) } label: { Label("Link to task…", systemImage: "link.badge.plus") }
+            ForEach(model.unlinkable(message), id: \.id) { task in
+                Button { Task { await model.unlink(message, from: task) } } label: { Label("Unlink \(task.ref ?? "task")", systemImage: "link.badge.minus") }
+            }
+        }
         if inThread {                                   // Pin, Unpin, Pin with side thread (MB-624)
             PinMenuItems(message: message, sideRoot: sideRoot)
         }
         if inThread, let needs = model.needsItem(post: message.id) {     // it's in your Needs you (MB-616)
             Section("Needs you") { NeedsMenuItems(target: needs) }
         }
+        saveMenuItems
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
         let tables = PostSegments.tables(message.body)
         if !tables.isEmpty {                            // a table's cells and rows, tab-separated (thread 649 [10049])
@@ -468,6 +455,22 @@ struct MessageRow: View {
             let look = model.look(machine: machine)
             Button { openURL(Ref.machine(machine)) } label: {
                 Label("Posted from \(MachineNames.shared.name(machine))" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
+            }
+        }
+    }
+
+    /// Save for the post's files (MB-915): its one file's actions, or a menu of them for each.
+    @ViewBuilder private var saveMenuItems: some View {
+        let files = message.deleted ? [] : message.attachments.filter { Saveable.of($0.version, api: model.api) != nil }
+        if files.count == 1, let only = Saveable.of(files[0].version, api: model.api) {
+            Section { SaveItems(item: only) }
+        } else if !files.isEmpty {
+            Section {
+                ForEach(files.indices, id: \.self) { i in
+                    if let save = Saveable.of(files[i].version, api: model.api) {
+                        Menu { SaveItems(item: save) } label: { Label("Save \(files[i].asset.title)", systemImage: "square.and.arrow.down") }
+                    }
+                }
             }
         }
     }
@@ -577,19 +580,14 @@ struct FlowRow: Layout {
 // MARK: - attachments
 
 struct AttachmentsView: View {
+    @Environment(AppModel.self) private var model
     let message: Message
 
     var body: some View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
             VStack(alignment: .leading, spacing: Space.s) {
-                if only.shows == "video" || only.fileCard != nil {   // plays in the card, or opens (InlineVideo.swift)
-                    AttachmentCard(attachment: only, playing: message)   // no id of its own: it would hide its buttons
-                } else {
-                    NavigationLink(value: only.route(in: message)) { AttachmentCard(attachment: only) }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("attachment-\(only.asset.id)")
-                }
+                AttachmentCard(attachment: only, post: message)   // no id of its own: it would hide its buttons
                 if let link = only.version?.link { WorkLink(url: link.url, label: link.label) }
             }
         } else {
@@ -614,6 +612,9 @@ struct AttachmentsView: View {
                             } else {
                                 NavigationLink(value: shown[i].route(in: message)) { AttachmentTile(attachment: shown[i]) }
                                     .accessibilityIdentifier("attachment-\(shown[i].asset.id)")
+                                    .accessibilityActions {             // Save to Photos, Files, Share File… (MB-915)
+                                        if let save = Saveable.of(shown[i].version, api: model.api) { SaveItems(item: save) }
+                                    }
                             }
                         }
                     }
@@ -652,25 +653,32 @@ struct AttachmentTile: View {
 }
 
 struct AttachmentCard: View {
+    @Environment(AppModel.self) private var model
     let attachment: Attachment
-    /// its post, for a card with buttons of its own (a video that plays in it, a file's Open: InlineVideo.swift):
-    /// its title bar opens the file then; the whole card does otherwise
-    var playing: Message? = nil
+    /// its post. The card has buttons of its own (a video that plays in it, a file's Open: InlineVideo.swift, and
+    /// Save: FileSaver.swift), so its picture and its title bar open the file, never the whole card
+    let post: Message
 
     var body: some View {
         let a = attachment.asset, v = attachment.version
-        let inline = playing != nil && attachment.shows == "video"
+        let inline = attachment.shows == "video"
         VStack(alignment: .leading, spacing: 0) {
             if let file = attachment.fileCard {
                 FileCard(file: file)
+            } else if inline {
+                media(inline: true)
             } else {
-                media(inline: inline)
+                NavigationLink(value: attachment.route(in: post)) { media(inline: false) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("attachment-\(a.id)")
             }
-            if let playing {
-                NavigationLink(value: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain)
-            } else {
-                titleBar(a, v)
+            HStack(spacing: 0) {
+                NavigationLink(value: attachment.route(in: post)) { titleBar(a, v) }.buttonStyle(.plain)
+                if let save = Saveable.of(v, api: model.api) {      // beside the link, not in it (MB-915)
+                    SaveMenu(item: save).padding(.trailing, 4)
+                }
             }
+            .background(.quaternary.opacity(0.5))
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.quaternary))
@@ -682,20 +690,20 @@ struct AttachmentCard: View {
     private func media(inline: Bool) -> some View {
         let a = attachment.asset, v = attachment.version, shows = attachment.shows
         let aspect = inline ? InlineVideo.aspect(attachment) : min(max((v?.thumb?.aspect ?? v?.original?.aspect ?? 16 / 9), 0.75), 2.2)
-        let started = playing.map { InlineVideo.shared.current == .init(message: $0.id, asset: a.id) } ?? false
+        let started = inline && InlineVideo.shared.current == .init(message: post.id, asset: a.id)
         return Group {
-            if inline, let playing {
-                InlineVideoArea(attachment: attachment, message: playing) { FileStill(version: v, maxPixel: 900) }
+            if inline {
+                InlineVideoArea(attachment: attachment, message: post) { FileStill(version: v, maxPixel: 900) }
             } else {
                 picture(shows, v)
             }
         }
         .fillBox(shows == "audio" ? 3 : aspect)
         .overlay(alignment: .topLeading) { if !started { KindBadge(kind: shows).padding(8) } }
-        .overlay(alignment: .topTrailing) { if inline, let playing { ExpandFileButton(route: attachment.route(in: playing)) } }
+        .overlay(alignment: .topTrailing) { if inline { ExpandFileButton(route: attachment.route(in: post)) } }
         .overlay(alignment: .bottomTrailing) {
             if let d = v?.duration, shows != "image", !started {
-                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                Text(Fmt.timecode(d)).font(.mono(.caption2).weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
             }
@@ -732,7 +740,6 @@ struct AttachmentCard: View {
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }
         .padding(10)
-        .background(.quaternary.opacity(0.5))
         .contentShape(Rectangle())
     }
 }
@@ -751,6 +758,8 @@ final class PendingUpload: Identifiable {
     var error: String?
     /// starts the upload again from the same file (set by the Uploader)
     @ObservationIgnored var restart: (() -> Void)?
+    /// the upload under way (set by the Uploader), so `cancel` can stop it
+    @ObservationIgnored var task: Task<Void, Never>?
     init(name: String, kind: String) { self.name = name; self.kind = kind }
 
     func retry() {
@@ -758,6 +767,14 @@ final class PendingUpload: Identifiable {
         error = nil
         progress = 0
         restart()
+    }
+
+    /// Its chip was removed, or its unsent post deleted: the export and upload stop, and their copies go. Before,
+    /// a 5 GB video went on exporting and uploading after its chip was gone (MB-889).
+    func cancel() {
+        task?.cancel()
+        task = nil
+        restart = nil
     }
 }
 
@@ -801,7 +818,7 @@ struct Composer: View {
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                        ForEach(pending) { p in PendingChip(upload: p) { p.cancel(); pending.removeAll { $0.id == p.id } } }
                     }
                     .padding(.horizontal, 12)
                 }
@@ -812,7 +829,7 @@ struct Composer: View {
                 PasteButton(supportedContentTypes: [.image]) { providers in paste(providers) }
                     .labelStyle(.titleAndIcon)
                     .buttonBorderShape(.capsule)
-                    .controlSize(.small)
+                    .controlSize(.small).font(.smallControl)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
@@ -826,7 +843,7 @@ struct Composer: View {
                     .lineLimit(1...6)
                     .focused($focused)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
@@ -853,6 +870,7 @@ struct Composer: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .disabled(!canSend)
+                .tint(Tone.highlight)                    // the primary action: white by night, black by day (brand v2)
                 .accessibilityIdentifier("send")
                 .accessibilityLabel("Send")
             }
@@ -1185,7 +1203,7 @@ struct WorkingRow: View {
                             Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         } else {
-                            Text(detail(pace)).font(.caption.monospacedDigit())
+                            Text(detail(pace)).font(.mono(.caption))
                                 .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         }
@@ -1195,8 +1213,8 @@ struct WorkingRow: View {
                 if !typeSize.isAccessibilitySize { Spacer() }
                 OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
-                    Button("Stop", role: .destructive, action: onStop)
-                        .buttonStyle(.bordered).controlSize(.small)
+                    Button("Stop", action: onStop)          // plain: nothing has failed (brand v2: red is for needs you)
+                        .buttonStyle(.bordered).tint(.secondary).controlSize(.small).font(.smallControl)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

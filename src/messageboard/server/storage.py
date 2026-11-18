@@ -12,7 +12,6 @@ twice is stored once.
 
 import hashlib
 import os
-import shutil
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -337,6 +336,3 @@ def from_env(data_dir: Path, kind: str | None = None):
         )
     raise ValueError(f"unknown MB_STORAGE {kind!r}")
 
-
-def free_bytes(path: Path) -> int:
-    return shutil.disk_usage(path).free

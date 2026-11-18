@@ -76,7 +76,8 @@ def GetUsage(req: usage_service_pb2.GetUsageRequest, x: Call) -> usage_service_p
 
 def GetTelemetry(req: usage_service_pb2.GetTelemetryRequest, x: Call) -> usage_service_pb2.GetTelemetryResponse:
     b = v1_usage.get_telemetry(x.request, req.days if req.HasField("days") else 7,
-                               req.tz if req.HasField("tz") else 0, w=x.w, p=x.p, c=x.c)
+                               req.tz if req.HasField("tz") else 0,
+                               group_by=req.group_by if req.HasField("group_by") else "agent", w=x.w, p=x.p, c=x.c)
     out = Telemetry(days=b["days"], layout=[place_pb(p) for p in b["layout"]],
                     available=[Telemetry.Available(panel=a["panel"], title=a["title"], description=a["description"],
                                                    size=SIZES.get(a.get("size"), 0)) for a in b["available"]])

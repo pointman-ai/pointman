@@ -69,7 +69,7 @@ struct AgentSettingsSection: View {
                         // a Mac list draws a link as plain text, like the rows above it: in the tint, with its chevron,
                         // it reads as something to open
                         HStack {
-                            Text("Edit how it runs").foregroundStyle(.tint)
+                            Text("Edit how it runs").foregroundStyle(Tone.new)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                         }

@@ -4,8 +4,9 @@ import SwiftUI
 // marked "Recommended", answered with one tap or in your own words ("Other…"). The answer goes in
 // the thread as your reply and wakes only the agent that asked. Decided in the conversation
 // instead ("Already decided", a reply naming an option, the agent saying so), it's settled. Once
-// answered or settled, the card says what was decided, by whom and where, and goes quiet: the
-// app's one warm colour is only for an open decision. Shared with the Mac (SwiftUI only).
+// answered or settled, the card says what was decided, by whom and where, and goes quiet. Open and
+// yours to answer, it's Needs you, lit (brand v2, MB-800); open and waiting on someone else, warm.
+// Shared with the Mac (SwiftUI only).
 
 struct DecisionCard: View {
     @Environment(AppModel.self) private var model
@@ -28,10 +29,15 @@ struct DecisionCard: View {
     /// the option's number in its circle, as big as the text needs
     @ScaledMetric(relativeTo: .callout) private var badge: CGFloat = 24
 
-    static var warm: Color { Tone.warm }       // the theme in use's, so not kept from the first
-
     /// Your own words: an answer ("Other…"), or what was already decided ("Already decided").
     private enum Writing { case answer, settle }
+
+    /// How tall your own words' field grows before it scrolls: as each app's reply box (MB-853)
+    #if os(macOS)
+    private static let lines = 1...10
+    #else
+    private static let lines = 1...6
+    #endif
 
     /// What a tap sends: an answer or a settling, an option's number or your own words.
     private struct Tap: Equatable {
@@ -50,7 +56,7 @@ struct DecisionCard: View {
 
     var body: some View {
         let d = answered ?? decision
-        let canAnswer = d.isOpen && d.for?.contains(model.me?.id ?? -1) == true
+        let canAnswer = yours(d)
         VStack(alignment: .leading, spacing: 6) {
             header(d, canAnswer: canAnswer)
             if late, let a = d.answer {                  // who answered opens their profile (MB-660)
@@ -75,14 +81,22 @@ struct DecisionCard: View {
         }
         .padding(10)
         .frame(maxWidth: 520, alignment: .leading)
-        .statusCard(tone(d), quiet: !d.isOpen)
+        .statusCard(tone(d), quiet: !d.isOpen, lit: canAnswer)
         .accessibilityIdentifier("decision-card")
     }
 
-    /// Open: the warm colour. Answered or settled: done. Replaced by a newer question: neither.
+    /// Open and yours to answer: Needs you's red, lit. Open and waiting on someone else: warm. Answered or settled: done.
+    /// Replaced by a newer question: neither.
     private func tone(_ d: Decision) -> Color {
-        d.isOpen ? Tone.warm : d.answer?.how == "asked_again" ? Color.primary : Tone.done
+        d.isOpen ? lead(d) : d.answer?.how == "asked_again" ? Color.primary : Tone.done
     }
+
+    /// An open decision's colour: Needs you's when it waits on you, warm when it waits on someone else (the theme in use's,
+    /// so not kept from the first)
+    private func lead(_ d: Decision) -> Color { yours(d) ? Tone.needsYou : Tone.warm }
+
+    /// open, and you're one it's for
+    private func yours(_ d: Decision) -> Bool { d.isOpen && d.for?.contains(model.me?.id ?? -1) == true }
 
     @ViewBuilder
     private func header(_ d: Decision, canAnswer: Bool) -> some View {
@@ -98,7 +112,7 @@ struct DecisionCard: View {
                         .foregroundStyle(Tone.done)
                 }
             } else if canAnswer {
-                Label("Your call", systemImage: "hand.point.up.left.fill").foregroundStyle(Self.warm)
+                Label("Your call", systemImage: "hand.point.up.left.fill").foregroundStyle(lead(d))
             } else {
                 let people: [(name: String, handle: String?)] = (d.for ?? []).compactMap { id in name(id).map { ($0, handle(id)) } }
                 let names = people.map { $0.name }.joined(separator: ", ")
@@ -142,7 +156,7 @@ struct DecisionCard: View {
                     #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
             .padding(.leading, 8)
         }
     }
@@ -168,21 +182,22 @@ struct DecisionCard: View {
     }
 
     private func optionRow(_ n: Int, _ label: String, _ d: Decision, chosen: Bool, live: Bool) -> some View {
-        let warm = n == d.pick && d.isOpen               // the pick is orange only while it's open
+        // the pick is picked out while it's open: the highlight, not a colour (red is only for what needs you or failed)
+        let picked = n == d.pick && d.isOpen
         return HStack(spacing: 10) {
             Text("\(n)").font(.callout.monospacedDigit().weight(.bold))
-                .foregroundStyle(warm || chosen ? .white : .primary)
+                .foregroundStyle(chosen ? AnyShapeStyle(Color.white) : picked ? AnyShapeStyle(SkyEdge.topEdge) : AnyShapeStyle(.primary))
                 .frame(width: badge, height: badge)
-                .background(Circle().fill(chosen ? Tone.done : warm ? Self.warm : Color.primary.opacity(0.1)))
+                .background(Circle().fill(chosen ? Tone.done : picked ? Tone.highlight : Color.primary.opacity(0.1)))
             if typeSize.isAccessibilitySize {    // the largest sizes: the tag under the label, not beside it
                 VStack(alignment: .leading, spacing: 4) {
                     Text(RefText.attributed(label)).multilineTextAlignment(.leading)     // its refs and links (MB-660)
-                    if warm { recommendedTag }
+                    if picked { recommendedTag }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(RefText.attributed(label)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                if warm && sending != n { recommendedTag }
+                if picked && sending != n { recommendedTag }
             }
             if sending == n { MarkLoader().controlSize(.small) }
         }
@@ -195,10 +210,11 @@ struct DecisionCard: View {
         .contentShape(Rectangle())
     }
 
+    /// a neutral chip: secondary words on the sky's wash
     private var recommendedTag: some View {
-        Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(Self.warm)
+        Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Self.warm.opacity(Fill.chip), in: Capsule())
+            .background(LookSurface(), in: Capsule())
             .fixedSize()
     }
 
@@ -208,11 +224,24 @@ struct DecisionCard: View {
     private func yourWords(_ d: Decision) -> some View {
         if let writing {
             HStack(spacing: 8) {
+                // the reply box's keys, so an answer can run to several lines (MB-853: James's stopped at "I think:"):
+                // on the Mac ↩ sends and ⇧↩ or ⌥↩ starts a line where the caret is; on the iPhone and iPad, as their
+                // reply box, Return starts a line and Send sends
                 TextField(writing == .settle ? "What was decided?" : "Your answer", text: $words, axis: .vertical)
-                    .lineLimit(1...4)
+                    .lineLimit(Self.lines)
                     .textFieldStyle(.roundedBorder)
                     .focused($wordsFocused)
+                    #if os(macOS)
                     .onSubmit { send() }
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option),
+                              let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor
+                        else { return .ignored }
+                        editor.insertNewlineIgnoringFieldEditor(nil)
+                        return .handled
+                    }
+                    .help("↩ sends, ⇧↩ starts a new line")
+                    #endif
                 if sending == 0 {
                     MarkLoader().controlSize(.small)
                 } else {
@@ -224,7 +253,10 @@ struct DecisionCard: View {
             .onAppear { wordsFocused = true }
             .keepsDraft($words, place: "decision-\(message.id)")   // a card scrolled away keeps your words (649 [2420])
         } else {
-            HStack(spacing: Space.l) {
+            // the largest text sizes stack them: side by side, "Other…" was squeezed to a letter a line
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(spacing: Space.l))
+            layout {
                 Button { writing = .answer } label: { wordsLabel("Other…") }
                     .onAppear { if writing == nil, !Drafts.text("decision-\(message.id)").isEmpty { writing = .answer } }   // your words, still there
                     .buttonStyle(.plain).clickable()
@@ -245,7 +277,7 @@ struct DecisionCard: View {
     }
 
     private func wordsLabel(_ title: String) -> some View {
-        Text(title).font(.callout.weight(.medium)).foregroundStyle(.tint)
+        Text(title).font(.callout.weight(.medium)).foregroundStyle(Tone.new)
             #if os(iOS)
             .frame(minHeight: 44)
             #endif

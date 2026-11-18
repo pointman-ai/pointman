@@ -7,6 +7,7 @@ from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import events_pb2 as _events_pb2
 from pointman.v1 import jobs_pb2 as _jobs_pb2
+from pointman.v1 import node_settings_pb2 as _node_settings_pb2
 from pointman.v1 import panes_pb2 as _panes_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
@@ -20,7 +21,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Frame(_message.Message):
-    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay", "traces_held")
+    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay", "traces_held", "vault", "notes", "syncs")
     NODE_HELLO_FIELD_NUMBER: _ClassVar[int]
     APP_HELLO_FIELD_NUMBER: _ClassVar[int]
     NODE_WELCOME_FIELD_NUMBER: _ClassVar[int]
@@ -42,6 +43,9 @@ class Frame(_message.Message):
     PANES_HELD_FIELD_NUMBER: _ClassVar[int]
     CALL_RELAY_FIELD_NUMBER: _ClassVar[int]
     TRACES_HELD_FIELD_NUMBER: _ClassVar[int]
+    VAULT_FIELD_NUMBER: _ClassVar[int]
+    NOTES_FIELD_NUMBER: _ClassVar[int]
+    SYNCS_FIELD_NUMBER: _ClassVar[int]
     node_hello: NodeHelloFrame
     app_hello: AppHelloFrame
     node_welcome: NodeWelcomeFrame
@@ -63,10 +67,13 @@ class Frame(_message.Message):
     panes_held: PanesHeldFrame
     call_relay: CallRelayFrame
     traces_held: TracesHeldFrame
-    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ..., traces_held: _Optional[_Union[TracesHeldFrame, _Mapping]] = ...) -> None: ...
+    vault: VaultFrame
+    notes: NotesFrame
+    syncs: SyncsFrame
+    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ..., traces_held: _Optional[_Union[TracesHeldFrame, _Mapping]] = ..., vault: _Optional[_Union[VaultFrame, _Mapping]] = ..., notes: _Optional[_Union[NotesFrame, _Mapping]] = ..., syncs: _Optional[_Union[SyncsFrame, _Mapping]] = ...) -> None: ...
 
 class NodeOffer(_message.Message):
-    __slots__ = ("kinds", "extensions", "clients")
+    __slots__ = ("kinds", "extensions", "clients", "settings", "settings_version", "awake")
     class Extension(_message.Message):
         __slots__ = ("id", "version", "state", "today")
         ID_FIELD_NUMBER: _ClassVar[int]
@@ -101,10 +108,16 @@ class NodeOffer(_message.Message):
     KINDS_FIELD_NUMBER: _ClassVar[int]
     EXTENSIONS_FIELD_NUMBER: _ClassVar[int]
     CLIENTS_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_VERSION_FIELD_NUMBER: _ClassVar[int]
+    AWAKE_FIELD_NUMBER: _ClassVar[int]
     kinds: _containers.RepeatedScalarFieldContainer[str]
     extensions: _containers.RepeatedCompositeFieldContainer[NodeOffer.Extension]
     clients: _containers.RepeatedCompositeFieldContainer[NodeOffer.Client]
-    def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., clients: _Optional[_Iterable[_Union[NodeOffer.Client, _Mapping]]] = ...) -> None: ...
+    settings: _node_settings_pb2.NodeSettings
+    settings_version: str
+    awake: _node_settings_pb2.KeepAwakeStatus
+    def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., clients: _Optional[_Iterable[_Union[NodeOffer.Client, _Mapping]]] = ..., settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., settings_version: _Optional[str] = ..., awake: _Optional[_Union[_node_settings_pb2.KeepAwakeStatus, _Mapping]] = ...) -> None: ...
 
 class NodeHelloFrame(_message.Message):
     __slots__ = ("protocol", "node", "machine", "version", "offer", "calls", "run_steps")
@@ -248,6 +261,20 @@ class ThemesFrame(_message.Message):
     VERSION_FIELD_NUMBER: _ClassVar[int]
     version: int
     def __init__(self, version: _Optional[int] = ...) -> None: ...
+
+class VaultFrame(_message.Message):
+    __slots__ = ("version",)
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    version: int
+    def __init__(self, version: _Optional[int] = ...) -> None: ...
+
+class NotesFrame(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class SyncsFrame(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class EventFrame(_message.Message):
     __slots__ = ("event", "linked")
@@ -439,7 +466,7 @@ class PaneFrame(_message.Message):
 class PaneCtlFrame(_message.Message):
     __slots__ = ("pane", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")
     class Opened(_message.Message):
-        __slots__ = ("format", "title", "path", "video", "call", "direct")
+        __slots__ = ("format", "title", "path", "video", "call", "direct", "control")
         class Video(_message.Message):
             __slots__ = ("codec", "width", "height", "fps", "audio")
             CODEC_FIELD_NUMBER: _ClassVar[int]
@@ -475,13 +502,15 @@ class PaneCtlFrame(_message.Message):
         VIDEO_FIELD_NUMBER: _ClassVar[int]
         CALL_FIELD_NUMBER: _ClassVar[int]
         DIRECT_FIELD_NUMBER: _ClassVar[int]
+        CONTROL_FIELD_NUMBER: _ClassVar[int]
         format: _panes_pb2.PaneFormat
         title: str
         path: str
         video: PaneCtlFrame.Opened.Video
         call: PaneCtlFrame.Opened.Call
         direct: DirectPath
-        def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., path: _Optional[str] = ..., video: _Optional[_Union[PaneCtlFrame.Opened.Video, _Mapping]] = ..., call: _Optional[_Union[PaneCtlFrame.Opened.Call, _Mapping]] = ..., direct: _Optional[_Union[DirectPath, _Mapping]] = ...) -> None: ...
+        control: bool
+        def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., path: _Optional[str] = ..., video: _Optional[_Union[PaneCtlFrame.Opened.Video, _Mapping]] = ..., call: _Optional[_Union[PaneCtlFrame.Opened.Call, _Mapping]] = ..., direct: _Optional[_Union[DirectPath, _Mapping]] = ..., control: _Optional[bool] = ...) -> None: ...
     class Title(_message.Message):
         __slots__ = ("title",)
         TITLE_FIELD_NUMBER: _ClassVar[int]

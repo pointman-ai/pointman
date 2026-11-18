@@ -17,7 +17,7 @@ import SwiftUI
     var fieldWaits = 0                                          // the last picker's, for each check's line
     func said() -> String {
         "asked \(asked().map { "\($0.title): \($0.targets.map(\.title))" } ?? "none"), keys in \(String(describing: nav.keysIn)), "
-            + "path \(nav.detailPath), thread \(String(describing: nav.thread)), sidebar \(String(describing: nav.sidebar)), "
+            + "path \(nav.routes), thread \(String(describing: nav.thread)), sidebar \(String(describing: nav.sidebar)), "
             + "notice \(model.notice ?? "none"), posts focus asked \(nav.postsFocus), "
             + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), "
             + "sheet \(window.attachedSheet.map { "up, its keys in \($0.firstResponder.map { String(describing: type(of: $0)) } ?? "none")" } ?? "none"), "
@@ -41,14 +41,14 @@ import SwiftUI
         if window.attachedSheet != nil { await send("escape", gap: 0.6) }
         window.attachedSheet.map { window.endSheet($0) }
         RefSelection.shared.asked = nil
-        nav.detailPath = []
+        nav.closeRoutes()
         model.notice = nil
         await settle(0.4)
     }
 
     // 1. a thread-list row: the keys in the list on the open channel's threads, its first selected; ⌥⌘L, Return on its
     // first reference, the thread itself
-    nav.detailPath = []
+    nav.closeRoutes()
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     nav.sidebar = .channel(3)
     await settle(1.2)
@@ -73,10 +73,10 @@ import SwiftUI
     let side = await openPicker()
     await send("y", "o", "u")
     await send("enter", gap: 0.9)
-    for _ in 0..<12 where nav.detailPath.last == nil { await settle(0.25) }
+    for _ in 0..<12 where nav.lastRoute == nil { await settle(0.25) }
     let me = model.me?.handle ?? "james"
     check("⌥⌘L in the sidebar lists its row's references and you; typing you and Return opens your profile",
-          side?.scope == .sidebar && side?.targets.contains { $0.url == Ref.member(me) } == true && nav.detailPath.last == .profile(me),
+          side?.scope == .sidebar && side?.targets.contains { $0.url == Ref.member(me) } == true && nav.lastRoute == .profile(me),
           said())
     await backOut()
 
@@ -118,14 +118,14 @@ import SwiftUI
         model.threadCache[160] = V1Models.detail(h)
     }
     model.adoptConfig(AppConfig(version: 971, values: [AppConfig.vimKey: .bool(false)]))
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.show(thread: 160)
     window.makeFirstResponder(nil)
     await settle(1.2)
 
     /// the thread's posts with the keys, from its first down `down` posts
     @MainActor func onPost(_ down: Int) async {
-        nav.detailPath = []
+        nav.closeRoutes()
         await settle(0.4)
         nav.postsFocus = true
         await settle(0.5)
@@ -136,7 +136,7 @@ import SwiftUI
 
     // 3. a selected post's machine: the Machines panel, at it. Before the card step, which leaves nothing in the window
     // holding the keys (an app gap: a card opened from the picker over the posts; the posts can't take the keys back)
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.show(thread: 160)
     window.makeFirstResponder(nil)
     await settle(1.0)
@@ -162,9 +162,9 @@ import SwiftUI
     } ?? false
     await send("n", "u", "m")
     await send("enter", gap: 0.9)
-    for _ in 0..<12 where nav.detailPath.last != .item("PFE-13") { await settle(0.25) }
+    for _ in 0..<12 where nav.lastRoute != .item("PFE-13") { await settle(0.25) }
     check("⌥⌘L on a selected post lists its author, its machine and its tasks; typing num and Return opens PFE-13's card",
-          can && onPostAsked?.title == "Loupe's post" && postNames && nav.detailPath.last == .item("PFE-13"), said())
+          can && onPostAsked?.title == "Loupe's post" && postNames && nav.lastRoute == .item("PFE-13"), said())
     await backOut()
 
     // 5. no post selected, the reply box with the keys: the thread's header, its channel first; Return opens the channel

@@ -2,24 +2,27 @@
 //! node over iroh when the two can reach each other (fileoffer.rs) and through core when they can't, as jobs core
 //! chains: `file.offer` → `file.fetch`, else `file.upload` → `file.fetch` (PFE-18, thread 13661).
 //!
-//! - **`file.offer`** (the sender's node): the file, under `root` or a `[deliveries] send` folder, hashed while it
-//!   holds still and offered on the node's iroh endpoint. Its result says where: `{sha256, size, name, mime, rel,
-//!   path, offer: {iroh, relay, addrs, key}}`, `offer` null when iroh is off here.
+//! - **`file.offer`** (the sender's node): the file, under `root` or a `[deliveries] send` folder, or one of the
+//!   sending agent's own here (`delivery.by`'s folder, private home and scratch, as this node's own records have
+//!   them: MB-873), hashed while it holds still and offered on the node's iroh endpoint. Its result says where:
+//!   `{sha256, size, name, mime, rel, path, offer: {iroh, relay, addrs, key}}`, `offer` null when iroh is off here.
 //! - **`file.fetch`** (the receiver's): the file in [`CHUNK`]s, [`LANES`] connections of [`EACH`] streams at once
 //!   from the sender's node (or [`HTTP_RANGES`] range requests on core's link, `url`), each written where it goes
 //!   in `<inbox>/.pointman/<sha256>.part`. The chunks that have landed are listed beside it (`<sha256>.json`, once
 //!   their bytes are synced), so a drop, a restarted node, or the relay after a direct try, carries on from there.
-//!   It's hashed in order as it comes, checked against the sha256 once it's all in, and put in
-//!   `<inbox>/<into>/<name>`, never over another file.
-//! - **`file.upload`** (the sender's, the relay): the file up to core as push sends it (files.rs).
+//!   A fetch that ends with none of it here leaves neither, and ones untouched for [`STALE`] are swept. It's hashed
+//!   in order as it comes, checked against the sha256 once it's all in, and put in `<inbox>/<into>/<name>`, never
+//!   over another file. A sender it can't reach directly within [`DIRECT_WITHIN`] (no direct path, or no way to it
+//!   at all) is left to the board, which brings it in seconds.
+//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a thread): the file up to core as
+//!   push sends it (files.rs), from the same folders as an offer.
 //!
 //! A failed fetch says whether the relay could still bring it: `result.relay` is false when it's this node that
 //! can't take it (no room, a name or folder it won't write), and core sends it no other way.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,6 +34,7 @@ use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
 use tracing::{info, warn};
 
+use crate::compat::fs::FileExt;
 use crate::config;
 use crate::fileoffer::{self, Offered, Offers, RangeError, IDLE};
 use crate::files::{self, Files};
@@ -40,7 +44,7 @@ use crate::proto::Command;
 use crate::stream::Stream;
 use crate::terminals::Terminals;
 use crate::types::pointman::v1::{
-    file_fetch_result::Via, FileFetchParams, FileFetchResult, FileOffer, FileOfferParams, FileOfferResult,
+    file_fetch_result::Via, Delivery, FileFetchParams, FileFetchResult, FileOffer, FileOfferParams, FileOfferResult,
     FileUploadParams, FileUploadResult,
 };
 
@@ -140,10 +144,90 @@ fn refused(kind: &str) -> Value {
     }
 }
 
+/// The agent a delivery's (or a share's) job is by, as core names it: whose own folders it may send from too.
+fn by(delivery: Option<&Delivery>) -> Option<&str> {
+    delivery.and_then(|d| d.by.as_option()).map(|m| m.name.as_str()).filter(|h| crate::sessions::valid_handle(h))
+}
+
+/// The file `path` names, if it's under one of `send` (agent.toml's `root` and `[deliveries] send`) or, for a job by
+/// agent `by`, one of that agent's own folders here as `own` has them (its folder, private home and scratch: MB-873).
+/// Nothing else. Two rules keep an agent's own folders to its work:
+/// - one that is the machine's `home`, or holds it, doesn't count (an agent spawned in `~/`): the home's keys and
+///   configs never go that way, and such an agent sends from `send` alone;
+/// - under one, nothing hidden is sent: no part of the path below it may start with a dot (`.config`, `.ssh`, `.env`,
+///   `.git`), as its private home holds its own board token (`.config/opencode/opencode.json`).
+///
+/// `~` is this machine's home; a refusal names full paths only, as an agent's `~` may be a home of its own (an
+/// OpenCode agent's).
+fn sendable_from(
+    path: &str,
+    send: &[PathBuf],
+    own: Option<&OwnFolders>,
+    by: Option<&str>,
+    home: &Path,
+) -> Result<PathBuf, Failure> {
+    let given = Some(path).filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
+    let real_of = |folders: Vec<PathBuf>| -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = folders.iter().filter_map(|r| r.canonicalize().ok()).collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    let roots = real_of(send.to_vec());
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let mine: Vec<PathBuf> = match (own, by) {
+        (Some(own), Some(by)) => real_of(own(by)).into_iter().filter(|o| !home.starts_with(o)).collect(),
+        _ => vec![],
+    };
+    if roots.is_empty() && mine.is_empty() {
+        return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
+    }
+    let given = config::expand(Path::new(given));
+    if !given.is_absolute() {
+        return Err(here(format!("{}: give its full path (/…)", given.display())));
+    }
+    let real = given.canonicalize().map_err(|_| here(format!("{}: no such file", given.display())))?;
+    if !real.is_file() {
+        return Err(here(format!("{} isn't a file", given.display())));
+    }
+    if roots.iter().any(|r| real.starts_with(r)) {
+        return Ok(real);
+    }
+    // a part below the folder that starts with a dot: a hidden folder or file
+    let hidden = |o: &PathBuf| {
+        let dotted = |below: &Path| below.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+        real.strip_prefix(o).map_or(true, dotted)
+    };
+    let under: Vec<&PathBuf> = mine.iter().filter(|o| real.starts_with(o)).collect();
+    if under.iter().copied().any(|o| !hidden(o)) {
+        return Ok(real);
+    }
+    if let Some(o) = under.first() {
+        return Err(here(format!(
+            "{} is hidden under @{}'s folder {}: nothing under a dot (.config, .ssh, .env, .git) is sent from an \
+             agent's own folders",
+            given.display(),
+            by.unwrap_or_default(),
+            o.display()
+        )));
+    }
+    // which folders it may, so the sender can move the file there (loupe, thread 649 [18070]; MB-593)
+    let mut may: Vec<&PathBuf> = roots.iter().chain(&mine).collect();
+    may.sort();
+    may.dedup();
+    let may: Vec<String> = may.iter().map(|r| r.display().to_string()).collect();
+    let whose = by.filter(|_| !mine.is_empty()).map(|h| format!(" (and @{h}'s own)")).unwrap_or_default();
+    Err(here(format!("{} is outside the folders this machine sends from{whose}: {}", given.display(), may.join(", "))))
+}
+
 /// The way a fetch came (direct, local, relay, already), as FileFetchResult's word.
 fn via(word: &str) -> Option<buffa::EnumValue<Via>> {
     Via::from_proto_name(&format!("VIA_{}", word.to_uppercase())).map(Into::into)
 }
+
+/// An agent's own folders on this machine, by its handle, as this node's own records have them (MB-873): its folder,
+/// its private home and its scratch (the waker's [`crate::wakes::Waker::own_folders`]). Never a folder a job names.
+pub type OwnFolders = Arc<dyn Fn(&str) -> Vec<PathBuf> + Send + Sync>;
 
 pub struct Options {
     pub stream: Arc<Stream>,
@@ -153,6 +237,8 @@ pub struct Options {
     /// Core's base URL, for its signed links.
     pub server: String,
     pub config: config::Deliveries,
+    /// Whose own folders a job by an agent (its `delivery.by`) may send from too; None: only `config`'s.
+    pub own: Option<OwnFolders>,
 }
 
 pub struct Deliveries {
@@ -184,19 +270,14 @@ impl Deliveries {
         }
     }
 
-    /// The file `path` names, if it's under a folder this node sends from.
-    fn sendable(&self, path: &str) -> Result<PathBuf, Failure> {
-        let given = Some(path).filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
-        let roots: Vec<PathBuf> = self.opts.config.send.iter().filter_map(|r| r.canonicalize().ok()).collect();
-        if roots.is_empty() {
-            return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
-        }
-        files::inside(&config::expand(Path::new(given)), &roots).map_err(|e| here(format!("{e:#}")))
+    /// The file `path` names, if it's under a folder this node sends from, or one of agent `by`'s own here.
+    fn sendable(&self, path: &str, by: Option<&str>) -> Result<PathBuf, Failure> {
+        sendable_from(path, &self.opts.config.send, self.opts.own.as_ref(), by, &config::home())
     }
 
     async fn offer(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
         let p: FileOfferParams = read(params)?;
-        let real = self.sendable(&p.path)?;
+        let real = self.sendable(&p.path, by(p.delivery.as_option()))?;
         let name = name_of(&real);
         let before = std::fs::metadata(&real).map_err(|e| here(format!("{}: {e}", real.display())))?;
         let size = before.len();
@@ -244,7 +325,7 @@ impl Deliveries {
 
     async fn upload(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
         let p: FileUploadParams = read(params)?;
-        let real = self.sendable(&p.path)?;
+        let real = self.sendable(&p.path, by(p.delivery.as_option()))?;
         let name = name_of(&real);
         let size = std::fs::metadata(&real).map(|m| m.len()).map_err(|e| here(format!("{}: {e}", real.display())))?;
         let started = Instant::now();
@@ -322,6 +403,14 @@ impl Deliveries {
         };
         let work = inbox.join(WORK);
         std::fs::create_dir_all(&work).map_err(|e| here(format!("{}: {e}", work.display())))?;
+        let busy: Vec<String> = {
+            let fetching = self.fetching.lock().unwrap();
+            fetching.iter().filter(|(_, one)| one.try_lock().is_err()).map(|(s, _)| s.clone()).collect()
+        };
+        let swept = sweep(&work, STALE, &busy);
+        if swept > 0 {
+            info!("files: {swept} partial files and lists untouched for 2 days swept from {}", work.display());
+        }
         let source = Arc::new(source);
         let started = Instant::now();
         let tuning = Tuning::default();
@@ -450,6 +539,62 @@ fn part_of(work: &Path, sha: &str) -> PathBuf {
     work.join(format!("{sha}.part"))
 }
 
+/// A fetch's partial file and its list, removed when the fetch ends with none of it here, a failure or a cancelled
+/// job alike: what's kept is only ever something to carry on from (MB-908: parts of zeros at full size, left by
+/// fetches that never got a byte, and by ones refused for room).
+struct Leftovers {
+    run: Arc<Run>,
+    part: PathBuf,
+    /// Handed on whole: it's the caller's to put in place.
+    kept: bool,
+}
+
+impl Leftovers {
+    /// Whether any of its chunks are here, from this fetch or one before.
+    fn landed(&self) -> bool {
+        !self.run.done.lock().unwrap().0.is_empty()
+    }
+}
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        if !self.kept && !self.landed() {
+            let _ = std::fs::remove_file(&self.part);
+            let _ = std::fs::remove_file(&self.run.record);
+        }
+    }
+}
+
+/// How long a partial file and its list are kept untouched before a fetch sweeps them away: past an offer's day
+/// ([`fileoffer::KEPT`]) the fetch they were for won't be carried on (MB-908: halves of 100 MB cutouts from
+/// cancelled fetches, kept 11 days).
+const STALE: Duration = Duration::from_secs(2 * 24 * 3600);
+
+/// The inbox work folder's partial files and lists (`<sha256>.part`, `.json`, `.json.new`) untouched for `stale`,
+/// removed, but for the sha256s in `busy` (being fetched now, an old part carried on from included); nothing else
+/// in it is. How many went.
+fn sweep(work: &Path, stale: Duration, busy: &[String]) -> usize {
+    let Ok(entries) = std::fs::read_dir(work) else { return 0 };
+    let ours = |name: &str| {
+        let sha = [".part", ".json", ".json.new"].iter().find_map(|ext| name.strip_suffix(ext));
+        sha.is_some_and(|s| {
+            s.len() == 64
+                && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && !busy.iter().any(|b| b == s)
+        })
+    };
+    let mut gone = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = e.metadata() else { continue };
+        let idle = meta.modified().ok().and_then(|m| m.elapsed().ok());
+        if meta.is_file() && ours(&name) && idle.is_some_and(|i| i >= stale) && std::fs::remove_file(e.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
+}
+
 fn runs(set: &BTreeSet<u64>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     for &i in set {
@@ -478,6 +623,8 @@ struct Run {
     ranges: AtomicU64,
     saving: tokio::sync::Mutex<()>,
     way: Mutex<Option<String>>,
+    /// Whether a round has had a connection to the sender's node.
+    reached: AtomicBool,
 }
 
 impl Run {
@@ -561,6 +708,9 @@ pub async fn fetch(
         .iter()
         .flat_map(|r| r.done.iter().flat_map(|&(a, b)| a..b.min(chunks)))
         .collect();
+    let have: u64 = done.iter().map(|&i| chunk.min(size - i * chunk)).sum();
+    // before the partial file is made: a fetch refused for room leaves none (MB-908)
+    room(work, size - have, min_free_gb)?;
     let part = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -569,8 +719,6 @@ pub async fn fetch(
         .open(&part_path)
         .map_err(|e| here(format!("{}: {e}", part_path.display())))?;
     part.set_len(size).map_err(|e| here(format!("{}: {e}", part_path.display())))?;
-    let have: u64 = done.iter().map(|&i| chunk.min(size - i * chunk)).sum();
-    room(work, size - have, min_free_gb)?;
 
     let part = Arc::new(part);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -596,7 +744,9 @@ pub async fn fetch(
         ranges: AtomicU64::new(0),
         saving: tokio::sync::Mutex::new(()),
         way: Mutex::default(),
+        reached: AtomicBool::new(false),
     });
+    let mut leftovers = Leftovers { run: run.clone(), part: part_path.clone(), kept: false };
     if have > 0 {
         info!("files: {} of {} here already; carrying on", gb(have), gb(size));
     }
@@ -622,7 +772,9 @@ pub async fn fetch(
     let drops = match ended {
         Ok(drops) => drops,
         Err(f) => {
-            let _ = run.save().await;
+            if leftovers.landed() {
+                let _ = run.save().await;
+            }
             return Err(f);
         }
     };
@@ -637,6 +789,7 @@ pub async fn fetch(
         return Err(there(format!("its sha256 is {}…, not {}…", &got[..12], &sha256[..12])));
     }
     let way = run.way.lock().unwrap().clone();
+    leftovers.kept = true;
     Ok(Fetched {
         part: part_path,
         fetched: run.fetched.load(Ordering::Relaxed),
@@ -681,7 +834,12 @@ async fn rounds(run: &Arc<Run>, source: &Arc<Source>) -> Result<u32, Failure> {
 async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     let (lanes, each) = match &**source {
         Source::Iroh { endpoint, offer, .. } => {
-            let dials = (0..run.tuning.lanes).map(|_| fileoffer::dial(endpoint, offer));
+            // Its first contact waits no longer than a direct path would take: an offer of addresses on another
+            // network, with no relay to punch through, never answers (MB-908: 8 dials of 30 s each, then the
+            // board's in 1-4 s). Once it's been reached, a drop is dialled again as before.
+            let first_contact = run.tuning.direct_within.filter(|_| !run.reached.load(Ordering::Relaxed));
+            let within = first_contact.map_or(IDLE, |w| w.min(IDLE));
+            let dials = (0..run.tuning.lanes).map(|_| fileoffer::dial_within(endpoint, offer, within));
             let mut lanes = Vec::new();
             let mut why = None;
             for d in futures_util::future::join_all(dials).await {
@@ -691,8 +849,14 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
                 }
             }
             if lanes.is_empty() {
-                return Err(why.unwrap_or(RangeError::Lost("no way to it".into())));
+                return Err(match why.unwrap_or(RangeError::Lost("no way to it".into())) {
+                    RangeError::Lost(e) if first_contact.is_some() => {
+                        RangeError::Indirect(format!("couldn't reach it directly ({e})"))
+                    }
+                    e => e,
+                });
             }
+            run.reached.store(true, Ordering::Relaxed);
             if let (Some(within), Lane::Iroh(first)) = (run.tuning.direct_within, &lanes[0]) {
                 if !direct_soon(first, within).await {
                     for lane in &lanes {
@@ -976,6 +1140,7 @@ fn land(part: &Path, folder: &Path, name: &str) -> Result<PathBuf, Failure> {
 }
 
 /// Room for `more` bytes in `dir`, leaving `min_free_gb`.
+#[cfg(unix)]
 fn room(dir: &Path, more: u64, min_free_gb: f64) -> Result<(), Failure> {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return Ok(()) };
@@ -994,6 +1159,12 @@ fn room(dir: &Path, more: u64, min_free_gb: f64) -> Result<(), Failure> {
             gb(free)
         )));
     }
+    Ok(())
+}
+
+/// Windows: free space isn't read yet (MB-358), so no check, as when it can't be read.
+#[cfg(windows)]
+fn room(_dir: &Path, _more: u64, _min_free_gb: f64) -> Result<(), Failure> {
     Ok(())
 }
 
@@ -1205,9 +1376,13 @@ mod tests {
 
     impl Scratch {
         fn new(what: &str) -> Scratch {
+            // a count as well as the time: tests start at once, and macOS's clock moves in microseconds, so two
+            // folders of one name were one, and a test's files went with the other's
+            static MADE: AtomicU64 = AtomicU64::new(0);
             let p = std::env::temp_dir().join(format!(
-                "pointman-deliveries-{what}-{}-{}",
+                "pointman-deliveries-{what}-{}-{}-{}",
                 std::process::id(),
+                MADE.fetch_add(1, Ordering::Relaxed),
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
             ));
             std::fs::create_dir_all(&p).unwrap();
@@ -1466,6 +1641,8 @@ mod tests {
 
         let e = fetch(via(&offered, &de), &sha, size, &d.0, 1e9, tuning(), |_, _| {}).await.unwrap_err();
         assert!(!e.relay && e.message.starts_with("no room here"), "{e:?}");
+        // MB-908: neither refusal leaves a partial file of zeros behind
+        assert!(!part_of(&d.0, &sha).exists() && !record_of(&d.0, &sha).exists(), "nothing of it kept");
 
         std::fs::write(&s.file, noise(4 << 20).iter().map(|b| b ^ 1).collect::<Vec<u8>>()).unwrap();
         let later = std::time::SystemTime::now() + Duration::from_secs(5);
@@ -1477,12 +1654,9 @@ mod tests {
         de.close().await;
     }
 
-    /// The relay: ranges on core's link, 206s, 4 at once, as from the sender's node.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ranges_come_from_core_over_http() {
+    /// The board's link to `bytes`, as the relay hands it to a fetch: 206s for each range asked, and how many were.
+    async fn board(bytes: Arc<Vec<u8>>) -> (Arc<Source>, Arc<AtomicU64>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let bytes = Arc::new(noise((5 << 20) + 123));
-        let sha = sha_of(&bytes);
         let listener = tokio::net::TcpListener::bind(localhost()).await.unwrap();
         let at = listener.local_addr().unwrap();
         let asked = Arc::new(AtomicU64::new(0));
@@ -1519,8 +1693,16 @@ mod tests {
                 }
             });
         }
+        (Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") }), asked)
+    }
+
+    /// The relay: ranges on core's link, 206s, 4 at once, as from the sender's node.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ranges_come_from_core_over_http() {
+        let bytes = Arc::new(noise((5 << 20) + 123));
+        let sha = sha_of(&bytes);
+        let (source, asked) = board(bytes.clone()).await;
         let d = Scratch::new("http");
-        let source = Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") });
         let got = fetch(source, &sha, bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
         assert_eq!(asked.load(Ordering::Relaxed), 6, "a range a chunk");
         assert!(std::fs::read(&got.part).unwrap() == *bytes);
@@ -1615,6 +1797,137 @@ mod tests {
         de.close().await;
     }
 
+    /// MB-908, PFE-94: the Air's offers named only its LAN address and no relay, from another network than mac-m4's,
+    /// so nothing ever answered; the fetch dialled 8 times, 30 s each, before the board brought the file in 1-4 s.
+    /// A sender that can't be reached at all is left to the board within `direct_within`, as a failure the board
+    /// may mend, with nothing of it kept; the board then brings it whole. A fetch cancelled while it's still
+    /// dialling keeps nothing either.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_it_cant_reach_is_left_to_the_board_at_once() {
+        // an address that takes the packets and never answers, as one on another network
+        let silent = std::net::UdpSocket::bind(localhost()).unwrap();
+        let offer = json!({"iroh": iroh::SecretKey::generate().public().to_string(), "relay": null,
+                           "addrs": [silent.local_addr().unwrap().to_string()], "key": "aa".repeat(32)});
+        let (d, de) = receiver().await;
+        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32) });
+        let bytes = Arc::new(noise((3 << 20) + 5));
+        let (sha, size) = (sha_of(&bytes), bytes.len() as u64);
+
+        let t = Instant::now();
+        let e = fetch(source.clone(), &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
+        let took = t.elapsed();
+        assert!(e.relay && e.message.starts_with("couldn't reach it directly (no way to it within 2 s)"), "{e:?}");
+        assert!(took < Duration::from_secs(4), "one dial of direct_within (2 s), not 8 tries: {took:?}");
+        assert!(!part_of(&d.0, &sha).exists() && !record_of(&d.0, &sha).exists(), "nothing of it kept");
+
+        // the board's way, as core chains it after that failure: all of it, checked
+        let (relay, asked) = board(bytes.clone()).await;
+        let got = fetch(relay, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        assert_eq!((got.fetched, asked.load(Ordering::Relaxed)), (size, 4));
+        assert!(std::fs::read(&got.part).unwrap() == *bytes, "through the board, the same bytes");
+
+        // cancelled while it dials (its job stopped): its partial file goes with it
+        let other = sha_of(b"another file");
+        let any = Tuning { direct_within: None, ..tuning() };
+        let dialling = {
+            let (source, work, other) = (source.clone(), d.0.clone(), other.clone());
+            tokio::spawn(async move { fetch(source, &other, size, &work, 0.0, any, |_, _| {}).await })
+        };
+        let t = Instant::now();
+        while !part_of(&d.0, &other).exists() {
+            assert!(t.elapsed() < Duration::from_secs(5), "it never made its partial file");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        dialling.abort();
+        assert!(dialling.await.unwrap_err().is_cancelled());
+        assert!(!part_of(&d.0, &other).exists() && !record_of(&d.0, &other).exists(), "nothing of it kept");
+        drop(silent);
+        de.close().await;
+    }
+
+    /// MB-908: a sender that stops mid-transfer for good (its node gone, the job's machine asleep): the fetch keeps
+    /// the chunks that landed, listed, and fails as one the board may mend; the board's fetch then carries on from
+    /// them, fetching only the rest, and the bytes check.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_that_stops_mid_transfer_is_finished_by_the_board() {
+        let s = Sender::new(48 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let offered = s.offered(&sha);
+        s.offers.pace.store(40, Ordering::Relaxed);
+        let (d, de) = receiver().await;
+        let size = s.bytes.len() as u64;
+        let have = Arc::new(AtomicU64::new(0));
+        let fetching = {
+            let (source, work, sha, have) = (via(&offered, &de), d.0.clone(), sha.clone(), have.clone());
+            let quick = Tuning { tries: 2, ..tuning() };
+            tokio::spawn(async move {
+                fetch(source, &sha, size, &work, 0.0, quick, move |h, _| have.store(h, Ordering::Relaxed)).await
+            })
+        };
+        let t = Instant::now();
+        while have.load(Ordering::Relaxed) < 8 << 20 {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never got going");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.iroh.close().await;
+        let e = tokio::time::timeout(Duration::from_secs(60), fetching).await.unwrap().unwrap().unwrap_err();
+        assert!(e.relay && e.message.contains("stopped coming"), "{e:?}");
+        let listed: u64 = serde_json::from_slice::<Record>(&std::fs::read(record_of(&d.0, &sha)).unwrap())
+            .unwrap()
+            .done
+            .iter()
+            .map(|(a, b)| b - a)
+            .sum();
+        assert!((8..48).contains(&listed), "the chunks that landed kept, listed: {listed}");
+
+        let (relay, asked) = board(Arc::new(s.bytes.clone())).await;
+        let got = fetch(relay, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        assert_eq!((got.fetched, asked.load(Ordering::Relaxed)), (size - (listed << 20), 48 - listed), "only the rest");
+        assert!(std::fs::read(&got.part).unwrap() == s.bytes, "the same bytes, finished by the board");
+        de.close().await;
+    }
+
+    /// MB-908: partial files and lists nobody has touched for two days are swept; a fresh one, one being fetched,
+    /// and anything not a fetch's own (not a sha256's name, or another ending) are left.
+    #[test]
+    fn stale_partial_files_are_swept() {
+        let d = Scratch::new("sweep");
+        let (old, fresh, busy) = (sha_of(b"old"), sha_of(b"fresh"), sha_of(b"busy"));
+        let long_ago = std::time::SystemTime::now() - STALE - Duration::from_secs(60);
+        let names = [
+            (format!("{old}.part"), true),
+            (format!("{old}.json"), true),
+            (format!("{old}.json.new"), true),
+            (format!("{fresh}.part"), false),
+            (format!("{busy}.part"), true),
+            ("notes.txt".to_string(), true),
+            (format!("{}.part", &old[..40]), true),
+            (format!("{old}.mov"), true),
+        ];
+        for (name, stale) in &names {
+            let f = d.0.join(name);
+            std::fs::write(&f, b"\0\0\0").unwrap();
+            if *stale {
+                std::fs::File::options().write(true).open(&f).unwrap().set_modified(long_ago).unwrap();
+            }
+        }
+        assert_eq!(sweep(&d.0, STALE, std::slice::from_ref(&busy)), 3);
+        let left: BTreeSet<String> =
+            std::fs::read_dir(&d.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let want: BTreeSet<String> = [
+            format!("{fresh}.part"),
+            format!("{busy}.part"),
+            "notes.txt".into(),
+            format!("{}.part", &old[..40]),
+            format!("{old}.mov"),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(left, want);
+        assert_eq!(sweep(&d.0.join("none"), STALE, &[]), 0, "no work folder yet");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn names_and_folders_stay_in_the_inbox() {
         assert_eq!(clean_name("C0028 window.mov").unwrap(), "C0028 window.mov");
@@ -1640,5 +1953,124 @@ mod tests {
         }
         assert_eq!(gb(12_000_000_000), "12.0 GB");
         assert_eq!(gb(48 << 20), "50 MB");
+    }
+
+    /// MB-873: what a delivery's or a share's job sends from. Under `root` (the watched folder) or a send folder, for
+    /// any job; under the asking agent's own folders (its folder and private home, as this node's records have them)
+    /// for that agent's jobs alone, but nothing hidden there (`.env`, `.git/…`, its token in `.config/…`) and never
+    /// through an own folder that is the machine's home or holds it; nothing outside them, a link or `..` that leads
+    /// out included; and a path that isn't a full one is refused. A refusal names folders by full paths, never `~`.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_sends_from_the_machines_folders_and_its_agents_own_only() {
+        use crate::types::pointman::v1::MemberRef;
+        let d = Scratch::new("sendable");
+        let base = d.0.canonicalize().unwrap();
+        let machine = base.join("Users/j"); // the machine's home
+        let (root, repo, private, elsewhere) = (
+            machine.join("Documents/youtube"),
+            machine.join("Documents/repos/sheepglm"),
+            machine.join(".local/state/message-board/homes/opencode/sheepglm"),
+            machine.join("elsewhere"),
+        );
+        for dir in
+            [&root.join(".cache"), &repo.join(".git"), &repo.join("out"), &private.join(".config/opencode"), &elsewhere]
+        {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for f in [
+            root.join("cut.mov"),
+            root.join(".cache/cut.mov"),
+            repo.join("out/ssapi-12.html"),
+            repo.join(".env"),
+            repo.join(".git/config"),
+            private.join("notes.md"),
+            private.join(".config/opencode/opencode.json"),
+            elsewhere.join("key.txt"),
+            machine.join("notes.txt"),
+        ] {
+            std::fs::write(&f, "x").unwrap();
+        }
+        let (r, p, m, b) = (repo.clone(), private.clone(), machine.clone(), base.clone());
+        let own: OwnFolders = Arc::new(move |who: &str| match who {
+            "sheepglm" => vec![r.clone(), p.clone()],
+            "wide" => vec![m.clone(), b.clone()], // spawned in ~/, and in a folder that holds it
+            _ => vec![],
+        });
+        let send = vec![root.clone()];
+        let from = |f: &Path, by: Option<&str>| sendable_from(&f.to_string_lossy(), &send, Some(&own), by, &machine);
+        let page = repo.join("out/ssapi-12.html");
+
+        // under the watched folder: any job's, as before (hidden or not)
+        for by in [None, Some("sheepglm"), Some("scene"), Some("wide")] {
+            assert_eq!(from(&root.join("cut.mov"), by).unwrap(), root.join("cut.mov"), "{by:?}");
+        }
+        assert!(from(&root.join(".cache/cut.mov"), Some("scene")).is_ok());
+        // under the agent's own folder and its private home: its own jobs'
+        assert_eq!(from(&page, Some("sheepglm")).unwrap(), page);
+        assert_eq!(from(&private.join("notes.md"), Some("sheepglm")).unwrap(), private.join("notes.md"));
+        for by in [None, Some("scene")] {
+            let no = from(&page, by).unwrap_err();
+            assert!(no.message.contains(" is outside the folders this machine sends from") && !no.relay, "{no:?}");
+        }
+        // but nothing hidden below them: its .env, its git config, the token in its private home's .config
+        for f in [repo.join(".env"), repo.join(".git/config"), private.join(".config/opencode/opencode.json")] {
+            let no = from(&f, Some("sheepglm")).unwrap_err();
+            assert!(no.message.starts_with(&format!("{} is hidden under @sheepglm's folder ", f.display())), "{no:?}");
+            assert!(no
+                .message
+                .ends_with("nothing under a dot (.config, .ssh, .env, .git) is sent from an agent's own folders"));
+        }
+        // a link to one, followed first
+        std::os::unix::fs::symlink(repo.join(".env"), repo.join("out/env.txt")).unwrap();
+        assert!(from(&repo.join("out/env.txt"), Some("sheepglm")).unwrap_err().message.contains(" is hidden under "));
+        // an own folder that is the machine's home, or holds it, doesn't count: such an agent sends from root alone
+        let no = from(&machine.join("notes.txt"), Some("wide")).unwrap_err();
+        let want = format!(
+            "{} is outside the folders this machine sends from: {}",
+            machine.join("notes.txt").display(),
+            root.display()
+        );
+        assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
+        assert!(from(&page, Some("wide")).is_err() && from(&root.join("cut.mov"), Some("wide")).is_ok());
+        // outside both: refused, naming every folder it may send from in full
+        let no = from(&elsewhere.join("key.txt"), Some("sheepglm")).unwrap_err();
+        let want = format!(
+            "{} is outside the folders this machine sends from (and @sheepglm's own): {}, {}, {}",
+            elsewhere.join("key.txt").display(),
+            private.display(),
+            repo.display(),
+            root.display()
+        );
+        assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
+        assert!(!no.message.contains('~'));
+        // a link in its folder that leads out, and a `..`, are followed first
+        std::os::unix::fs::symlink(elsewhere.join("key.txt"), repo.join("out/link.txt")).unwrap();
+        assert!(from(&repo.join("out/link.txt"), Some("sheepglm")).unwrap_err().message.contains(" is outside "));
+        assert!(from(&repo.join("../../../elsewhere/key.txt"), Some("sheepglm"))
+            .unwrap_err()
+            .message
+            .contains(" is outside "));
+        // a relative path: refused, whoever's job it is
+        let no = sendable_from("renders/cut.mov", &send, Some(&own), Some("sheepglm"), &machine).unwrap_err();
+        assert_eq!(no.message, "renders/cut.mov: give its full path (/…)");
+        // no folder at all: neither the machine's nor the agent's (the home doesn't count)
+        for by in ["scene", "wide"] {
+            let no = sendable_from(&page.to_string_lossy(), &[], Some(&own), Some(by), &machine).unwrap_err();
+            assert!(no.message.contains("sends from no folder"), "{by}: {no:?}");
+        }
+        assert!(sendable_from(&page.to_string_lossy(), &[], Some(&own), Some("sheepglm"), &machine).is_ok());
+
+        // whose job it is: the delivery's `by`, a handle the node runs, else nobody's
+        let of = |name: &str| Delivery {
+            by: Some(MemberRef { name: name.into(), ..Default::default() }).into(),
+            ..Default::default()
+        };
+        assert_eq!(by(Some(&of("sheepglm"))), Some("sheepglm"));
+        for bad in ["../x", "", "a/b", "Sheep"] {
+            assert_eq!(by(Some(&of(bad))), None, "{bad:?}");
+        }
+        assert_eq!(by(Some(&Delivery::default())), None);
+        assert_eq!(by(None), None);
     }
 }

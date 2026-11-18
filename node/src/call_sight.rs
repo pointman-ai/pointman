@@ -748,6 +748,7 @@ fn cant_reach(handle: &str, what: &str) -> String {
 }
 
 /// A time on this machine's clock: 12:03:05.
+#[cfg(unix)]
 fn clock(ms: i64) -> String {
     let t = ms.div_euclid(1000) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -756,6 +757,12 @@ fn clock(ms: i64) -> String {
         return String::new();
     }
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+/// Windows: the local clock isn't read yet (MB-358), so no time, as when it can't be.
+#[cfg(windows)]
+fn clock(_ms: i64) -> String {
+    String::new()
 }
 
 // ------------------------------------------------------------------ through core

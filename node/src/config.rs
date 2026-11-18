@@ -111,6 +111,7 @@ pub fn default_socket() -> PathBuf {
 }
 
 /// This computer's name, before the first dot (as config.py's `os.uname().nodename.split(".")[0]`).
+#[cfg(unix)]
 pub fn short_hostname() -> Option<String> {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer is valid for its whole length; gethostname writes at most that much.
@@ -120,6 +121,14 @@ pub fn short_hostname() -> Option<String> {
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let name = String::from_utf8_lossy(&buf[..end]);
+    let short = name.split('.').next().unwrap_or("").trim();
+    (!short.is_empty()).then(|| short.to_string())
+}
+
+/// Windows: COMPUTERNAME, before the first dot.
+#[cfg(windows)]
+pub fn short_hostname() -> Option<String> {
+    let name = std::env::var("COMPUTERNAME").ok()?;
     let short = name.split('.').next().unwrap_or("").trim();
     (!short.is_empty()).then(|| short.to_string())
 }
@@ -199,26 +208,46 @@ pub fn extensions_dir(config: Option<&Path>) -> PathBuf {
 /// signed requests while core can't be asked (MB-730); [`crate::joined::OFFLINE_KEEP`] (60) when it doesn't say.
 /// One that isn't a whole number of minutes from 0 to 1440 leaves the default.
 pub fn trust_offline(config: Option<&Path>) -> std::time::Duration {
-    #[derive(Deserialize)]
-    struct Local {
-        trust_offline_minutes: Option<toml::Value>,
-    }
-    #[derive(Deserialize)]
-    struct LocalTop {
-        local: Option<Local>,
-    }
+    local_minutes(config, "trust_offline_minutes", |l| l.trust_offline_minutes, 1440)
+        .unwrap_or(crate::joined::OFFLINE_KEEP)
+}
+
+/// agent.toml's `[local] vault_offline_minutes`: how long the seals this node keeps of the vault are still used once
+/// core can't be reached (MB-730, vault_cache.rs); [`crate::vault_cache::OFFLINE_KEEP`] (10) when it doesn't say, and
+/// at most 60, the most any is kept. 0: none is used while core is away.
+pub fn vault_offline(config: Option<&Path>) -> std::time::Duration {
+    local_minutes(config, "vault_offline_minutes", |l| l.vault_offline_minutes, 60)
+        .unwrap_or(crate::vault_cache::OFFLINE_KEEP)
+}
+
+/// agent.toml's `[local]`: what the node does on this machine without core (MB-730).
+#[derive(Deserialize)]
+struct Local {
+    trust_offline_minutes: Option<toml::Value>,
+    vault_offline_minutes: Option<toml::Value>,
+}
+
+#[derive(Deserialize)]
+struct LocalTop {
+    local: Option<Local>,
+}
+
+/// A whole number of minutes from 0 to `most` in agent.toml's `[local]` (`key`, which `pick` reads): None when it
+/// doesn't say, or says something else (said in the log).
+fn local_minutes(
+    config: Option<&Path>,
+    key: &str,
+    pick: fn(Local) -> Option<toml::Value>,
+    most: i64,
+) -> Option<std::time::Duration> {
     let path = config.map(expand).unwrap_or_else(default_config_path);
-    let minutes = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| toml::from_str::<LocalTop>(&t).ok())
-        .and_then(|t| t.local)
-        .and_then(|l| l.trust_offline_minutes);
-    match minutes {
-        None => crate::joined::OFFLINE_KEEP,
-        Some(toml::Value::Integer(n)) if (0..=1440).contains(&n) => std::time::Duration::from_secs(n as u64 * 60),
-        Some(_) => {
-            tracing::warn!("{}: [local] trust_offline_minutes isn't a number of minutes from 0 to 1440; using 60", path.display());
-            crate::joined::OFFLINE_KEEP
+    let text = std::fs::read_to_string(&path).ok()?;
+    match toml::from_str::<LocalTop>(&text).ok()?.local.and_then(pick)? {
+        toml::Value::Integer(n) if (0..=most).contains(&n) => Some(std::time::Duration::from_secs(n as u64 * 60)),
+        _ => {
+            let path = path.display();
+            tracing::warn!("{path}: [local] {key} isn't a number of minutes from 0 to {most}; using the default");
+            None
         }
     }
 }
@@ -349,6 +378,7 @@ mod tests {
     use super::*;
 
     /// MB-117: a home folder of its own, never this machine's ~/.config.
+    #[cfg(unix)]
     #[test]
     fn the_old_config_folder_moves_once() {
         use std::os::unix::fs::PermissionsExt;

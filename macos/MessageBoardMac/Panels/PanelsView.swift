@@ -108,7 +108,6 @@ struct PanelsView: View {
             if multi, case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread { nav.showFocused(thread: t) }
             // a call started or joined here: its panel, beside its thread (VOICE-16)
             model.calls.opener = { [nav] call in
-                nav.showPanels()
                 withAnimation(.snappy(duration: 0.2)) { nav.panels.openCall(call) }
             }
         }
@@ -127,7 +126,23 @@ struct PanelsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .signInDone)) { note in
             guard let link = note.object as? String else { return }
             withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
-            nav.closeDoc(link)
+        }
+        // Sign in yourself's pane (EXT-156): beside its form's thread, as a link's pane opens, on the form's machine; gone
+        // once it's saved or cancelled
+        .onReceive(NotificationCenter.default.publisher(for: .signInPane)) { note in
+            guard let open = note.object as? SignInPanes.Open else { return }
+            withAnimation(.snappy(duration: 0.2)) {
+                if let thread = open.thread ?? nav.thread {
+                    panels.openPane(open.request, from: thread)
+                } else {
+                    let r = open.request
+                    panels.open(PanelContent(kind: .pane, pane: .ext(r.ext, open: r.open, target: r.target, machine: r.machine)))
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .signInPaneDone)) { note in
+            guard let request = note.object as? PaneRequest else { return }
+            withAnimation(.snappy(duration: 0.2)) { panels.closePanes(showing: request) }
         }
         // a post's side thread (Reply, its line): beside its thread, opened by you, so at its newest reply marked (ThreadOpens)
         // (inside its thread's panel, which a thread just opened may not be in yet: there first, as `nav.thread` puts it)
@@ -145,6 +160,9 @@ struct PanelsView: View {
         .overlay { if panels.showingKeys { PanelKeysCard(single: !multi).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: panels.showingKeys)
         .overlay(alignment: .bottom) { PendingKeys() }
+        .onChange(of: panels.tree.leaves.map(\.id)) { _, now in       // a closed panel's mark goes with it (PanelEdge)
+            PanelEdge.drawn = PanelEdge.drawn.filter { now.contains($0.key) }
+        }
         .onChange(of: panels.focused) { _, _ in
             if case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread, nav.thread != t {
                 nav.showFocused(thread: t)                // a panel focused isn't an open: no mark unless something's new
@@ -199,6 +217,8 @@ enum PanelTitles {
         case .thread where content.root != nil: return model.sideTitle(thread: content.thread ?? 0, root: content.root ?? 0)
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
+        case .profile: return content.handle.map { h in model.members.first(where: { $0.handle == h })?.name ?? "@\(h)" } ?? content.kind.title
+        case .item: return content.item ?? content.kind.title
         case .terminal:
             let open = content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }?.target
             // a shell that starts a program says which (EXT-16): the app signs what the layout says, opening or not
@@ -319,6 +339,33 @@ enum PanelTitles {
 /// [5719]): on top; over the panel's top while the pointer's near it, in a band the bar's height and a
 /// little more (so what's under keeps its size, and a terminal you type in keeps its top rows; loupe,
 /// 5179 [5771]); or not at all.
+/// The panel's edge: the one mark of where the keys are (MB-736). The focused panel is marked only while the sidebar and
+/// the thread list don't have the keys, so no two things are marked. A stroke only, in a view of its own: a move
+/// redraws this, not the panel (no layout).
+struct PanelEdge: View {
+    @Environment(Navigator.self) private var nav
+    let id: UUID
+    let shape: RoundedRectangle
+    let focused: Bool
+    /// a window of one panel: no edge of its own, only the mark while it has the keys
+    var lone = false
+    /// What each panel's edge shows now (the keys-smoke reads it: exactly one is true). Set only as the mark changes: one
+    /// panel to several and back rebuilds every panel's views (PanelsWindowTitle), and kept on appear and disappear as
+    /// well, the entry missed a mark that showed, just after a split and a close (the Air, 31 Oct). PanelsView drops a
+    /// closed panel's.
+    @MainActor static var drawn: [UUID: Bool] = [:]
+
+    var body: some View {
+        let marked = focused && nav.keysIn == nil
+        // the keys' mark is the chrome, as the tint is (MB-803; loupe, thread 31543 [32515])
+        shape.strokeBorder(marked ? AnyShapeStyle(.tint) : lone ? AnyShapeStyle(Color.clear) : AnyShapeStyle(LookEdge()),
+                           lineWidth: marked ? 1.5 : 1)
+            .padding(lone ? 2 : 0)
+            .allowsHitTesting(false)
+            .onChange(of: marked, initial: true) { _, now in Self.drawn[id] = now }
+    }
+}
+
 private struct PanelFrame: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -382,12 +429,7 @@ private struct PanelFrame: View {
             // takes clicks only inside the panel's own shape: what it draws past it (a glow) is clipped from view but
             // not from clicks, and a panel drawn later covered its left neighbour's edge with one (1018 [6952])
             .background { if chrome { PaneSky(opacity: opacity).clipShape(shape).contentShape(shape) } }
-            .overlay {
-                if chrome {
-                    shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
-                        .allowsHitTesting(false)
-                }
-            }
+            .overlay { PanelEdge(id: panel.id, shape: shape, focused: focused, lone: !chrome) }
             // its strip, or with the strip turned off the band where it would be (James, 5966 [6043]), picks it up:
             // PanelPickup (PanelKeys.swift), from the press itself, whatever the panel shows; it's told where the
             // strip's buttons are in this space (MB-645)
@@ -475,7 +517,7 @@ private struct PanelFrame: View {
                     Divider()
                 }
                 Menu("Show Here") {
-                    ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane].contains($0) }) { kind in
+                    ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane, .profile, .item, .attachments].contains($0) }) { kind in
                         Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
                             Label(kind.title, systemImage: kind.symbol)
                         }
@@ -560,13 +602,12 @@ private struct PanelBody: View {
                 SideSplitView(side: side,
                               moveOut: { withAnimation(.snappy(duration: 0.2)) { _ = panels.moveSideOut(id) } },
                               close: { withAnimation(.snappy(duration: 0.2)) { _ = panels.closeSide(id) } }) {
-                    PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
-                        // what the app has of it, in the first frame (MB-309)
-                        ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
-                    }
+                    // what the app has of it, in the first frame (MB-309)
+                    ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)
                     .environment(\.panelFocused, focused && !onSide)
                 }
                 .environment(\.panelFocused, focused && onSide)
+                .modifier(ThreadMenuAbove())                // the More menu stays in the toolbar from thread to thread (VEL-2)
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
                                        description: Text("A thread picked in the list opens here."))
@@ -590,8 +631,21 @@ private struct PanelBody: View {
                 .paneBackdrop(.sky)
         case .file?:
             if let asset = panel.content?.asset {
-                AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
+                if let thread = panel.content?.thread {          // swipe through the files of its thread
+                    AssetPager(threadId: thread, assetId: asset, version: panel.content?.version, seek: panel.content?.seek,
+                               known: model.threadMedia[thread] ?? [])
+                } else {
+                    AssetDetailView(assetId: asset, initialSeek: panel.content?.seek, initialVersion: panel.content?.version)
+                }
             }
+        case .profile?:
+            if let handle = panel.content?.handle {
+                NavigationStack { ProfileView(handle: handle) }.id(handle).paneBackdrop(.sky)    // its own pushes (How it runs) stay in the panel
+            }
+        case .item?:
+            if let id = panel.content?.item { ProjectItemView(id: id).id(id).paneBackdrop(.sky) }
+        case .attachments?:
+            if let message = panel.content?.message { MessageAttachmentsView(messageId: message).id(message).paneBackdrop(.sky) }
         case .artifact?:
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:
@@ -1096,7 +1150,7 @@ private struct PendingKeys: View {
     var body: some View {
         if let pending = Keys.shared.pending {
             Text(pending.steps.map(\.symbol).joined(separator: " ") + " …")
-                .font(.callout.monospaced().weight(.semibold))
+                .font(.mono(.callout).weight(.semibold))
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(LookEdge()))
@@ -1155,7 +1209,7 @@ private struct PanelKeysCard: View {
                             HStack(spacing: Space.m) {
                                 Text(what)
                                 Spacer(minLength: Space.m)
-                                Text(keys).font(.callout.monospaced()).foregroundStyle(.secondary)
+                                Text(keys).font(.mono(.callout)).foregroundStyle(.secondary)
                             }
                             .frame(width: 200)
                         }

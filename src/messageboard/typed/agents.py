@@ -57,10 +57,6 @@ def struct(value: dict | None) -> struct_pb2.Struct | None:
     return s
 
 
-def plain(s: struct_pb2.Struct) -> dict:
-    return json_format.MessageToDict(s)
-
-
 def body(model, /, **given):
     """Today's request model for /v1's function, from what the typed request gave: one /v1 refuses is a 422, never a
     500 (the .proto's rules catch most first)."""
@@ -127,8 +123,8 @@ def handle_of(c, ref: refs_pb2.MemberRef, what: str = "agent") -> str:
 TOOLS = {"board": agents_pb2.Agent.TOOLS_BOARD, "all": agents_pb2.Agent.TOOLS_ALL}
 
 
-def agent_pb(c, a) -> agents_pb2.Agent:
-    """Today's AgentOut as an Agent."""
+def agent_pb(c, a, ids: dict[str, str] | None = None) -> agents_pb2.Agent:
+    """Today's AgentOut as an Agent; `ids`: member_ids of the handles it names, read for a whole list at once."""
     out = agents_pb2.Agent(id=a.id, handle=a.handle, name=a.name,
                            client_extension=refs_pb2.ExtensionRef(id=a.client), tools=TOOLS.get(a.mcp, 0), resident=a.resident,
                            behaviors=[refs_pb2.ExtensionRef(id=b) for b in a.behaviors], mcp_servers=a.mcp_servers,
@@ -149,13 +145,18 @@ def agent_pb(c, a) -> agents_pb2.Agent:
     put(out, "notes", a.notes)
     put(out, "voice", a.voice)
     put(out, "updated_at", stamp(a.updated_at))
-    put(out, "updated_by", member_id(c, a.updated_by))
+    if ids is None:
+        put(out, "updated_by", member_id(c, a.updated_by))
+    elif a.updated_by and (got := ids.get(a.updated_by.lstrip("@").lower())):
+        out.updated_by.id = got
     return out
 
 
 def ListAgents(req: svc.ListAgentsRequest, x: Call) -> svc.ListAgentsResponse:
     got, nxt = page(v1_agents.list_agents(w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.handle)
-    agents = [agent_pb(x.c, a) for a in got]
+    # who last changed each, in one statement for the page, not one an agent (VEL-9: 30 of its 48)
+    ids = member_ids(x.c, [a.updated_by for a in got if a.updated_by])
+    agents = [agent_pb(x.c, a, ids) for a in got]
     return paged(svc.ListAgentsResponse(agents=agents, linked=linked(x, *agents)), nxt)
 
 

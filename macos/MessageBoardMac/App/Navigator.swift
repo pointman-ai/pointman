@@ -35,12 +35,6 @@ final class Navigator {
     var thread: Int?
     /// the post the open thread opens at, when a jump opened it (PostJump; the thread on screen takes a jump from PostJumps)
     var focus: Int?
-    var detailPath: [Route] = []
-    /// Pages open above threads, by thread (James, 1018 [2376]): a Spacesheep page or one of our
-    /// docs, with the talk about it below (PageSplit). Each thread keeps its own until it's closed.
-    var pages: [Int: OpenPage] = [:]
-    /// The open thread's page fills the window; its bar brings the thread back.
-    var pageFull = false
     /// Each reply box's form while it's open (`/github add`, `/secrets add`), with what's typed in it and its sign-in: here,
     /// not in the box, since a sign-in's page re-places the thread's panel and the box is made again (James, thread 17421
     /// [18748]; EXT-64). By box, so a side thread's form isn't its thread's too (James, [19051]; EXT-68). In memory only,
@@ -97,12 +91,16 @@ final class Navigator {
     @ObservationIgnored var sidebarProject: String?
     /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
     /// ⌥⌘← → go on from where they are (BoardSplitView).
-    @ObservationIgnored private(set) var keysIn: WindowPart?
+    /// Observed: the panels' mark follows it (a panel is marked only while neither of these has the keys; PanelEdge).
+    private(set) var keysIn: WindowPart?
 
     /// The sidebar or the list got the keys, or lost them.
     func keys(in part: WindowPart, _ has: Bool) {
         if has { keysIn = part } else if keysIn == part { keysIn = nil }
     }
+    /// The keys are in a panel (clicked, or moved into): neither the sidebar nor the list has them, at once, not when
+    /// SwiftUI's focus catches up, so one mark shows on every move (MB-736).
+    func keysLeaveParts() { if keysIn != nil { keysIn = nil } }
     /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
     /// → in the list, ⌥⌘↑): PostKeys.swift.
     var postsFocus = false
@@ -127,21 +125,27 @@ final class Navigator {
         switch route {
         case .channel(let id, let focus):
             sidebar = .channel(id)
-            if let focus { show(thread: focus) } else { thread = nil; detailPath = [] }
+            if let focus { show(thread: focus) } else { thread = nil }
         case .thread(let id, let focus):
             show(thread: id, focus: focus)
         case .side(let thread, let root):               // its thread at the root, the side thread beside it
             show(thread: thread, focus: root)
             NotificationCenter.default.post(name: .openSideThread, object: SideRef(thread: thread, root: root))
-        case .asset, .message, .profile, .doc:
-            detailPath.append(route)
+        case .asset(let id, let seek, let version, let thread):    // none fills the window: each is a panel (MB-737)
+            showInPanel(PanelContent(kind: .file, thread: thread, asset: id, version: version, seek: seek))
+        case .message(let id):
+            showInPanel(.attachments(of: id))
+        case .profile(let handle):
+            showInPanel(.profile(handle))
+        case .doc(let url):
+            openPage(url)
         case .project(let key, let filter):
             model?.ask(filter: filter, project: key)
             show(project: key)
         case .roadmap:
             showRoadmap()
-        case .item:
-            detailPath.append(route)                    // over the thread (a task ref in a post)
+        case .item(let id):                             // a task ref in a post: its card in a panel beside the thread
+            showInPanel(.item(id))
         case .myWork:
             break
         case .machine(let name):                        // the Machines panel, at its machine (MB-610, MB-660)
@@ -202,10 +206,16 @@ final class Navigator {
         }
     }
 
-    /// A jump from a task card's Posts (MB-526): the card over the thread gives way to the thread.
+    /// A jump from a task card's Posts (MB-526): the card gives way to the thread. Its panel closes first (MB-737), so the
+    /// thread opens where the card's panel hands the focus, as the page over the thread once did; a card on a project's
+    /// board stays on its board. The thread goes in that panel here, with the close: left to PanelsView, the focus handed
+    /// to the panel the card came from was seen with that panel's thread still in it, and put it back over the jump's
+    /// (the keys-smoke's Return on a card's Posts stayed in thread 120).
     func go(fromCard jump: PostJump) {
-        showPanels()
-        detailPath = []
+        if panels.focusedPanel?.content?.kind == .item {
+            withAnimation(.snappy(duration: 0.2)) { panels.close() }
+            panels.show(thread: jump.thread)
+        }
         go(jump)
     }
 
@@ -222,28 +232,27 @@ final class Navigator {
             Perf.start("thread-\(id)")
             Requests.shared.clicked("thread \(id)")
         }
-        if thread != id { detailPath = []; pageFull = false }
         thread = id
         self.focus = focus
     }
 
-    /// A page opened on its own (where there's no thread to put it beside) showing this link goes: a
-    /// sign-in's page, once its value is stored.
-    func closeDoc(_ link: String) {
-        detailPath.removeAll { if case .doc(let url) = $0 { return url.absoluteString == link } else { return false } }
+    /// A profile, a file, a post's files or a task's card (MB-737): the panel already showing it, else a new one beside the one
+    /// with the keys, which takes the focus. Its views take the keys themselves (a card's Posts after T); enterPanel would
+    /// clear the first responder they've just taken.
+    func showInPanel(_ content: PanelContent) {
+        withAnimation(.snappy(duration: 0.2)) { panels.show(content) }
     }
 
-    /// A page from a link: in a panel beside the open thread (649 [4330]), or on its own where
-    /// there's no thread (Today, a project's card) or something's open over the thread (a file).
+    /// A page from a link: in a panel beside the open thread (649 [4330]), or beside the panel with the keys where
+    /// there's no thread (Today, a project's card).
     func openPage(_ url: URL) {
-        guard let thread, detailPath.isEmpty else { open(.doc(url)); return }
         withAnimation(.snappy(duration: 0.2)) { panels.openPage(url, from: thread) }
     }
 
     /// A link an extension's pane opens: in a panel beside the open thread. False where there's no
     /// thread to put it beside: the link opens as before.
     func openPane(_ request: PaneRequest) -> Bool {
-        guard let thread, detailPath.isEmpty else { return false }
+        guard let thread else { return false }
         withAnimation(.snappy(duration: 0.2)) { panels.openPane(request, from: thread) }
         return true
     }
@@ -259,8 +268,6 @@ final class Navigator {
     /// A board's panel, placed as a thread picked in the list is (Panels.show(board:)), the keys in it once it's drawn.
     /// A thread it takes the place of is no longer the open one.
     private func show(board content: PanelContent) {
-        showPanels()
-        detailPath = []
         withAnimation(.snappy(duration: 0.2)) { panels.show(board: content) }
         if let thread, !panels.tree.leaves.contains(where: { $0.content?.isThread(thread) == true }) { self.thread = nil }
         Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
@@ -269,7 +276,6 @@ final class Navigator {
     /// Inbox, Needs you, Machines or Telemetry (James, thread 5179 [12954]): the panel showing it brought forward, else
     /// one where there's room, with the keys.
     func openList(_ list: PanelList) {
-        showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openList(list) }
         Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
     }
@@ -277,23 +283,9 @@ final class Navigator {
     /// The extensions manager's panel (⇧⌘X, Extensions in the sidebar), the one there is or a new one where there's room,
     /// typing into its search.
     func openExtensions() {
-        showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) }
         Task { try? await Task.sleep(for: .milliseconds(300)); extensionsSearch = true }
     }
-
-    /// The panels on screen: a page filling the window hides them.
-    func showPanels() {
-        pageFull = false
-    }
-
-    func closePage(_ thread: Int) {
-        pages[thread] = nil
-        pageFull = false
-    }
-
-    /// The open thread's page is filling the window (BoardSplitView hides the other columns).
-    var pageFills: Bool { pageFull && thread.flatMap { pages[$0] } != nil }
 
     /// messageboard://… links: files, threads and channels open here. Web links too unless they open in your
     /// browser (`links`, app.links.open; James, thread 5404 [7152]): our docs' pages, a link an extension's
@@ -385,11 +377,12 @@ extension Navigator {
     /// outline is (James, thread 1018 [7147]): a thread's reply box if you were `typing`, else its posts (the
     /// newest selected); a terminal's lines; a project's cards; a page takes them itself. None stay with the panel you left.
     @MainActor func enterPanel(typing: Bool = false) {
+        keysLeaveParts()
         PanelKeys.window?.makeFirstResponder(nil)
         boardFocus = false                                          // a board's ask its panel left before it was drawn
         guard let content = panels.focusedPanel?.content else { return }
         switch content.kind {
-        case .thread where detailPath.isEmpty:
+        case .thread:
             if let t = content.thread, thread != t { showFocused(thread: t) }     // its views take the keys for nav.thread
             if typing { replyFocus = true } else { postsFocus = true }
         case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }

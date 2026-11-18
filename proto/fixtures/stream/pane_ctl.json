@@ -75,6 +75,7 @@
      "iroh": "k3jd8s2l",
      "relay": "https://euw1-1.relay.iroh.network/"
     },
+    "control": true,
     "title": "Screen"
    },
    "typed": {
@@ -104,7 +105,8 @@
        ],
        "iroh": "k3jd8s2l",
        "relay": "https://euw1-1.relay.iroh.network/"
-      }
+      },
+      "control": true
      }
     }
    }

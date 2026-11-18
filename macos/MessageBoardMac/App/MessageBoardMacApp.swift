@@ -14,6 +14,7 @@ struct MessageBoardMacApp: App {
         Perf.start("launch")                          // until the first screen has content (MB-199)
         Requests.shared.clicked("launch", for: 15)    // each launch request, with core's time (thread 2800 [5063])
         if NSClassFromString("XCTestCase") == nil { MainStalls.start() }   // the main thread held up, in the log (STALL)
+        UploadScratch.sweep()                         // exports an app that quit mid-upload left (MB-888)
     }
 
     var body: some Scene {
@@ -257,7 +258,7 @@ struct BoardCommands: Commands {
 
 /// What the Thread menu asks of the open thread.
 enum ThreadCommand {
-    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive, startCall
+    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive, startCall, stopSync
 }
 
 extension Notification.Name {

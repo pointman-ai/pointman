@@ -881,7 +881,7 @@ def test_a_device_registers_its_key_and_nodes_list_them(core):
     listed = c.get("/v1/node/devices", headers=core["mac"]).json()
     assert listed == {"ws": "ws_1", "devices": [{"id": d["id"], "fingerprint": d["fingerprint"], "key": public,
                                                   "name": "James's iPhone", "handle": "james", "kind": "mobile",
-                                                  "state": "waiting", "approved_by": None, "roots_on": []}]}
+                                                  "state": "joined", "approved_by": None, "roots_on": []}]}
     assert c.get("/v1/node/devices", headers=james).status_code == 403
     assert c.delete(f"/v1/me/devices/{d['id']}", headers=james).status_code == 200
     assert c.get("/v1/me/devices", headers=james).json().get("devices", []) == []

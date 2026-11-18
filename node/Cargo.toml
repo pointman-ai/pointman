@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.5"     # session.prepare's key_label: which of a client's sealed keys a run uses (EXT-113; rota 0.17.0 asks for >=0.4.5)
+version = "0.4.18"    # A client key form with fields gives its run each value by name (AGC-88)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
@@ -85,6 +85,16 @@ buffa-descriptor = "0.9.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 security-framework = "3"
+
+# compat.rs (MB-359, Windows nodes): whether a process is running, ending one, a volume's free space; stream.rs's
+# clock that goes on while the machine sleeps
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 [profile.release]
 opt-level = 3

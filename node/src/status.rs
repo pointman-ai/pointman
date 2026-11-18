@@ -242,11 +242,18 @@ struct Effects {
     keep: bool,
 }
 
+#[cfg(unix)]
 fn alive(pid: Option<u32>) -> bool {
     let Some(pid) = pid.filter(|p| *p > 1) else { return true };
     // SAFETY: signal 0 only checks the process is there
     let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn alive(pid: Option<u32>) -> bool {
+    let Some(pid) = pid.filter(|p| *p > 1) else { return true };
+    crate::compat::alive(pid)
 }
 
 pub struct Status {

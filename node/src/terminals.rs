@@ -66,7 +66,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::net::SocketAddr;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -265,6 +267,7 @@ impl UsedKeys {
     }
 
     /// True the first time a key is seen; it's written down before it's used.
+    #[cfg(unix)]
     fn first_use(&mut self, key: &[u8; 32]) -> Result<bool, String> {
         let digest: String = Sha256::digest(key).iter().map(|b| format!("{b:02x}")).collect();
         if self.seen.contains(&digest) {
@@ -296,6 +299,12 @@ impl UsedKeys {
             .and_then(|_| std::fs::rename(&tmp, &self.file));
         wrote.map_err(|e| format!("{}: {e}", self.file.display()))?;
         Ok(true)
+    }
+
+    /// Windows: the list is owner-only, which isn't there yet (MB-361), so no key is taken.
+    #[cfg(windows)]
+    fn first_use(&mut self, _key: &[u8; 32]) -> Result<bool, String> {
+        Err(crate::compat::not_yet(&format!("writing {} owner-only", self.file.display())).to_string())
     }
 }
 
@@ -687,8 +696,10 @@ pub fn repaint(before: Option<&[String]>, now: &[String]) -> Option<String> {
 // ------------------------------------------------------------------------------- a shell's PTY
 
 /// `ptsname` keeps its answer in one buffer for the whole process: one caller at a time.
+#[cfg(unix)]
 static PTSNAME: Mutex<()> = Mutex::new(());
 
+#[cfg(unix)]
 fn os_err<T>(r: libc::c_int, ok: T) -> std::io::Result<T> {
     if r < 0 {
         Err(std::io::Error::last_os_error())
@@ -700,6 +711,7 @@ fn os_err<T>(r: libc::c_int, ok: T) -> std::io::Result<T> {
 /// A PTY: its master (non-blocking) and its slave, sized. Both are close-on-exec from the moment they
 /// open (`/dev/ptmx` and the slave opened with O_CLOEXEC, as posix_openpt does), so no program another
 /// thread starts meanwhile inherits either (shipwright's review).
+#[cfg(unix)]
 pub(crate) fn open_pty(cols: u16, rows: u16) -> std::io::Result<(OwnedFd, OwnedFd)> {
     let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
     // SAFETY: a path that's a C string, flags as above
@@ -733,6 +745,7 @@ pub(crate) fn open_pty(cols: u16, rows: u16) -> std::io::Result<(OwnedFd, OwnedF
     Ok((master, slave))
 }
 
+#[cfg(unix)]
 pub(crate) fn set_size(master: &OwnedFd, cols: u16, rows: u16) {
     let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: TIOCSWINSZ reads one winsize; the kernel tells the shell (SIGWINCH)
@@ -741,6 +754,7 @@ pub(crate) fn set_size(master: &OwnedFd, cols: u16, rows: u16) {
 
 /// This account's name and login shell, from the user database (`getpwuid_r`, so no other thread's
 /// lookup can change them under it), never from the node's environment.
+#[cfg(unix)]
 pub fn account() -> (Option<String>, Option<String>) {
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut found: *mut libc::passwd = std::ptr::null_mut();
@@ -755,6 +769,12 @@ pub fn account() -> (Option<String>, Option<String>) {
         (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
     };
     (text(pw.pw_name).filter(|n| !n.is_empty()), text(pw.pw_shell).filter(|s| !s.is_empty()))
+}
+
+/// Windows: the account's name (USERNAME), and no login shell.
+#[cfg(windows)]
+pub fn account() -> (Option<String>, Option<String>) {
+    (std::env::var("USERNAME").ok().filter(|n| !n.is_empty()), None)
 }
 
 /// The person's login shell: their account's, else $SHELL, else /bin/sh.
@@ -817,6 +837,7 @@ fi
 "#;
 
 /// A file of the node's for a shell's start, written when it isn't as it should be. False when it can't be.
+#[cfg(unix)]
 fn start_file(file: &Path, text: &str) -> bool {
     std::fs::read_to_string(file).ok().as_deref() == Some(text)
         || file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(file, text).is_ok()
@@ -826,6 +847,7 @@ fn start_file(file: &Path, text: &str) -> bool {
 /// 7940 [9347] P2-5): zsh from a folder of the node's in `dir` (ZSHENV), bash from its own --rcfile (BASH_ENV),
 /// so the mark is added after your own files. fish marks its own; others don't, and their records end when the
 /// program clears them or the shell exits.
+#[cfg(unix)]
 fn mark_prompts(cmd: &mut tokio::process::Command, name: &str, dir: &Path) {
     match name {
         "zsh" => {
@@ -848,6 +870,7 @@ fn mark_prompts(cmd: &mut tokio::process::Command, name: &str, dir: &Path) {
 /// `folder`, with a small environment of its own (never the node's), its prompts marked (`dir` holds what
 /// that takes). With `command`, it runs that line as an interactive shell would (`-zsh -i -c LINE`) and
 /// becomes it, so a program started that way has your environment and no prompt is drawn.
+#[cfg(unix)]
 pub(crate) fn spawn_shell(
     shell: &Path,
     command: Option<&str>,
@@ -904,6 +927,7 @@ pub(crate) fn spawn_shell(
 /// Every process in a session (the shell's: its id is the shell's pid), whatever process group each is
 /// in: the shell, and every job it started. Found by asking each process its session (`getsid`), since
 /// a Mac's `pkill` and `ps` can't say. Never session 0 or 1.
+#[cfg(unix)]
 pub(crate) fn session_members(sid: u32) -> Vec<libc::pid_t> {
     if sid <= 1 {
         return Vec::new();
@@ -917,6 +941,7 @@ pub(crate) fn session_members(sid: u32) -> Vec<libc::pid_t> {
 
 /// Every process's pid: /proc's on Linux (where `ps` may not be on the PATH a keeper has, as on nixos), `ps`'s
 /// on a Mac.
+#[cfg(unix)]
 fn all_pids() -> Vec<libc::pid_t> {
     if cfg!(target_os = "linux") {
         return std::fs::read_dir("/proc")
@@ -932,6 +957,7 @@ fn all_pids() -> Vec<libc::pid_t> {
 }
 
 /// A signal to every process in a session.
+#[cfg(unix)]
 pub(crate) fn signal_session(sid: u32, signal: libc::c_int) {
     for p in session_members(sid) {
         // SAFETY: a signal to a process in the shell's own session
@@ -940,6 +966,7 @@ pub(crate) fn signal_session(sid: u32, signal: libc::c_int) {
 }
 
 /// Reads what's there now: Ok(0) at the end (the shell's gone: EIO on a Mac).
+#[cfg(unix)]
 pub(crate) fn read_master(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
     // SAFETY: reads into a buffer of its own length
     let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
@@ -953,6 +980,7 @@ pub(crate) fn read_master(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize
     Err(e)
 }
 
+#[cfg(unix)]
 pub(crate) fn write_master(fd: &OwnedFd, buf: &[u8]) -> std::io::Result<usize> {
     // SAFETY: writes from a buffer of its own length
     let n = unsafe { libc::write(fd.as_raw_fd(), buf.as_ptr().cast(), buf.len()) };
@@ -1087,6 +1115,8 @@ struct Term {
     inbox: Mutex<Inbox>,
     outbox: Mutex<Outbox>,
     activity: Mutex<Instant>,
+    /// The last input or output (keep-awake's working mode counts a terminal for a while after it: awake/).
+    io: Mutex<Instant>,
     opened: Instant,
     bytes_in: AtomicU64,
     bytes_out: AtomicU64,
@@ -1245,6 +1275,12 @@ impl Terminals {
     }
 
     /// Where shells' programs' statuses become records.
+    /// How long ago each terminal open here had input or output (keep-awake's working mode counts one for
+    /// `linger` after: awake/).
+    pub fn io_ages(&self) -> Vec<Duration> {
+        self.open.lock().unwrap().values().map(|t| t.io.lock().unwrap().elapsed()).collect()
+    }
+
     pub fn set_needs(&self, sink: Arc<dyn crate::needlink::NeedSink>) {
         let _ = self.needs.set(sink);
     }
@@ -1291,6 +1327,7 @@ impl Terminals {
         self.terms_dir().join(format!("{id}.needs.json"))
     }
 
+    #[cfg(unix)]
     fn keep_status(&self, id: &str, k: &crate::osc7501::Kept) {
         let file = self.status_file(id);
         let tmp = file.with_extension("json.tmp");
@@ -1308,6 +1345,12 @@ impl Terminals {
         if let Err(e) = wrote {
             warn!("terminal {id}: keeping its programs' status: {e}");
         }
+    }
+
+    /// Windows: the status file is owner-only, which isn't there yet (MB-361), so it isn't kept.
+    #[cfg(windows)]
+    fn keep_status(&self, id: &str, _k: &crate::osc7501::Kept) {
+        warn!("terminal {id}: keeping its programs' status: {}", crate::compat::not_yet("owner-only files"));
     }
 
     /// What a node before this one kept of a shell's program status, if anything.
@@ -1554,6 +1597,7 @@ impl Terminals {
     }
 
     /// A keeper for a new terminal (a shell's starts the shell), told what it holds.
+    #[cfg(unix)]
     async fn keeper_for(
         &self,
         spec: termkeep::Spec,
@@ -1582,6 +1626,17 @@ impl Terminals {
                 Err("the terminal's keeper didn't take it".into())
             }
         }
+    }
+
+    /// Windows: a terminal's keeper holds a PTY, which isn't there yet (MB-358).
+    #[cfg(windows)]
+    async fn keeper_for(
+        &self,
+        spec: termkeep::Spec,
+        _held: &termkeep::Held,
+    ) -> Result<(termkeep::Reader, termkeep::Writer), String> {
+        termkeep::start(&self.opts.keeper, &spec).await?;
+        Err(crate::compat::not_yet("terminals").to_string())
     }
 
     /// At start: the terminals a node before this one left, from their keepers (each holds its key and
@@ -1680,6 +1735,9 @@ impl Terminals {
     /// Sends output to the app, sealed, in frames of at most [`CHUNK`]: on its direct path, else through
     /// core.
     fn output(&self, term: &Term, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            *term.io.lock().unwrap() = Instant::now();
+        }
         for chunk in bytes.chunks(CHUNK) {
             let mut out = term.outbox.lock().unwrap();
             let seq = out.next;
@@ -2244,6 +2302,9 @@ impl Terminals {
         // only the app's own frames keep it open: nothing core makes up, and no output
         term.touch();
         term.bytes_in.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        if !bytes.is_empty() {
+            *term.io.lock().unwrap() = Instant::now();
+        }
         if bytes.is_empty() {
             return; // still there
         }
@@ -2885,6 +2946,7 @@ impl Terminals {
             inbox: Mutex::default(),
             outbox: Mutex::default(),
             activity: Mutex::new(Instant::now()),
+            io: Mutex::new(Instant::now()),
             opened: Instant::now().checked_sub(since).unwrap_or_else(Instant::now),
             bytes_in: AtomicU64::new(0),
             bytes_out: AtomicU64::new(0),
@@ -3267,6 +3329,7 @@ pub fn take_utf8(buf: &mut Vec<u8>) -> String {
     }
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

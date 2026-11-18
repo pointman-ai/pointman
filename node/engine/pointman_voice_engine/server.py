@@ -23,9 +23,10 @@ WARM_WAIT_S = 240.0   # the longest engine.start waits for a cold engine's model
 
 
 def _id(v: Any) -> str:
-    """An id as protobuf JSON has it ({"value": "pane_12"}) or bare."""
+    """An id bare ("pane_12", as the node's engine.* params have it) or as a reference in protobuf JSON, a PaneRef
+    or RunRef ({"id": "pane_12"}), as pane.mic and agents.* carry it (TYPES-20)."""
     if isinstance(v, dict):
-        v = v.get("value")
+        v = v.get("id")
     return "" if v is None else str(v)
 
 
@@ -37,10 +38,10 @@ def _get(p: dict, *names, default=None):
 
 
 def _handles(v: Any) -> list[str]:
-    """Agents by handle ("research" or "@research"), or as {"handle": ...}."""
+    """Agents by handle ("research" or "@research"), or as a MemberRef by its name ({"name": "research"})."""
     out = []
     for a in v or []:
-        h = (a.get("handle") or _id(a)) if isinstance(a, dict) else str(a)
+        h = (a.get("name") or "") if isinstance(a, dict) else str(a)
         out.append(h.lstrip("@"))
     return [h for h in out if h]
 
@@ -136,33 +137,33 @@ class NodeHost:
         self.w = wire
 
     def audio(self, pane, captured_ms, opus):
-        self.w.notify("pane.audio", {"pane": {"value": pane}, "capturedMs": captured_ms,
+        self.w.notify("pane.audio", {"pane": {"id": pane}, "capturedMs": captured_ms,
                                      "opus": base64.b64encode(opus).decode()})
 
     def flush(self, pane):
-        self.w.notify("pane.flush", {"pane": {"value": pane}})
+        self.w.notify("pane.flush", {"pane": {"id": pane}})
 
     def event(self, pane, event):
-        self.w.notify("pane.event", {"pane": {"value": pane}, "event": event})
+        self.w.notify("pane.event", {"pane": {"id": pane}, "event": event})
 
     def join(self, agent, pane, instructions, effort):
-        r = self.w.request("agents.join", {"agent": {"handle": agent}, "pane": {"value": pane},
+        r = self.w.request("agents.join", {"agent": {"name": agent}, "pane": {"id": pane},
                                            "instructions": instructions, "effort": f"EFFORT_{effort.upper()}"},
                            timeout=120)
         return {"live": _id(r.get("live")), "voice": r.get("voice"),
                 "voice_speed": _get(r, "voiceSpeed", "voice_speed")}
 
     def say(self, live, text, span=None):
-        params = {"live": {"value": live}, "text": text}
+        params = {"live": {"id": live}, "text": text}
         if span:                       # the turn's start and end on this machine's clock (call-video.md)
             params["fromMs"], params["toMs"] = span
         self.w.request("agents.say", params)
 
     def interrupt(self, live):
-        self.w.request("agents.interrupt", {"live": {"value": live}}, timeout=10)
+        self.w.request("agents.interrupt", {"live": {"id": live}}, timeout=10)
 
     def leave(self, live):
-        self.w.request("agents.leave", {"live": {"value": live}}, timeout=5)
+        self.w.request("agents.leave", {"live": {"id": live}}, timeout=5)
 
     def joined(self, call, handle):
         pass

@@ -70,6 +70,11 @@ message AppendRunEventsRequest {
   RunRef run = 2 [(buf.validate.field).required = true];
   // In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
   repeated RunEvent events = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
+  // What the run is doing now, read from its log with these events: sent when it changed, and kept while the run is
+  // going, as its Run's activity. A run's later steps come this way, not each in a call of their own (VEL-9).
+  optional string activity = 4 [(buf.validate.field).string.max_len = 300];
+  // Its steps (tool calls) so far, with activity.
+  optional int32 steps = 5 [(buf.validate.field).int32.gte = 0];
 }
 message AppendRunEventsResponse {
   // The run's last seq core has now.

@@ -2,6 +2,9 @@
 //! records each request and answers from a script. Core's own side of these calls is tested in the
 //! Python suite (tests/test_rust_cli.py checks every path the CLI calls is served).
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

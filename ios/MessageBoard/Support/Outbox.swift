@@ -108,6 +108,11 @@ extension AppModel {
         return outbox[thread]?.remove(at: i)
     }
 
+    /// Delete on a post that wasn't sent: it goes, and so do the uploads of its files still on their way (MB-889).
+    func discard(_ id: UUID, in thread: Int) {
+        unqueue(id, in: thread)?.uploads.forEach { $0.cancel() }
+    }
+
     private func setFailed(_ reason: String?, _ id: UUID, in thread: Int) {
         guard let i = outbox[thread]?.firstIndex(where: { $0.id == id }) else { return }
         outbox[thread]?[i].failed = reason
@@ -161,7 +166,7 @@ struct OutgoingRow: View {
                     }
                     .clickable()
                     #if os(macOS)
-                    .controlSize(.small)
+                    .controlSize(.small).font(.smallControl)
                     #endif
                     .padding(.top, 2)
                 }
@@ -199,7 +204,7 @@ struct FailedUploads: View {
             Button { pending.removeAll { $0.error != nil } } label: { target("Remove") }
         }
         .font(.footnote.weight(.semibold))
-        .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+        .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
         .accessibilityIdentifier("failed-uploads")
     }
 

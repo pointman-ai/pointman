@@ -158,7 +158,7 @@ private struct ReadCardCore: ClientTransport {
 /// A card as the typed calls answer it (GetApproval, ApproveApproval, DenyApproval): protobuf's JSON, `state` its state now
 /// (with `times`, an approved one's calls run from now, for its `lasts`), its person @james in `linked`.
 func typedApproval(_ a: Approval, _ state: String, times: Bool = true) -> Data {
-    var json: [String: Any] = ["id": a.id, "person": ["id": "mem_9"], "machine": a.machine, "askedBy": a.askedBy,
+    var json: [String: Any] = ["id": a.id, "person": ["id": "mem_9"], "machines": [["name": a.machine]], "askedBy": a.askedBy,
                                "command": a.command, "summary": a.summary, "routes": a.routes.map { ["method": $0.method, "path": $0.path] },
                                "limit": a.limit, "requestSha256": a.requestSHA256, "state": BoardV1.enumValue(state, "STATE_"),
                                "createdAt": a.createdAt, "expiresAt": a.expiresAt, "kind": BoardV1.enumValue(a.kind, "KIND_")]

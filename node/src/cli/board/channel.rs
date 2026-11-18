@@ -38,6 +38,9 @@ use serde_json::{json, Value};
 
 use super::super::api::{self, Core};
 use crate::config;
+use crate::socketwire;
+use crate::types::pointman::node::v1::SocketSessionThreadRequest;
+use crate::types::pointman::v1::{MemberRef, ThreadRef};
 
 pub const NAME: &str = "message-board-channel";
 
@@ -456,8 +459,19 @@ pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
 /// How to answer a post, as wake_prompts.py's `answer_line` says it (docs/dev/replies.md): in its side thread
 /// when it's in one, replying to it when it replies to the agent's post. Another post in a thread's main stream:
 /// in its own side thread, since the answer is to that post (James, thread 649 [16405]), or in the thread for
-/// what all of it needs. A thread's first post, a DM and a job's result: in the thread.
+/// what all of it needs. A thread's first post, a DM and a job's result: in the thread. @board's wake-timer
+/// reminder, a DM: in the thread it's about, where the promise is (MB-796; an answer in the DM leaves it overdue):
+/// its side thread when it was in one, else the main stream (cairn, 2800 [31135]; no `side_of`: the main stream).
 fn answer_line(i: &Value, id: &str, root: &str) -> String {
+    let reminder = &i["reminder"];
+    if truthy(&reminder["thread"]) && truthy(&reminder["post"]) {
+        let (thread, post) = (text(&reminder["thread"]), text(&reminder["post"]));
+        let side = if truthy(&reminder["side_of"]) { ", side=true" } else { "" };
+        return format!(
+            "    → post your update in thread {thread}, not this DM: create_post(thread={thread}, reply_to={post}{side}, \
+             blocks=[\"…\"]), where your promise [{post}] is (a new `expect` if it needs longer)"
+        );
+    }
     let reply = format!("    → reply with create_post(thread={root}, reply_to={id}, side=true, blocks=[\"…\"])");
     let why = text(&i["why"]);
     if truthy(&i["side_of"]) {
@@ -525,6 +539,9 @@ pub struct Channel {
     env: fn(&str) -> Option<String>,
     /// This machine's core (agent.toml's server), for a board entry that names none
     here: Option<String>,
+    /// The node's socket, told each post's thread as it goes in (`session.thread`), so the agent's latest thread
+    /// follows its posts, as a prompt's does (EXT-131). None: no node to tell (tests).
+    node: Option<PathBuf>,
 }
 
 impl Channel {
@@ -541,6 +558,7 @@ impl Channel {
             projects: config::home().join(".claude/projects"),
             env: real_env,
             here: super::setup().ok().map(|s| s.server),
+            node: None,
         }
     }
 
@@ -657,6 +675,7 @@ impl Channel {
         let (mut after, mut delay, mut announced): (Option<String>, u64, Option<String>) = (None, 2, None);
         let mut transcript: Option<Transcript> = None;
         let mut out = Outbox::default();
+        let mut told_node: Option<(String, u64)> = None;
         while !self.stop.is_set() {
             let Some(s) = session(pid, &self.registry) else {
                 self.stop.wait(Duration::from_secs(5));
@@ -722,11 +741,33 @@ impl Channel {
                 if let Some(id) = item["id"].as_i64() {
                     out.written.insert(id, Instant::now());
                 }
+                let to = (text(&d["handle"]), text(root(item)).parse::<u64>().unwrap_or(0));
+                if !to.0.is_empty() && to.1 != 0 && told_node.as_ref() != Some(&to) {
+                    self.tell_node(&to.0, to.1);
+                    told_node = Some(to);
+                }
             }
             after = match &d["cursor"] {
                 Value::Null => None,
                 c => Some(text(c)),
             };
+        }
+    }
+
+    /// Tells the node a post from `thread` went into the agent's session (`session.thread`), within a second;
+    /// a node that isn't there, or doesn't know the op yet, only costs a line in the log.
+    fn tell_node(&self, handle: &str, thread: u64) {
+        let Some(socket) = &self.node else { return };
+        let req = SocketSessionThreadRequest {
+            agent: MemberRef { name: handle.into(), ..Default::default() }.into(),
+            thread: ThreadRef { id: format!("thr_{thread}"), ..Default::default() }.into(),
+            ..Default::default()
+        };
+        let line = socketwire::request(Some("session.thread"), Some(&json!(1)), &req).to_json();
+        match crate::hooks::send(socket, &line, Instant::now() + Duration::from_secs(1)) {
+            Ok(answer) if answer.contains("\"error\"") => log(&format!("the node on session.thread: {answer}")),
+            Ok(_) => {}
+            Err(e) => log(&format!("the node on session.thread: {e}")),
         }
     }
 
@@ -751,10 +792,12 @@ fn detach(url: &str, token: &str, session_id: &str) {
 /// The signals that end it as closing stdin does: SIGTERM, and SIGINT and SIGHUP, which a session's
 /// end sends too (Ctrl-C, a closed terminal). Each used to kill it on the spot without detaching, so the
 /// session's lease ran on for up to 80 s with nobody taking its posts (#board-eng [7940]).
+#[cfg(unix)]
 pub const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
 /// A stop signal ends it as closing stdin does (detached, exit 0): the signals are blocked here, before any
 /// other thread starts, and one thread waits for them.
+#[cfg(unix)]
 fn on_stop_signals(channel: Arc<Channel>) {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -775,9 +818,15 @@ fn on_stop_signals(channel: Arc<Channel>) {
     }
 }
 
+/// Windows: no signals; it ends as stdin closes (a console's Ctrl-C ends it as before).
+#[cfg(windows)]
+fn on_stop_signals(_channel: Arc<Channel>) {}
+
 /// `pointman channel`: what Claude Code starts. Stdout is the protocol, so logs go to stderr.
-pub fn run(name: &str) -> Result<()> {
-    let channel = Arc::new(Channel::new(name, Box::new(std::io::stdout())));
+pub fn run(name: &str, node: Option<PathBuf>) -> Result<()> {
+    let mut channel = Channel::new(name, Box::new(std::io::stdout()));
+    channel.node = node;
+    let channel = Arc::new(channel);
     on_stop_signals(channel.clone());
     let relay = channel.clone();
     std::thread::spawn(move || relay.start(None));
@@ -884,6 +933,7 @@ mod tests {
         assert!(c.ready.is_set());
     }
 
+    #[cfg(unix)]
     #[test]
     fn it_only_relays_when_the_session_has_it_as_a_channel() {
         let ch = "server:message-board-channel";
@@ -1031,6 +1081,28 @@ mod tests {
             lines.last().unwrap(),
             "    → reply with create_post(thread=2, reply_to=3, side=true, blocks=[\"…\"]): it answers your \
              post's reply, in its side thread (without side: in the thread)"
+        );
+    }
+
+    #[test]
+    fn a_reminder_is_answered_in_its_thread_not_the_dm() {
+        // @board's wake-timer reminder (MB-795) comes as a DM: the update goes where the promise is (MB-796), the
+        // main stream for one made there or kept before `side_of` was, its side thread for one made in a side thread
+        let dm = |reminder: Value| {
+            json!({"id": 40, "thread_id": null, "author": "board", "channel": "a DM", "why": "dm", "body": "⏰",
+                   "reminder": reminder})
+        };
+        for kept in [json!({"thread": 7, "post": 12, "side_of": null}), json!({"thread": 7, "post": 12})] {
+            assert_eq!(
+                item_lines(&dm(kept), &[]).last().unwrap(),
+                "    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, \
+                 blocks=[\"…\"]), where your promise [12] is (a new `expect` if it needs longer)"
+            );
+        }
+        assert_eq!(
+            item_lines(&dm(json!({"thread": 7, "post": 12, "side_of": 9})), &[]).last().unwrap(),
+            "    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, side=true, \
+             blocks=[\"…\"]), where your promise [12] is (a new `expect` if it needs longer)"
         );
     }
 
@@ -1242,6 +1314,58 @@ mod tests {
         o.update(&[], idle, t0 + Duration::from_secs(600));
         assert_eq!(o.told()[2].1, "1");
         assert!(!o.busy());
+    }
+
+    /// A stand-in for the node's socket: answers each line as the node does and keeps it.
+    #[cfg(unix)]
+    fn fake_node(dir: &Path) -> (PathBuf, Arc<Mutex<Vec<String>>>) {
+        let path = dir.join("node.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let lines = seen.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut line = String::new();
+                if std::io::BufReader::new(&conn).read_line(&mut line).is_ok() {
+                    lines.lock().unwrap().push(line.trim().to_string());
+                    let _ = conn.write_all(b"{\"id\": 1, \"ok\": true, \"moved\": true}\n");
+                }
+            }
+        });
+        (path, seen)
+    }
+
+    /// Each post's thread goes to the node as the post goes in (EXT-131): a resident session gets its posts this way,
+    /// never as `agent.prompt`, so this is what moves the agent's latest thread. Once per thread, not per poll.
+    #[cfg(unix)]
+    #[test]
+    fn the_node_hears_each_posts_thread() {
+        let dir = tmp("node");
+        let entry = json!({"pid": 4243, "sessionId": "S1", "name": "message-board-56", "cwd": "/p/mb"});
+        std::fs::write(dir.join("sessions/4243.json"), entry.to_string()).unwrap();
+        let (url, seen) = fake_core();
+        let (node, told) = fake_node(&dir);
+        let (mut c, out) = channel(&dir);
+        c.node = Some(node);
+        let c = Arc::new(c);
+        *c.board.lock().unwrap() = Some((url, "x".into()));
+        let relay = c.clone();
+        let th = std::thread::spawn(move || relay.relay(4243));
+        c.ready.set();
+        until("the node told", || !told.lock().unwrap().is_empty());
+        assert!(out.text().contains("notifications/claude/channel"));
+        let line: Value = serde_json::from_str(&told.lock().unwrap()[0]).unwrap();
+        assert_eq!(
+            (line["op"].as_str(), line["agent"]["name"].as_str(), line["thread"]["id"].as_str()),
+            (Some("session.thread"), Some("message-board-56"), Some("thr_77"))
+        );
+        until("more polls", || seen.lock().unwrap().iter().filter(|l| l.starts_with("GET")).count() >= 3);
+        c.finish();
+        th.join().unwrap();
+        let told = told.lock().unwrap().clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

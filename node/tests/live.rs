@@ -5,6 +5,9 @@
 //! answers what the test sets. One test, ignored unless `POINTMAN_REAL_CLAUDE` names a Claude Code to run, does the
 //! same with the real one (on haiku): `POINTMAN_REAL_CLAUDE=$(command -v claude) cargo test --test live -- --ignored`.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::os::unix::fs::PermissionsExt;
@@ -293,14 +296,18 @@ fn open_call(dir: &Scratch, phone: &Phone, job: i64, pane: &str, byte: u8, targe
         "viewer": {"person": "james"}, "open_id": open_id, "sealed_key": sealed, "signed": phone.sign(&payload)}})
 }
 
-/// What core's live route answers for a run: an `agent.wake`'s params but its prompt, and the agent's voice.
+/// The call's primer core gives a live session (VOICE-49): the agent's newest posts, for a fresh session.
+const PRIMER: &str = "You are @scene on Pointman, joining a voice call. Your 1 newest posts: [17033] the loft's beams.";
+
+/// What core's live route answers for a run: an `agent.wake`'s params but `resident`, the call's primer as its
+/// prompt, and the agent's voice.
 fn live_answer(run: i64, folder: &Path) -> (u16, Value) {
     (
         201,
         json!({"run_id": run, "handle": "scene", "thread": 17032, "folder": folder.to_string_lossy(),
                "client": "claude", "model": null, "mcp": "board", "session": {"id": SESSION, "how": "resume"},
                "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
-               "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1}),
+               "notes": null, "missing": [], "voice": "af_heart", "voice_speed": 1.1, "prompt": PRIMER}),
     )
 }
 
@@ -484,7 +491,9 @@ async fn an_agent_joins_a_call_speaks_in_pieces_and_leaves() {
     assert_eq!(after("--system-prompt-snapshot"), Some("off"), "{args:?}");
     assert_eq!(after("--effort"), Some("low"));
     let system = std::fs::read_to_string(after("--append-system-prompt-file").expect("its system prompt's addition"));
-    assert!(system.unwrap().ends_with("Speak in short sentences."), "the call's instructions go last");
+    let system = system.unwrap();
+    assert!(system.starts_with(PRIMER), "core's primer goes first: {system}");
+    assert!(system.ends_with("Speak in short sentences."), "the call's instructions go last");
 
     // the hello, the count (interrupted), then the leave
     heard(&dir, "agents.left ", 1).await;

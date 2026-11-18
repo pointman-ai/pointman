@@ -15,8 +15,8 @@
 //!   doesn't pass refuses the whole wake.
 //! - **One session per agent** (James, thread 1018 [5655]): sessions, runs and the commands are keyed by
 //!   handle. A wake's `thread` is only the post that woke it, for the run's record; `agent.prompt`
-//!   (`{run_id, handle, text}`) goes into the agent's session or run whatever the thread, and
-//!   `agent.stop` is `{handle}`.
+//!   (`{run_id, handle, text, thread}`) goes into the agent's session or run whatever the thread, its `thread` moving
+//!   only what `agents.sessions` says, and `agent.stop` is `{handle}`.
 //! - **Claude Code's hooks:** every Claude session the node starts, resident or a run, has the node's hooks in its
 //!   `--settings` (hooks.rs), so it says itself what it's doing: working, idle, blocked on a permission, a
 //!   question or a sign-in, stopped by a usage limit (status.rs, which knows which agent each session id is from
@@ -40,6 +40,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -333,6 +334,7 @@ pub fn set_require_signed(file: &Path, what: &[String]) -> Result<Option<Vec<Str
 }
 
 /// Rewrites the allowlist with `change` made to it, owner-only; every other setting in it stays.
+#[cfg(unix)]
 fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
@@ -360,6 +362,12 @@ fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), 
     f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Windows: node-allow.toml is owner-only (0600), which isn't there yet (MB-361).
+#[cfg(windows)]
+fn edit_allow(file: &Path, _change: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {}", file.display())).to_string())
 }
 
 // ------------------------------------------------------------------------------- a wake's fields
@@ -447,14 +455,17 @@ fn person_of(m: Option<&MemberRef>) -> String {
 }
 
 /// What a run's environment says of who it is (MB-727): `MB_RUN_ID`, `MB_RUN_PERSON` (the handle of the person whose
-/// post started it, empty when none did) and `MB_RUN_PERSON_FILE`. A resident session's environment can't change
-/// after it starts, so that file is what it reads for the person of the turn it's in: written at every wake and
-/// prompt (`Waker::note_person`). Every place a run or session is started takes all three from here.
-fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 3] {
+/// post started it, empty when none did), `MB_RUN_PERSON_FILE` and `MB_RUN_CLIENT` (the agent's client, `claude`,
+/// `codex`…, for an extension that credits or tunes for it: the github extension's co-author, EXT-148). A resident
+/// session's environment can't change after it starts, so that file is what it reads for the person of the turn it's
+/// in: written at every wake and prompt (`Waker::note_person`); its client never changes. Every place a run or session
+/// is started takes all four from here.
+fn run_ids(w: &Wake, state_dir: &Path) -> [(String, String); 4] {
     [
         ("MB_RUN_ID".to_string(), w.run_id.to_string()),
         ("MB_RUN_PERSON".to_string(), w.person.clone()),
         ("MB_RUN_PERSON_FILE".to_string(), person_file(state_dir, &w.handle).to_string_lossy().into_owned()),
+        ("MB_RUN_CLIENT".to_string(), w.client.clone()),
     ]
 }
 
@@ -546,9 +557,12 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
 /// given no first message, never resident.
 fn parse_live(answer: &Value) -> Result<Wake, String> {
     let mut p: AgentWakeParams = jobparams::v1(answer)?;
-    p.prompt = "a voice call".into(); // a wake's must have one; a live session's is none
+    // a live session's prompt is the call's primer (VOICE-49: the agent's newest posts, for its fresh session), which
+    // start_live puts first in its system prompt; an older core gives none
+    let primer = p.prompt.trim().to_string();
+    p.prompt = "a voice call".into(); // a wake's must have one
     let mut wake = wake_of(p)?;
-    wake.prompt = String::new();
+    wake.prompt = primer;
     wake.resident = false;
     Ok(wake)
 }
@@ -736,13 +750,20 @@ pub const CHANNEL: &str = "pointman-agent-channel";
 pub const DEV_CHANNELS: &str = "--dangerously-load-development-channels";
 
 /// The board's channel for a resident session: `pointman channel` as the agent (its own token), so
-/// core attaches it as the agent's member and its posts arrive in the session.
-pub fn channel_server(exe: &Path, board_url: &str, token: &str) -> Value {
-    json!({"type": "stdio", "command": exe, "args": ["channel", "--name", CHANNEL],
+/// core attaches it as the agent's member and its posts arrive in the session. It tells this node each post's
+/// thread (`session.thread`, EXT-131): `--socket` names the node's socket when it isn't the default one, as the
+/// hooks' command does ([`crate::hooks::named_socket`]).
+pub fn channel_server(exe: &Path, socket: Option<&Path>, board_url: &str, token: &str) -> Value {
+    let mut args = vec![json!("channel"), json!("--name"), json!(CHANNEL)];
+    if let Some(socket) = socket {
+        args.extend([json!("--socket"), json!(socket)]);
+    }
+    json!({"type": "stdio", "command": exe, "args": args,
            "env": {"POINTMAN_BOARD_URL": board_url, "POINTMAN_BOARD_TOKEN": token}})
 }
 
 /// Written owner-only (it holds the agent's token), one per agent.
+#[cfg(unix)]
 pub fn write_mcp_config(dir: &Path, handle: &str, config: &Value) -> Result<PathBuf, String> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{handle}.json"));
@@ -756,6 +777,12 @@ pub fn write_mcp_config(dir: &Path, handle: &str, config: &Value) -> Result<Path
     f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(config.to_string().as_bytes()).map_err(|e| format!("writing the MCP config: {e}"))?;
     Ok(path)
+}
+
+/// Windows: the MCP config holds the agent's token, owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn write_mcp_config(dir: &Path, handle: &str, _config: &Value) -> Result<PathBuf, String> {
+    Err(crate::compat::not_yet(&format!("writing {}", dir.join(format!("{handle}.json")).display())).to_string())
 }
 
 /// argv for a wake: the prompt first (`--mcp-config` takes several values and would swallow it),
@@ -939,8 +966,8 @@ struct Kept {
 
 /// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, the thread of the
 /// wake (0 for none: one moved in with no post waiting) and the folder it runs in ("" from before folders were kept).
-/// A resident session's later posts come as `agent.prompt`, which names no thread, so its thread is the one that
-/// opened it.
+/// A resident session's later posts come as `agent.prompt`, each naming its thread, or through the board's channel,
+/// which tells the node their thread (`session.thread`): either moves `thread` (EXT-131).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Latest {
     client: String,
@@ -1192,10 +1219,19 @@ fn with_mcp_flags(argv: &[String], settings: &Value, strict: bool) -> Vec<String
 
 /// Which build of the node a program file is: its inode, size and modification time, so an install (a new
 /// file renamed over the old) or a build written in place is another. None when it can't be read.
+#[cfg(unix)]
 pub fn build_of(exe: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(exe).ok()?;
     Some(format!("{:x}-{:x}-{:x}.{:x}", m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
+/// Windows: its size and modification time (no inode there).
+#[cfg(windows)]
+pub fn build_of(exe: &Path) -> Option<String> {
+    let m = std::fs::metadata(exe).ok()?;
+    let at = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{:x}-{:x}.{:x}", m.len(), at.as_secs(), at.subsec_nanos()))
 }
 
 /// The account a session should move to: the hooks' pick when it isn't the one it's on. A session the
@@ -1442,6 +1478,41 @@ impl Waker {
             .collect()
     }
 
+    /// An agent's own folders on this machine, as this node's own records have them, never as a job names them
+    /// (MB-873): wake.toml's folder for it, the folder its latest session here started in and its resident one's
+    /// (wakes.json), its private home (`<state>/homes/<client>/<agent>`: an OpenCode agent's HOME) and its Claude Code
+    /// scratch folder (`<claude_tmp>/<project>/<session id>`, footprint.rs). What a delivery or a share by it may
+    /// send from here, besides the machine's own folders, but for one that is the home or holds it, and anything
+    /// hidden under them (deliveries.rs's `sendable_from`). None for a handle this node has no record of.
+    pub fn own_folders(&self, handle: &str, wake_toml: &Path, claude_tmp: &Path) -> Vec<PathBuf> {
+        if !sessions::valid_handle(handle) {
+            return vec![];
+        }
+        let mut out: Vec<PathBuf> = crate::cli::setup::load_wake(wake_toml, &crate::config::home())
+            .ok()
+            .and_then(|w| w.agent(handle).map(|a| a.dir.clone()))
+            .into_iter()
+            .collect();
+        if let Some(last) = self.latest.lock().unwrap().get(handle) {
+            out.push(PathBuf::from(&last.folder));
+        }
+        if let Some(l) = self.launched.lock().unwrap().get(handle) {
+            out.push(PathBuf::from(&l.folder));
+        }
+        for client in std::fs::read_dir(self.opts.state_dir.join("homes")).into_iter().flatten().flatten() {
+            let home = client.path().join(handle);
+            if home.is_dir() {
+                out.push(home);
+            }
+        }
+        let session = self.known.lock().unwrap().get(handle).cloned();
+        out.extend(session.and_then(|id| crate::footprint::scratch_of(claude_tmp, &id)));
+        out.retain(|p| p.is_absolute());
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// An agent's session started here: the id it was woken with, its client, the thread it was woken for (0:
     /// none, which keeps the one before) and its folder.
     fn started(&self, handle: &str, session_id: &str, client: &str, thread: u64, folder: &Path) {
@@ -1455,6 +1526,27 @@ impl Waker {
         if thread != 0 {
             last.thread = thread;
         }
+    }
+
+    /// New posts went into an agent's session or run: their thread is its latest from now on, so what it publishes
+    /// next belongs there (`agents.sessions`; EXT-131). An agent this node hasn't started has no record to move, and
+    /// a prompt from a core that names no thread leaves it. Posts that come through the board's channel, not as a
+    /// prompt, are told here by the channel (`session.thread` on the socket). Whether it moved.
+    pub fn note_thread(&self, handle: &str, thread: Option<u64>) -> bool {
+        let Some(thread) = thread.filter(|t| *t != 0) else {
+            return false;
+        };
+        let moved = match self.latest.lock().unwrap().get_mut(handle) {
+            Some(last) if last.thread != thread => {
+                last.thread = thread;
+                true
+            }
+            _ => false,
+        };
+        if moved {
+            self.keep();
+        }
+        moved
     }
 
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
@@ -1554,11 +1646,19 @@ impl Waker {
     }
 
     fn finish_run(&self, run_id: i64, status: &'static str, error: Option<String>) {
-        self.finish(run_id, status, error, None)
+        self.finish(run_id, status, error, None, None)
     }
 
-    /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs).
-    fn finish(&self, run_id: i64, status: &'static str, error: Option<String>, limit: Option<crate::limits::Limit>) {
+    /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs), and `context`, its
+    /// session's size then (MB-897: core starts the next one fresh past 200k, as a `-p` run's, MB-684).
+    fn finish(
+        &self,
+        run_id: i64,
+        status: &'static str,
+        error: Option<String>,
+        limit: Option<crate::limits::Limit>,
+        context: Option<u64>,
+    ) {
         self.live.lock().unwrap().remove(&run_id);
         self.keep();
         let mut body = json!({"status": status});
@@ -1567,6 +1667,9 @@ impl Waker {
         }
         if let Some(l) = &limit {
             body["limit"] = l.json();
+        }
+        if let Some(tokens) = context {
+            body["context_tokens"] = tokens.into();
         }
         match &error {
             Some(e) => info!("run {run_id} {status}: {e}"),
@@ -1812,6 +1915,7 @@ impl Waker {
             loop {
                 if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
                     info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
+                    self.note_thread(&wake.handle, Some(wake.thread));
                     self.finish_run(wake.run_id, "done", None);
                     let into_run = RunRef { id: format!("run_{into}"), ..Default::default() };
                     let r = AgentWakeResult {
@@ -1964,6 +2068,10 @@ impl Waker {
             state = answer.state.clone();
         }
         if state == "exited" || state == "missing" {
+            // its shell never started its program (MB-801): say what its terminal showed
+            if let Some(why) = self.sessions.never_started(&wake.handle) {
+                return Err(format!("@{}'s shell {why}", wake.handle));
+            }
             return Err(format!("@{}'s session closed as it started", wake.handle));
         }
         if state == "blocked" && answer.hooked != Some(true) {
@@ -2105,7 +2213,8 @@ impl Waker {
             }
             if wake.resident {
                 // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
-                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, token));
+                let socket = crate::hooks::named_socket(&self.opts.relay.socket);
+                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, socket, &self.opts.board_url, token));
             }
         }
         (config, kept)
@@ -2169,6 +2278,8 @@ impl Waker {
     async fn prompt(&self, params: &AgentPromptParams) -> Result<(String, Value), Refused> {
         let handle = Self::handle_of(&params.agent.name)?;
         self.mcp_settled(&handle).await;
+        let thread = params.thread.as_option().and_then(|t| jobs::id_number(&t.id));
+        self.note_thread(&handle, thread.and_then(|t| u64::try_from(t).ok()));
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
             let run = run_number(params.run.as_option());
             let text = params.text.clone();
@@ -2607,6 +2718,20 @@ impl Waker {
         }
     }
 
+    /// The context its session's last model call read, from its transcript (MB-897): a Claude Code session's,
+    /// which core rotates by. None when it can't tell (another client, no transcript yet).
+    fn context_of(&self, handle: &str, view: Option<&sessions::View>) -> Option<u64> {
+        let l = self.launched.lock().unwrap().get(handle).cloned();
+        if l.as_ref().is_some_and(|l| l.client != claude::CLIENT.name) {
+            return None;
+        }
+        let id = view.and_then(|v| v.session_id.clone()).or_else(|| l.as_ref().and_then(|l| self.session_of(l)))?;
+        let folder = l.map(|l| l.folder);
+        crate::runs::off_runtime(move || {
+            claude::last_context(&crate::moves::transcript(&crate::moves::claude_dir(), folder.as_deref(), &id)?)
+        })
+    }
+
     /// The conversation a kept session resumes: the id it was woken with, else its command line's `--resume`.
     fn session_of(&self, l: &Launched) -> Option<String> {
         self.known.lock().unwrap().get(&l.handle).cloned().or_else(|| {
@@ -2878,6 +3003,12 @@ impl Waker {
         for r in runs {
             let view = views.iter().find(|v| v.handle == r.handle);
             let state = view.map_or(State::Missing, |v| v.state);
+            // its shell never started its program (MB-801): the run fails saying what its terminal showed, though a
+            // session that hadn't reported counted as working (starting), which would have ended it done
+            if let Some(why) = view.and_then(|v| v.never_started.clone()) {
+                self.finish(r.run_id, "failed", Some(format!("@{}'s shell {why}", r.handle)), None, None);
+                continue;
+            }
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
                 if let Some(run) = self.live.lock().unwrap().get_mut(&r.run_id) {
                     run.seen_working = true;
@@ -2905,7 +3036,8 @@ impl Waker {
                         continue; // stopped, or given another turn, while its screen was read
                     }
                 }
-                self.finish(r.run_id, status, error, limit);
+                let context = self.context_of(&r.handle, view);
+                self.finish(r.run_id, status, error, limit, context);
             }
         }
         if changed {
@@ -3020,6 +3152,9 @@ mod tests {
         assert_eq!(none["MB_RUN_PERSON"], "");
         // and the file a resident session reads for each turn's
         assert_eq!(james["MB_RUN_PERSON_FILE"], d.join("run-person/scene").to_string_lossy());
+        // its client, whoever started it (EXT-148)
+        assert_eq!((james["MB_RUN_CLIENT"].as_str(), none["MB_RUN_CLIENT"].as_str()), ("claude", "claude"));
+        assert_eq!(env(with("client", json!("codex")))["MB_RUN_CLIENT"], "codex");
     }
 
     #[tokio::test]
@@ -3622,6 +3757,7 @@ mod tests {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let opts = Options {
             allow_file: d.join("allow.toml"),
@@ -3636,6 +3772,78 @@ mod tests {
             vault: None,
         };
         Waker::new(opts, sessions, stream)
+    }
+
+    /// MB-873: an agent's own folders, which a delivery or a share by it may send from, are this node's records of
+    /// it: wake.toml's folder for it, the folder its latest session here started in, its private home and its Claude
+    /// Code scratch. Never another agent's, and none for a handle the node has no record of or doesn't run.
+    #[tokio::test]
+    async fn an_agents_own_folders_are_the_nodes_records_of_it() {
+        let d = scratch("own-folders");
+        let (repo, other, home) = (d.join("repos/sheepglm"), d.join("repos/scene"), d.join("homes/opencode/sheepglm"));
+        let (tmp, session) = (d.join("claude-tmp"), "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c");
+        let scratchpad = tmp.join("-Users-j-repos-sheepglm").join(session);
+        for dir in [&repo, &other, &home, &scratchpad] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let wake_toml = d.join("wake.toml");
+        let maestro = d.join("maestro");
+        std::fs::write(
+            &wake_toml,
+            format!("[[agents]]\nhandle = \"maestro\"\ndir = {:?}\n", maestro.to_string_lossy()),
+        )
+        .unwrap();
+        let w = waker_in(&d);
+        assert_eq!(w.own_folders("sheepglm", &wake_toml, &tmp), [home.clone()], "its home alone, before it's run here");
+        w.started("sheepglm", session, "opencode", 19090, &repo);
+        w.started("scene", "57eb8719-716c-59cb-ae63-4d9fcda6ba0a", "claude", 0, &other);
+        let mut want = vec![home.clone(), repo.clone(), scratchpad.clone()];
+        want.sort();
+        assert_eq!(w.own_folders("sheepglm", &wake_toml, &tmp), want);
+        assert_eq!(w.own_folders("scene", &wake_toml, &tmp), [other.clone()]);
+        assert_eq!(w.own_folders("maestro", &wake_toml, &tmp), [maestro.clone()]);
+        assert!(w.own_folders("nobody", &wake_toml, &tmp).is_empty());
+        assert!(w.own_folders("../sheepglm", &wake_toml, &tmp).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// EXT-131: a post typed into an agent's session moves the thread `agents.sessions` says, so a resident session
+    /// opened by a post in one thread and working in another says the other, after a node restart too. A prompt
+    /// naming no thread (a core from before this) leaves it, and one for an agent never started here makes no record.
+    #[tokio::test]
+    async fn a_prompt_moves_its_agents_thread() {
+        fn thread_of(w: &Waker, wake_toml: &Path) -> Option<String> {
+            let sessions = w.agent_sessions(wake_toml);
+            let scene = sessions.into_iter().find(|(h, _)| h == "scene")?.1;
+            scene.thread.as_option().map(|t| t.id.clone())
+        }
+        let prompt = |handle: &str, thread: Option<&str>| {
+            let mut params = crate::jobs::fixture_params("agent.prompt");
+            params["agent"]["name"] = json!(handle);
+            match thread {
+                Some(t) => params["thread"]["id"] = json!(t),
+                None => drop(params.as_object_mut().unwrap().remove("thread")),
+            }
+            Command { id: 7, kind: "agent.prompt".into(), params, machine: None, created_at: None, created_by: None }
+        };
+        let d = scratch("prompt-thread");
+        let wake_toml = d.join("wake.toml");
+        std::fs::write(&wake_toml, format!("[[agents]]\nhandle = \"scene\"\ndir = {:?}\n", d.to_string_lossy()))
+            .unwrap();
+        let w = waker_in(&d);
+        w.started("scene", "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b", "claude", 37227, &d);
+        assert_eq!(thread_of(&w, &wake_toml).as_deref(), Some("thr_37227"));
+        // waiting for a move, so nothing needs a session to type into
+        w.hold("scene");
+        w.hold("maestro");
+        for (handle, thread) in [("scene", Some("thr_37225")), ("scene", None), ("maestro", Some("thr_37225"))] {
+            let out = w.perform(&prompt(handle, thread)).await;
+            assert_eq!(out.status, "done", "{handle}: {}", out.message);
+        }
+        assert_eq!(thread_of(&w, &wake_toml).as_deref(), Some("thr_37225"));
+        assert!(!w.latest.lock().unwrap().contains_key("maestro"));
+        assert_eq!(thread_of(&waker_in(&d), &wake_toml).as_deref(), Some("thr_37225"), "kept over a restart");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The fixtures' agent.* jobs, through their messages: the wake as parse_wake reads it (core's live answer too);
@@ -3716,6 +3924,7 @@ mod tests {
     }
 
     /// Any absolute folder, made when it isn't there yet, and resolved; never a relative one (thread 649 [12181]).
+    #[cfg(unix)]
     #[test]
     fn an_agent_runs_in_any_absolute_folder() {
         let d = scratch("folders");
@@ -3752,6 +3961,7 @@ mod tests {
         assert!(old_clients_line(&file).is_some());
     }
 
+    #[cfg(unix)]
     #[test]
     fn questions_are_off_until_the_file_says_so() {
         let d = scratch("questions");
@@ -3767,6 +3977,7 @@ mod tests {
     }
 
     /// MB-269: devices pinned at the machine, the workspace they sign for, and what needs a signature.
+    #[cfg(unix)]
     #[test]
     fn devices_are_pinned_here_and_decide_what_needs_signing() {
         let d = scratch("devices");
@@ -3805,6 +4016,7 @@ mod tests {
         std::fs::remove_dir_all(d).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_board_token_and_mcp_config() {
         let d = scratch("board");
@@ -3855,12 +4067,15 @@ mod tests {
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(mcp_dir(&d)).unwrap().permissions().mode() & 0o777, 0o700);
         // a resident session's channel: `pointman channel` as the agent, with core's URL
-        let ch = channel_server(Path::new("/bin/pointman"), "https://board.example", "file-token");
+        let ch = channel_server(Path::new("/bin/pointman"), None, "https://board.example", "file-token");
         assert_eq!(
             ch,
             json!({"type": "stdio", "command": "/bin/pointman", "args": ["channel", "--name", "pointman-agent-channel"],
                    "env": {"POINTMAN_BOARD_URL": "https://board.example", "POINTMAN_BOARD_TOKEN": "file-token"}})
         );
+        // a node on a socket of its own names it, so the channel tells that node each post's thread (EXT-131)
+        let ch = channel_server(Path::new("/bin/pointman"), Some(Path::new("/s/node.sock")), "https://b", "t");
+        assert_eq!(ch["args"], json!(["channel", "--name", "pointman-agent-channel", "--socket", "/s/node.sock"]));
         // in the settings' allowedMcpServers with the session's other own servers
         let own = vec!["pointman".to_string(), CHANNEL.to_string()];
         let settings = crate::connectors::settings(&own, &[], Some(&[]), &[], &[]);

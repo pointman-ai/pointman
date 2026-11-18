@@ -75,7 +75,7 @@ final class ZoomingPlayerView: AVPlayerView, ZoomsWithKeys {
     }
 
     private func take(_ e: NSEvent) -> NSEvent? {
-        let p = topLeft(e), over = bounds.contains(p)
+        let p = topLeft(e), over = shows(e)
         switch e.type {
         case .scrollWheel:
             let d = e.scrollPoints
@@ -138,11 +138,14 @@ final class ZoomingPlayerView: AVPlayerView, ZoomsWithKeys {
         return picture
     }
 
-    /// The press is on the picture, not on the controls over it: what's under it is the picture's view or holds it.
+    /// The press is on the picture, not on the controls over it: what's under it is the picture's view or holds it. Asked
+    /// of the player's own views, by AppKit's sums: the window's hit test goes through SwiftUI's hosts, which find the
+    /// point elsewhere while the app is zoomed (ZoomHost), and at 150% a double-click on the zoomed picture in a panel
+    /// didn't fit it.
     private func onPicture(_ e: NSEvent) -> Bool {
         guard let host = pictureLayer()?.superlayer,
               let view = allViews(self).first(where: { $0.layer === host }),
-              let hit = window?.contentView?.superview?.hitTest(e.locationInWindow) else { return false }
+              let outer = superview, let hit = hitTest(outer.convert(e.locationInWindow, from: nil)) else { return false }
         return hit.isDescendant(of: view) || (view.isDescendant(of: hit) && hit.isDescendant(of: self))
     }
 
@@ -188,7 +191,7 @@ struct AudioScrubber: View {
             }
             .frame(height: 120)
             HStack {
-                Text(Fmt.timecode(player.time)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.time)).font(.mono(.caption))
                 Spacer()
                 Button { player.seek(max(0, player.time - 5)) } label: { Image(systemName: "gobackward.5") }
                 Button { player.toggle() } label: {
@@ -196,7 +199,7 @@ struct AudioScrubber: View {
                 }
                 Button { player.seek(min(player.duration, player.time + 5)) } label: { Image(systemName: "goforward.5") }
                 Spacer()
-                Text(Fmt.timecode(player.duration)).font(.caption.monospacedDigit())
+                Text(Fmt.timecode(player.duration)).font(.mono(.caption))
             }
             .buttonStyle(.plain).clickable()
             .font(.title3)
@@ -211,7 +214,7 @@ struct AudioScrubber: View {
 
 /// An image to look into where it is (MB-258; James, thread 649 [3729], [11158]): it fits its box; a scroll or a pinch
 /// zooms around the pointer, dragging (or ⌥-scrolling) pans once zoomed, a double-click goes back to fit (or from fit to
-/// 100%), and ⌘0 ⌘+ ⌘− are its while the file has the focus. A scroll that can't zoom (out, at fit) or that starts with
+/// 100%; in pin mode it places the pin only), and ⌘0 ⌘+ ⌘− are its while the file has the focus. A scroll that can't zoom (out, at fit) or that starts with
 /// the page around it scrolled scrolls the page (ScrollUse.overMedia). Pinned notes stay on their spot at any zoom.
 struct PinnedImage: View {
     let file: FileRef?
@@ -225,6 +228,8 @@ struct PinnedImage: View {
     var onOpen: () -> Void = {}
     @State var zoom = ImageZoom()
     @GestureState private var drag: CGSize = .zero
+    /// where the zoom controls are, from the top left: a double-click on them isn't the image's
+    @State private var controlsFrame: CGRect = .zero
 
     private var backing: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
 
@@ -254,15 +259,6 @@ struct PinnedImage: View {
                     guard zoom.scale > 1 else { return }
                     zoom = zoom.panned(v.translation, fit: fit, box: box)
                 })
-            .onTapGesture(count: 2) { p in
-                withAnimation(.snappy(duration: 0.25)) {
-                    if zoom.scale > 1.01 { zoom = ImageZoom() } else {
-                        let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing) ?? 2
-                        zoom = zoom.zoomed(to: one > 1.05 ? one : 2, at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
-                                           fit: fit, box: box)
-                    }
-                }
-            }
             .onTapGesture { p in
                 if pinMode, let spot = now.spot(at: p, fit: fit, box: box) { onTap(spot) }
             }
@@ -280,8 +276,14 @@ struct PinnedImage: View {
                                        fit: fit, box: box)
                 },
                 pan: { by in zoom = zoom.panned(by, fit: fit, box: box) },
-                key: { by in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.stepped(by, fit: fit, box: box) } }))
-            .overlay(alignment: .bottomTrailing) { controls(fit: fit, box: box) }
+                key: { by in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.stepped(by, fit: fit, box: box) } },
+                // in pin mode a click is for a pin: a double-click places it and doesn't zoom too
+                doubleClick: pinMode ? nil : { p in doubleClicked(at: p, fit: fit, box: box) },
+                controls: controlsFrame))
+            .overlay(alignment: .bottomTrailing) {
+                controls(fit: fit, box: box)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pinned")) } action: { controlsFrame = $0 }
+            }
             .overlay(alignment: .top) {
                 if pinMode {
                     Text("Click the image to place a pin").font(.caption.weight(.semibold))
@@ -289,9 +291,21 @@ struct PinnedImage: View {
                         .background(.ultraThinMaterial, in: Capsule()).padding(8)
                 }
             }
+            .coordinateSpace(.named("pinned"))             // the catcher's: its top left is the box's
         }
         .clipped()
         .background(Color(white: 0.08))
+    }
+
+    /// A double-click: zoomed in, back to fit; at fit, 100% (or twice fit) about the point, from the top left.
+    private func doubleClicked(at p: CGPoint, fit: CGSize, box: CGSize) {
+        withAnimation(.snappy(duration: 0.25)) {
+            if zoom.scale > 1.01 { zoom = ImageZoom() } else {
+                let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing) ?? 2
+                zoom = zoom.zoomed(to: one > 1.05 ? one : 2, at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
+                                   fit: fit, box: box)
+            }
+        }
     }
 
     /// Zoom out, how far in, zoom in, back to fit, and Quick Look.
@@ -330,7 +344,10 @@ struct PinnedImage: View {
 /// The trackpad and the wheel over a file's media, for SwiftUI, which has no scroll gesture on the Mac (MediaEvents):
 /// each scroll gesture that starts over it zooms at the pointer, pans, or goes on as before, as `decide` says at its
 /// first move (ScrollLatch), and a pinch over it zooms at the pointer. The zoom keys reach it through MediaZoom while
-/// it's in the focused panel. The view itself takes no clicks.
+/// it's in the focused panel. A double-click over it (not on `controls`) is `doubleClick`'s, read from the app's queue
+/// as the video player reads its own: zoomed, SwiftUI's double tap never fitted the image (MB-737), since in a window
+/// that isn't in front AppKit sends the held-back presses again at the place ZoomedClicks moved them to, so the host saw
+/// down, up, down, down, up, down, up. The view itself takes no clicks.
 struct MediaCatcher: NSViewRepresentable {
     /// a gesture's first move (in points, a wheel's click 12) and its keys: what it does
     var decide: (_ dx: CGFloat, _ dy: CGFloat, _ keys: NSEvent.ModifierFlags) -> ScrollUse
@@ -340,6 +357,10 @@ struct MediaCatcher: NSViewRepresentable {
     var pan: (_ by: CGSize) -> Void = { _ in }
     /// a zoom key: in (1), out (-1) or fit (0)
     var key: (_ by: Int) -> Void
+    /// a double-click at this point, from the view's top left; nil: double-clicks go on as before
+    var doubleClick: ((_ at: CGPoint) -> Void)? = nil
+    /// where, from the view's top left, a double-click isn't the media's (its zoom controls)
+    var controls: CGRect = .zero
 
     func makeNSView(context: Context) -> CatcherView { CatcherView() }
 
@@ -348,6 +369,8 @@ struct MediaCatcher: NSViewRepresentable {
         view.zoom = zoom
         view.pan = pan
         view.key = key
+        view.doubleClick = doubleClick
+        view.controls = controls
         view.keysHere = context.environment.panelFocused
     }
 
@@ -356,10 +379,14 @@ struct MediaCatcher: NSViewRepresentable {
         var zoom: ((CGFloat, CGPoint) -> Void)?
         var pan: ((CGSize) -> Void)?
         var key: ((Int) -> Void)?
+        var doubleClick: ((CGPoint) -> Void)?
+        var controls: CGRect = .zero
         var keysHere = true
         private(set) var used = ProcessInfo.processInfo.systemUptime
         private var latch = ScrollLatch()
         private let events = MediaEvents()
+        /// a double-click's second press was taken: its drags and release are ours too
+        private var clicking = false
 
         var zoomView: NSView { self }
         override var isFlipped: Bool { true }
@@ -371,7 +398,7 @@ struct MediaCatcher: NSViewRepresentable {
                 MediaZoom.add(self)
                 used = ProcessInfo.processInfo.systemUptime
             }
-            events.watch(self, [.scrollWheel, .magnify]) { [weak self] e in
+            events.watch(self, [.scrollWheel, .magnify, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
                 guard let self else { return e }
                 return self.take(e)                     // nil: taken (`self?.take(e) ?? e` gave it back)
             }
@@ -383,12 +410,28 @@ struct MediaCatcher: NSViewRepresentable {
         }
 
         private func take(_ e: NSEvent) -> NSEvent? {
-            let p = topLeft(e), over = bounds.contains(p)
-            if e.type == .magnify {
+            let p = topLeft(e), over = shows(e)
+            switch e.type {
+            case .magnify:
                 guard over else { return e }
                 used = ProcessInfo.processInfo.systemUptime
                 zoom?(1 + e.magnification, p)
                 return nil
+            case .leftMouseDown:
+                // the first press and its release go on to SwiftUI (a pin's tap, a drag that pans)
+                clicking = false
+                guard e.clickCount >= 2, over, !controls.contains(p), let doubleClick else { return e }
+                clicking = true
+                used = ProcessInfo.processInfo.systemUptime
+                doubleClick(p)
+                return nil
+            case .leftMouseDragged:
+                return clicking ? nil : e
+            case .leftMouseUp:
+                guard clicking else { return e }
+                clicking = false
+                return nil
+            default: break
             }
             let d = e.scrollPoints
             switch latch.take(e, over: over, decide: { decide?(d.width, d.height, e.modifierFlags) ?? .pass }) {
@@ -600,7 +643,7 @@ struct DocumentViewer: View {
     @State private var text: String?
     @State private var pdf: PDFDocument?
     @State private var error: String?
-    /// how much bigger a text's letters are than the system's
+    /// how much bigger a text's letters are than the app's
     @State private var textZoom: CGFloat = 1
 
     var body: some View {
@@ -611,10 +654,10 @@ struct DocumentViewer: View {
                 ScrollView {
                     if file.fileExtension == "md", let md = try? AttributedString(
                         markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                        Text(md).font(.system(size: Self.size(.body) * textZoom))
+                        Text(md).font(.sans(size: TypeStyle.body.size * textZoom))
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     } else {
-                        Text(text).font(.system(size: Self.size(.callout) * textZoom, design: .monospaced)).textSelection(.enabled)
+                        Text(text).font(.mono(size: TypeStyle.callout.size * textZoom)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -641,7 +684,6 @@ struct DocumentViewer: View {
         }
     }
 
-    private static func size(_ style: NSFont.TextStyle) -> CGFloat { NSFont.preferredFont(forTextStyle: style).pointSize }
     private static func clamped(_ zoom: CGFloat) -> CGFloat { min(max(zoom, 1), ImageZoom.most) }
 }
 

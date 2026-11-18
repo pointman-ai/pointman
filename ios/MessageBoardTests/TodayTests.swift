@@ -6,9 +6,9 @@ final class TodayTests: XCTestCase {
     /// The Needs you ring's line, from what's waiting (the app moves it at once when you swipe one Done).
     func testNeedsSaysWhatKind() {
         XCTAssertEqual(TodayText.needsDetail([]), "nothing")
-        XCTAssertEqual(TodayText.needsDetail(["Decision", "Request"]), "decision, request")
-        XCTAssertEqual(TodayText.needsDetail(["Decision", "Request", "Request", "Question"]), "1 decision, 2 requests, 1 question")
-        XCTAssertEqual(TodayText.needsDetail(["Question", "Question"]), "2 questions")
+        XCTAssertEqual(TodayText.needsDetail(["Decision", "Stuck"]), "decision, stuck run")
+        XCTAssertEqual(TodayText.needsDetail(["Decision", "Decision", "Stuck", "Offline"]), "2 decisions, 2 stuck runs")
+        XCTAssertEqual(TodayText.needsDetail(["Stuck", "Stuck"]), "2 stuck runs")
     }
 
     func testHeadlinesArePlain() {

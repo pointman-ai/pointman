@@ -92,14 +92,14 @@ private struct RefCardsTransport: ClientTransport {
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
-    nav.detailPath = []
+    nav.closeRoutes()
     window.makeFirstResponder(nil)
     await settle(1.0)
     let projects = model.projects
     let act = MacActions(model: model, nav: nav)
     func said() -> String {
         "key task \(projects.keyTask ?? "-"), asked \(model.taskAsked.map { "\($0.kind) \($0.name)" } ?? "-"), "
-            + "sheet \(window.attachedSheet.map { "\(type(of: $0))" } ?? "none"), path \(nav.detailPath), notice \(model.notice ?? "-")"
+            + "sheet \(window.attachedSheet.map { "\(type(of: $0))" } ?? "none"), path \(nav.routes), notice \(model.notice ?? "-")"
     }
     @MainActor func toSidebar() async {
         for _ in 0..<3 {
@@ -118,7 +118,7 @@ private struct RefCardsTransport: ClientTransport {
     }
     /// PFE's board in the thread's place, the keys on its cards, PFE-12 (the first in Todo) selected
     @MainActor func onTheBoard() async {
-        nav.detailPath = []
+        nav.closeRoutes()
         await settle(0.4)
         if projects.keyTask != "item_12" {
             await toSidebar()
@@ -148,12 +148,12 @@ private struct RefCardsTransport: ClientTransport {
     check("⌥⌘L on the selected card lists its references: Needs, Under, its words' refs, its people and its links",
           can && picking && names == ["PFE-13", "PFE-11", "PFE-20", "PFE-14", "PFE-99", "@configurate", "@loupe", "pointman #42"],
           "names \(names); \(said())")
-    check("Esc backs out of it, opening nothing", model.taskAsked == nil && window.attachedSheet == nil && nav.detailPath.isEmpty, said())
+    check("Esc backs out of it, opening nothing", model.taskAsked == nil && window.attachedSheet == nil && nav.routes.isEmpty, said())
 
     // typing 99 and Return: PFE-99 isn't there for you, and still opens (its card says so, once core has said it's no
     // task and no epic)
     await pick("9", "9")
-    for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
+    for _ in 0..<12 where nav.routes.isEmpty { await settle(0.25) }
     @Sendable func askedFor99() -> Bool {
         let asked = RefCardsCore.asked.withLock { $0 }
         return asked.contains("GET \(TypedJSON.path("/tasks/PFE-99"))") && asked.contains("GET \(TypedJSON.path("/epics/PFE-99"))")
@@ -161,19 +161,19 @@ private struct RefCardsTransport: ClientTransport {
     for _ in 0..<12 where !askedFor99() { await settle(0.25) }
     await settle(1.0)
     check("typing 99 and Return opens PFE-99, which core hasn't for you, as its link does (asked as a task, then an epic)",
-          nav.detailPath == [.item("PFE-99")] && window.attachedSheet == nil && askedFor99(), said())
+          nav.routes == [.item("PFE-99")] && window.attachedSheet == nil && askedFor99(), said())
     await shoot("not-there")
 
     // a person: typing loupe and Return opens their profile
     await onTheBoard()
     await pick("l", "o", "u", "p", "e")
-    for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
-    check("typing loupe and Return opens loupe's profile", nav.detailPath == [.profile("loupe")], said())
+    for _ in 0..<12 where nav.routes.isEmpty { await settle(0.25) }
+    check("typing loupe and Return opens loupe's profile", nav.routes == [.profile("loupe")], said())
 
     // its card beside the board: ⌥⌘L there too (the board's selected card), and Return on the first opens PFE-13's card.
     // The keys back on the board first, as at the start: the picker and the pages opened since took them, and a Return
     // with them elsewhere opened nothing (⌥⌘L still acted on the selected card, from anywhere)
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
     projects.keyTask = nil                                          // so onTheBoard opens the board and selects again
@@ -186,14 +186,14 @@ private struct RefCardsTransport: ClientTransport {
     let fromCard = model.taskAsked?.kind == .references && model.taskAsked?.item == "item_12" && window.attachedSheet != nil
     await shoot("card-picker")
     await send("enter", gap: 0.9)
-    for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
+    for _ in 0..<12 where nav.routes.isEmpty { await settle(0.25) }
     check("from its card beside the board, ⌥⌘L lists the same and Return opens the first, PFE-13",
-          fromCard && nav.detailPath == [.item("PFE-13")], said())
+          fromCard && nav.routes == [.item("PFE-13")], said())
     await settle(1.0)
     await shoot("opened")
 
     model.taskAsked = nil
-    nav.detailPath = []
+    nav.closeRoutes()
     await press("escape", window: window, gap: 0.4)
     model.notice = nil
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.content?.kind != .thread }) { nav.panels.close(other.id) }

@@ -210,6 +210,14 @@ struct McpServerDraft: Equatable {
 
 /// A server in words, for its row and each agent's page.
 enum McpText {
+    /// ⌫ on a header's or variable's rows asks first, as Remove Server… does: its question, and the line under it.
+    static func removeSecretTitle(key: String, http: Bool) -> String {
+        let what = http ? "header" : "variable"
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? "Remove this \(what)?" : "Remove the \(what) \(key)?"
+    }
+    static let removeSecretWhy = "It comes off this server's form, and nothing changes until you save. Its secret stays in the vault."
+
     /// Where it points: the URL without its scheme, or the command and its arguments.
     static func target(_ s: McpServer) -> String {
         switch s.transport {

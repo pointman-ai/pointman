@@ -91,9 +91,12 @@ impl Extensions {
             }
         };
         let (id, want) = (id.as_str(), want.as_deref());
-        let out = if crate::clients::named(id).is_some() {
-            self.client_job(id, cmd.kind == "extension.remove", want).await
-        } else if cmd.kind == "extension.remove" {
+        let remove = cmd.kind == "extension.remove";
+        // a client an extension adds goes through install(), which fetches core's newest package and then its
+        // program: by client_job alone, its manifest would stay the version first installed (AGC-86)
+        let out = if crate::clients::built_in(id) || (remove && crate::clients::named(id).is_some()) {
+            self.client_job(id, remove, want).await
+        } else if remove {
             self.remove(id).await
         } else {
             self.install(id, want).await

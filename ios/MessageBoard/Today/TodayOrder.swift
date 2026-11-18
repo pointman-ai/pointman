@@ -160,8 +160,8 @@ struct TodayOrder: Equatable {
     /// (`ext:github/reviews`) its name and where it's from.
     static func row(_ id: String) -> Row {
         switch id {
-        case "rings": return Row(id: id, title: "Rings", detail: "Needs you, agents at work, nodes", symbol: "circle.circle")
-        case "needs_you": return Row(id: id, title: "Waiting on you", detail: "Decisions, requests and questions", symbol: "hand.raised")
+        case "rings": return Row(id: id, title: "Rings", detail: "Needs you, asked, agents, nodes", symbol: "circle.circle")
+        case "needs_you": return Row(id: id, title: "Waiting on you", detail: "Decisions, and runs that are stuck", symbol: "hand.raised")
         case "todos": return Row(id: id, title: "Todos", detail: "Yours, ticked off through the day", symbol: "checklist")
         case "done": return Row(id: id, title: "Done today", detail: "Results and tasks closed", symbol: "checkmark.circle")
         case "pinned": return Row(id: id, title: "Pinned", detail: "Your pinned posts and side threads", symbol: "pin")

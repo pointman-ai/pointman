@@ -10,7 +10,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import answer, audit, devices, ext_commands, extension_releases, names, pairing, pane_agents, panes, terminals
+from .. import answer, audit, devices, ext_commands, extension_releases, names, pairing, panes, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
 from .models import LayoutIn, LayoutOut, NewPane, PaneControlIn, PaneDevice, PaneOut, PaneSnapshot

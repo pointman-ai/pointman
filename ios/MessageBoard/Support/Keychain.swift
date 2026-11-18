@@ -29,7 +29,7 @@ enum Keychain {
         #if os(macOS)
         !usesTheKeychain(bundle: Bundle.main.bundleIdentifier, underTests: NSClassFromString("XCTestCase") != nil
                             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
-                         team: signingTeam())
+                         team: signingTeam)
         #else
         false
         #endif
@@ -38,14 +38,21 @@ enum Keychain {
     /// The Keychain for Pointman (`.mac`) and its Debug build (`.mac.dev`, items of its own), outside XCTest and signed
     /// by a team, whose signature stays the same from one build to the next; memory for everything else: the bench
     /// (ai.aurelio.renderbench…) and keys-smoke (ai.aurelio.keyssmoke…) are ad-hoc signed, new to macOS each build.
-    static func usesTheKeychain(bundle: String?, underTests: Bool, team: String?) -> Bool {
+    /// `team` is read only when the rest says yes, so the bench, keys-smoke and tests never read who signed them.
+    static func usesTheKeychain(bundle: String?, underTests: Bool, team: @autoclosure () -> String?) -> Bool {
         guard let bundle, [PairedBoard.macApp, PairedBoard.macDev].contains(bundle) else { return false }
-        return !underTests && !(team ?? "").isEmpty
+        return !underTests && !(team() ?? "").isEmpty
     }
 
     #if os(macOS)
-    /// The team this process is signed by; nil when ad hoc, or not signed at all.
-    private static func signingTeam() -> String? {
+    /// The team this build is signed by; nil when ad hoc, or not signed at all (MacUpdater asks too). Read once, and never
+    /// first on the main thread (MB-739): its certificates are a trust evaluation, and Security logs one there as a
+    /// runtime issue (the 12 lines at every launch were MacUpdater's copy of this). AppModel's first Keychain read, off
+    /// the main thread, reads it.
+    static let signingTeam: String? = {
+        if Thread.isMainThread {                         // so a caller that comes first again names itself
+            log.fault("Keychain.signingTeam read on the main thread: Security reports its trust evaluation there (MB-739)")
+        }
         var code: SecCode?
         var staticCode: SecStaticCode?
         var info: CFDictionary?
@@ -54,7 +61,7 @@ enum Keychain {
               SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
         else { return nil }
         return (info as NSDictionary?)?[kSecCodeInfoTeamIdentifier as String] as? String
-    }
+    }()
     #endif
 
     /// What the Keychain gave for each key, read once a launch (MB-739): a read of an item that trusts another build asks for

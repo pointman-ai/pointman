@@ -232,18 +232,20 @@ class AskMcpServerResponse(_message.Message):
     def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., server: _Optional[str] = ...) -> None: ...
 
 class CreateSignInRequest(_message.Message):
-    __slots__ = ("workspace", "extension", "nodes", "form", "label")
+    __slots__ = ("workspace", "extension", "nodes", "form", "label", "start")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     NODES_FIELD_NUMBER: _ClassVar[int]
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     extension: _refs_pb2.ExtensionRef
     nodes: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
     form: str
     label: str
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+    start: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CreateSignInResponse(_message.Message):
     __slots__ = ("sign_in", "linked")

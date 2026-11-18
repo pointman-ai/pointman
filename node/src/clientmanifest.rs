@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -30,6 +31,7 @@ use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, 
 const AGAIN: Duration = Duration::from_secs(2);
 
 mod opencode;
+mod vibe;
 
 /// The platforms a download names its builds by (clients.rs's `node_platform`).
 const PLATFORMS: [&str; 4] = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
@@ -83,6 +85,8 @@ pub enum InstallFrom {
     Release,
     Npm,
     Binary,
+    /// PyPI's package, installed by the node's own uv as a tool of its own (Mistral Vibe's)
+    Pypi,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -303,13 +307,20 @@ impl Manifest {
             (true, false) => Err(format!("client.install.{what}: not for installs from {:?}", i.from)),
             _ => Ok(()),
         };
-        only("package", i.package.is_some(), i.from == InstallFrom::Npm)?;
+        only("package", i.package.is_some(), matches!(i.from, InstallFrom::Npm | InstallFrom::Pypi))?;
         only("repo", i.repo.is_some(), i.from == InstallFrom::Release)?;
         only("asset", i.asset.is_some(), i.from == InstallFrom::Release)?;
         only("url", i.url.is_some(), i.from == InstallFrom::Binary)?;
         only("sha256", !i.sha256.is_empty(), i.from == InstallFrom::Binary)?;
-        if let Some(p) = i.package.as_deref().filter(|p| !package(p)) {
+        if let Some(p) = i.package.as_deref().filter(|p| i.from == InstallFrom::Npm && !package(p)) {
             return Err(format!("client.install.package: {p:?} isn't an npm package"));
+        }
+        if let Some(p) = i
+            .package
+            .as_deref()
+            .filter(|p| i.from == InstallFrom::Pypi && !matches(r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$", p))
+        {
+            return Err(format!("client.install.package: {p:?} isn't a PyPI package"));
         }
         if let Some(r) = i.repo.as_deref().filter(|r| !matches(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", r)) {
             return Err(format!("client.install.repo: {r:?} isn't owner/name"));
@@ -389,11 +400,18 @@ impl Manifest {
                 (Protocol::ClaudeStream, _) if prompt => {
                     return Err("client.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
                 }
-                (Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream, PromptVia::Stdin) => {
+                (
+                    Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream | Protocol::VibeStream,
+                    PromptVia::Stdin,
+                ) => {
                     return Err("client.run.prompt: this stream client takes its prompt in argv".into());
                 }
                 (
-                    Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream,
+                    Protocol::Text
+                    | Protocol::GrokStream
+                    | Protocol::ZcodeStream
+                    | Protocol::OpencodeStream
+                    | Protocol::VibeStream,
                     PromptVia::Arg,
                 ) if !prompt => return Err("client.run.args: {prompt}, where the prompt goes".into()),
                 (_, PromptVia::Stdin) if prompt => return Err("client.run.args: no {prompt}: it goes on stdin".into()),
@@ -401,8 +419,11 @@ impl Manifest {
             }
         }
         if let Some(k) = &self.key {
-            if !matches!(self.protocol, Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream) {
-                return Err("client.key: only per-turn text/Grok/ZCode protocols support vault delivery".into());
+            if !matches!(
+                self.protocol,
+                Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream | Protocol::VibeStream
+            ) {
+                return Err("client.key: only per-turn text/Grok/ZCode/Vibe protocols support vault delivery".into());
             }
             if !matches(r"^[a-z][a-z0-9_]{1,31}\.key$", &k.secret) {
                 return Err("client.key.secret: its own client.key".into());
@@ -538,6 +559,7 @@ impl ManifestClient {
                 )
             }
             InstallFrom::Npm => Source::Npm { package: leak(i.package.as_deref().unwrap_or_default()) },
+            InstallFrom::Pypi => Source::Pypi { package: leak(i.package.as_deref().unwrap_or_default()) },
             InstallFrom::Release => {
                 let repo = i.repo.as_deref().unwrap_or_default();
                 Source::Release {
@@ -595,11 +617,19 @@ impl ManifestClient {
     }
 
     /// Its own home for an agent: `homes/<client>/<agent>` in the node's state folder, made owner-only.
+    #[cfg(unix)]
     fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
         let home = state.join("homes").join(self.client.name).join(handle);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(home)
+    }
+
+    /// Windows: an agent's home is owner-only, which isn't there yet (MB-361).
+    #[cfg(windows)]
+    fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
+        let home = state.join("homes").join(self.client.name).join(handle);
+        Err(crate::compat::not_yet(&format!("making {} owner-only", home.display())).to_string())
     }
 
     fn command_in(&self, s: &Session<'_>, _machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
@@ -611,6 +641,13 @@ impl ManifestClient {
         let wake = s.wake;
         if self.m.protocol == Protocol::OpencodeStream && wake.permission_mode == "acceptEdits" {
             return Err("OpenCode cannot enforce acceptEdits mode; choose plan or auto".into());
+        }
+        // Vibe's own ask and accept-edits agents skip every approval headless, the board's tools too.
+        if self.m.protocol == Protocol::VibeStream && matches!(wake.permission_mode.as_str(), "acceptEdits" | "plan") {
+            return Err(format!(
+                "Vibe can't run in {} mode headless: it would refuse the board's tools too; choose default or auto",
+                wake.permission_mode
+            ));
         }
         let home = match &self.m.home_env {
             Some(_) => Some(self.home(s.state_dir, &wake.handle)?),
@@ -663,11 +700,27 @@ impl ManifestClient {
                 other => argv.push(other.replace("{home}", &home_said)),
             }
         }
+        // Vibe can't start a session under core's id: a resume is of Vibe's own for it, or a new one
+        if self.m.protocol == Protocol::VibeStream {
+            let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
+            crate::clientstream::vibe::woken(&mut argv, flag, &wake.session_id)?;
+        }
         let mut env: BTreeMap<String, String> =
             run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
         // The declared home always wins over an accidental contradictory run.env entry.
         if let Some(key) = &self.m.home_env {
             env.insert(key.clone(), home_said);
+        }
+        if self.m.protocol == Protocol::ZcodeStream {
+            let dir = home
+                .as_ref()
+                .filter(|p| p.is_absolute())
+                .ok_or("ZCode session pairing requires an absolute isolated home")?
+                .join(".zcode/pointman-sessions");
+            let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
+            crate::clientstream::sessions::woken(&dir, &mut argv, flag, &wake.session_id)?;
+            // Node-owned: the keeper must pair in the same folder, regardless of the client's storage setting.
+            env.insert("POINTMAN_ZCODE_SESSIONS".into(), dir.to_string_lossy().into_owned());
         }
         if self.m.protocol == Protocol::OpencodeStream {
             env.extend(opencode::environment(home.as_deref().ok_or("OpenCode requires an isolated HOME")?, data));
@@ -692,6 +745,11 @@ impl ManifestClient {
         if self.m.protocol == Protocol::OpencodeStream {
             out = opencode::servers(servers)?;
         }
+        // Vibe's servers are a list of tables, each named, not a table by name.
+        let servers_value = match self.m.protocol {
+            Protocol::VibeStream => Value::Array(vibe::servers(servers)?),
+            _ => Value::Object(out),
+        };
         let (file, key) = (mcp.file.as_deref().unwrap_or_default(), mcp.key.as_deref().unwrap_or_default());
         let mut doc = match std::fs::read_to_string(home.join(file)) {
             Ok(text) if file.ends_with(".toml") => {
@@ -719,7 +777,7 @@ impl ManifestClient {
         table
             .as_object_mut()
             .ok_or_else(|| format!("{file}: {key} must be a table"))?
-            .insert(keys[keys.len() - 1].to_string(), Value::Object(out));
+            .insert(keys[keys.len() - 1].to_string(), servers_value);
         let text = if file.ends_with(".toml") {
             toml::to_string(&toml::Value::try_from(doc).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
         } else {
@@ -741,6 +799,7 @@ fn merge_settings(into: &mut Value, settings: &Value) {
 }
 
 /// A file in a client's home, its folders made owner-only.
+#[cfg(unix)]
 fn write_in(home: &Path, file: &str, text: &str) -> Result<(), String> {
     let path = home.join(file);
     if let Some(parent) = path.parent() {
@@ -749,6 +808,13 @@ fn write_in(home: &Path, file: &str, text: &str) -> Result<(), String> {
     private_write(&path, text)
 }
 
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_in(home: &Path, file: &str, _text: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", home.join(file).display())).to_string())
+}
+
+#[cfg(unix)]
 fn private_write(path: &Path, text: &str) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -759,6 +825,12 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn private_write(path: &Path, _text: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).to_string())
 }
 
 /// A group's words with its value in: `["--model", "{value}"]` and `opus`.
@@ -831,6 +903,10 @@ impl ClientSpec for ManifestClient {
         self.keys
     }
 
+    fn api_keys(&self) -> &[String] {
+        &self.m.api_keys
+    }
+
     fn runs(&self) -> bool {
         matches!(
             self.m.protocol,
@@ -839,6 +915,7 @@ impl ClientSpec for ManifestClient {
                 | Protocol::GrokStream
                 | Protocol::ZcodeStream
                 | Protocol::OpencodeStream
+                | Protocol::VibeStream
         ) && self.m.run.is_some()
     }
 
@@ -858,6 +935,9 @@ impl ClientSpec for ManifestClient {
         self.m.protocol
     }
 
+    fn cost_per_run(&self) -> bool {
+        self.m.protocol == Protocol::VibeStream
+    }
     fn traced(&self) -> bool {
         self.m.protocol == Protocol::ClaudeStream
     }
@@ -882,7 +962,11 @@ impl ClientSpec for ManifestClient {
     fn queue(&self, _: &Path, run: i64, _: &str) -> Option<Result<(), String>> {
         matches!(
             self.m.protocol,
-            Protocol::Text | Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream
+            Protocol::Text
+                | Protocol::GrokStream
+                | Protocol::ZcodeStream
+                | Protocol::OpencodeStream
+                | Protocol::VibeStream
         )
         .then(|| Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label)))
     }
@@ -893,7 +977,7 @@ impl ClientSpec for ManifestClient {
             Protocol::Text => {
                 keep_text(logs, run, argv, self.m.run.as_ref().is_some_and(|r| r.prompt == PromptVia::Stdin))
             }
-            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream => {
+            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream | Protocol::VibeStream => {
                 crate::clientstream::keep(logs, run, argv, self.m.protocol)
             }
             Protocol::CodexExec | Protocol::Acp => {
@@ -907,7 +991,7 @@ impl ClientSpec for ManifestClient {
             Protocol::ClaudeStream => crate::claude::Claude.events(line),
             Protocol::Text => text_events(line),
             Protocol::CodexExec => crate::codex::Codex.events(line),
-            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream => {
+            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream | Protocol::VibeStream => {
                 crate::clientstream::events(self.m.protocol, line)
             }
             Protocol::Acp => Vec::new(),
@@ -949,6 +1033,7 @@ fn text_events(line: &str) -> Vec<Event> {
 /// A text run's keeper (`run-keep`): starts the command after `--` with its prompt on its input or none, keeps each
 /// line it prints in `run-<id>.json` (`{"type": "text"}`) and its errors in `run-<id>.log`, then its result: all it
 /// printed when it exits 0, else why (its last errors). Its exit code goes in `run-<id>.exit`.
+#[cfg(unix)]
 pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
     let p = |ext: &str| logs.join(format!("run-{run}.{ext}"));
     let fail = |why: String| crate::runs::keep_failed(logs, run, &why);
@@ -1009,6 +1094,13 @@ pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
     let _ = writeln!(out, "{result}");
     let _ = std::fs::write(p("exit"), code.to_string());
     code
+}
+
+/// Windows: a run's output is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn keep_text(_logs: &Path, run: i64, _argv: &[String], _stdin: bool) -> i32 {
+    eprintln!("run {run}: {}", crate::compat::not_yet("keeping a run"));
+    1
 }
 
 /// What's installed in the extensions folder, as last read.
@@ -1118,6 +1210,7 @@ pub fn installed() -> Vec<&'static dyn ClientSpec> {
     k.clients.iter().map(|c| *c as &'static dyn ClientSpec).collect()
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1133,8 +1226,98 @@ mod tests {
     }
 
     #[test]
+    fn zcode_command_and_keeper_share_the_nodes_pairing_folder() {
+        let state = std::env::temp_dir().join(format!("pointman-zcode-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        let core = "03f34556-0441-5571-bee2-32bf433ad907";
+        let own = "sess_00000000-0000-4000-8000-000000000001";
+        let script = format!("printf '%s\\n' '{}'", json!({"type":"result","sessionId":own,"response":"ok"}));
+        let args = serde_json::to_string(&["-c", &script, "fixture", "{session}", "{prompt}"]).unwrap();
+        let base =
+            TOY.replace("protocol = \"text\"", "protocol = \"zcode-stream\"").replace("TOY_HOME", "HOME").replace(
+                "args = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]",
+                &format!("args = {args}\nresume = [\"--resume\", \"{{value}}\"]"),
+            );
+        for (case, storage) in [("absent", ""), ("moved", "ZCODE_STORAGE_DIR = \"{home}/moved-storage\"\n")] {
+            let text = format!("{base}\n[client.run.env]\n{storage}POINTMAN_ZCODE_SESSIONS = \"/wrong\"\n");
+            let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+            let line = || {
+                let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":case,"thread":9,
+                    "folder":"/w","client":"toy","permission_mode":"auto",
+                    "session":{"id":core,"how":"resume"},"prompt":"Check this."}))
+                .unwrap();
+                client
+                    .command_in(
+                        &Session {
+                            wake: &wake,
+                            bin: Path::new("/bin/sh"),
+                            state_dir: &state,
+                            servers: &json!({}),
+                            mcp_file: None,
+                            settings: None,
+                            asked: "Check this.",
+                            guidance: "",
+                        },
+                        &state.join("machine-home"),
+                        &state.join("machine-data"),
+                    )
+                    .unwrap()
+            };
+            let first = line();
+            assert!(!first.argv.iter().any(|a| a == "--resume"));
+            let pairing = first.env.iter().find(|(k, _)| k == "POINTMAN_ZCODE_SESSIONS").unwrap().1.clone();
+            assert_ne!(pairing, "/wrong");
+            assert_eq!(
+                crate::clientstream::keep_with_environment(
+                    &state,
+                    1,
+                    &first.argv,
+                    Protocol::ZcodeStream,
+                    Duration::from_secs(1),
+                    Some(pairing.clone().into())
+                ),
+                0
+            );
+            let second = line();
+            assert!(second.argv.windows(2).any(|a| a == ["--resume", own]));
+            assert_eq!(
+                crate::clientstream::keep_with_environment(
+                    &state,
+                    2,
+                    &second.argv,
+                    Protocol::ZcodeStream,
+                    Duration::from_secs(1),
+                    Some(pairing.into())
+                ),
+                0
+            );
+            for (offset, bad) in
+                [None, Some("relative".into()), Some(state.join("missing").into_os_string())].into_iter().enumerate()
+            {
+                let run = 3 + offset as i64;
+                assert_eq!(
+                    crate::clientstream::keep_with_environment(
+                        &state,
+                        run,
+                        &second.argv,
+                        Protocol::ZcodeStream,
+                        Duration::from_secs(1),
+                        bad
+                    ),
+                    1
+                );
+                assert!(std::fs::read_to_string(state.join(format!("run-{run}.json")))
+                    .unwrap()
+                    .contains("ZCode needs POINTMAN_ZCODE_SESSIONS"));
+            }
+        }
+        std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn stream_clients_take_prompts_in_argv_and_have_no_live_session() {
-        for protocol in ["grok-stream", "zcode-stream", "opencode-stream"] {
+        for protocol in ["grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"] {
             let text = TOY.replace("protocol = \"text\"", &format!("protocol = \"{protocol}\""));
             let text = if protocol == "opencode-stream" { text.replace("TOY_HOME", "HOME") } else { text };
             let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
@@ -1198,6 +1381,155 @@ mod tests {
             assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
         }
         let _ = std::fs::remove_dir_all(state);
+    }
+
+    /// pointman-ai/pointman-vibe's extension.toml (0.1.0), as the catalogue has it.
+    const VIBE: &str = r#"
+[extension]
+id = "vibe"
+name = "Mistral Vibe"
+version = "0.1.0"
+
+[client]
+binaries = ["vibe"]
+protocol = "vibe-stream"
+home_env = "HOME"
+api_keys = ["MISTRAL_API_KEY"]
+
+[client.install]
+from = "pypi"
+package = "mistral-vibe"
+
+[client.sign_in]
+how = "/vibe add"
+
+[client.key]
+secret = "vibe.key"
+env = "MISTRAL_API_KEY"
+
+[client.run]
+prompt = "arg"
+args = ["-p", "{prompt}", "--output", "streaming", "--output-dir", "{home}/.vibe/run", "--trust", "{session}", "{model}", "{permissions}", "{add_dirs}"]
+resume = ["--resume", "{value}"]
+model = ["--model", "{value}"]
+add_dir = ["--add-dir", "{value}"]
+
+[client.run.env]
+VIBE_HOME = "{home}/.vibe"
+
+[client.run.permissions]
+default = ["--agent", "auto-approve"]
+auto = ["--agent", "auto-approve"]
+
+[client.instructions]
+via = "file"
+file = ".vibe/AGENTS.md"
+
+[client.mcp]
+via = "config-file"
+file = ".vibe/config.toml"
+key = "mcp_servers"
+settings = { enable_auto_update = false, enable_update_checks = false }
+"#;
+
+    #[test]
+    fn vibe_installs_from_pypi_and_takes_its_key_by_env() {
+        let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
+        assert_eq!(client.client().source, Source::Pypi { package: "mistral-vibe" });
+        assert!(client.runs() && !client.live());
+        assert_eq!(client.client_key().and_then(|k| k.env.as_deref()), Some("MISTRAL_API_KEY"));
+        assert!(client.not_inherited().contains(&"MISTRAL_API_KEY"));
+        let state = std::env::temp_dir().join(format!("pointman-vibe-key-{}", std::process::id()));
+        assert_eq!(
+            client.apply_client_key(&state, "vibes", Some("k")).unwrap(),
+            vec![("MISTRAL_API_KEY".to_string(), "k".to_string())]
+        );
+        // PyPI's names aren't npm's: capitals and dots are fine, a slash or a version isn't
+        let pypi =
+            |p: &str| Manifest::parse(&VIBE.replace("package = \"mistral-vibe\"", &format!("package = \"{p}\"")));
+        assert!(pypi("Mistral_Vibe.cli").is_ok());
+        for bad in ["@mistral/vibe", "mistral-vibe==3.1.0", "-vibe", ""] {
+            assert!(pypi(bad).unwrap_err().contains("PyPI package"), "{bad}");
+        }
+        assert!(Manifest::parse(&VIBE.replace("package = \"mistral-vibe\"\n", "")).unwrap_err().contains("needed"));
+    }
+
+    #[test]
+    fn vibe_runs_a_wake_headless_resumes_its_own_session_and_keeps_its_end_in_its_home() {
+        let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
+        let state = std::env::temp_dir().join(format!("pointman-vibe-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        let home = state.join("homes/vibe/vibes");
+        // core's id for the agent's session, and the one Vibe made for it
+        let (core, id) = ("03f34556-0441-5571-bee2-32bf433ad907", "d6b3268a-9bcc-754f-d11e-5cac6d663ca2");
+        let line = |how: &str, mode: &str| {
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"vibes","thread":9,
+                "folder":"/w","client":"vibe","model":"devstral-2","permission_mode":mode,
+                "session":{"id":core,"how":how},"prompt":"Check this."}))
+            .unwrap();
+            client.command_in(
+                &Session {
+                    wake: &wake,
+                    bin: Path::new("/bin/vibe"),
+                    state_dir: &state,
+                    servers: &json!({"pointman":{"type":"http","url":"http://127.0.0.1:19090/mcp"}}),
+                    mcp_file: None,
+                    settings: None,
+                    asked: "Check this.",
+                    guidance: "You are vibes.",
+                },
+                &state.join("machine-home"),
+                &state.join("machine-data"),
+            )
+        };
+        let out = home.join(".vibe/run").to_string_lossy().into_owned();
+        let head = ["/bin/vibe", "-p", "Check this.", "--output", "streaming", "--output-dir", &out, "--trust"];
+        let new = line("new", "default").unwrap();
+        let tail = ["--model", "devstral-2", "--agent", "auto-approve"];
+        assert_eq!(new.argv, [&head[..], &tail].concat());
+        // no run has said Vibe's session for core's yet: a resume starts a new one, never `--resume <core's id>`
+        assert_eq!(line("resume", "auto").unwrap().argv, [&head[..], &tail].concat());
+        crate::clientstream::vibe::keep_own(&home.join(".vibe/run"), id).unwrap();
+        let resumed = line("resume", "auto").unwrap();
+        assert_eq!(resumed.argv, [&head[..], &["--resume", id], &tail].concat());
+        let env: BTreeMap<_, _> = resumed.env.into_iter().collect();
+        assert_eq!(env["HOME"], home.to_string_lossy());
+        assert_eq!(env["VIBE_HOME"], home.join(".vibe").to_string_lossy());
+        assert_eq!(std::fs::read_to_string(home.join(".vibe/AGENTS.md")).unwrap(), "You are vibes.");
+        let config: toml::Value =
+            toml::from_str(&std::fs::read_to_string(home.join(".vibe/config.toml")).unwrap()).unwrap();
+        assert_eq!(config["enable_auto_update"].as_bool(), Some(false));
+        assert_eq!(config["mcp_servers"][0]["name"].as_str(), Some("pointman"));
+        assert_eq!(config["mcp_servers"][0]["transport"].as_str(), Some("streamable-http"));
+        for mode in ["acceptEdits", "plan"] {
+            assert!(line("new", mode).err().is_some_and(|e| e.contains("choose default or auto")), "{mode}");
+        }
+        assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
+        let _ = std::fs::remove_dir_all(state);
+    }
+
+    #[test]
+    fn vibe_servers_are_a_named_list_and_an_old_grant_goes() {
+        let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
+        let home = std::env::temp_dir().join(format!("mb-vibe-config-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".vibe")).unwrap();
+        let path = home.join(".vibe/config.toml");
+        std::fs::write(
+            &path,
+            "active_model = \"chosen\"\n\n[[mcp_servers]]\nname = \"old\"\ntransport = \"stdio\"\ncommand = \"old\"\n",
+        )
+        .unwrap();
+        let servers =
+            json!({"pointman": {"url": "http://127.0.0.1:19090/mcp", "headers": {"Authorization": "Bearer t"}}});
+        client.write_mcp(&home, client.m.mcp.as_ref().unwrap(), &servers).unwrap();
+        let got: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(got["active_model"].as_str(), Some("chosen"));
+        assert_eq!(got["enable_update_checks"].as_bool(), Some(false));
+        let list = got["mcp_servers"].as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["name"].as_str(), Some("pointman"));
+        assert_eq!(list[0]["auth"]["headers"]["Authorization"].as_str(), Some("Bearer t"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
@@ -1520,6 +1852,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
                     )
                 }
                 Source::Binary { .. } => panic!("{}: no built-in client downloads", c.name),
+                Source::Pypi { .. } => panic!("{}: no built-in client is on PyPI", c.name),
             }
             let s = spec.sign_in();
             let table = m.sign_in.as_ref().unwrap_or_else(|| panic!("{}: [client.sign_in]", c.name));

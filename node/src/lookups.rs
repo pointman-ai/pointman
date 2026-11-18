@@ -538,6 +538,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_look_that_stalls_is_answered_not_found_then_late() {
         let c = Claude::new("stall");

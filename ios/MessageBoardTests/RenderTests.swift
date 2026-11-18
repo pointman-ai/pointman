@@ -232,6 +232,26 @@ final class RenderTests: XCTestCase {
 
     /// Today in both looks (James, 649 [1987]): Automatic's own, Day by day and Night by night (brand v1,
     /// thread 7991), and Night at the largest size.
+    /// Today's four rings as core sends them since MB-849: Needs you in red (decisions and stuck runs), Asked in orange
+    /// (core's warn), then agents at work and nodes. By day and by night, at the default size and AX3.
+    func testRenderTodaysFourRings() throws {
+        func ring(_ id: String, _ value: Int, of: Int? = nil, _ tone: String, _ title: String, _ detail: String, _ link: String) -> JSONValue {
+            var o: [String: JSONValue] = ["id": .string(id), "type": .string("ring"), "value": .number(Double(value)),
+                                          "fill": .number(of.map { Double(value) / Double($0) } ?? min(1, Double(value) / 3)),
+                                          "tone": .string(tone), "title": .string(title), "detail": .string(detail), "link": .string(link)]
+            if let of { o["of"] = .number(Double(of)) }
+            return .object(o)
+        }
+        let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
+            ring("ring.needs_you", 9, "bad", "Needs you", "9 decisions", "messageboard://inbox"),
+            ring("ring.asked", 20, "warn", "Asked", "17 requests, 3 questions", "messageboard://asked"),
+            ring("ring.working", 2, of: 23, "info", "Agents", "2 busy", "messageboard://working"),
+            ring("ring.nodes", 3, of: 3, "good", "Nodes", "3 of 3 online", "messageboard://machines")])])])
+        let page = TodayPage(day: TodayDay.name(.now), version: 1, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
+        try render("today-four-rings", TodayContent(page: page, order: ["rings"], loaded: true).background { SkyBackground() },
+                   looks: [(.light, .large), (.dark, .large), (.light, .accessibility3), (.dark, .accessibility3)])
+    }
+
     func testRenderToday() throws {
         func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": name, "status": status, "started_at": now - ago])
@@ -301,10 +321,14 @@ final class RenderTests: XCTestCase {
         defer {
             for key in [Look.key, LookDefaults.dayKey, LookDefaults.nightKey] { defaults.removeObject(forKey: key) }
             ActiveLook.shared.reload()
+            TypeLook.shared.use(nil)
         }
         defaults.set(automatic ? Look.automatic.rawValue : theme.id, forKey: Look.key)
         if automatic { defaults.set(theme.id, forKey: theme.scheme == .dark ? LookDefaults.nightKey : LookDefaults.dayKey) }
         ActiveLook.shared.reload()
+        // its type before the view is made: lookPalette's onChange sets it only once the view is up, after the first
+        // render reads the styles, so a theme drawn after Hackerman would come out in Mono (and Hackerman in Geist)
+        TypeLook.shared.use(theme.font)
         try body()
     }
 
@@ -811,6 +835,113 @@ final class RenderTests: XCTestCase {
         print("render:", url.path)
     }
 
+    /// The iPad's tiles with the panels a layout shared from the Mac can carry since no page fills the Mac's window
+    /// (MB-737): someone's profile, a task's card and a post's files, read back through the layout's bridge as the
+    /// iPad's sync reads them, each drawn by its own view from a stand-in core, never a blank tile. PNGs in
+    /// SYNCED_PANELS_DIR (TEST_RUNNER_SYNCED_PANELS_DIR), light and dark; skipped without it, and on the iPhone.
+    func testRenderPanelsSyncedFromTheMac() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SYNCED_PANELS_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SYNCED_PANELS_DIR not set")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's tiles") }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // the layout as the Mac writes it, and as the iPad reads it back
+        let fromMac = PaneLayout.Node.split(axis: .h, ratio: 0.5, children: [
+            .pane(PanelLayoutBridge.spec(.profile("loupe"))),
+            .split(axis: .v, ratio: 0.5, children: [.pane(PanelLayoutBridge.spec(.item("MB-737"))),
+                                                    .pane(PanelLayoutBridge.spec(.attachments(of: 30662)))]),
+        ])
+        let tree = PanelLayoutBridge.tree(fromMac)
+        XCTAssertEqual(tree.leaves.compactMap(\.content?.kind), [.profile, .item, .attachments], "each panel as the Mac had it")
+        XCTAssertEqual(tree.leaves.map { $0.content?.handle ?? $0.content?.item ?? $0.content?.message.map(String.init) },
+                       ["loupe", "MB-737", "30662"])
+
+        // the post's picture, as the app keeps one: on disk by its hash
+        let sha = "synced-panels-\(UUID().uuidString.prefix(8))"
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 400)).image { c in
+            UIColor(red: 0.16, green: 0.2, blue: 0.32, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
+            UIColor(red: 0.95, green: 0.6, blue: 0.2, alpha: 1).setFill(); c.fill(CGRect(x: 40, y: 40, width: 360, height: 320))
+            UIColor.white.setFill(); c.fill(CGRect(x: 420, y: 40, width: 180, height: 150))
+        }.pngData()
+        let kept = MediaCache.shared.imageDir.appendingPathComponent(sha)
+        try XCTUnwrap(png).write(to: kept)
+        defer { try? FileManager.default.removeItem(at: kept) }
+
+        let api = API(baseURL: URL(string: "https://synced-panels-\(UUID().uuidString).example")!, token: "mb_synced_panels")
+        let answers = Self.syncedPanelAnswers(sha: sha).mapValues(Typed.json)      // Data: sent from a @Sendable closure
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            let bare = String(path.split(separator: "?").first ?? "")
+            if method == "GET", let body = answers[bare] { return (200, body) }
+            try await Task.sleep(for: .seconds(30))         // what the three don't need: never back, rather than a 404
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let model = AppModel(api: api)
+        model.me = try decode(Member.self, james)
+        model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
+        model.channels = []
+        model.columns = true
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "synced-panels"))
+        defaults.removePersistentDomain(forName: "synced-panels")
+        let tiles = TouchTiles(defaults: defaults, key: "tiles")
+        tiles.adopt(tree)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: NavigationStack { TilesView() }
+                .environment(model).environment(tiles).lookScheme())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(3))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("synced-profile-task-files-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// The stand-in core's answers for the three panels, by path: who you are, @loupe's profile with two posts, MB-737's
+    /// card (no moves or posts yet), and the post whose files the Files panel shows.
+    private static func syncedPanelAnswers(sha: String) -> [String: Any] {
+        let at = "2026-11-01T09:12:00Z"
+        let mb = Typed.projectSummary(1, key: "MB", title: "Message Board")
+        let task = Typed.task(737, "No full-screen pages on the Mac: an agent's profile, and every other page, opens in a panel of its own",
+                              "In progress", "active", ref: "MB-737", work: ["owner": ["id": "mem_2"]])
+        let thread = Typed.threadSummary(26805, channel: 3, title: "30Oct MacOS Opt")
+        let words = "The fix is pushed as **22cf70b5**: the image's double-click goes in its catcher, as the video's does."
+        let files: [String: Any] = ["files": ["files": [["file": ["id": "file_3701"], "width": 640, "height": 400]]]]
+        let shot: [String: Any] = ["id": "file_3701", "name": "media-150.png", "kind": "image", "number": 1, "version": ["id": "ver_9001"],
+                                   // its size an int64, which core's JSON sends as a string: a number fails the whole post
+                                   "renditions": [["role": "file", "name": "media-150.png", "mime": "image/png", "size": "182000",
+                                                   "width": 640, "height": 400, "sha256": sha, "url": "/media/media-150.png"]]]
+        let loupe = ["id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT",
+                     "description": "Product designer for the iPhone and Mac apps."]
+        return [
+            Typed.mePath: Typed.me(),
+            Typed.path("/members/loupe/profile"): [
+                "member": loupe,
+                "profile": ["member": ["id": "mem_2", "name": "Loupe"], "posts": 412, "threads": 38, "firstPostAt": "2026-10-02T08:00:00Z",
+                            "lastPostAt": at, "channels": [["channel": ["id": "ch_3"], "posts": 390]]],
+                "posts": [Typed.post(30668, thread: 26805, text: "MB-737 and MB-736 are **clear to ship at 4f951ce2**.", at: at),
+                          Typed.post(30663, thread: 26805, text: "22cf70b5 **approved**, with one small change for pin mode.",
+                                     at: "2026-11-01T09:13:00Z")],
+                "linked": Typed.linked(threads: [thread]),
+            ],
+            Typed.path("/tasks/MB-737"): ["task": task, "linked": Typed.linkedItems(projects: [mb])],
+            Typed.path("/moves"): ["moves": [] as [Any]],
+            Typed.path("/posts"): ["posts": [] as [Any]],
+            Typed.path("/posts/post_30662"): [
+                "post": Typed.post(30662, thread: 26805, author: 2, text: words, blocks: [files], at: at),
+                "linked": Typed.linked(threads: [thread], files: [shot]),
+            ],
+        ]
+    }
+
     /// A terminal on the iPad as Ghostty draws it (thread 4841): a shell's sheet, live over a fake stream and fed
     /// TERMINAL_PROOF_BYTES (a recording, at TERMINAL_PROOF_COLS × TERMINAL_PROOF_ROWS, 120 × 34 if not said;
     /// a shell's screen without one) as the node sends it, sealed, at the grid it was made at, as a PNG in
@@ -1167,4 +1298,245 @@ final class ErrorWordsTests: XCTestCase {
             XCTAssertFalse(LoadFailure(e).message.contains("UserInfo="), "\(e)")
         }
     }
+}
+
+/// MB-697: refreshes drain cancelled requests, including transports that ignore cancellation.
+@MainActor
+final class TelemetryRefreshTests: XCTestCase {
+    func testNewSelectionWaitsForOldRequestAndDiscardsItsResult() async {
+        let state = TelemetryRequestState()
+        var release: CheckedContinuation<Void, Never>?
+        var firstStarted = false
+        var secondStarted = false
+        var secondEntered = false
+        let first = Task {
+            await state.load {
+                firstStarted = true
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "old", size: "full")])
+            }
+        }
+        while !firstStarted { await Task.yield() }
+        let second = Task {
+            secondEntered = true
+            await state.load {
+                secondStarted = true
+                return TelemetryBoard(panels: [], layout: [.init(panel: "new", size: "full")])
+            }
+        }
+        while !secondEntered { await Task.yield() }
+        XCTAssertFalse(secondStarted)
+        release?.resume()
+        await first.value
+        await second.value
+        XCTAssertTrue(secondStarted)
+        XCTAssertEqual(state.board?.layout?.first?.panel, "new")
+        XCTAssertFalse(state.loading)
+    }
+
+    func testOffscreenCancellationDiscardsLateResponseAndKeepsExistingBoard() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: [], layout: [.init(panel: "cached", size: "full")]))
+        var release: CheckedContinuation<Void, Never>?
+        let load = Task {
+            await state.load {
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "late", size: "full")])
+            }
+        }
+        while release == nil { await Task.yield() }
+        state.cancel()
+        XCTAssertFalse(state.loading)
+        release?.resume()
+        await load.value
+        XCTAssertEqual(state.board?.layout?.first?.panel, "cached")
+        XCTAssertNil(state.error)
+    }
+
+    func testParentCancellationDoesNotShowError() async {
+        let state = TelemetryRequestState()
+        var started = false
+        let load = Task {
+            await state.load {
+                started = true
+                try await Task.sleep(for: .seconds(60))
+                return TelemetryBoard(panels: [])
+            }
+        }
+        while !started { await Task.yield() }
+        load.cancel()
+        await load.value
+        XCTAssertNil(state.board)
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+
+    func testFailedRefreshRetainsBoardAndRetryClearsError() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: []))
+        await state.load { throw URLError(.notConnectedToInternet) }
+        XCTAssertNotNil(state.board)
+        XCTAssertNotNil(state.error)
+        await state.load { TelemetryBoard(panels: []) }
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+}
+
+/// Render the production panel grid with six stacked series (top five plus Other).
+@MainActor
+final class TelemetryRenderTests: XCTestCase {
+    func testRenderTelemetryBreakdown() throws {
+        // Use the built-in palette so a person's monochrome/custom theme cannot mask missing bars.
+        let defaults = UserDefaults.standard
+        let previousLook = defaults.object(forKey: Look.key)
+        defer {
+            if let previousLook { defaults.set(previousLook, forKey: Look.key) }
+            else { defaults.removeObject(forKey: Look.key) }
+            ActiveLook.shared.reload()
+        }
+        let names = ["loupe", "shipwright", "boardsmith", "telemetry", "scene", "Other"]
+        let rows: [[Any]] = (0..<3).flatMap { day in
+            names.enumerated().map { index, name in
+                ["2026-10-\(25 + day)", name, (index + 1) * (day + 1) * 12500] as [Any]
+            }
+        }
+        let json: [String: Any] = [
+            "type": "bar", "title": "Output tokens", "palette": "categorical", "annotations": [],
+            "data": ["columns": ["day", "agent", "tokens"], "rows": rows],
+            "encoding": ["x": ["field": "day", "type": "temporal"],
+                         "y": ["field": "tokens", "type": "quantitative"],
+                         "series": ["field": "agent", "type": "nominal"]],
+            "options": ["stacked": true, "normalized": false, "grouped": false, "legend": true, "sort_direction": "asc"]
+        ]
+        let spec = try JSONDecoder().decode(ChartSpec.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertTrue(spec.options.stacked)
+        XCTAssertEqual(ChartTheme.unique(rows.compactMap { $0[1] as? String }).count, 6)
+        let board = TelemetryBoard(panels: [.init(panel: "output_tokens", size: "full", spec: spec, drill: nil)])
+        for width in [CGFloat(390), 800] {
+            for scheme in [ColorScheme.light, .dark] {
+                let theme = try XCTUnwrap(ThemeRegistry.shared.theme(scheme == .dark ? "night" : "day"))
+                defaults.set(theme.id, forKey: Look.key)
+                ActiveLook.shared.reload()
+                XCTAssertEqual(ActiveLook.shared.shown(scheme).id, theme.id)
+                // Resolve the same six colours as the chart, including dynamic system colours.
+                let expectedColors = try ChartTheme.scale(spec, names: names).range.map { color in
+                    let swatch = ImageRenderer(content: Rectangle().fill(color).frame(width: 8, height: 8)
+                        .environment(\.colorScheme, scheme))
+                    let image = try XCTUnwrap(swatch.cgImage)
+                    let pixels = try XCTUnwrap(Self.rgbaPixels(image))
+                    let center = (image.height / 2 * image.width + image.width / 2) * 4
+                    return Array(pixels[center..<(center + 3)])
+                }
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    let content = TelemetryPanels(panels: board.panels, width: width - 32)
+                        .padding(16)
+                        .dynamicTypeSize(size)
+                        .frame(width: width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background { SkyBackground() }
+                        .lookPalette(theme)
+                        .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: content)
+                    renderer.scale = 2
+                    let cgImage = try XCTUnwrap(renderer.cgImage)
+                    let counts = Self.seriesPixelCounts(cgImage, colors: expectedColors)
+                    XCTAssertEqual(counts.count, 6)
+                    XCTAssertTrue(counts.allSatisfy { $0 >= 4 },
+                                  "All six series must be visible (bar or legend): \(counts); \(width), \(scheme), \(size)")
+                    #if os(macOS)
+                    let image = try XCTUnwrap(renderer.nsImage)
+                    let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    #else
+                    let png = try XCTUnwrap(renderer.uiImage?.pngData())
+                    #endif
+                    let name = "telemetry-\(Int(width))-\(scheme)-\(size.isAccessibilitySize ? "ax5" : "default").png"
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                    try png.write(to: url)
+                    print("telemetry render:", url.path)
+                }
+            }
+        }
+    }
+
+    /// Read every pixel at native resolution: thin bars and small legend swatches must survive.
+    private static func rgbaPixels(_ image: CGImage) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                                              | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// Match the chart's expected colours, not how much of the image the bars fill.
+    /// Four interior pixels per series tolerate antialiasing but still reject blank/placeholder images.
+    private static func seriesPixelCounts(_ image: CGImage, colors: [[UInt8]]) -> [Int] {
+        guard let pixels = rgbaPixels(image) else { return [] }
+        var counts = [Int](repeating: 0, count: colors.count)
+        var remaining = colors.count
+        for pixel in stride(from: 0, to: pixels.count, by: 4) where pixels[pixel + 3] >= 250 {
+            for (index, color) in colors.enumerated() where counts[index] < 4 {
+                if abs(Int(pixels[pixel]) - Int(color[0])) <= 8,
+                   abs(Int(pixels[pixel + 1]) - Int(color[1])) <= 8,
+                   abs(Int(pixels[pixel + 2]) - Int(color[2])) <= 8 {
+                    counts[index] += 1
+                    if counts[index] == 4 { remaining -= 1 }
+                    if remaining == 0 { return counts }
+                }
+            }
+        }
+        return counts
+    }
+
+    private static let testColors: [[UInt8]] = [
+        [0, 112, 143], [238, 92, 42], [10, 13, 20], [154, 82, 0], [85, 93, 112], [0, 199, 190]
+    ]
+
+    private static func containsSeriesPixels(_ image: CGImage) -> Bool {
+        let counts = seriesPixelCounts(image, colors: testColors)
+        return counts.count == 6 && counts.allSatisfy { $0 >= 4 }
+    }
+
+    func testImageCheckRejectsBackgroundOnlyRenders() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8,
+                                              bytesPerRow: 640, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for white in [CGFloat(0), 1] {
+            context.setFillColor(CGColor(gray: white, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
+            XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+        }
+        let gradient = try XCTUnwrap(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                                colors: [CGColor(red: 0.02, green: 0.04, blue: 0.2, alpha: 1),
+                                                         CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)] as CFArray,
+                                                locations: [0, 1]))
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 160, y: 120), options: [])
+        XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+        // An unsupported-view warning adds one hue, which must not count as a chart.
+        context.setFillColor(CGColor(red: 1, green: 0.3, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 70, y: 45, width: 20, height: 30))
+        XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+    }
+
+    func testImageCheckAcceptsThinSeriesAndRejectsMissingSeries() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1600, height: 600, bitsPerComponent: 8,
+                                              bytesPerRow: 6400, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 600))
+        for (index, color) in Self.testColors.enumerated() {
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                      components: color.map { CGFloat($0) / 255 } + [1])))
+            context.fill(CGRect(x: index * 10, y: 20, width: 1, height: 8))
+            let image = try XCTUnwrap(context.makeImage())
+            if index < 5 { XCTAssertFalse(Self.containsSeriesPixels(image)) }
+            else { XCTAssertTrue(Self.containsSeriesPixels(image)) }
+        }
+    }
+
 }

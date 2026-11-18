@@ -11,18 +11,60 @@ A secret that's in the vault already, but not shared with the agent (James store
 shipwright, thread 2318 [2980]), isn't asked for again: the request is a decision for whoever stored it
 (or the workspace's owners and admins), "Let @agent use it" or "Not now". Allowed, the agent is on the
 item's access list, and the answer @mentions it, which wakes it to use_secret or save_secret it.
+
+A login with several values (MB-926; James, thread 40337 [56910]: a form's fields should be what the agent asks
+for): the agent names them in `fields`, {name, title?, plain?, optional?}, at most 12. They're kept as
+`secret_request.fields`, and the card's Add it opens the open form with those rows first; the item is sealed as one
+record, {"kind":"env","vars":{NAME: value},"plain":[shown names]}, as an extension's open form seals it. Stored, it
+isn't shared with the asker: its extension reads it on its node, as it does one the person added themselves, and the
+form tells them a hidden value is never shown to the agent. An agent that needs the values asks again, which is the
+"Let @agent use it" decision, the person's explicit yes.
 """
 
 from __future__ import annotations
+
+import re
 
 from . import audit, board, db, decisions, mcp_access, vault
 
 GIVE = "Let @{handle} use it"
 NOT_NOW = "Not now"
+FIELD_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")    # as an extension's form's (manifest.py's CredentialField)
+MAX_FIELDS = 12
 
 
-def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
-    """The agent's request, as a post in its thread (inside the caller's transaction). Returns its id."""
+def fields_of(raw) -> list[dict]:
+    """The values an agent asks for by name (MB-926), checked: [{name, title?, plain, optional}], names as a form's
+    (URL, EMAIL), each once, at most 12. `plain` and `optional` only on a real true, so a field nobody marked is
+    hidden and required."""
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        raise board.BoardError("fields: a list of {name, title?, plain?, optional?}")
+    if len(raw) > MAX_FIELDS:
+        raise board.BoardError(f"fields: at most {MAX_FIELDS}")
+    out, seen = [], set()
+    for f in raw:
+        name = f.get("name") if isinstance(f, dict) else None
+        if not isinstance(name, str) or not FIELD_NAME.fullmatch(name):
+            raise board.BoardError(f"fields: {name!r} isn't a name like URL, EMAIL or PASSWORD (capitals, digits "
+                                   "and _, starting with a capital)")
+        if name in seen:
+            raise board.BoardError(f"fields: {name} appears twice")
+        seen.add(name)
+        title = f.get("title")
+        if title is not None and (not isinstance(title, str) or not title.strip() or len(title) > 80):
+            raise board.BoardError(f"fields: {name}'s title is 1 to 80 characters")
+        field = {"name": name, "plain": f.get("plain") is True, "optional": f.get("optional") is True}
+        if title is not None:
+            field["title"] = title.strip()
+        out.append(field)
+    return out
+
+
+def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=None) -> int:
+    """The agent's request, as a post in its thread (inside the caller's transaction). Returns its id. `fields`:
+    the values it needs by name, for a login with several (fields_of)."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("ask_secret is for agents; a person adds a secret with /secrets add in the apps")
@@ -38,18 +80,22 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     why = " ".join(str(why or "").split())[:300]
     if not why:
         raise board.BoardError("why: what you need it for, in a line")
+    asked = fields_of(fields)
     root = board.message(conn, thread_id)
     stored = vault.item(conn, name)
     if stored is not None and stored["revoked_at"] is None and vault.current(conn, name) is not None:
         return _ask_to_use(conn, agent, name, why, root)
     owners = mcp_access.owners(conn, agent_id)
     who = " ".join(f"@{o['handle']}" for o in owners)
-    text = (f"{who} I need **{name}**: {why}\n\nAdd it with the card here. It's sealed on your device, and I "
-            "never see it.")
+    values = f" ({', '.join(f['name'] for f in asked)})" if asked else ""
+    text = (f"{who} I need **{name}**{values}: {why}\n\nAdd it with the card here. It's sealed on your device, and "
+            "I never see it.")
     mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["secret_request"] = {"name": name, "why": why, "by": agent["handle"], "status": "open"}
-    meta["needs"] = sorted(o["id"] for o in owners)        # in their Needs you until they reply here
+    if asked:
+        meta["secret_request"]["fields"] = asked
+    meta["needs"] = sorted(o["id"] for o in owners)        # a card: in their Needs you until they reply here
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     from ..typed import blockrows   # (it imports this module's importers) its Ask block's row
     blockrows.carded(conn, mid, "secret")
@@ -112,7 +158,8 @@ def check(conn, post_id: int, name: str) -> None:
 
 def answered(conn, secret, by: int) -> int | None:
     """A version answering a request went live (inside the caller's transaction): the asker is given
-    access, the card says who stored it, and a reply from them @mentions the asker. Returns the reply."""
+    access (not for an ask with `fields`: that's a login for an extension, which reads it on its node), the card says
+    who stored it, and a reply from them @mentions the asker. Returns the reply."""
     post_id = secret["message_id"]
     m = board.message(conn, post_id) if post_id else None
     meta = db.loads(m["meta"], {}) or {} if m else {}
@@ -122,19 +169,25 @@ def answered(conn, secret, by: int) -> int | None:
     asker = board.member_by_handle(conn, req["by"])
     if asker is None:
         return None
-    vault.give(conn, secret["item"], asker["id"], by)
+    for_extension = bool(req.get("fields"))
+    if not for_extension:
+        vault.give(conn, secret["item"], asker["id"], by)
     who = board.member(conn, by)["handle"]
     req.update(status="stored", stored_by=who, version=secret["version"])
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post_id))
-    return board.post(conn, m["channel_id"], by,
-                      f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it "
-                      "by name.", thread_id=m["thread_id"] or m["id"])
+    # under the card, in its side thread (its own when it's in the main stream; James, 649 [35011], MB-866)
+    under = {} if m["deleted"] else {"reply_to": post_id, "side_of": m["side_of"] or m["id"]}
+    text = (f"@{req['by']} **{req['name']}** is in the vault for its extension: use it by its label (browser.run's "
+            "login). It isn't shared with you; ask_secret it again if you need the values yourself."
+            if for_extension else
+            f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it by name.")
+    return board.post(conn, m["channel_id"], by, text, thread_id=m["thread_id"] or m["id"], **under)
 
 
 def out(meta: dict) -> dict | None:
-    """A post's request, for PostOut: {name, why, by, status, stored_by}."""
+    """A post's request, for PostOut: {name, why, by, status, stored_by, fields}."""
     req = (meta or {}).get("secret_request")
     if not req:
         return None
     return {"name": req["name"], "why": req["why"], "by": req["by"], "status": req["status"],
-            "stored_by": req.get("stored_by")}
+            "stored_by": req.get("stored_by"), "fields": req.get("fields") or []}

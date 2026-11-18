@@ -11,6 +11,8 @@
 # - `{"#": "gate"}` waits for bin/gate (and takes it away): the test makes one once the node has reported the
 #   step before it, so no two steps run together. `{"#": "open?"}` notes whether its input is still open half a
 #   second on. `{"#": "exit", "code": n}` exits with n.
+# - `{"#": "write", "after": flag, "name": file, "content": json}` writes that JSON as `file` in the folder its argv
+#   names after `flag` (Vibe's export.json in its --output-dir).
 import json
 import os
 import pathlib
@@ -63,6 +65,10 @@ for raw in open(stream):
         if got.strip():
             note(line=got.rstrip("\n"))
         note(open=bool(got))
+    elif step == "write":
+        folder = pathlib.Path(sys.argv[sys.argv.index(line["after"]) + 1])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / line["name"]).write_text(json.dumps(line["content"]))
     elif step == "exit":
         sys.exit(line["code"])
 

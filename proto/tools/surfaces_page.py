@@ -20,9 +20,6 @@ def inputs_cell(m):
     names = [f["name"] + "*" for f in m["fields"] if f["required"]] + [f["name"] for f in m["fields"] if not f["required"]]
     return ", ".join(names[:6]) + (f", +{len(names) - 6} more" if len(names) > 6 else "")
 
-def id_hint(t):
-    return t.endswith(" id") or t.startswith("list of ") and t.endswith(" id")
-
 def mcp_schema(m):
     props, req = {}, []
     for f in m["fields"]:

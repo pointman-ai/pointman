@@ -264,7 +264,7 @@ enum DeviceRegistration {
         let given = UIDevice.current.name
         return given == kind ? "Pointman on this \(kind)" : given
         #else
-        return Host.current().localizedName ?? "Pointman on this Mac"
+        return ThisMacName.shown() ?? "Pointman on this Mac"
         #endif
     }
 
@@ -350,7 +350,7 @@ struct ThisDeviceSection: View {
             Section {
                 if let fingerprint {
                     LabeledContent("Fingerprint") {
-                        Text(fingerprint).font(.body.monospaced()).textSelection(.enabled)
+                        Text(fingerprint).font(.mono(.body)).textSelection(.enabled)
                     }
                     .settingStop(SettingsItem.thisDevice.id)
                     .accessibilityIdentifier("device-fingerprint")

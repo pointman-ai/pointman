@@ -1,0 +1,79 @@
+# The Rust node builds for Windows (MB-359, Windows nodes MB-358): node/scripts/check-windows.sh, `cargo check --target
+# x86_64-pc-windows-gnu` for node/ and crates/, tests included, cross-compiled on Linux. It runs on a push that touches
+# either, so Unix-only code that isn't cfg-gated fails here rather than on someone's Windows machine. It doesn't run
+# anything on Windows: that's MB-363's.
+name: node windows
+run-name: node windows ${{ inputs.sha || github.sha }}
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'node/**'
+      - 'crates/**'
+      - 'proto/**'
+      - 'src/pointman/descriptors.pb'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/node-windows.yml'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to check
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  # one rustc at a time: the node's unit tests beside anything else run a private repo's 7 GB runner out of memory
+  CARGO_BUILD_JOBS: 1
+
+# a push to a branch replaces the branch's run of an older head
+concurrency:
+  group: node-windows-${{ github.event_name == 'push' && github.ref || inputs.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  check:
+    if: github.event.deleted != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 40
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      # ring's and zstd's build scripts compile C for the target
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64
+      # rust-toolchain.toml's Rust, with the Windows target
+      - run: cargo --version && rustup target add x86_64-pc-windows-gnu
+        working-directory: node
+      # kept when the check fails too, so the next push builds only the node again
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: |
+            node -> target
+            crates/pointman-vault -> target
+      - run: sh node/scripts/check-windows.sh
+
+  # the same commit still builds on Linux, since the Windows work moves Unix code about (main isn't clippy-clean, so
+  # warnings are only shown)
+  unix:
+    if: github.event.deleted != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 40
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          ref: ${{ env.SHA }}
+      - run: cargo --version
+        working-directory: node
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: node -> target
+      - run: cargo check --bins --locked && cargo check --all-targets --locked
+        working-directory: node

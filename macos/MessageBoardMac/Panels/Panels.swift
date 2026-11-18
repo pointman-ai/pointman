@@ -14,6 +14,7 @@ final class Panels: TileTree {
             let left = oldValue.panesLeft(for: tree)
             if !left.isEmpty { panesLeft?(left) }
             sides.keep(in: tree)                  // a panel on another thread closes the side thread in it
+            if tree.count != count { count = tree.count }
         }
     }
     private(set) var focused: UUID
@@ -64,9 +65,12 @@ final class Panels: TileTree {
         }
         lastThread = tree.leaves.first { $0.content?.isMainThread == true }?.id
         isSingle = tree.count == 1
+        count = tree.count
     }
 
-    var count: Int { tree.count }
+    /// how many panels: kept as isSingle is, so the split view (its panels up in the header) isn't evaluated again for
+    /// each thread picked (VEL-2)
+    private(set) var count = 1
     /// one panel: kept, not worked out from `tree`, since the Panels menu reads it (a menu that read the tree was
     /// rebuilt on every thread picked, which made clicks slow; 1018 [4469])
     private(set) var isSingle = true
@@ -219,7 +223,7 @@ final class Panels: TileTree {
     /// or in the page panel that thread opened before (the new page in it). The page takes the focus (James,
     /// 649 [6610]: it stayed on the thread), as a panel opened any other way does. A sign-in's page is
     /// named for its extension (SignInPages).
-    func openPage(_ url: URL, from thread: Int) {
+    func openPage(_ url: URL, from thread: Int?) {
         let content = PanelContent(kind: .page, thread: thread, title: SignInPages.title(for: url.absoluteString),
                                    url: url.absoluteString)
         if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
@@ -230,13 +234,39 @@ final class Panels: TileTree {
             persist()
             return
         }
-        open(content, from: tree.leaves.first { $0.content?.isThread(thread) == true }?.id)
+        open(content, from: thread.flatMap { thread in tree.leaves.first { $0.content?.isThread(thread) == true }?.id })
+    }
+
+    // MARK: profiles, task cards, files
+
+    /// A profile, a task's card, a file or a post's attachments (MB-737; James, thread 649 [27860]: no full-screen pages):
+    /// the panel already showing it takes the focus, else a new one beside the one with the keys, or where there's room.
+    /// It takes the focus.
+    func show(_ content: PanelContent) {
+        if let there = tree.leaves.first(where: { $0.content?.shows(content) == true }) {
+            tree.set(there.id, content: content)       // a file at another place in it
+            if zoomed != nil { zoomed = nil }
+            focus(there.id)
+            persist()
+            return
+        }
+        open(content)
     }
 
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page panel showing that
     /// link closes, as ⌘W would.
     func closePages(showing link: String) {
         for leaf in tree.leaves where leaf.content?.kind == .page && leaf.content?.url == link { close(leaf.id) }
+    }
+
+    /// Sign in yourself's pane, once it's saved or cancelled (EXT-156): each panel showing it closes, as ⌘W would, which
+    /// ends its session on the machine.
+    func closePanes(showing request: PaneRequest) {
+        for leaf in tree.leaves where leaf.content?.kind == .pane {
+            guard let raw = leaf.content?.pane?.raw, raw["extension"]?.string == request.ext, raw["open"]?.string == request.open,
+                  raw["target"] == request.target else { continue }
+            close(leaf.id)
+        }
     }
 
     /// A page panel's web view: the same one while the panel stays, so it keeps its place.
@@ -254,7 +284,7 @@ final class Panels: TileTree {
     /// else a new panel by it, where there's room.
     func openPane(_ request: PaneRequest, from thread: Int) {
         let content = PanelContent(kind: .pane, thread: thread,
-                                   pane: .ext(request.ext, open: request.open, target: request.target))
+                                   pane: .ext(request.ext, open: request.open, target: request.target, machine: request.machine))
         if let there = tree.leaves.first(where: { $0.content?.kind == .pane && $0.content?.thread == thread
                                                   && $0.content?.pane?.raw["extension"]?.string == request.ext }) {
             tree.set(there.id, content: content)

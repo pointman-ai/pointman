@@ -177,6 +177,7 @@ fn node(store: Arc<Store>) -> Ctx {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         }),
         machine: "studio".into(),
         extensions: None,
@@ -186,6 +187,7 @@ fn node(store: Arc<Store>) -> Ctx {
         status: crate::status::Status::new(None),
         reports: None,
         sight: Some(sight),
+        note_thread: None,
     }
 }
 

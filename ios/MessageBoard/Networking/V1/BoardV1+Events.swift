@@ -34,6 +34,8 @@ struct BoardEvent {
     var node: NodeInfo?
     var approval: Approval?
     var needsYou: [NeedsYouItem]?
+    /// needs_you.changed's Asked of you (MB-849), oldest first
+    var asked: [NeedsYouItem]?
     var needsRecords: [NeedRecord]?
     var layout: PaneLayout?
     var config: AppConfig?
@@ -174,9 +176,10 @@ extension BoardEvent {
             move = p.move.flatMap { BoardV1.Move($0, linked: linked) }
             item = p.task.flatMap { BoardV1.Item($0, linked: linked) } ?? p.epic.flatMap { BoardV1.Item($0, linked: linked) }
         }
-        if let p = e.needsYouChanged {   // both lists as they are now: protobuf's JSON leaves an empty one out
+        if let p = e.needsYouChanged {   // the lists as they are now: protobuf's JSON leaves an empty one out
             needsYou = (p.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
             needsRecords = (p.records ?? []).compactMap { V1Models.needRecord($0, linked: linked) }
+            asked = (p.asked ?? []).compactMap { V1Models.asked($0, linked: linked) }
         }
         if let p = e.todayUpdated { todaySections = p.sections }
         if let p = e.approvalCreated { approval = p.approval.flatMap { V1Models.approval($0, linked: linked) } }
@@ -207,8 +210,11 @@ extension BoardV1 {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
-            return Events(items: (page.events ?? []).compactMap { BoardEvent($0, linked: linked) }, next: page.next?.id,
-                          gap: page.gap ?? false)
+            // mapped on a deep stack: an event holds every payload inline, and at -Onone the frames below hold whole
+            // copies of it, which outgrew a cooperative thread's 512 KB once Node carried keep-awake's settings (MB-782)
+            let typed = page.events ?? []
+            let items = await DeepStack.run { typed.compactMap { BoardEvent($0, linked: linked) } }
+            return Events(items: items, next: page.next?.id, gap: page.gap ?? false)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -218,5 +224,22 @@ extension BoardV1 {
 enum ProtoDuration {
     static func text(_ seconds: Double) -> String {
         seconds == seconds.rounded() ? "\(Int(seconds))s" : "\(seconds)s"
+    }
+}
+
+/// Work that needs more stack than a Swift concurrency thread has (512 KB), on a thread of its own with `size`: mapping
+/// a page of events, whose frames at -Onone hold whole copies of an event (every payload inline). Debug builds ran out
+/// of stack there once `Node` carried keep-awake's settings and status (MB-782: keys-smoke `workflows`, SIGBUS in
+/// `BoardEvent.kind(of:)`). Optimized builds share frame slots and need far less, but run here too, as one path.
+enum DeepStack {
+    static let size = 8 << 20
+
+    static func run<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { done in
+            let thread = Thread { done.resume(returning: work()) }
+            thread.name = "DeepStack"
+            thread.stackSize = size
+            thread.start()
+        }
     }
 }

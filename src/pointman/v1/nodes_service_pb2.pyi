@@ -1,5 +1,9 @@
 from buf.validate import validate_pb2 as _validate_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
+from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from pointman.v1 import common_pb2 as _common_pb2
+from pointman.v1 import jobs_pb2 as _jobs_pb2
+from pointman.v1 import node_settings_pb2 as _node_settings_pb2
 from pointman.v1 import nodes_pb2 as _nodes_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
@@ -28,6 +32,54 @@ class ListNodesResponse(_message.Message):
     linked: _common_pb2.Linked
     page: _common_pb2.PageInfo
     def __init__(self, nodes: _Optional[_Iterable[_Union[_nodes_pb2.Node, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+
+class UpdateNodeSettingsRequest(_message.Message):
+    __slots__ = ("workspace", "machine", "settings", "update_mask", "version")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    machine: _refs_pb2.MachineRef
+    settings: _node_settings_pb2.NodeSettings
+    update_mask: _field_mask_pb2.FieldMask
+    version: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ..., version: _Optional[str] = ...) -> None: ...
+
+class UpdateNodeSettingsResponse(_message.Message):
+    __slots__ = ("job", "node", "linked")
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    NODE_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    job: _jobs_pb2.Job
+    node: _nodes_pb2.Node
+    linked: _common_pb2.Linked
+    def __init__(self, job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., node: _Optional[_Union[_nodes_pb2.Node, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class KeepAwakeSessionRequest(_message.Message):
+    __slots__ = ("workspace", "machine", "hours", "why")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    machine: _refs_pb2.MachineRef
+    hours: float
+    why: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., hours: _Optional[float] = ..., why: _Optional[str] = ...) -> None: ...
+
+class KeepAwakeSessionResponse(_message.Message):
+    __slots__ = ("session", "job", "node", "linked")
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    NODE_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    session: _nodes_pb2.AwakeSession
+    job: _jobs_pb2.Job
+    node: _nodes_pb2.Node
+    linked: _common_pb2.Linked
+    def __init__(self, session: _Optional[_Union[_nodes_pb2.AwakeSession, _Mapping]] = ..., job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., node: _Optional[_Union[_nodes_pb2.Node, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ListMachinesRequest(_message.Message):
     __slots__ = ("workspace", "page")

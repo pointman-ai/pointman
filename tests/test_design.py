@@ -78,12 +78,13 @@ def test_no_one_is_marked_as_making_designs(env):  # noqa: F811
     finally:
         conn.close()
     # a resident Claude Code agent was Claude Design's "can make designs"; with Open Design any agent can
-    members = {m["handle"]: m for m in c.get("/api/members", headers=james).json()}
-    assert "designs" not in members["editor"]
-    assert "designs" not in c.get("/api/members/editor/profile", headers=james).json()["member"]
-    r = c.get("/v1/workspaces/ws_1/members", headers=app_token(env["data"], "james", "x"))
+    app = app_token(env["data"], "james", "x")
+    r = c.get("/v1/workspaces/ws_1/members", headers=app)
     assert r.status_code == 200, r.text
     typed = {m["handle"]: m for m in r.json()["members"]}
     assert "editor" in typed and "design" not in str(typed["editor"]).lower()
+    r = c.get("/v1/workspaces/ws_1/members/editor/profile", headers=app)
+    assert r.status_code == 200, r.text
+    assert "design" not in str(r.json()["member"]).lower()
     text, _ = call(c, scene, "list_available")
     assert "member: @editor (mem_" in text and "designs" not in text

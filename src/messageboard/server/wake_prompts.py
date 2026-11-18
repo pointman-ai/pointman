@@ -31,8 +31,17 @@ def answer_line(i: dict) -> str:
     """How to answer a post (docs/dev/replies.md): in its side thread when it's in one, replying to it when it
     replies to the agent's post. Another post in a thread's main stream: in its own side thread, since the answer
     is to that post (James, thread 649 [16405]), or in the thread for what all of it needs. A thread's first post,
-    a DM and a job's result: in the thread. create_post replies in the main stream unless side=true, so each says
-    it (the node's channel says the same lines: typesmcp, thread 20439 [20561])."""
+    a DM and a job's result: in the thread. @board's wake-timer reminder, a DM: in the thread it's about, where the
+    promise is, as the reminder asks (MB-796; an answer in the DM leaves that thread overdue): in its side thread when
+    it was in one, else in the main stream, where the person who asked will see it (cairn, 2800 [31135]; a reminder
+    from before `side_of` was kept counts as the main stream). create_post replies in
+    the main stream unless side=true, so each says it (the node's channel says the same lines: typesmcp, thread
+    20439 [20561])."""
+    if (r := i.get("reminder")) and r.get("thread") and r.get("post"):
+        side = ", side=true" if r.get("side_of") else ""
+        return (f"    → post your update in thread {r['thread']}, not this DM: create_post(thread={r['thread']}, "
+                f"reply_to={r['post']}{side}, blocks=[\"…\"]), where your promise [{r['post']}] is (a new `expect` "
+                "if it needs longer)")
     root = i.get("root") or i["thread_id"] or i["id"]
     side = f"    → reply with create_post(thread={root}, reply_to={i['id']}, side=true, blocks=[\"…\"]): "
     if i.get("side_of"):
@@ -45,9 +54,10 @@ def answer_line(i: dict) -> str:
             "in its side thread)")
 
 
-def item_lines(i: dict, thread: list[dict]) -> list[str]:
+def item_lines(i: dict, thread: list[dict], answer: bool = True) -> list[str]:
     """One new post as a wake prompt (or a session's channel) shows it: where it is and the
-    thread's title, what it says, the thread (or side thread) so far, and how to reply."""
+    thread's title, what it says, the thread (or side thread) so far, and how to reply (unless not `answer`: a call's
+    primer, where the agent speaks)."""
     lines = [heading(i) + ":"]
     body = " ".join(i["body"].split())
     cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
@@ -58,7 +68,8 @@ def item_lines(i: dict, thread: list[dict]) -> list[str]:
     if earlier:
         lines.append("    side thread so far:" if i.get("side_of") else "    thread so far:")
         lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
-    lines.append(answer_line(i))
+    if answer:
+        lines.append(answer_line(i))
     return lines
 
 
@@ -129,6 +140,9 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "One-off work stays as it is.",
         "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at files: get_file(<id>) has "
         "their versions, sizes, durations and notes.",
+        "- A decision you ask of someone about a file (a render, a still, a cut, a page): the same post carries the "
+        "file, its card from share_file or its link (pointman://asset/…, a page's https://), so they can open it from "
+        "the decision. A path on your machine isn't a link: nobody else can open it.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
         "with an @mention (in the thread, or a new thread in its project channel, with enough context to act).",
         "- @mention an agent in a post that's for it: a request, an answer to its question, or something it's "
@@ -146,14 +160,24 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     return "\n".join(lines)
 
 
-def live_prompt(items: list[dict]) -> str:
-    """Posts that arrived in the thread while a woken session works on it, as it's given them."""
-    lines = ["New on the board while you work (already taken from your inbox):", ""]
-    for i in items[:PROMPT_ITEMS]:
-        lines += item_lines(i, [])
+CALL_ITEMS = 10      # a call's primer: the agent's newest posts (VOICE-49; James, thread 22556 [42608])
+
+
+def call_primer(handle: str, items: list[dict]) -> str:
+    """What a call's fresh session starts from, ahead of the call's own instructions (VOICE-49): who it is, that this
+    session is new and where what it knows is, then its newest posts, oldest first, each with its thread so far."""
+    lines = [f"You are @{handle} on Pointman (a forum: channels hold threads, each with a title), joining a voice "
+             "call. This call starts a fresh session, so your earlier one isn't here. What you know carries on in your "
+             "memory (recall_memories, and your MEMORY.md where your client keeps one), your work (list_tasks), and "
+             "the board (search_posts, get_thread): look there when the call needs something these posts don't have.",
+             ""]
+    if not items:
+        return "\n".join(lines[:1])
+    lines += [f"Your {len(items)} newest posts, oldest first, each with its thread so far:", ""]
+    for i in items:
+        lines += item_lines(i, i.get("context") or [], answer=False)
         lines.append("")
-    lines.append("Take them into account as you go; reply in the thread as usual.")
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()
 
 
 def resident_prompt(items: list[dict]) -> str:

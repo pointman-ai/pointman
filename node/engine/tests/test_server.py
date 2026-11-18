@@ -42,7 +42,7 @@ class StandInNode:
             with self.lock:
                 self.got.append(msg)
             if "id" in msg and "method" in msg:                       # the engine asks the node
-                result = {"live": {"value": "run_7"}, "voice": "am_michael", "voiceSpeed": 1.1} \
+                result = {"live": {"id": "run_7"}, "voice": "am_michael", "voiceSpeed": 1.1} \
                     if msg["method"] == "agents.join" else {}
                 self.lines.put(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
             elif "id" in msg:
@@ -93,27 +93,27 @@ class ServerTests(unittest.TestCase):
     def test_the_first_seat_brings_the_agents_in_as_live_sessions(self):
         self.start()
         join = self.node.sent("agents.join")[0]["params"]
-        self.assertEqual(join["agent"], {"handle": "research"})
-        self.assertEqual(join["pane"], {"value": "pane_4"})
+        self.assertEqual(join["agent"], {"name": "research"})
+        self.assertEqual(join["pane"], {"id": "pane_4"})
         self.assertEqual(join["effort"], "EFFORT_LOW")
         self.assertIn("voice call", join["instructions"])
         greet = self.node.sent("agents.say")[0]["params"]
-        self.assertEqual(greet["live"], {"value": "run_7"})
+        self.assertEqual(greet["live"], {"id": "run_7"})
 
     def test_the_mic_in_and_the_words_to_the_agent(self):
         self.start()
         opus = base64.b64encode(b"S").decode()
         for seq in range(40):
-            self.node.tell("pane.mic", {"pane": {"value": "pane_4"}, "seq": seq, "capturedMs": 1000 + 20 * seq,
+            self.node.tell("pane.mic", {"pane": {"id": "pane_4"}, "seq": seq, "capturedMs": 1000 + 20 * seq,
                                         "opus": opus})
         quiet = base64.b64encode(b".").decode()
         for seq in range(40, 80):
-            self.node.tell("pane.mic", {"pane": {"value": "pane_4"}, "seq": seq, "capturedMs": 1000 + 20 * seq,
+            self.node.tell("pane.mic", {"pane": {"id": "pane_4"}, "seq": seq, "capturedMs": 1000 + 20 * seq,
                                         "opus": quiet})
         self.assertTrue(wait(lambda: len(self.node.sent("agents.say")) == 2))
         say = self.node.sent("agents.say")[1]["params"]
         frm, to = say.pop("fromMs"), say.pop("toMs")   # the turn on this machine's clock, not the device's
-        self.assertEqual(say, {"live": {"value": "run_7"}, "text": "research what's next"})
+        self.assertEqual(say, {"live": {"id": "run_7"}, "text": "research what's next"})
         self.assertAlmostEqual(to - frm, 800, delta=60)
         self.assertLess(abs(to - time.time() * 1000), 2000)
         self.assertNotIn("fromMs", self.node.sent("agents.say")[0]["params"])   # a greeting has no span
@@ -122,15 +122,15 @@ class ServerTests(unittest.TestCase):
 
     def test_the_agents_words_come_back_as_sound_and_captions(self):
         self.start()
-        self.node.tell("agents.text", {"live": {"value": "run_7"}, "seq": 0, "text": "Hello James."})
-        self.node.tell("agents.tool", {"live": {"value": "run_7"}, "seq": 1, "name": "list_tasks", "state": "STATE_START"})
-        self.node.tell("agents.turn", {"live": {"value": "run_7"}, "seq": 2, "text": "Hello James.", "interrupted": False})
+        self.node.tell("agents.text", {"live": {"id": "run_7"}, "seq": 0, "text": "Hello James."})
+        self.node.tell("agents.tool", {"live": {"id": "run_7"}, "seq": 1, "name": "list_tasks", "state": "STATE_START"})
+        self.node.tell("agents.turn", {"live": {"id": "run_7"}, "seq": 2, "text": "Hello James.", "interrupted": False})
         self.assertTrue(wait(lambda: any(m["params"]["event"].get("final") and m["params"]["event"]["handle"] == "research"
                                          for m in self.node.sent("pane.event"))))
         audio = self.node.sent("pane.audio")
         self.assertGreater(len(audio), 3)
         a = audio[0]["params"]
-        self.assertEqual(a["pane"], {"value": "pane_4"})
+        self.assertEqual(a["pane"], {"id": "pane_4"})
         self.assertIsInstance(a["capturedMs"], int)
         self.assertEqual(base64.b64decode(a["opus"]), b"v")
 
@@ -138,22 +138,22 @@ class ServerTests(unittest.TestCase):
         self.start()
         self.assertEqual(self.node.ask("engine.invite", {"call": "call_1", "agents": ["@design"]})["result"], {})
         self.assertTrue(wait(lambda: len(self.node.sent("agents.join")) == 2))
-        self.assertEqual(self.node.sent("agents.join")[1]["params"]["agent"], {"handle": "design"})
+        self.assertEqual(self.node.sent("agents.join")[1]["params"]["agent"], {"name": "design"})
         self.assertIn("no call", self.node.ask("engine.invite", {"call": "call_9", "agents": ["design"]})["error"]["message"])
 
     def test_talking_over_an_agent_flushes_and_interrupts_it_over_the_wire(self):
         self.start()
-        self.node.tell("agents.text", {"live": {"value": "run_7"}, "seq": 0, "text": "A long answer that goes on. " * 8})
+        self.node.tell("agents.text", {"live": {"id": "run_7"}, "seq": 0, "text": "A long answer that goes on. " * 8})
         self.assertTrue(wait(lambda: len(self.node.sent("pane.audio")) > 3))
         t = time.monotonic()
         for seq in range(20):
-            self.node.tell("pane.mic", {"pane": {"value": "pane_4"}, "seq": seq, "capturedMs": 0,
+            self.node.tell("pane.mic", {"pane": {"id": "pane_4"}, "seq": seq, "capturedMs": 0,
                                         "opus": base64.b64encode(b"S").decode()})
         self.assertTrue(wait(lambda: self.node.sent("pane.flush") and self.node.sent("agents.interrupt"), 2))
         interrupt = self.node.sent("agents.interrupt")[0]
         self.assertTrue(wait(lambda: interrupt["id"] in self.node.answered_ids(), 2))
         self.assertLess(time.monotonic() - t, 2)
-        self.assertEqual(interrupt["params"], {"live": {"value": "run_7"}})
+        self.assertEqual(interrupt["params"], {"live": {"id": "run_7"}})
 
     def test_a_cold_engine_answers_start_once_its_voices_are_ready(self):
         self.node.server._ready.clear()               # as warm() does while the models load
@@ -169,7 +169,7 @@ class ServerTests(unittest.TestCase):
     def test_end_takes_the_agents_out_and_answers_nothing(self):
         self.start()
         self.assertEqual(self.node.ask("engine.end", {"call": "call_1", "reason": "ended"})["result"], {})
-        self.assertEqual(self.node.sent("agents.leave")[0]["params"], {"live": {"value": "run_7"}})
+        self.assertEqual(self.node.sent("agents.leave")[0]["params"], {"live": {"id": "run_7"}})
 
     def test_an_unknown_request_is_refused_and_a_bad_line_skipped(self):
         self.node.lines.put("not json\n")
@@ -181,7 +181,7 @@ class ServerTests(unittest.TestCase):
         t = time.monotonic()
         self.assertEqual(self.node.ask("shutdown", {})["result"], {})
         self.assertLess(time.monotonic() - t, 1.0)
-        self.assertEqual(self.node.sent("agents.leave")[0]["params"], {"live": {"value": "run_7"}})
+        self.assertEqual(self.node.sent("agents.leave")[0]["params"], {"live": {"id": "run_7"}})
         self.node.thread.join(timeout=1)
         self.assertFalse(self.node.thread.is_alive())
 

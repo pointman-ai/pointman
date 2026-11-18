@@ -11,7 +11,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import signal
@@ -19,14 +18,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
@@ -39,8 +37,9 @@ from .. import __version__
 from ..env import env
 from ..typed import jobparams
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
+from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -52,6 +51,7 @@ log = logging.getLogger("messageboard.server")
 ROLES = {"member": 0, "viewer": 0, "daemon": 1, "agent": 1, "admin": 2}
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
 REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan", "node_ping"}   # node_ping: a stream node answers (docs/dev/stream.md)
+ENDED_JOB = ("done", "failed", "cancelled")      # a job that has ended never opens again (PATCH /api/requests)
 ONLINE_SECONDS = 90
 HEARTBEAT_WRITE_SECONDS = 30   # a machine's unchanged heartbeat is stored at most this often
 
@@ -90,6 +90,7 @@ class Principal:
     member_name: str
     token_id: int | None = None
     token_kind: str | None = None   # app | node | agent (db.migrate_workspaces); read, a read card's (approvals.py)
+    reads_for: str | None = None    # the machine whose node reads as its owner (v1/common.py reads_as_owner, PT-6)
 
     @property
     def admin(self) -> bool:
@@ -236,6 +237,7 @@ class OAuthStateIn(BaseModel):
     person: str
     machine: str
     started_by: str | None = None
+    url: str | None = None      # the provider's link, which core's go link 302s to (MB-820): memory only
 
 
 class OAuthCodeIn(BaseModel):
@@ -265,7 +267,9 @@ class _NoOAuthCodes(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) > 2:
             path = str(args[2]).split("?", 1)[0]
-            if path in self.PATHS:
+            if path.startswith("/oauth/go/"):          # a sign-in's go link opens its provider page: not written down
+                path = "/oauth/go/…"
+            if path in self.PATHS or path == "/oauth/go/…":
                 record.args = (*args[:2], path, *args[3:])
         return True
 
@@ -334,10 +338,6 @@ class RenameIn(BaseModel):
     title: str
 
 
-class ThreadReadIn(BaseModel):
-    message_id: int | None = None     # read up to here (default: all of it)
-
-
 class SyncIn(BaseModel):
     path: str
     channel_id: int | None = None
@@ -356,39 +356,10 @@ class ReadIn(BaseModel):
     message_id: int
 
 
-class AnswerIn(BaseModel):
-    choice: int | None = None        # an option, from 1; or none, with text: your own words
-    text: str | None = None
-
-
-class EngagementOpenIn(BaseModel):
-    subject_kind: Literal["thread", "item"]
-    subject_id: int
-    source: Literal["mention", "search", "list", "push", "link", "other"]
-    query: str | None = Field(None, max_length=500)    # the search, when source is search
-
-
-class EngagementCloseIn(BaseModel):
-    dwell: float = Field(ge=0, le=2**53)    # seconds on screen
-    read_to_end: bool = False
-
-
 class NameIn(BaseModel):
     handle: str | None = None
     name: str | None = None
     description: str | None = None      # the profile's: focus areas, abilities, what you work on
-
-
-class ReactionIn(BaseModel):
-    emoji: str
-
-
-class AttachmentIn(BaseModel):
-    name: str
-    kind: str
-    files: list[FileIn]
-    caption: str | None = None
-    meta: dict[str, Any] | None = None
 
 
 class RunLimit(BaseModel):
@@ -422,7 +393,7 @@ class PushRegisterIn(BaseModel):
 
 
 class ChangeWatcher:
-    """Wakes long-polls (/api/changes) the moment the database changes (db.changes): any
+    """Wakes long-polls (/v1's events, the agent and channel polls) the moment the database changes (db.changes): any
     other connection's commit, from this process or another (the CLI, backups), so nothing
     has to remember to announce its writes."""
 
@@ -435,6 +406,10 @@ class ChangeWatcher:
         self.spaces: dict[int, int] = {}
         self.jobs = 0
         self.inbox = 0                # posts, mentions or a DM's members changed (pg.INBOX): inboxes may have more
+        self.vault: dict[int, int] = {}   # vault changes per workspace (pg.VAULT): its nodes check what they keep
+        # what a node's extensions read (VEL-9): notes changed per workspace (0: one whose workspace is gone), and the syncs
+        self.notes: dict[int, int] = {}
+        self.syncs = 0
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
         self._calling: asyncio.Task | None = None   # they run beside the feed, never holding it up
@@ -460,6 +435,14 @@ class ChangeWatcher:
                     self.jobs += 1
                 if pg.INBOX in got:
                     self.inbox += 1
+                for w in got.get(pg.VAULT, ()):
+                    if w.isdigit():
+                        self.vault[int(w)] = self.vault.get(int(w), 0) + 1
+                for w in got.get(pg.NOTES, ()):
+                    w = int(w) if w.isdigit() else 0
+                    self.notes[w] = self.notes.get(w, 0) + 1
+                if pg.SYNCS in got:
+                    self.syncs += 1
                 self.cond.notify_all()
             if self.on_change:
                 # beside the feed: a callback awaited here held up every waiter's next wake for as long as
@@ -749,6 +732,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(prune_impressions)
                 except Exception:
                     log.exception("search impressions pruning failed")
+                try:
+                    await asyncio.to_thread(end_unreachable_runs)
+                except Exception:
+                    log.exception("ending gone agents' runs failed")
                 await asyncio.sleep(3600)
 
         async def refs_backfill():
@@ -808,22 +795,30 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("extensions: polling public repos failed")
                 await asyncio.sleep(extension_releases.POLL_SECONDS)
 
-        async def shadow_routing():
-            """Routing in shadow (routing.py), when the router service is set (MB_ROUTER_URL): logs what
-            each person's post with no @mention would wake. Changes nothing."""
-            url = env("ROUTER_URL")
-            if not url:
+        async def routing_on_the_nodes():
+            """The router on the nodes decides wakes (routing.py), when MB_ROUTER_NODES is on: each person's post with
+            no @mention goes to a node's router as a job as soon as it's posted (posting never waits), and its wakes
+            wait up to routing.LIMIT for the answer (routing.settle, as the node reports it; routing.wakes). Not started
+            (a bad MB_ROUTER_INPUT), no post waits for it either (routing.deciding)."""
+            if not settings.on("ROUTER_NODES"):
                 return
-            log.info("routing in shadow, model at %s", url)
+            try:
+                version = routing.input_version()
+            except settings.SettingError:
+                log.exception("routing on the nodes: not started, so today's rule alone wakes")
+                return
+            log.info("routing on the nodes decides wakes: %s, input %s, posts from the apps on %s, wakes wait %d s",
+                     routing.KIND, version, ", ".join(routing.app_nodes()) or "none", routing.LIMIT)
             cursor = None
-            with httpx.Client(timeout=60) as http:
-                while not changes.closing:
-                    seen = changes.version
-                    try:
-                        cursor = await asyncio.to_thread(routing.shadow_once, db_path, url, cursor, http)
-                    except Exception:
-                        log.exception("routing (shadow) failed")
-                    await changes.wait(seen, 30)
+            while not changes.closing:
+                seen = changes.version
+                try:
+                    cursor, asked = await asyncio.to_thread(routing.ask_once, db_path, cursor)
+                    if asked:
+                        await streams.kick_jobs()     # their nodes claim them now, not at the feed's next look
+                except Exception:
+                    log.exception("routing on the nodes failed")
+                await changes.wait(seen, 30)
 
         async def search_indexing():
             """Keep the search service's index current (search.py): send what search_outbox, search_outbox_items
@@ -1005,7 +1000,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
         pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
-        router = asyncio.create_task(shadow_routing())
+        router = asyncio.create_task(routing_on_the_nodes())
         indexer = asyncio.create_task(search_indexing())
         note_writer = asyncio.create_task(notes_writing())
         releases = asyncio.create_task(public_releases())
@@ -1022,6 +1017,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     # (a database read left running in a worker thread as the process exits crashes it)
                     await changes.close()
                     await streams.drain(5)
+                    await otel.drain(5)       # nodes' exports still waiting for Grafana go on
         finally:
             task.cancel()
             calls_task.cancel()
@@ -1261,6 +1257,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             params = {k: v for k, v in params.items() if k in SHOWN_AGENT_PARAMS}
         elif r["kind"] == "oauth_code":
             params = {k: v for k, v in params.items() if k != "state"}     # a sign-in's state: the node's alone
+        elif r["kind"] == routing.KIND and r["created_by"] == routing.BY:
+            params = {k: v for k, v in params.items() if k == "post"}      # its state quotes the post: the node's alone
         result = db.loads(r["result"])
         if r["kind"] in deliveries.KINDS and not (
                 conn is not None and node_binding.is_node(p) and r["machine"] is not None
@@ -1324,29 +1322,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 board.set_description(conn, p.member_id, body.description)
         return {"member": member_out(board.member(conn, p.member_id))}
 
-    @app.get("/api/changes")
-    async def changes_feed(after: str | None = None, wait: float = Query(25, ge=0, le=55),
-                           feed_since: float | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Long poll: returns this member's summary (badges, per-channel revisions, the Mac)
-        as soon as it differs from `after` (the etag the app last saw), or after `wait` seconds."""
-        deadline = time.monotonic() + wait
-        while True:
-            seen = changes.version
-            def summarise():
-                # one snapshot for all its reads: each statement alone takes its own connection, so a
-                # post committing meanwhile was in some and not others (unread 1 with the old rev, MB-229)
-                with db.snapshot(conn):
-                    out = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
-                    out["needs_you"] = decisions.count(conn, p.member_id)
-                return out
-
-            summary = await asyncio.to_thread(summarise)
-            etag = hashlib.sha1(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
-            left = deadline - time.monotonic()
-            if etag != after or left <= 0 or changes.closing:
-                return {"etag": etag, **summary}
-            await changes.wait(seen, min(left, 10))   # re-check every 10 s: the Mac can go offline silently
-
     @app.get("/api/status")
     def status(p: Principal = Depends(viewer), conn=Depends(get_db)):
         agents = []
@@ -1368,7 +1343,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/feed")
     def feed(before: str | None = None, kind: str | None = None, project: str | None = None,
              limit: int = Query(40, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        where, args = [], []
+        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-818)
+        where, args = [seen], list(seen_args)
         if before:
             t, _, vid = before.partition(":")
             where.append("(v.created_at < ? OR (v.created_at = ? AND v.id < ?))")
@@ -1380,9 +1356,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             where.append("p.slug = ?")
             args.append(project)
         sql = """SELECT v.* FROM versions v JOIN assets a ON a.id = v.asset_id
-                 JOIN projects p ON p.id = a.project_id"""
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+                 JOIN projects p ON p.id = a.project_id WHERE """ + " AND ".join(where)
         sql += " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
         vrows = conn.execute(sql, args + [limit]).fetchall()
         versions = versions_out(conn, vrows)
@@ -1398,16 +1372,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/projects")
     def projects(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The projects of the caller's workspaces, counted and covered by the files they may see (MB-818)."""
+        seen, args = seen_files(conn, p)
         out = []
-        for r in conn.execute("""
-            SELECT p.*, COUNT(a.id) asset_count FROM projects p LEFT JOIN assets a ON a.project_id = p.id
-            GROUP BY p.id ORDER BY p.updated_at DESC"""):
-            cover = conn.execute("""
-                SELECT f.sha256, f.name FROM assets a JOIN files f ON f.version_id = a.latest_version_id
-                WHERE a.project_id = ? AND f.role = 'thumb' ORDER BY a.updated_at DESC LIMIT 1""",
-                (r["id"],)).fetchone()
+        for r in conn.execute(f"""
+            SELECT p.*, COUNT(a.id) asset_count FROM projects p LEFT JOIN assets a ON a.project_id = p.id AND {seen}
+            WHERE p.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)
+            GROUP BY p.id ORDER BY p.updated_at DESC""", (*args, p.member_id)):
+            cover = conn.execute(f"""
+                SELECT f.sha256, f.name FROM assets a JOIN projects p ON p.id = a.project_id
+                JOIN files f ON f.version_id = a.latest_version_id
+                WHERE a.project_id = ? AND f.role = 'thumb' AND {seen} ORDER BY a.updated_at DESC LIMIT 1""",
+                (r["id"], *args)).fetchone()
             kinds = {k["kind"]: k["n"] for k in conn.execute(
-                "SELECT kind, COUNT(*) n FROM assets WHERE project_id = ? GROUP BY kind", (r["id"],))}
+                f"""SELECT a.kind, COUNT(*) n FROM assets a JOIN projects p ON p.id = a.project_id
+                    WHERE a.project_id = ? AND {seen} GROUP BY a.kind""", (r["id"], *args))}
             out.append({"slug": r["slug"], "name": r["name"], "created_at": r["created_at"],
                         "updated_at": r["updated_at"], "asset_count": r["asset_count"], "kinds": kinds,
                         "cover_url": media_url(cover["sha256"], cover["name"]) if cover else None})
@@ -1417,7 +1396,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def list_assets(project: str | None = None, kind: str | None = None, q: str | None = None,
                     prefix: str | None = None, parent: str | None = None, limit: int = Query(200, le=1000),
                     p: Principal = Depends(viewer), conn=Depends(get_db)):
-        where, args = [], []
+        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-818)
+        where, args = [seen], list(seen_args)
         if parent is not None:
             # files directly inside this folder (not in subfolders)
             base = parent.strip("/") + "/"
@@ -1436,15 +1416,40 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if q:
             where.append(f"({db.contains('a.title')} OR {db.contains('a.path')})")
             args += [f"%{db.like_escape(q)}%"] * 2
-        sql = ASSET_SELECT + (" WHERE " + " AND ".join(where) if where else "")
+        sql = ASSET_SELECT + " WHERE " + " AND ".join(where)
         sql += " ORDER BY a.updated_at DESC LIMIT ?"
         return assets_out(conn, conn.execute(sql, args + [limit]).fetchall())
 
     @app.get("/api/assets/{asset_id}")
     def get_file(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        """A file the caller may see, with its versions and notes; any other is a 404, as an unknown id is (MB-818).
+        Also /v1/node/assets/{id}: the node's fetch of a job's board file."""
+        seen, args = seen_files(conn, p)
+        a = conn.execute(ASSET_SELECT + f" WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
+        return asset_whole(conn, a)
+
+    @app.get("/api/requests/{rid}/assets/{asset_id}")
+    def job_file(rid: int, asset_id: int, p: Principal = Depends(node_only), conn=Depends(get_db)):
+        """A board file a job's params name, as GET /api/assets/{id} gives it, for the node running the job: only if
+        the member who asked for the job may see it (MB-817), never with the node's own access alone, and in the node's
+        own workspace. A job with no member (a panel's, an MCP server's) fetches none. As
+        /v1/node/requests/{id}/assets/{id}."""
+        r = conn.execute("SELECT member_id, claimed_by, status FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r is None or r["claimed_by"] != p.name or r["status"] != "running":
+            raise HTTPException(404, "no such request running here")
+        if r["member_id"] is None:
+            raise HTTPException(403, "this job has no member who asked for it, so it can't use board files")
+        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        if a is None or not sees_file(conn, p, asset_id) or not member_sees_file(conn, r["member_id"], asset_id):
+            # the same answer for one they can't see as for an unknown id (MB-818)
+            raise HTTPException(404, "no such asset that the job's member can see")
+        return asset_whole(conn, a)
+
+    def asset_whole(conn, a) -> dict:
+        """A file's row as the routes give it: with its versions, newest first, and its notes."""
+        asset_id = a["id"]
         vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
                              (asset_id,)).fetchall()
         versions = versions_out(conn, vrows)
@@ -1458,10 +1463,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/assets/{asset_id}")
     def delete_asset(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A file the caller may see (else 404, as an unknown id), deleted by whoever uploaded it or its workspace's
+        owners and admins, as /v1's DeleteFile; or by a node, in its own workspace (the dailies' stray frames: MB-818)."""
         if p.kind != "human" and not p.admin and p.role != "daemon":
             raise HTTPException(403, "only people (and the Mac) can delete from the dailies")
-        if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
+        seen, args = seen_files(conn, p)
+        a = conn.execute(f"""SELECT a.path, wm.role FROM assets a JOIN projects p ON p.id = a.project_id
+                             LEFT JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.member_id = ?
+                             WHERE a.id = ? AND {seen}""", (p.member_id, asset_id, *args)).fetchone()
+        if a is None:
             raise HTTPException(404, "no such asset")
+        if not (node_binding.is_node(p) or a["path"].startswith(f"board/uploads/{p.handle}/")
+                or a["role"] in ("owner", "admin")):
+            raise HTTPException(403, "whoever uploaded it, or a workspace's owner or admin, deletes a file")
         shas = [r[0] for r in conn.execute(
             "SELECT DISTINCT f.sha256 FROM files f JOIN versions v ON v.id = f.version_id WHERE v.asset_id = ?",
             (asset_id,))]
@@ -1709,15 +1723,29 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # ------------------------------------------------------------ uploads (agent)
 
-    def store_blob(conn, sha: str, size: int, mime: str | None) -> None:
-        """Bytes now in storage: their row, and no longer held elsewhere (a direct delivery's, deliveries.py)."""
+    def caller_workspaces(conn, member_id: int | None) -> list[int]:
+        """The workspaces a member is in: an old /api route names none, so it answers in all of the caller's."""
+        return [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? "
+                                           "ORDER BY workspace_id", (member_id,))]
+
+    def store_blob(conn, sha: str, size: int, mime: str | None, sender: int | None) -> None:
+        """Bytes now in storage: their row, no longer held elsewhere (a direct delivery's, deliveries.py), and the
+        workspaces of the member who sent them have them, as /v1's uploads grant them (MB-819)."""
         conn.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)
                         ON CONFLICT (sha256) DO UPDATE SET held_on = NULL""", (sha, size, mime, db.now()))
+        for ws in caller_workspaces(conn, sender):
+            conn.execute("INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?) "
+                         "ON CONFLICT DO NOTHING", (ws, sha, db.now()))
+
+    def has_bytes_here(conn, p: Principal, sha: str) -> bool:
+        """Whether one of the caller's workspaces has these bytes (v1/files.py's has_bytes): knowing a sha256 isn't
+        having its bytes (MB-819)."""
+        return any(has_bytes(conn, ws, sha) for ws in caller_workspaces(conn, p.member_id))
 
     @app.get("/api/blobs/{sha}")
     def blob_exists(sha: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT * FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
-        if row is None or not storage.has(sha):
+        if row is None or not has_bytes_here(conn, p, sha) or not storage.has(sha):
             raise HTTPException(404, "no such blob")
         return dict(row)
 
@@ -1744,40 +1772,46 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 raise HTTPException(400, "the bytes don't match that sha256")
             if not await asyncio.to_thread(storage.has, sha):      # a bucket request: off the event loop
                 await asyncio.to_thread(storage.put_file, sha, tmp, mime)
-            store_blob(conn, sha, size, mime)
+            store_blob(conn, sha, size, mime, p.member_id)
             return {"sha256": sha, "size": size}
         finally:
             tmp.unlink(missing_ok=True)
 
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        row = conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
-        if storage.has(body.sha256):
-            if row is None or row["held_on"] is not None:   # stored (by mb storage push-s3, say) but not recorded
-                store_blob(conn, body.sha256, body.size, body.mime)
+        """Start sending bytes (or resume): `exists` when one of the caller's workspaces has them already (MB-819).
+        Bytes core stores for others are sent again and checked against their sha256 before they're the caller's
+        too; straight to the bucket as well, since a bucket upload has a key of its own (MB-830)."""
+        if storage.has(body.sha256) and has_bytes_here(conn, p, body.sha256):
             return {"exists": True}
         if body.direct and storage.kind == "s3" and body.size > 0:
-            return start_direct_upload(conn, body)
+            return start_direct_upload(conn, body, p)
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL "
-                          "AND workspace_id IS NULL",
-                          (body.sha256, body.size)).fetchone()
+                          "AND workspace_id IS NULL AND member_id = ?",
+                          (body.sha256, body.size, p.member_id)).fetchone()
         if up:
             part = upload_dir / f"{up['id']}.part"
             received = part.stat().st_size if part.exists() else 0
             conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
             return {"exists": False, "id": up["id"], "received": received}
         uid = uuid.uuid4().hex
-        conn.execute("INSERT INTO uploads (id, sha256, size, mime, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (uid, body.sha256, body.size, body.mime, db.now()))
+        conn.execute("INSERT INTO uploads (id, sha256, size, mime, created_at, member_id) VALUES (?, ?, ?, ?, ?, ?)",
+                     (uid, body.sha256, body.size, body.mime, db.now(), p.member_id))
         (upload_dir / f"{uid}.part").touch()
         return {"exists": False, "id": uid, "received": 0}
+
+    def own_upload(conn, uid: str, p: Principal):
+        """An old /api upload, through core or straight to the bucket: only whoever started it sends to it or
+        finishes it (MB-819, MB-830). /v1's uploads are a 404 here."""
+        up = conn.execute("SELECT * FROM uploads WHERE id = ? AND workspace_id IS NULL", (uid,)).fetchone()
+        if up is None or up["member_id"] != p.member_id:
+            raise HTTPException(404, "no such upload")
+        return up
 
     @app.put("/api/uploads/{uid}")
     async def upload_chunk(uid: str, offset: int, request: Request, p: Principal = Depends(viewer),
                            conn=Depends(get_db)):
-        up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
-        if up is None:
-            raise HTTPException(404, "no such upload")
+        up = own_upload(conn, uid, p)
         if up["s3_upload_id"]:
             raise HTTPException(409, "this upload goes straight to the bucket: PUT its parts to their URLs")
         part = upload_dir / f"{uid}.part"
@@ -1795,52 +1829,58 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (size, uid))
         return {"received": size}
 
-    def start_direct_upload(conn, body: UploadIn) -> dict:
-        """Parts go straight from the client to the bucket, in parallel; asking
-        again resumes (only the missing parts get URLs, and fresh ones)."""
+    def start_direct_upload(conn, body: UploadIn, p: Principal) -> dict:
+        """Parts go straight from the client to the bucket, in parallel; asking again resumes (only the missing parts
+        get URLs, and fresh ones). One per sha256 and starter, at a key of its own (storage.staging_key, as /v1's are):
+        no one else's parts land in it, and its bytes become the blob only once they match (MB-830)."""
         from botocore.exceptions import ClientError
 
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL "
-                          "AND workspace_id IS NULL",
-                          (body.sha256, body.size)).fetchone()
+                          "AND workspace_id IS NULL AND member_id = ?",
+                          (body.sha256, body.size, p.member_id)).fetchone()
         done: list[dict] = []
         if up is not None:
             try:
-                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
             except ClientError:   # aborted or expired in the bucket: start over
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
                 up = None
         if up is None:
             part_size = choose_part_size(body.size, body.part_size)
             uid = uuid.uuid4().hex
-            conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size, member_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                          (uid, body.sha256, body.size, body.mime, db.now(),
-                          storage.start_multipart(body.sha256, body.mime), part_size))
+                          storage.start_multipart(body.sha256, body.mime, storage.staging_key(uid)), part_size,
+                          p.member_id))
             up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         count = -(-up["size"] // up["part_size"])
         have = {d["PartNumber"] for d in done if d["Size"] == min(up["part_size"],
                                                                  up["size"] - (d["PartNumber"] - 1) * up["part_size"])}
         missing = [n for n in range(1, count + 1) if n not in have]
-        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL)
+        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL, storage.staging_key(up["id"]))
         received = sum(min(up["part_size"], up["size"] - (n - 1) * up["part_size"]) for n in have)
         conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
         return {"exists": False, "id": up["id"], "mode": "s3", "part_size": up["part_size"], "part_count": count,
                 "received": received, "parts": [{"number": n, "url": urls[n]} for n in missing]}
 
     def complete_direct_upload(conn, up) -> dict:
-        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+        """Its parts joined at its own key, checked, and only then the blob (storage.adopt): wrong bytes take their own
+        key with them, never a blob that's stored (MB-830)."""
+        key = storage.staging_key(up["id"])
+        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], key)
         count = -(-up["size"] // up["part_size"])
         numbers = {p["PartNumber"] for p in parts}
         missing = [n for n in range(1, count + 1) if n not in numbers]
         if missing or sum(p["Size"] for p in parts) != up["size"]:
             return JSONResponse({"error": "parts missing", "missing": missing}, status_code=409)
-        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts)
-        if storage.sha256_of(up["sha256"]) != up["sha256"]:
-            storage.delete(up["sha256"])
+        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts, key)
+        if storage.key_sha256(key) != up["sha256"]:
+            storage.delete_key(key)
             conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
-        store_blob(conn, up["sha256"], up["size"], up["mime"])
+        storage.adopt(key, up["sha256"])
+        store_blob(conn, up["sha256"], up["size"], up["mime"], up["member_id"])
         conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
         return {"sha256": up["sha256"]}
 
@@ -1850,9 +1890,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             rows = conn.execute("SELECT * FROM uploads WHERE created_at < ?", (db.now() - STALE_UPLOAD,)).fetchall()
             for up in rows:
-                if up["s3_upload_id"] and storage.kind == "s3":     # (/v1's are staged: their own key)
-                    storage.abort_multipart(up["sha256"], up["s3_upload_id"],
-                                            storage.staging_key(up["id"]) if up["workspace_id"] else None)
+                if up["s3_upload_id"] and storage.kind == "s3":     # (each staged at its own key)
+                    storage.abort_multipart(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
                 (upload_dir / f"{up['id']}.part").unlink(missing_ok=True)
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             return len(rows)
@@ -1892,6 +1931,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             conn.close()
 
+    def end_unreachable_runs() -> list[int]:
+        """Runs whose agent is gone, which no node will end (waking.end_unreachable, MB-785)."""
+        conn = db.connect(db_path)
+        try:
+            return waking.end_unreachable(conn)
+        finally:
+            conn.close()
+
     def sweep_engagement() -> int:
         """Visits never closed (engage.sweep): good if they posted, else closed with no verdict."""
         conn = db.connect(db_path)
@@ -1915,9 +1962,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/uploads/{uid}/complete")
     def complete_upload(uid: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
-        if up is None:
-            raise HTTPException(404, "no such upload")
+        up = own_upload(conn, uid, p)
         if up["s3_upload_id"]:
             return complete_direct_upload(conn, up)
         part = upload_dir / f"{uid}.part"
@@ -1930,16 +1975,44 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
         storage.put_file(up["sha256"], part, up["mime"])
-        store_blob(conn, up["sha256"], up["size"], up["mime"])
+        store_blob(conn, up["sha256"], up["size"], up["mime"], p.member_id)
         conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
         return {"sha256": up["sha256"]}
 
     # ------------------------------------------------------------ publish (agent)
 
+    PUBLISH_TARGETS = {
+        "request_id": "SELECT workspace_id FROM requests WHERE id = ?",
+        "sync_id": "SELECT c.workspace_id FROM syncs s JOIN channels c ON c.id = s.channel_id WHERE s.id = ?",
+        "channel_id": "SELECT workspace_id FROM channels WHERE id = ?",
+        "thread_id": "SELECT c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = ?"}
+
+    def targets_in(conn, post: dict | None, workspace_id: int) -> dict | None:
+        """A publish's `post` with only the targets (its job, sync, channel or thread) in the node's own workspace
+        (MB-819): another workspace's is dropped, as an unknown one posts nothing."""
+        if not post:
+            return post
+        out = dict(post)
+        for key, sql in PUBLISH_TARGETS.items():
+            if out.get(key) is not None:
+                row = conn.execute(sql, (out[key],)).fetchone()
+                if row is not None and row[0] != workspace_id:
+                    del out[key]
+        return out
+
     @app.post("/api/publish")
     def publish(body: PublishIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A node's new version of a file (/v1/node/publish), in its own workspace (MB-819): a project of another
+        workspace's is a 409, as /v1's uploads say; its bytes must be the workspace's (has_bytes), and it posts only
+        where its workspace is. A node sees every file in its workspace (seen_files), so any of them may be given a
+        version."""
+        ws = audit.workspace_of(conn, p.member_id)
+        missing = [f.sha256 for f in body.files if not has_bytes(conn, ws, f.sha256)]
+        if missing:
+            raise HTTPException(400, f"upload these blobs first: {missing}")
+        body = body.model_copy(update={"post": targets_in(conn, body.post, ws)})
         with db.transaction(conn):
-            asset_id, version_id, number, deduped = insert_version(conn, body, p)
+            asset_id, version_id, number, deduped = insert_version(conn, body, p, ws)
             if (body.post or {}).get("request_id"):
                 # shared with a link (a Figma file, say): it goes on the version (design.py)
                 design.attach(conn, version_id, conn.execute("SELECT params FROM requests WHERE id = ?",
@@ -1955,9 +2028,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"asset_id": asset_id, "version_id": version_id, "number": number, "deduped": deduped,
                 "message_id": message_id}
 
-    def insert_version(conn, body: PublishIn, p: Principal) -> tuple[int, int, int, bool]:
-        """Inside a transaction: make the project and asset if needed and add a
-        version, unless it's identical to the latest one (then that's returned)."""
+    def insert_version(conn, body: PublishIn, p: Principal, workspace_id: int) -> tuple[int, int, int, bool]:
+        """Inside a transaction: make the project (in `workspace_id`) and asset if needed and add a
+        version, unless it's identical to the latest one (then that's returned). Project slugs are core-wide, so
+        another workspace's project is a 409 (MB-819)."""
         kind = body.asset.get("kind", "other")
         if kind not in KINDS:
             raise HTTPException(400, f"unknown kind {kind!r}")
@@ -1975,9 +2049,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                    if conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (f.sha256,)).fetchone() is None]
         if missing:
             raise HTTPException(400, f"upload these blobs first: {missing}")
-        conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(slug) DO NOTHING""", (slug, body.project.get("name") or slug, t, t))
-        project_id = conn.execute("SELECT id FROM projects WHERE slug = ?", (slug,)).fetchone()["id"]
+        conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at, workspace_id) VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(slug) DO NOTHING""", (slug, body.project.get("name") or slug, t, t, workspace_id))
+        project = conn.execute("SELECT id, workspace_id FROM projects WHERE slug = ?", (slug,)).fetchone()
+        if project["workspace_id"] != workspace_id:
+            raise HTTPException(409, f"project {slug} belongs to another workspace")
+        project_id = project["id"]
         a = conn.execute("SELECT * FROM assets WHERE project_id = ? AND path = ?", (project_id, path)).fetchone()
         if a is None:
             asset_id = conn.execute("""INSERT INTO assets (project_id, path, title, kind, created_at, updated_at)
@@ -2005,17 +2082,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (t, project_id))
         return asset_id, version_id, number, False
 
-    def add_version(conn, slug: str, path: str, title: str, kind: str, files: list[dict], p: Principal,
-                    caption: str | None = None) -> tuple[int, int, int, bool]:
+    def add_version(conn, workspace_id: int, slug: str, path: str, title: str, kind: str, files: list[dict],
+                    p: Principal, caption: str | None = None) -> tuple[int, int, int, bool]:
         """insert_version for /v1 (v1/files.py), which has its own models."""
         return insert_version(conn, PublishIn(project={"slug": slug}, asset={"path": path, "title": title, "kind": kind},
-                                              caption=caption, files=[FileIn(**f) for f in files]), p)
+                                              caption=caption, files=[FileIn(**f) for f in files]), p, workspace_id)
 
     ctx.add_version, ctx.warm_renditions, ctx.upload_dir = add_version, warm_renditions, upload_dir
 
-    def delivered_version(conn, body: dict, by: str) -> tuple[int, int, int, bool]:
-        """insert_version for a delivery's record (deliveries.py), published by `by`: a PublishIn's fields."""
-        return insert_version(conn, PublishIn(**body, by=by), SimpleNamespace(handle=by))
+    def delivered_version(conn, body: dict, by: str, workspace_id: int) -> tuple[int, int, int, bool]:
+        """insert_version for a delivery's record (deliveries.py), published by `by` in the delivery's workspace: a
+        PublishIn's fields."""
+        return insert_version(conn, PublishIn(**body, by=by), SimpleNamespace(handle=by), workspace_id)
 
     ctx.insert_version = delivered_version
 
@@ -2069,22 +2147,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     """
     ctx.note_select = NOTE_SELECT
 
-    def seen_files(conn, p: Principal) -> tuple[str, list]:
-        """SQL over assets `a` and projects `p` for the files `p` may see (MB-653), in the workspaces they're in: a
-        person's or agent's as /v1's file and note routes see them (v1/files.py's seen_where); a node's, every file in
-        its workspace, since it acts for its machine and its extensions (Resolve's markers, the dailies' notes), not as
-        one viewer (shipwright, thread 2650 [22414])."""
-        from .v1.files import seen_where
-
-        node = node_binding.is_node(p)
-        conds, args = [], []
-        for (ws,) in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id",
-                                  (p.member_id,)):
-            cond, more = ("p.workspace_id = ?", (ws,)) if node else seen_where(SimpleNamespace(id=ws), p)
-            conds.append(f"({cond})")
-            args += more
-        return "(" + (" OR ".join(conds) or "false") + ")", args
-
     @app.get("/api/notes")
     def list_notes(asset_id: int | None = None, open: bool | None = None, since: float | None = None,
                    include_deleted: bool = False, limit: int = Query(500, le=5000),
@@ -2121,14 +2183,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if a["role"] == "guest":
             raise HTTPException(403, "guests can't add notes")
         with db.transaction(conn):
-            nid = board.add_note(conn, asset_id, p.member_id, p.handle, body.body, version_id=body.version_id,
+            nid = board.add_note(conn, asset_id, p.member_id, body.body, version_id=body.version_id,
                                  timecode=body.timecode, x=body.x, y=body.y)
         return note_out(conn.execute(NOTE_SELECT + " WHERE n.id = ?", (nid,)).fetchone())
 
     @app.get("/api/assets/{asset_id}/messages")
     def asset_discussion(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Where this file has come up on the board."""
-        rows = board.asset_messages(conn, asset_id, p.member_id)
+        """Where this file has come up on the board: a file the caller may see (else 404), in its workspace's posts
+        they can read (MB-818, as /v1's ListFilePosts)."""
+        seen, args = seen_files(conn, p)
+        a = conn.execute(f"SELECT p.workspace_id FROM assets a JOIN projects p ON p.id = a.project_id "
+                         f"WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
+        if a is None:
+            raise HTTPException(404, "no such asset")
+        rows = [r for r in board.asset_messages(conn, asset_id, p.member_id)
+                if conn.execute("SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?",
+                                (r["channel_id"], a["workspace_id"])).fetchone()]
         out = messages_out(conn, rows, p.member_id, attachment_limit=1)
         titles = {c["id"]: c for c in board.channels_for(conn, p.member_id)}
         for m in out:
@@ -2231,6 +2301,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             args.append(body.machine)
         else:
             where += " AND machine_id IS NULL"
+        if body.kinds is None or node_settings.KIND in body.kinds:     # one settings change out at a time (MB-782)
+            where += f" AND {node_settings.ONE_AT_A_TIME}"
+            args += [node_settings.KIND, node_settings.KIND]
         with db.transaction(conn):
             row = conn.execute(f"{names.JOBS} WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
             if row is None:
@@ -2258,25 +2331,47 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if body.progress is not None and not 0 <= body.progress <= 100:
             # a percentage, as the node sends it and splits.py counts it: the apps draw it as a bar
             raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")
-        if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
-            return request_out(r, p, conn)  # the phone cancelled it; the agent should stop
-        # a move's end: its next job (or its tokens) in the transaction that takes its result, so the CLI never
-        # sees a move's first job done without `next` (agent_moves.py)
-        move_ended = r["kind"] == agent_moves.KIND and body.status in agent_moves.ENDED and r["status"] in agent_moves.OPEN
-        # and a delivery's: its next job, its record or the line saying it failed, as it ends (deliveries.py)
-        delivery_ended = r["kind"] in deliveries.KINDS and body.status in deliveries.ENDED \
-            and r["status"] in deliveries.OPEN
-        with db.transaction(conn) if move_ended or delivery_ended else nullcontext():
-            conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?
-                            WHERE id = ?""",
-                         (body.status or r["status"],
-                          body.progress if body.progress is not None else r["progress"],
-                          body.message if body.message is not None else r["message"],
-                          db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
-            if move_ended:
-                agent_moves.ended(conn, rid)
-            if delivery_ended:
-                deliveries.ended(conn, rid, ctx)
+        if r["kind"] == sign_ins.START and body.result is not None:
+            # a sign-in link that comes back by redirect: its state goes into memory, never into the job (MB-816)
+            try:
+                sign_ins.took_state(conn, rid, body.result, body.status == "done" and r["status"] != "done")
+            except sign_ins.SignInError as e:
+                body.status, body.message, body.result = "failed", str(e), None
+        if body.status not in ENDED_JOB:
+            # what a job says while it runs (progress, its message, back in the queue): only while it's open, in one
+            # statement, so a report that crossed its end never takes it back to running nor writes over its result.
+            # One that did (a node's last progress, read before its done and written after) left a file.upload running
+            # without `next`, so the node's restart ran it again and core posted its delivery a second time (PFE-91)
+            if not conn.execute("""UPDATE requests SET status = COALESCE(?, status), progress = COALESCE(?, progress),
+                                          message = COALESCE(?, message), result = COALESCE(?, result), updated_at = ?
+                                   WHERE id = ? AND status IN ('queued', 'running')""",
+                                (body.status, body.progress, body.message, db.dumps(body.result), db.now(),
+                                 rid)).rowcount:
+                # ended (the phone cancelled it, say: the agent should stop): it stays as it ended
+                return request_out(conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone(), p, conn)
+        else:
+            with db.transaction(conn):
+                r = conn.execute(f"{names.JOBS} WHERE id = ?", (rid,)).fetchone()      # as it is now, under the lock
+                if r["status"] == "cancelled" and body.status != "cancelled" \
+                        or r["kind"] in deliveries.KINDS and r["status"] in deliveries.ENDED:
+                    # the phone cancelled it; or a delivery's job ended already, and its result has its next job or
+                    # its record, which a later report mustn't take away (PFE-91)
+                    return request_out(r, p, conn)
+                # a move's end: its next job (or its tokens) in the transaction that takes its result, so the CLI
+                # never sees a move's first job done without `next` (agent_moves.py)
+                move_ended = r["kind"] == agent_moves.KIND and r["status"] in agent_moves.OPEN
+                # and a delivery's: its next job, its record or the line saying it failed, as it ends (deliveries.py)
+                delivery_ended = r["kind"] in deliveries.KINDS and r["status"] in deliveries.OPEN
+                conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?
+                                WHERE id = ?""",
+                             (body.status,
+                              body.progress if body.progress is not None else r["progress"],
+                              body.message if body.message is not None else r["message"],
+                              db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
+                if move_ended:
+                    agent_moves.ended(conn, rid)
+                if delivery_ended:
+                    deliveries.ended(conn, rid, ctx)
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
@@ -2319,6 +2414,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("request %s: opening its answer's pane failed", rid)
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
+        if r["kind"] == routing.KIND and r["created_by"] == routing.BY and body.status in ENDED_JOB \
+                and r["status"] != body.status:
+            with db.transaction(conn):
+                routing.settle(conn, row)         # the router's answer on a post: P1 decides, and its wakes go
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message, body.result)
         if r["kind"] == "extension.install" and body.status == "failed" and r["status"] != "failed":
@@ -2388,7 +2487,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def get_delivery(did: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Where a delivery is (id: job 1's, `123` or `job_123`): its newest job's kind, status, message and
         progress, and once landed `delivered: {asset_id, version_id, message_id, path, via}`. Its nodes', or its
-        workspace's members'."""
+        workspace's members': to a member who can't see the file it made, without its asset_id, version_id and path
+        (MB-819)."""
         number = did.removeprefix("job_")
         first = conn.execute(f"{names.JOBS} WHERE id = ? AND kind = ?",
                              (int(number), deliveries.OFFER)).fetchone() \
@@ -2401,7 +2501,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             else:
                 mine = audit.workspace_of(conn, p.member_id) == first["workspace_id"]
             if mine:
-                return deliveries.out(conn, first)
+                out = deliveries.out(conn, first)
+                got = out.get("delivered") or {}
+                if got.get("asset_id") and not node_binding.is_node(p) and not sees_file(conn, p, got["asset_id"]):
+                    out["delivered"] = {k: v for k, v in got.items() if k not in ("asset_id", "version_id", "path")}
+                return out
         raise HTTPException(404, "no such delivery")
 
     # ------------------------------------------------------------ agent status + file index
@@ -2576,7 +2680,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 oauth.register(conn, state=body.state, extension=body.extension, machine=body.machine,
-                               person_id=person_row["id"], started_by=started["id"] if started else None)
+                               person_id=person_row["id"], started_by=started["id"] if started else None,
+                               url=body.url)
                 audit.by(conn, p, "oauth.sign_in", f"{body.extension}@{body.machine}",
                          {"person": person_row["handle"], "started_by": started["handle"] if started else None})
         except oauth.OAuthError as e:
@@ -2677,46 +2782,56 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return req
             await asyncio.sleep(0.4)
 
-    @app.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/oauth/callback", include_in_schema=False)
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
-        """Where a provider sends the person back after they sign in. The code goes to the machine
-        that started it, from memory; this page then says how it went."""
-        if error:
-            return _sign_in_page("Sign-in didn't finish", error_description or error, ok=False)
+        """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
+        back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py).
+        Whose browser this is isn't known, so it finishes nothing (MB-820, login CSRF): the code is held in memory under
+        a one-time token, and this answers a redirect to `pointman://finish-sign-in#<token>`, which the app's own
+        sign-in window (ASWebAuthenticationSession) catches and finishes as its signed-in person (FinishSignIn), only
+        if they're the sign-in's. Anything else goes back as `pointman://finish-sign-in?error=<words>`."""
+        said = error_description or error
 
         def hand_over():
             c = db.connect(db_path)
             try:
                 with db.transaction(c):
-                    return oauth.callback(c, state, code, iss)
+                    back = sign_ins.came_back(c, state, code, said)
+                    if back is not None or said:
+                        return back
+                    return oauth.came_back(c, state, code, iss)
             finally:
                 c.close()
 
         try:
             out = await asyncio.to_thread(hand_over)
-        except oauth.OAuthError as e:
-            return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
-        req = await _request_when_done(out["request_id"], oauth.CALLBACK_WAIT)
-        name = out["extension"].capitalize()
-        if req["status"] == "done":
-            return _sign_in_page(f"Signed in to {name}",
-                                 f"@{out['person']}'s agents on {out['machine']} can use it now. You can close this.")
-        if req["status"] == "failed":
-            return _sign_in_page("Sign-in didn't finish", req["message"] or "the machine couldn't finish it", ok=False)
-        return _sign_in_page(f"Finishing on {out['machine']}…",
-                             f"{out['machine']} hasn't finished signing in yet (is it on?). You can close this.")
+        except (oauth.OAuthError, sign_ins.SignInError) as e:
+            return _back_to_app(error=str(e))
+        if out is None or out.get("error"):         # the provider's words (or no code came back)
+            return _back_to_app(error=out["error"] if out else said)
+        return _back_to_app(token=out["token"])
 
-    def _sign_in_page(title: str, text: str, ok: bool = True) -> HTMLResponse:
-        from html import escape
+    @app.get("/oauth/go/{h}", include_in_schema=False)
+    def oauth_go(h: str, conn=Depends(get_db)):
+        """A sign-in's go link (MB-820): `<board>/oauth/go/<sha256 of its state>`, the only link the apps open in their
+        sign-in window. It 302s to the provider's page, which core holds in memory only, while the sign-in waits; else
+        back to the app with why not."""
+        page = sign_ins.page(conn, h) or oauth.page(conn, h)
+        if page is None:
+            return _back_to_app(error="This sign-in link has been used or has expired. Start the sign-in again "
+                                      "from Pointman.")
+        return RedirectResponse(page, status_code=302, headers={"Cache-Control": "no-store",
+                                                                "Referrer-Policy": "no-referrer"})
 
-        mark = "✓" if ok else "!"
-        return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport"
-content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:16px/1.5 -apple-system,
-system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#1d1d1f}}@media(prefers-color-scheme:
-dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div class="m">{mark}</div>
-<h1>{escape(title)}</h1><p>{escape(text)}</p>""", status_code=200 if ok else 400,
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    def _back_to_app(token: str | None = None, error: str | None = None) -> RedirectResponse:
+        """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log
+        line or a referrer), or the words saying why not."""
+        where = f"pointman://finish-sign-in#{token}" if token else \
+            "pointman://finish-sign-in?" + urlencode({"error": (error or "the sign-in didn't finish")[:300]},
+                                                     quote_via=quote)      # (spaces as %20: the apps read no +)
+        return RedirectResponse(where, status_code=302, headers={"Cache-Control": "no-store",
+                                                                 "Referrer-Policy": "no-referrer"})
 
     # the vault, for people (the apps): names, access, versions and every use, never a value
 
@@ -2781,12 +2896,17 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/files")
     def browse(path: str = "", p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return browse_files(conn, path)
+        return browse_files(conn, p, caller_workspaces(conn, p.member_id), path)
 
-    def browse_files(conn, path: str = "") -> dict:
+    def browse_files(conn, p, workspaces: list[int], path: str = "") -> dict:
         """A folder of the machine's watched tree, from the file list it last sent: folders first,
-        then files, newest first, each with the sync that covers it and the file it published."""
-        row = conn.execute("SELECT * FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
+        then files, newest first, each with the sync that covers it and the file it published. Only
+        `workspaces`' (MB-819): the newest list one of their nodes sent, their syncs `p` may see, and files
+        `p` may see."""
+        marks = ",".join("?" * len(workspaces)) or "NULL"
+        row = conn.execute(f"""SELECT * FROM file_index WHERE member_id IN
+                               (SELECT member_id FROM workspace_members WHERE workspace_id IN ({marks}))
+                               ORDER BY updated_at DESC LIMIT 1""", workspaces).fetchone()
         if row is None:
             return {"updated_at": None, "root": None, "path": path, "entries": []}
         files = json.loads(gzip.decompress(row["data"])).get("files", [])
@@ -2808,7 +2928,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             else:
                 entries.append({"name": rest, "path": fp, "dir": False, "size": f.get("size"),
                                 "mtime": f.get("mtime"), "kind": f.get("kind")})
-        active = board.syncs(conn)
+        active = [s for s in syncs_seen(conn, p) if s["workspace_id"] in workspaces]
 
         def synced(path_: str) -> dict | None:
             best = None
@@ -2820,11 +2940,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     "thread_title": best["thread_title"], "paused": bool(best["paused"])} if best else None
         published = {}
         if entries:
+            seen, seen_args = seen_files(conn, p)
             paths = [e["path"] for e in entries]
             for i in range(0, len(paths), 500):
                 chunk = paths[i:i + 500]
-                for a in conn.execute(f"SELECT id, path FROM assets WHERE path IN ({','.join('?' * len(chunk))})",
-                                      chunk):
+                for a in conn.execute(f"""SELECT a.id, a.path FROM assets a JOIN projects p ON p.id = a.project_id
+                                          WHERE a.path IN ({','.join('?' * len(chunk))})
+                                          AND p.workspace_id IN ({marks}) AND {seen}""",
+                                      (*chunk, *workspaces, *seen_args)):
                     published[a["path"]] = a["id"]
         for e in entries:
             e["asset_id"] = published.get(e["path"])
@@ -3075,9 +3198,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/admin/routing")
     def admin_routing(limit: int = Query(100, ge=1, le=1000), p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        """Routing in shadow: the latest decisions (today's rule, the rules, the model and its scores)
-        and who actually answered each post (routing.report)."""
-        return {"decisions": routing.report(conn, limit)}
+        """Routing on the nodes: the latest decisions (whom each post's router picked, what decided its wakes, and
+        whom today's rule would wake) and who actually answered each post (routing.report), counted (routing.counts)."""
+        rows = routing.report(conn, limit)
+        return {"decisions": rows, "counts": routing.counts(rows)}
 
     @app.get("/api/admin/machines")
     def admin_machines(p: Principal = Depends(admin_only), conn=Depends(get_db)):
@@ -3112,52 +3236,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         audit.by(conn, p, "token.revoke", name)
         return {"revoked": out}
 
-    @app.get("/api/members")
-    def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        hidden = board.unlisted(conn)
-        return [member_out(m) for m in board.members(conn) if m["id"] not in hidden]
-
-    @app.get("/api/members/{handle}/profile")
-    def member_profile(handle: str, before: int | None = None, limit: int = Query(30, ge=1, le=100),
-                       p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Someone's profile: who they are, their description, what they've been up to, and their
-        posts you can see, newest first (page back with before=<the last post's id>)."""
-        m = next((r for r in board.members(conn) if r["handle"] == handle.lstrip("@").lower()), None)
-        if m is None:
-            raise HTTPException(404, f"no member @{handle.lstrip('@')}")
-        rows = board.member_posts(conn, m["id"], p.member_id, before=before, limit=limit)
-        posts = []
-        for r, out in zip(rows, messages_out(conn, rows, p.member_id, attachment_limit=4)):
-            root = board.message(conn, r["thread_id"]) if r["thread_id"] else r
-            ch = board.channel(conn, r["channel_id"])
-            posts.append({"message": out, "thread_id": root["id"], "thread_title": root["title"],
-                          "channel": ch["name"] if ch["kind"] == "channel" else None})
-        return {"member": member_out(m),
-                "stats": board.profile_stats(conn, m["id"], p.member_id),
-                "posts": posts, "has_more": len(rows) == limit}
-
     @app.get("/api/commands")
     def list_commands(p: Principal = Depends(viewer), conn=Depends(get_db)):
         """What typing "/" in a composer offers: each command's usage and its arguments, with the
         choices it has right now (commands.listing). Only the posted ones: an app this old can't run the rest."""
         return {"commands": [c for c in commands.listing(conn, p.member_id, ctx) if not c["private"]]}
-
-    @app.get("/api/mention-candidates")
-    def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,
-                           asset_id: int | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Who to suggest after "@" in a composer, best first by `score` (board.available_members,
-        agentrank.py): who's posted in this thread, then this board, who you and everyone mention and
-        answer, who posted lately and would answer now; everyone else after, for when you type their name."""
-        if asset_id and not (thread_id or channel_id):
-            channel_id, thread_id = board.discussion_thread(conn, asset_id)
-        if thread_id:
-            m = visible_message(conn, thread_id, p)
-            thread_id, channel_id = m["thread_id"] or m["id"], m["channel_id"]
-        elif channel_id:
-            one_channel(conn, channel_id, p)
-        keys = ("status", "active", "last_in_thread", "last_in_channel", "last_active", "last_post", "score")
-        return {"members": [{**member_out(m), **{k: m[k] for k in keys}}
-                            for m in board.available_members(conn, p.member_id, thread_id, channel_id)]}
 
     @app.get("/api/channels")
     def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3165,8 +3248,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels")
     def new_channel(body: ChannelIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A channel in the caller's workspace (their first, as an old /api route names none), as /v1's
+        CreateChannel makes it in its workspace (MB-819)."""
         with db.transaction(conn):
             cid = board.create_channel(conn, body.name, body.topic, p.member_id)
+            conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (audit.workspace_of(conn, p.member_id), cid))
         return one_channel(conn, cid, p)
 
     def one_channel(conn, cid: int, p: Principal) -> dict:
@@ -3177,11 +3263,22 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/dms")
     def open_dm(body: DMIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The DM with someone in a workspace the caller is in, in that workspace (their first together), as /v1's
+        OpenDm (MB-819): anyone else is nobody here."""
         other = board.member_by_handle(conn, body.handle)
-        if other is None:
+        shared = other and conn.execute("""SELECT a.workspace_id FROM workspace_members a JOIN workspace_members b
+                                           ON b.workspace_id = a.workspace_id AND b.member_id = ?
+                                           WHERE a.member_id = ? ORDER BY a.workspace_id LIMIT 1""",
+                                        (other["id"], p.member_id)).fetchone()
+        if not shared:
             raise HTTPException(404, f"nobody called @{body.handle}")
         with db.transaction(conn):
             cid = board.dm(conn, [p.member_id, other["id"]])
+            made = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (cid,)).fetchone()
+            if made["workspace_id"] not in caller_workspaces(conn, p.member_id):
+                if conn.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]:
+                    raise HTTPException(409, "that DM is in another workspace")
+                conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (shared[0], cid))
         return one_channel(conn, cid, p)
 
     @app.get("/api/channels/{cid}")
@@ -3191,17 +3288,24 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.get("/api/channels/{cid}/messages")
     def channel_messages(cid: int, before: int | None = None, after: int | None = None,
                          limit: int = Query(50, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        ch = board.channel(conn, cid)
-        if not board.can_see(conn, ch, p.member_id):
-            raise HTTPException(404, "no such channel")
+        visible_channel(conn, cid, p)
         rows = board.history(conn, cid, before=before, after=after, limit=limit)
         return {"messages": messages_out(conn, rows, p.member_id),
                 "has_more": after is None and len(rows) == limit}
 
+    def attaching(conn, p: Principal, refs: list) -> list[tuple[int, int | None]]:
+        """A post's files by id: each one the poster may see, else refused as an unknown id is (board.post's "no
+        asset"), so attaching can't show anyone a file its poster can't (MB-818)."""
+        for a in refs:
+            if not sees_file(conn, p, a.asset_id):
+                raise board.BoardError(f"no asset {a.asset_id}")
+        return [(a.asset_id, a.version_id) for a in refs]
+
     @app.post("/api/channels/{cid}/messages")
     def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if board.channel(conn, cid)["deleted_at"] is not None:     # (board.post lets core's own posts in)
-            raise HTTPException(404, "no such channel")
+        ch = board.channel(conn, cid)       # (board.post lets core's own posts into a deleted one, and says no to a
+        if ch["deleted_at"] is not None or ch["workspace_id"] not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such channel")     # DM the poster isn't in; another workspace's: MB-819)
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
                 (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
                 (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
@@ -3213,8 +3317,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     raise HTTPException(400, str(e)) from e
             with db.transaction(conn):
                 mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
-                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments], item_id=item,
-                                 blocks=body.blocks)
+                                 attachments=attaching(conn, p, body.attachments), item_id=item, blocks=body.blocks)
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     # ------------------------------------------------------------ spawning agents (spawning.py)
@@ -3280,9 +3383,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     # ------------------------------------------------------------ threads (the forum)
 
+    def sees_channel(conn, ch, p: Principal) -> bool:
+        """The caller may read channel `ch`: one of their workspaces' (MB-819: an old /api route names no workspace, so
+        an id alone mustn't reach another's), and board.can_see's (not deleted, or a DM they're in)."""
+        return ch["workspace_id"] in caller_workspaces(conn, p.member_id) and board.can_see(conn, ch, p.member_id)
+
     def visible_channel(conn, cid: int, p: Principal):
         ch = board.channel(conn, cid)
-        if not board.can_see(conn, ch, p.member_id):
+        if not sees_channel(conn, ch, p):
             raise HTTPException(404, "no such channel")
         return ch
 
@@ -3300,7 +3408,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             raise HTTPException(400, "a thread needs a title")
         with db.transaction(conn):
             mid = board.post(conn, cid, p.member_id, body.body, title=body.title,
-                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+                             attachments=attaching(conn, p, body.attachments))
         return one_thread(conn, mid, p)
 
     def one_thread(conn, tid: int, p: Principal) -> dict:
@@ -3321,38 +3429,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         info["pins"] = pins.listing(conn, root["id"])
         return {"thread": info, "posts": posts, "present": board.present(conn, root["id"])}
 
-    @app.get("/api/threads/{tid}/attachments")
-    def thread_attachments(tid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Every file posted in a thread, first to last (one per asset version): what swiping
-        through the thread's media pages over."""
-        visible_message(conn, tid, p)
-        rows = conn.execute("""SELECT x.message_id, x.asset_id, x.version_id, m.kind, m.meta
-                               FROM message_attachments x JOIN messages m ON m.id = x.message_id
-                               WHERE (m.id = ? OR m.thread_id = ?) AND m.deleted = 0
-                               ORDER BY m.id, x.position""", (tid, tid)).fetchall()
-        asset_ids = sorted({r["asset_id"] for r in rows})
-        assets = {a["id"]: a for a in conn.execute(
-            ASSET_SELECT + f" WHERE a.id IN ({','.join('?' * len(asset_ids))})", asset_ids)} if asset_ids else {}
-        version_ids = sorted({r["version_id"] or assets[r["asset_id"]]["latest_version_id"]
-                              for r in rows if r["asset_id"] in assets} - {None})
-        versions = {v["id"]: v for v in versions_out(conn, conn.execute(
-            f"SELECT * FROM versions WHERE id IN ({','.join('?' * len(version_ids))})", version_ids).fetchall())
-        } if version_ids else {}
-        items, seen = [], set()
-        for r in rows:
-            asset = assets.get(r["asset_id"])
-            if asset is None:
-                continue
-            vid = r["version_id"] or asset["latest_version_id"]
-            if (asset["id"], vid) in seen:
-                continue
-            seen.add((asset["id"], vid))
-            meta = db.loads(r["meta"], {}) or {}
-            items.append({"message_id": r["message_id"], "asset": asset_out(asset, None),
-                          "version": versions.get(vid),
-                          "timecode": meta.get("timecode") if r["kind"] == "note" else None})
-        return {"items": items}
-
     @app.post("/api/threads/{tid}/posts")
     def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         m = visible_message(conn, tid, p)
@@ -3361,15 +3437,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 (mid := slash_github(conn, p, body.body, m["thread_id"] or m["id"])) is None:
             with db.transaction(conn):
                 mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
-                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+                                 attachments=attaching(conn, p, body.attachments))
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
-
-    @app.post("/api/threads/{tid}/read")
-    def update_thread_read_state(tid: int, body: ThreadReadIn | None = None, p: Principal = Depends(viewer),
-                                 conn=Depends(get_db)):
-        visible_message(conn, tid, p)
-        board.mark_thread_read(conn, tid, p.member_id, body.message_id if body else None)
-        return {"ok": True}
 
     @app.patch("/api/threads/{tid}")
     def rename(tid: int, body: RenameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3386,12 +3455,30 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if body.channel_id is not None:
             return visible_channel(conn, body.channel_id, p)["id"]
         if body.channel:
-            return board.resolve_channel(conn, body.channel, p.member_id)["id"]
+            return visible_channel(conn, board.resolve_channel(conn, body.channel, p.member_id)["id"], p)["id"]
         raise HTTPException(400, "say where: thread_id, or a channel (a new thread there)")
+
+    def syncs_seen(conn, p) -> list[dict]:
+        """The syncs the caller may see, in the workspaces they're in, each with its `workspace_id` (MB-819): a node's,
+        every one in its workspace, since it runs them; anyone else's, those in channels they can read, as /v1's
+        (v1/syncs.py's seen_syncs)."""
+        node = hasattr(p, "token_kind") and node_binding.is_node(p)
+        reads = "" if node else """AND c.deleted_at IS NULL AND (c.kind = 'channel'
+                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))"""
+        chans = {r[0]: r[1] for r in conn.execute(
+            f"""SELECT c.id, c.workspace_id FROM channels c
+                JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.member_id = ?
+                WHERE true {reads}""", (p.member_id,) if node else (p.member_id, p.member_id))}
+        return [s | {"workspace_id": chans[s["channel_id"]]} for s in board.syncs(conn) if s["channel_id"] in chans]
+
+    def sync_seen(conn, sid: int, p: Principal) -> None:
+        """404 unless the caller may see sync `sid` (syncs_seen), as for an unknown one."""
+        if not any(s["id"] == sid for s in syncs_seen(conn, p)):
+            raise HTTPException(404, f"no sync {sid}")
 
     @app.get("/api/syncs")
     def list_syncs(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return [sync_out(s) for s in board.syncs(conn)]
+        return [sync_out(s) for s in syncs_seen(conn, p)]
 
     @app.post("/api/syncs")
     def new_sync(body: SyncIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3407,6 +3494,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.delete("/api/syncs/{sid}")
     def delete_sync(sid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        sync_seen(conn, sid, p)
         try:
             with db.transaction(conn):
                 board.remove_sync(conn, sid, p.member_id)
@@ -3416,29 +3504,16 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.patch("/api/syncs/{sid}")
     def patch_sync(sid: int, body: SyncPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if conn.execute("SELECT 1 FROM syncs WHERE id = ?", (sid,)).fetchone() is None:
-            raise HTTPException(404, f"no sync {sid}")
+        sync_seen(conn, sid, p)
         if body.paused is not None:
             conn.execute("UPDATE syncs SET paused = ? WHERE id = ?", (int(body.paused), sid))
         if body.backfilled:
             conn.execute("UPDATE syncs SET backfilled_at = ? WHERE id = ?", (db.now(), sid))
         return next(sync_out(s) for s in board.syncs(conn) if s["id"] == sid)
 
-    @app.post("/api/channels/{cid}/read")
-    def update_channel_read_state(cid: int, body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Mark a category read: every thread started up to message_id (older apps send the
-        newest top-level message they've shown)."""
-        visible_channel(conn, cid, p)
-        with db.transaction(conn):
-            board.mark_read(conn, cid, p.member_id, body.message_id)
-            for t in conn.execute("SELECT id, last_post_id FROM messages WHERE channel_id = ? AND thread_id IS NULL "
-                                  "AND id <= ?", (cid, body.message_id)).fetchall():
-                board.mark_thread_read(conn, t["id"], p.member_id, t["last_post_id"])
-        return {"ok": True}
-
     def visible_message(conn, mid: int, p: Principal):
         m = board.message(conn, mid)
-        if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
+        if not sees_channel(conn, board.channel(conn, m["channel_id"]), p):
             raise HTTPException(404, "no such message")
         return m
 
@@ -3446,92 +3521,18 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def get_post(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         return messages_out(conn, [visible_message(conn, mid, p)], p.member_id, attachment_limit=None)[0]
 
-    # ------------------------------------------------------------ decisions and needs you (decisions.py)
-
-    @app.post("/api/messages/{mid}/answer")
-    def answer_decision(mid: int, body: AnswerIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Answer a decision: an option (from 1) or your own words. It's posted as your reply in the
-        thread, mentioning the agent that asked; returns that reply and the decision."""
-        visible_message(conn, mid, p)
-        try:
-            with db.transaction(conn):
-                reply = decisions.answer(conn, mid, p.member_id, body.choice, body.text)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-        return {"reply": messages_out(conn, [board.message(conn, reply)], p.member_id)[0],
-                "decision": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]["decision"]}
-
-    @app.get("/api/needs-you")
-    def needs_you(limit: int = Query(50, ge=1, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """What's waiting on you, newest first: open decisions for you, and agents' questions that
-        @mention you and that you haven't replied to since."""
-        items = decisions.needs_you(conn, p.member_id, limit)
-        msgs = {m["id"]: m for m in messages_out(conn, [r for r, _ in items], p.member_id, attachment_limit=4)}
-        out = []
-        for r, kind in items:
-            root = board.message(conn, r["thread_id"] or r["id"])
-            ch = board.channel(conn, r["channel_id"])
-            out.append({"kind": kind, "message": msgs[r["id"]], "thread": {"id": root["id"], "title": root["title"]},
-                        "channel": {"id": ch["id"], "name": ch["name"], "kind": ch["kind"]}})
-        return {"items": out}
-
-    @app.post("/api/needs-you/{mid}/done")
-    def needs_you_done(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Take an item off Needs you: dealt with somewhere else."""
-        visible_message(conn, mid, p)
-        decisions.mark_done(conn, p.member_id, mid, by_person=True)
-        return {"ok": True}
-
-    # ------------------------------------------------------------ the engagement log (engage.py)
-
-    @app.post("/api/engagements")
-    def open_engagement(body: EngagementOpenIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """You've opened a thread or a task: a visit starts now; its id, to close it with when you leave."""
-        if body.subject_kind == "thread":
-            m = visible_message(conn, body.subject_id, p)
-            if m["thread_id"] is not None:
-                raise HTTPException(404, "no such thread")
-            ws = board.channel(conn, m["channel_id"])["workspace_id"]
-        else:
-            row = conn.execute("""SELECT workspace_id FROM items WHERE id = ? AND workspace_id IN
-                                  (SELECT workspace_id FROM workspace_members WHERE member_id = ?)""",
-                               (body.subject_id, p.member_id)).fetchone()
-            if row is None:
-                raise HTTPException(404, "no such item")
-            ws = row[0]
-        if (eid := engage.open_(conn, ws, p.member_id, body.subject_kind, body.subject_id, body.source,
-                                body.query)) is None:
-            raise HTTPException(403, "only people's visits are logged")
-        return {"id": eid}
-
-    @app.post("/api/engagements/{eid}/close")
-    def close_engagement(eid: int, body: EngagementCloseIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """You've left it: how long it was on screen, and whether you read to the end."""
-        if not engage.close(conn, p.member_id, eid, body.dwell, body.read_to_end):
-            raise HTTPException(404, "no such engagement")
-        return {"ok": True}
-
-    @app.get("/api/messages/{mid}/thread")
-    def get_thread(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_message(conn, mid, p)
-        root, replies = board.thread(conn, mid)
-        out = messages_out(conn, [root, *replies], p.member_id)
-        return {"root": out[0], "replies": out[1:]}
-
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        # board.delete says who may (its author, or an admin), only in the caller's own workspaces (MB-819)
+        if board.channel(conn, board.message(conn, mid)["channel_id"])["workspace_id"] \
+                not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such message")
         with db.transaction(conn):
             board.delete(conn, mid, p.member_id, admin=p.admin)
         from ..typed.traces import collect_logs
 
         collect_logs(conn, collect_garbage)      # a thread's runs' logs (MB-669), if it was a thread's first post
         return {"deleted": mid}
-
-    @app.post("/api/messages/{mid}/reactions")
-    def toggle_reaction(mid: int, body: ReactionIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_message(conn, mid, p)
-        on = board.toggle_reaction(conn, mid, p.member_id, body.emoji)
-        return {"on": on, "message": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]}
 
     @app.get("/api/inbox")
     def get_inbox(since: int | None = None, limit: int = Query(50, le=500), newest_first: bool = True,
@@ -3556,65 +3557,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def inbox_seen(body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         board.advance_inbox(conn, p.member_id, body.message_id)
         return {"ok": True, "unread": board.unread_inbox(conn, p.member_id)}
-
-    @app.get("/api/search")
-    def search_all(q: str, limit: int = Query(30, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Posts that match, best first (board.search: ranked, with filters like from:@x in:#y), the
-        threads they're in, in the same order (each with its matching posts' ids), and files by name."""
-        try:
-            rows = search.search(conn, p.member_id, q, limit, ctx.search_service)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e))
-        threads: dict[int, dict] = {}
-        for r in rows:
-            tid = r["thread_id"] or r["id"]
-            if tid not in threads:
-                root = board.message(conn, tid)
-                threads[tid] = {"id": tid, "title": root["title"], "channel_id": root["channel_id"], "post_ids": []}
-            threads[tid]["post_ids"].append(r["id"])
-        text, _ = board.search_filters(q)
-        like = f"%{db.like_escape(text.strip())}%"
-        found = conn.execute(ASSET_SELECT + f" WHERE {db.contains('a.title')} OR {db.contains('a.path')} "
-                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, limit)).fetchall() if text.strip() else []
-        return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
-                "threads": list(threads.values()), "assets": assets_out(conn, found)}
-
-    @app.get("/api/search/ranked")
-    def search_ranked(q: str, limit: int = Query(20, le=100), kinds: str = "thread,item",
-                      p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Threads and items that match, best first (search.ranked: words and meaning, a thread by its
-        best posts, raised by navboost and recent activity), each with its score."""
-        wanted = tuple(k for k in search.KINDS if k in {s.strip() for s in kinds.split(",")})
-        if not wanted:
-            raise HTTPException(400, "kinds: thread, item, or both")
-        try:
-            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e))
-        return {"results": [
-            {"kind": h["kind"], "id": h["id"], "score": round(h["score"], 6),
-             "relevance": round(h["relevance"], 6), "nav": round(h["nav"], 4), "recency": round(h["recency"], 4),
-             **({"title": h["row"]["title"], "channel_id": h["row"]["channel_id"]} if h["kind"] == "thread" else
-                {"title": h["row"]["title"], "ref": h["row"]["ref"], "state": h["row"]["state"]})}
-            for h in hits]}
-
-    @app.post("/api/attachments")
-    def new_attachment(body: AttachmentIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A file uploaded straight from the phone (or an agent): becomes an asset in
-        the 'board' project that a message can attach."""
-        if body.kind not in KINDS:
-            raise HTTPException(400, f"unknown kind {body.kind!r}")
-        name = re.sub(r"[/\\:]", "-", body.name.strip()) or "file"
-        t = db.now()
-        path = f"board/uploads/{p.handle}/{time.strftime('%Y%m%d-%H%M%S', time.localtime(t))}-{name}"
-        pub = PublishIn(project={"slug": "board", "name": "Board uploads"},
-                        asset={"path": path, "title": name, "kind": body.kind},
-                        caption=body.caption, files=body.files, by=p.handle, meta=body.meta)
-        with db.transaction(conn):
-            asset_id, version_id, _, _ = insert_version(conn, pub, p)
-        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
-        return assets_out(conn, [a])[0] | {"version_id": version_id}
-
 
     # ------------------------------------------------------------ the node's long poll
 
@@ -3655,10 +3597,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/telemetry")
     def get_telemetry(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
+                      group_by: usage.GroupBy = Query("agent"),
                       p: Principal = Depends(viewer), conn=Depends(get_db)):
         """The telemetry board: its panels in order, each with a size and a chart spec, and every
         panel there is (telemetry.py)."""
-        return telemetry.board(conn, days=days, tz_minutes=tz)
+        return telemetry.board(conn, days=days, tz_minutes=tz, group_by=group_by)
 
     @app.put("/api/telemetry/layout")
     def update_telemetry_layout(body: LayoutIn, p: Principal = Depends(viewer), conn=Depends(get_db)):

@@ -20,6 +20,20 @@ final class MacUpdatesTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    // MARK: when it checks
+
+    /// A failed check (offline at wake, GitHub's 403) is tried again in ten minutes, not four hours (MB-767).
+    @MainActor
+    func testAFailedCheckIsTriedAgainSoonerThanTheNext() {
+        XCTAssertEqual(MacUpdater.wait(after: .failed("This device is offline.")), .seconds(10 * 60))
+        XCTAssertEqual(MacUpdater.wait(after: .failed("GitHub's list of releases answered 403.")), MacUpdater.retry)
+        XCTAssertEqual(MacUpdater.wait(after: .checking), MacUpdater.retry,
+                       "Check for Updates… still going: the loop reads how it ended in ten minutes, not four hours")
+        XCTAssertEqual(MacUpdater.wait(after: .upToDate), .seconds(4 * 60 * 60))
+        XCTAssertEqual(MacUpdater.wait(after: .idle), MacUpdater.every)
+        XCTAssertEqual(MacUpdater.wait(after: .notTheDownload("This build doesn't update itself.")), MacUpdater.every)
+    }
+
     // MARK: which build is newer
 
     func testABuildIsNewerByItsNumber() {
@@ -198,7 +212,86 @@ final class MacUpdatesTests: XCTestCase {
         XCTAssertNoThrow(try MacUpdates.verify(installed, build: "202610210520", checks: standIn), "the running app untouched")
     }
 
+    // MARK: restarting into it
+
+    /// Restart Now closes the prompt before it quits: AppKit ignores terminate while a sheet is up, and the Air sat at
+    /// "Restarting into Pointman 202610310503" with its new build in place (MB-775). Still running after the quit, the
+    /// prompt says the new build is installed (read from disk), and Restart Pointman closes it and quits again.
+    @MainActor
+    func testRestartNowClosesThePromptThenQuitsAndSaysWhenItDidnt() async throws {
+        let applications = root.appending(path: "Applications")
+        let bundle = try standInApp(build: "202610210520", in: applications)
+        let updater = MacUpdater(running: "202610210520", bundle: bundle, team: MacUpdates.team)
+        final class Quits { var prompting: [Bool] = [] }
+        let quits = Quits(), release = standInListed(build: "202610210530")
+        updater.install = { [self] _, _ in                       // the swap, as far as the disk shows it
+            try FileManager.default.removeItem(at: bundle)
+            try standInApp(build: "202610210530", in: applications)
+        }
+        updater.quit = { [unowned updater] _ in quits.prompting.append(updater.prompting) }
+        updater.quitFor = .milliseconds(300)
+        updater.offer(release, app: root.appending(path: "202610210530/Pointman.app"))
+        updater.prompting = true
+        updater.restartNow()
+        XCTAssertEqual(updater.state, .restarting(release))
+        for _ in 0..<50 where updater.state == .restarting(release) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(quits.prompting, [false], "the prompt closed before the quit")
+        XCTAssertEqual(updater.state, .failed("It didn't restart by itself."))
+        XCTAssertTrue(updater.prompting, "it says so, rather than sitting at Restarting… for good")
+        XCTAssertEqual(updater.installed, "202610210530")
+        let prompt = UpdatePrompt(updater: updater)
+        XCTAssertEqual(prompt.title, "Pointman 202610210530 is installed")
+        XCTAssertEqual(prompt.detail, "It didn't restart by itself. Restart Pointman to use it.")
+
+        updater.restartInstalled()                              // Restart Pointman: the same close, then quit
+        for _ in 0..<50 where quits.prompting.count < 2 || !updater.prompting { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(quits.prompting, [false, false], "the prompt closed before this quit too")
+        XCTAssertEqual(updater.state, .failed("It didn't restart by itself."))
+        XCTAssertTrue(updater.prompting)
+    }
+
+    /// An install that fails never gets to the quit, says why, and the build on disk is still the one running.
+    @MainActor
+    func testAFailedInstallDoesntQuit() async throws {
+        let bundle = try standInApp(build: "202610210520", in: root.appending(path: "Applications"))
+        let updater = MacUpdater(running: "202610210520", bundle: bundle, team: MacUpdates.team)
+        final class Quits { var count = 0 }
+        let quits = Quits(), release = standInListed(build: "202610210530")
+        updater.install = { _, _ in throw MacUpdates.Problem("The stand-in didn't swap anything.") }
+        updater.quit = { _ in quits.count += 1 }
+        updater.offer(release, app: root.appending(path: "202610210530/Pointman.app"))
+        updater.prompting = true
+        updater.restartNow()
+        for _ in 0..<50 where updater.state == .restarting(release) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(updater.state, .failed("The stand-in didn't swap anything."))
+        XCTAssertEqual(quits.count, 0)
+        XCTAssertTrue(updater.prompting)
+        XCTAssertNil(updater.installed)
+        let prompt = UpdatePrompt(updater: updater)
+        XCTAssertEqual(prompt.title, "Pointman couldn't update")
+        XCTAssertEqual(prompt.detail, "The stand-in didn't swap anything. The Pointman you have stays as it is.")
+        updater.restartInstalled()                              // nothing new on disk: no Restart Pointman
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(quits.count, 0)
+    }
+
+    /// What's installed is read from disk: nothing when the bundle there is the build running, or can't be read.
+    @MainActor
+    func testInstalledIsTheBuildOnDiskWhenItIsntTheOneRunning() throws {
+        let bundle = try standInApp(build: "202610210530", in: root.appending(path: "Applications"))
+        XCTAssertEqual(MacUpdater(running: "202610210520", bundle: bundle, team: MacUpdates.team).installed, "202610210530")
+        XCTAssertNil(MacUpdater(running: "202610210530", bundle: bundle, team: MacUpdates.team).installed)
+        XCTAssertNil(MacUpdater(running: "202610210520", bundle: root.appending(path: "Gone.app"), team: MacUpdates.team).installed)
+    }
+
     // MARK: stand-ins
+
+    /// A release as the list gives it, with nothing behind it: for the prompt's steps, which never fetch.
+    private func standInListed(build: String) -> MacRelease {
+        MacRelease(tag: "mac-0.1.0-\(build)", marketing: "0.1.0", build: build, dmgName: "Pointman-0.1.0-\(build).dmg",
+                   dmg: URL(string: "https://example.invalid/Pointman.dmg")!, sha256: URL(string: "https://example.invalid/Pointman.dmg.sha256")!,
+                   size: 1)
+    }
 
     /// Pointman.app as the build `build`, its executable a copy of /usr/bin/true, signed ad hoc (no Keychain), in `folder`.
     @discardableResult

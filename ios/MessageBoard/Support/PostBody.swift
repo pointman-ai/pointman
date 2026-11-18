@@ -135,7 +135,7 @@ struct PostBody: View {
                         if let message { OpenPosts.shared.toggle(message.id) } else { openHere.toggle() }
                     }
                 }
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Tone.new)
                     .buttonStyle(.plain).clickable()
                     #if os(iOS)
                     .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
@@ -187,9 +187,9 @@ struct PostCode: View {
     var lines: Int? = nil
 
     #if os(macOS)
-    static let font = Font.system(.callout, design: .monospaced)
+    static let font = Font.mono(.callout).weight(.regular)
     #else
-    static let font = Font.system(.footnote, design: .monospaced)
+    static let font = Font.mono(.footnote).weight(.regular)
     #endif
 
     var body: some View {
@@ -199,7 +199,7 @@ struct PostCode: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s) {                       // its language, and Copy (all of it, even folded)
                 if let language = code.language {
-                    Text(verbatim: language).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    Text(verbatim: language).font(.mono(.caption2)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 CopyCode(text: code.lines.joined(separator: "\n"))

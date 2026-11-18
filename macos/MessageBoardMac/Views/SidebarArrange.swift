@@ -109,7 +109,7 @@ struct SidebarHeadingRow: View {
                     }
                     chevron
                 } else {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(title).typeStyle(.label).foregroundStyle(.secondary)     // CHANNELS, AGENTS, MACHINES
                     Spacer(minLength: 4)
                     chevron
                 }

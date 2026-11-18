@@ -4,6 +4,10 @@
 //! that act on the board call core's /v1 (`cli`). Core's own run where core is.
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
+// Windows is partial (MB-358): what only the Unix halves use is imported, or left, for nothing there. Linux and macOS
+// still warn of every unused import and dead function.
+#![cfg_attr(windows, allow(unused_imports, dead_code))]
+
 mod appconfig;
 mod approvals;
 mod asker; // PT-5: who asked for a read card
@@ -23,6 +27,7 @@ mod clients;
 mod clientmanifest;
 mod clientstream;
 mod clientspec;
+mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;
 mod connectors;
@@ -40,8 +45,10 @@ mod gemini;
 mod guarded;
 mod health;
 mod hooks;
+mod ipc; // MB-359: the local socket, as the node reaches it
 mod irohpaths;
 mod joined;
+mod journal; // MB-730: what the node did without core, told afterwards
 mod jobparams; // TYPES-6: each job kind's params and result typed, from and to today's JSON
 mod jobs;
 mod limits;
@@ -57,6 +64,7 @@ mod needlink;
 mod needs;
 mod agent_tools; // EXT-108: the [[tools]] of the extensions running here, as every agent's MCP tools
 mod node_tools; // TYPES-14: the node's own MCP tools, from node_tools.proto
+mod nodesettings;
 mod nodetoml; // MB-746: node.toml, this machine's own settings
 mod osc7501;
 mod otlp;
@@ -82,15 +90,24 @@ mod spawns;
 mod status;
 mod stream;
 mod terminals;
+#[cfg(unix)]
 mod termkeep;
+#[cfg(windows)]
+#[path = "termkeep_windows.rs"]
+mod termkeep; // MB-359: terminals aren't on Windows yet
 mod themes;
 mod traces; // MB-669: each run's events to core as it works, its log at its end, and backfill
 mod types; // TYPES-4: core's API as Rust types, from proto/
 mod usage;
+mod vault_cache; // MB-730: the seals of the vault this node keeps, used without asking core
 mod uv;
 mod video;
 mod wakes;
+#[cfg(unix)]
 mod workflow_run; // FLOW-37: a workflow's `run` step
+#[cfg(windows)]
+#[path = "workflow_run_windows.rs"]
+mod workflow_run; // MB-359: a step's process group isn't on Windows yet
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -656,6 +673,12 @@ struct RunArgs {
     /// The shell terminals open, and resident sessions start in [default: the person's login shell]
     #[arg(long, hide = true)]
     shell: Option<PathBuf>,
+    /// Seconds a resident session's shell has to start its program before the session is put away (MB-801)
+    #[arg(long, default_value_t = sessions::STARTS_WITHIN.as_secs(), hide = true)]
+    session_start_secs: u64,
+    /// How long starting a resident session waits for it to get past starting up, in milliseconds
+    #[arg(long, default_value_t = 15_000, hide = true)]
+    session_settle_ms: u64,
     /// Seconds without a frame before a terminal is closed
     #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
     terminal_idle_secs: u64,
@@ -1103,7 +1126,12 @@ async fn run(a: RunArgs) -> Result<()> {
         machine: a.machine,
     })?;
     // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
-    let added_kinds: Vec<String> = if a.reports { health::report::KINDS.map(String::from).to_vec() } else { vec![] };
+    // and its own settings, node.toml, changed from the apps (nodesettings.rs, MB-782)
+    let added_kinds: Vec<String> = if a.reports {
+        health::report::KINDS.into_iter().chain([nodesettings::KIND]).map(String::from).collect()
+    } else {
+        vec![]
+    };
     let mut kinds = cli::setup::expand_kinds(a.kinds);
     if kinds.iter().any(|k| k.trim() == "spawn") {
         // it runs agent profiles (AP1, MB-399), and says so: core spawns from one only on a node that does
@@ -1153,8 +1181,9 @@ async fn run(a: RunArgs) -> Result<()> {
         exe: std::env::current_exe()?,
         node_exe: termkeep::node_exe(),
         shell: a.shell.clone().map(|p| config::expand(&p)).unwrap_or_else(terminals::login_shell),
-        settle: Duration::from_secs(15),
+        settle: Duration::from_millis(a.session_settle_ms),
         alone: sessions::ALONE,
+        starts_within: Duration::from_secs(a.session_start_secs),
     });
     // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state, and agents' records
     // ("Needs you") from it
@@ -1166,6 +1195,19 @@ async fn run(a: RunArgs) -> Result<()> {
 
     let stream = stream::Stream::new(offer);
     members::serve(std::sync::Arc::new(calls::StreamCore(stream.clone())));
+    // node.toml's [keep_awake]: a power assertion (a Mac) or a logind lock (Linux) while its mode says so (awake/,
+    // MB-577, MB-781)
+    let awake = awake::Keeper::new(awake::path(), awake::power());
+    // node.toml, its version and what keeping the machine awake comes to, to core after each look when they change:
+    // core's Node.settings, settings_version and awake (nodesettings.rs, MB-782). The first look before the stream
+    // starts, so its first hello says them.
+    let reporter = nodesettings::Reporter::new(stream.clone());
+    awake.after_each_look(std::sync::Arc::new(move |k: &awake::Keeper| {
+        reporter.tick(k);
+    }));
+    let first = awake.clone();
+    let _ = tokio::task::spawn_blocking(move || first.look()).await;
+    awake.start();
     if matches!(iroh_mode, irohpaths::Mode::Relays(_)) {
         // its endpoint registered with core for this machine, so our relays let it through, now and every 6 h
         match irohpaths::key(&irohpaths::key_file()) {
@@ -1181,6 +1223,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let (shutdown_tx, shutdown) = watch::channel(false);
     let config_stop = shutdown.clone(); // app.toml's follower ends with the node too (MB-366)
     let themes_stop = shutdown.clone(); // and the themes folder's (MB-382)
+    let vault_stop = shutdown.clone(); // and the vault cache's syncs and journal (MB-730)
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let machine = link.machine.clone();
     let machine_name = link.machine.clone();
@@ -1300,6 +1343,8 @@ async fn run(a: RunArgs) -> Result<()> {
         // config (a test's starts it at its first call)
         x.start_calls(own_config);
         x.start();
+        // the seals of the vault it keeps, in step with core, and their uses journalled to it (MB-730)
+        x.follow_vault(vault_stop);
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());
         // runs granted an MCP server it serves get it through the node (MB-256)
@@ -1365,9 +1410,6 @@ async fn run(a: RunArgs) -> Result<()> {
         }
         .start();
     }
-    // node.keep_awake: a power assertion so this Mac doesn't sleep while it's idle, while it's on (awake.rs, MB-577)
-    let awake = awake::Keeper::new(awake::path(), awake::power());
-    awake.start();
     // fseventsd's memory every 10 minutes, and a Needs you record while it's bloated (health/fseventsd.rs)
     let fseventsd = (cfg!(target_os = "macos") && a.reports).then(|| {
         let w = health::fseventsd::Watch::new(machine_name.clone(), needs.clone());
@@ -1496,11 +1538,28 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_terminals(terminals.clone(), Duration::from_secs(a.video_no_viewer_secs.max(1)));
     }
     let terminals_stop = terminals.clone();
+    // working mode's work (awake/): agent runs, extension jobs and calls, as node health counts them, and when each
+    // open terminal last had input or output
+    {
+        let (runs, x, t) = (waker.runs.clone(), extensions.clone(), terminals.clone());
+        awake.set_busy(std::sync::Arc::new(move || {
+            let now = awake::decide::Now::here().unix;
+            awake::decide::Busy {
+                runs: runs.running().as_array().map_or(0, Vec::len),
+                jobs: x.as_ref().map_or(0, |x| x.jobs_going(None)),
+                calls: x.as_ref().map_or(0, |x| x.calls_going()),
+                terminals: t.io_ages().iter().map(|age| now - age.as_secs() as i64).collect(),
+                ended: None,
+            }
+        }));
+    }
     // the local API (MB-730): what an app on this machine asks of this node, with no core in the path
     {
         let (s_sessions, s_extensions, s_stream) = (sessions.clone(), extensions.clone(), stream.clone());
+        let s_awake = awake.clone();
         let state: local::StateFn = std::sync::Arc::new(move || {
             let (sessions, extensions, stream) = (s_sessions.clone(), s_extensions.clone(), s_stream.clone());
+            let awake = s_awake.clone();
             Box::pin(async move {
                 let list = sessions.list_sessions().await.map(|l| l.sessions).unwrap_or_default();
                 let sessions: Vec<serde_json::Value> = list
@@ -1508,7 +1567,9 @@ async fn run(a: RunArgs) -> Result<()> {
                     .map(|s| serde_json::json!({"agent": s.agent.name, "pane": s.pane, "state": s.state, "since": s.since}))
                     .collect();
                 let extensions = extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
-                serde_json::json!({"sessions": sessions, "extensions": extensions, "queue": stream.backlog()})
+                // what keeping this machine awake comes to now (KeepAwakeStatus, as proto JSON)
+                let awake = serde_json::to_value(awake.status()).unwrap_or_default();
+                serde_json::json!({"sessions": sessions, "extensions": extensions, "queue": stream.backlog(), "awake": awake})
             })
         });
         let identity: local::IdentityFn = std::sync::Arc::new(move || {
@@ -1582,6 +1643,13 @@ async fn run(a: RunArgs) -> Result<()> {
         files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
         server: server.clone(),
         config: deliveries_config,
+        // a job by an agent may send from its own folders here too, as the waker has them (MB-873)
+        own: Some({
+            let (w, wake_toml, claude_tmp) = (waker.clone(), cli::setup::wake_path(), footprint::claude_tmp());
+            let own: deliveries::OwnFolders =
+                std::sync::Arc::new(move |h: &str| w.own_folders(h, &wake_toml, &claude_tmp));
+            own
+        }),
     });
     // a secret shown on a person's device, signed there (reveal.rs)
     let reveals = reveal::Reveals::new(reveal::Options {
@@ -1618,6 +1686,7 @@ async fn run(a: RunArgs) -> Result<()> {
         deliveries: Some(deliveries),
         reveals: Some(reveals),
         run_steps: Some(run_steps),
+        settings: Some(nodesettings::Settings::new(nodetoml::path(), awake.clone())),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
@@ -1649,6 +1718,10 @@ async fn run(a: RunArgs) -> Result<()> {
         status,
         reports: gc_reports,
         sight: Some(sight),
+        note_thread: Some({
+            let waker = waker.clone();
+            std::sync::Arc::new(move |handle: &str, thread: u64| waker.note_thread(handle, Some(thread)))
+        }),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
@@ -1663,6 +1736,8 @@ async fn run(a: RunArgs) -> Result<()> {
         // core hears its calls end while the stream's still up (VOICE-16)
         x.end_calls(Duration::from_secs(2)).await;
     }
+    // the Claude Code telemetry the relay gathered goes to core while the stream's up (otlp.rs)
+    otlp::drain(Duration::from_secs(3)).await;
     terminals_stop.stop().await;
     let _ = tokio::time::timeout(Duration::from_secs(2), terminals_stop.close_iroh()).await;
     if let Some(x) = &extensions {
@@ -1680,7 +1755,7 @@ async fn run(a: RunArgs) -> Result<()> {
 async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     use anyhow::Context;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let s = tokio::net::UnixStream::connect(&socket)
+    let s = ipc::UnixStream::connect(&socket)
         .await
         .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
@@ -1703,12 +1778,24 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 type StopSignals = (std::io::Result<tokio::signal::unix::Signal>, std::io::Result<tokio::signal::unix::Signal>);
 
+/// Windows: Ctrl-C, or the console closing (Ctrl-Break), taken from now on.
+#[cfg(windows)]
+type StopSignals =
+    (std::io::Result<tokio::signal::windows::CtrlC>, std::io::Result<tokio::signal::windows::CtrlBreak>);
+
 /// SIGINT and SIGTERM, taken from now on (their default action no longer stops the process).
+#[cfg(unix)]
 fn stop_signals() -> StopSignals {
     use tokio::signal::unix::{signal, SignalKind};
     (signal(SignalKind::interrupt()), signal(SignalKind::terminate()))
+}
+
+#[cfg(windows)]
+fn stop_signals() -> StopSignals {
+    (tokio::signal::windows::ctrl_c(), tokio::signal::windows::ctrl_break())
 }
 
 /// SIGINT or SIGTERM.

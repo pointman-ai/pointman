@@ -603,6 +603,10 @@ def secret_ask(sr: dict, by_handle) -> blocks_pb2.Ask:
     """/v1's secret_request as an Ask: answered once someone stored it."""
     out = B.Ask(state=SECRET.get(sr.get("status"), B.Ask.STATE_UNSPECIFIED),
                 secret=B.Ask.Secret(name=sr.get("name") or "", why=sr.get("why") or ""))
+    for f in sr.get("fields") or []:     # the values it asked for by name (MB-926): the form's first rows
+        field = out.secret.fields.add(name=f["name"], plain=f.get("plain") is True, optional=f.get("optional") is True)
+        if f.get("title"):
+            field.title = f["title"]
     if (m := member_of(by_handle, sr.get("by"))) is not None:
         out.asker.CopyFrom(m)
     if sr.get("stored_by"):

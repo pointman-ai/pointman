@@ -6,6 +6,9 @@
 //! time. /token, /member add|remove and /pair make a
 //! token or a pairing, which only the apps do, so they have no `pointman` form (James, thread 7431 [13870]).
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

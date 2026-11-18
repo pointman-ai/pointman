@@ -4,6 +4,9 @@
 //! ~/.claude.json made here, never the person's. What matters most: a header's value never reaches core's record or
 //! the terminal, only a sealed secret.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

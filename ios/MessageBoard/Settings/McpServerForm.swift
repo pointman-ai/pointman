@@ -168,7 +168,7 @@ struct McpServerRow: View {
                     Text(server.name)
                     Text("MCP server").font(.caption).foregroundStyle(.tertiary)
                 }
-                Text(McpText.target(server)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(McpText.target(server)).font(.mono(.caption)).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 Label { RefWords(McpText.authParts(server, machines: machines), stop: stop.map { $0 + ".auth" }) } icon: { Image(systemName: authSymbol) }
                     .font(.caption)
@@ -232,6 +232,8 @@ struct McpServerForm: View {
     @State private var signingIn = false
     /// the secret being made for a header or variable (its row), with the form it opens
     @State private var newSecretFor: UUID?
+    /// the header or variable whose removal's question is up (⌫ on its rows)
+    @State private var removingSecret: UUID?
     @State private var newSecret: SecretDraft?
     /// the name it was opened with (a new version of one that's there already isn't a new name in the list)
     @State private var newSecretName: String?
@@ -362,7 +364,7 @@ struct McpServerForm: View {
                     .accessibilityIdentifier("mcp-url") }
             case .stdio:
                 labeled("Command") { TextField("Command", text: $draft.command, prompt: Text("npx"))
-                    .font(.body.monospaced())
+                    .font(.mono(.body))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -370,7 +372,7 @@ struct McpServerForm: View {
                     .modifier(McpField(stop: "mcp.edit.command", field: .command, focus: $field, keys: formKeys))
                     .accessibilityIdentifier("mcp-command") }
                 labeled("Arguments") { TextField("Arguments", text: $draft.args, prompt: Text("-y @scope/server"))
-                    .font(.body.monospaced())
+                    .font(.mono(.body))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -462,14 +464,14 @@ struct McpServerForm: View {
             let id = s.id
             secretRow {
                 TextField(http ? "Header" : "Variable", text: $s.key, prompt: Text(http ? "Authorization" : "API_KEY"))
-                    .font(.body.monospaced())
+                    .font(.mono(.body))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
                     .labelsHidden()
                     .modifier(McpField(stop: "mcp.edit.secret.\(id).key", field: .key(id), focus: $field, keys: formKeys,
-                                       delete: { removeSecret(id) }))
+                                       delete: { removingSecret = id }))
                     .accessibilityIdentifier("mcp-secret-key")
             } value: {
                 Picker("Secret", selection: Binding(get: { s.secret }, set: { pick($0, for: id) })) {
@@ -482,13 +484,21 @@ struct McpServerForm: View {
                 .fixedSize()
                 .settingStop("mcp.edit.secret.\(id).value", activate: { newSecret(for: id) }, change: { by in
                     if let next = cycled(s.secret, in: choices(s.secret), by: by) { s.secret = next }
-                }, delete: { removeSecret(id) }, key: formKeys)
+                }, delete: { removingSecret = id }, key: formKeys)
                 .accessibilityIdentifier("mcp-secret-value")
                 Button { removeSecret(id) } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Remove \(s.key.isEmpty ? (http ? "this header" : "this variable") : s.key)")
+            }
+            // ⌫ on its rows: the question first, as Remove Server…'s, from the row itself (it has the keys, so it's on screen)
+            .confirmationDialog(McpText.removeSecretTitle(key: s.key, http: http),
+                                isPresented: Binding(get: { removingSecret == id }, set: { if !$0 { removingSecret = nil } }),
+                                titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { removeSecret(id) }
+            } message: {
+                Text(McpText.removeSecretWhy)
             }
             .secretForm(newSecretFor == id ? $newSecret : .constant(nil)) { Task { await stored(for: id) } }
             if let p = draft.keyProblem(s) {
@@ -588,8 +598,7 @@ struct McpServerForm: View {
                     .accessibilityIdentifier("mcp-cancel")
                 if saving { MarkLoader().controlSize(.small) } else {
                     Button(adding ? "Add" : "Save") { Task { await save() } }
-                        .buttonStyle(.borderedProminent)
-                        .foregroundStyle(canSave ? Tone.ink : Color.secondary)     // ink on the accent's fill, not on a disabled one
+                        .inkButton()
                         .disabled(!canSave)
                         .settingStop("mcp.edit.save", activate: { Task { await save() } }, key: formKeys)
                         .help("\(adding ? "Add" : "Save") (⌘Return)")

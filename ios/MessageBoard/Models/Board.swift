@@ -434,6 +434,8 @@ struct Message: Codable, Hashable, Identifiable {
     var items: [PostTask]? = nil
     /// the pages outside Pointman it links, by their https link (EXT-83): chips beside its tasks' that open them
     var links: [String]? = nil
+    /// the tasks its words name, in any of its text blocks, by ref (core's own references: Unlink isn't offered for them, MB-536)
+    var named: [String]? = nil
     /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
     var pinned: PinKind? = nil
     /// the call it's about (VOICE-16, Support/CallCard.swift), `call_N`: the call's card, or something shown in the call
@@ -467,8 +469,10 @@ struct SecretRequest: Codable, Hashable {
     let by: String
     let status: String
     var storedBy: String? = nil
+    /// the values it asked for by name (MB-926): the card's form starts with them as rows, and seals one record
+    var fields: [CredentialField]? = nil
 
-    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by" }
+    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by", fields }
 
     var isOpen: Bool { status == "open" }
 }
@@ -548,18 +552,40 @@ struct DecisionAnswer: Codable, Hashable {
     var how: String? = nil
 }
 
-/// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or an agent's question that
-/// @mentions you and you haven't replied to since. Done takes it off the list.
+/// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or a run your post woke that's
+/// stuck or lost its machine. Or something asked of you (GET …/asked, MB-849), the same shape: an agent's question or
+/// request that @mentions you, or a post that names you, that you haven't replied to since. Done takes it off its list.
 struct NeedsYouItem: Codable, Hashable, Identifiable {
-    let kind: String                 // decision | question | request (asks you to act: MB-73)
+    let kind: String                 // decision | stuck | offline; Asked of you's: question | request (asks you to act: MB-73)
     let message: Message
     let thread: ThreadRef
     let channel: ChannelBrief
     var id: Int { message.id }
     var isDecision: Bool { kind == "decision" }
     var isRequest: Bool { kind == "request" }
-    /// "Decision", "Request" or "Question"
-    var label: String { isDecision ? "Decision" : isRequest ? "Request" : "Question" }
+    /// a run your post woke: stuck, or its machine's node gone
+    var isRun: Bool { kind == "stuck" || kind == "offline" }
+    /// "Decision", "Request", "Question", "Stuck" or "Offline", as Today's cards badge them
+    var label: String {
+        switch kind {
+        case "decision": "Decision"
+        case "request": "Request"
+        case "stuck": "Stuck"
+        case "offline": "Offline"
+        default: "Question"
+        }
+    }
+    /// its mark, as Today's cards have it: a decision's hand, a request's raised hand, a question's bubble, a stuck run's
+    /// hourglass, an offline one's
+    var symbol: String {
+        switch kind {
+        case "decision": "hand.point.up.left.fill"
+        case "request": "hand.raised.fill"
+        case "stuck": "hourglass"
+        case "offline": "wifi.slash"
+        default: "questionmark.bubble.fill"
+        }
+    }
 }
 
 struct ChannelBrief: Codable, Hashable {

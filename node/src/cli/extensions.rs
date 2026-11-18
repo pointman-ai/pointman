@@ -19,7 +19,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -35,6 +34,7 @@ use super::nodes::{self, NodesArg, Pick, Sent};
 use super::setup::{RUST_LABEL, RUST_UNIT};
 use super::typed;
 use super::Board;
+use crate::compat::fs::PermissionsExt;
 use crate::config;
 use crate::extensions::manifest::Manifest;
 use crate::extensions::version;
@@ -794,7 +794,7 @@ fn write_keeping(path: &Path, text: &str, mode: u32) -> Result<()> {
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
     let mode = std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(mode);
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+    crate::compat::set_mode(&tmp, mode)?;
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
 }
 
@@ -836,11 +836,20 @@ fn sha256_of(path: &Path) -> Option<String> {
 }
 
 /// Whether this process may run it (os.access(X_OK)).
+#[cfg(unix)]
 fn executable(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
     // SAFETY: a NUL-terminated path; access only reads it
     p.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
+}
+
+/// Windows: a file with an extension PATHEXT runs.
+#[cfg(windows)]
+fn executable(p: &Path) -> bool {
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let Some(ext) = p.extension().and_then(|e| e.to_str()) else { return false };
+    p.is_file() && exts.split(';').any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(ext))
 }
 
 /// The first `name` on PATH that runs (shutil.which).
@@ -1145,7 +1154,7 @@ fn unpack(gz: &[u8], dest: &Path) -> Result<()> {
                 }
                 std::fs::write(&path, body).with_context(|| format!("unpacking {}", rel.display()))?;
                 let mode = octal(&h[100..108]).unwrap_or(0o644) as u32;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode((mode & 0o755) | 0o600))?;
+                crate::compat::set_mode(&path, (mode & 0o755) | 0o600)?;
             }
             b'5' => std::fs::create_dir_all(&path)?,
             _ => bail!("the package has {}, which isn't a plain file (links aren't unpacked)", rel.display()),
@@ -1419,7 +1428,8 @@ fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bo
         Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
-    if crate::clients::named(&name).is_some() {
+    // a client an extension adds takes the extension's way below: core's package, then its program (AGC-86)
+    if crate::clients::built_in(&name) {
         return add_client(here, &node, &name, want.as_deref(), pick);
     }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
@@ -1813,7 +1823,7 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     // the node last: installing it replaces the program this command runs from
     if a.names.is_empty() {
         // a node running now has sessions an earlier build may have started; with none, nothing's asked of it
-        let node_runs = std::os::unix::net::UnixStream::connect(config::default_socket()).is_ok();
+        let node_runs = crate::ipc::blocking::UnixStream::connect(config::default_socket()).is_ok();
         // the node's own uv, which comes with it (uv.rs): this build's pin. The app's node has the app's
         let (p, exe) = (super::setup::Places::here(), std::env::current_exe().ok());
         if !super::setup::app_runs_node(&p, &mut super::setup::Real) {
@@ -1849,30 +1859,57 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     Ok(())
 }
 
-/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients `pointman
-/// add` installed first (to their newest; one you installed is yours to update). Returns whether one went wrong.
+/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients built into
+/// the node that `pointman add` installed first (to their newest; one you installed is yours to update), then the
+/// packages, then the programs of the clients a package adds. Returns whether one went wrong.
 fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let search = crate::clients::Search::here(None);
-    let (clients, others): (Vec<&String>, Vec<&String>) =
-        asked.iter().partition(|n| crate::clients::named(n).is_some());
-    let clients: Vec<&str> =
-        if asked.is_empty() { search.ours_here() } else { clients.into_iter().map(String::as_str).collect() };
-    let mut client_trouble = false;
-    for name in &clients {
-        match crate::clients::upgrade(&search, name, &here.board.name) {
+    let ours = |built_in: bool| -> Vec<&'static str> {
+        search.ours_here().into_iter().filter(|n| crate::clients::built_in(n) == built_in).collect()
+    };
+    let built_in: Vec<&str> = if asked.is_empty() {
+        ours(true)
+    } else {
+        asked.iter().map(String::as_str).filter(|n| crate::clients::built_in(n)).collect()
+    };
+    let mut trouble = upgrade_programs(&search, &built_in, &here.board.name);
+    let others: Vec<&String> = asked.iter().filter(|n| !crate::clients::built_in(n)).collect();
+    if !asked.is_empty() && others.is_empty() {
+        return Ok(trouble); // only built-in clients were named
+    }
+    trouble = upgrade_packages(here, &others, built_in.is_empty())? || trouble;
+    // a client an extension adds (zcode, grok…) is its package and its program: the program comes after, from the
+    // manifest now installed, whose [client.install] may name a new source; before, it came from the old one (AGC-86)
+    crate::clientmanifest::forget();
+    let added: Vec<&str> = if asked.is_empty() {
+        ours(false)
+    } else {
+        others.iter().map(|n| n.as_str()).filter(|n| crate::clients::named(n).is_some()).collect()
+    };
+    Ok(upgrade_programs(&search, &added, &here.board.name) || trouble)
+}
+
+/// Each client's program upgraded, as [`crate::clients::upgrade`] does it: a line each. Whether one went wrong.
+fn upgrade_programs(search: &crate::clients::Search, names: &[&str], machine: &str) -> bool {
+    let mut trouble = false;
+    for name in names {
+        match crate::clients::upgrade(search, name, machine) {
             Ok(line) => println!("{line}"),
             Err(e) => {
                 println!("{e}");
-                client_trouble = true;
+                trouble = true;
             }
         }
     }
-    if !asked.is_empty() && others.is_empty() {
-        return Ok(client_trouble); // only clients were named
-    }
+    trouble
+}
+
+/// [`upgrade_extensions`]'s packages from core: those named, else every one installed here (saying there are none
+/// only when `none_said`). Whether one went wrong.
+fn upgrade_packages(here: &Here, others: &[&String], none_said: bool) -> Result<bool> {
     let base = &here.extensions_dir;
     let names: Vec<String> = if !others.is_empty() {
-        others.into_iter().cloned().collect()
+        others.iter().copied().cloned().collect()
     } else {
         let mut found: Vec<String> = std::fs::read_dir(base)
             .map(|d| {
@@ -1885,10 +1922,10 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             .unwrap_or_default();
         found.sort();
         if found.is_empty() {
-            if clients.is_empty() {
+            if none_said {
                 println!("No extensions here yet: pointman add <name>");
             }
-            return Ok(client_trouble);
+            return Ok(false);
         }
         found
     };
@@ -1897,7 +1934,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let node = Node::new(&here.board);
     let latest =
         catalogue(&raw).unwrap_or_else(|e| exit(format!("pointman upgrade: couldn't get core's catalogue: {e}")));
-    let mut trouble = client_trouble;
+    let mut trouble = false;
     for id in &names {
         let (bad, kept) = (failed_of(&failed, id), want.get(id));
         if base.join(id).join("extension.toml").exists() {
@@ -1915,7 +1952,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
         let shown = now.as_deref().unwrap_or("?");
         let Some((_, newest)) = latest.get(id) else {
             println!("{id} {shown}: not in core's catalogue");
-            trouble = trouble || !asked.is_empty();
+            trouble = trouble || !others.is_empty();
             continue;
         };
         let mut core = match resolve(&raw, id, kept.map(String::as_str)) {
@@ -2368,7 +2405,7 @@ fn install_binary(raw: &Raw, bin_dir: &Path) -> Result<Option<String>> {
     std::fs::create_dir_all(bin_dir)?;
     let new = bin_dir.join(".pointman-node.new");
     std::fs::write(&new, &r.body)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    crate::compat::set_mode(&new, 0o755)?;
     std::fs::rename(&new, bin_dir.join("pointman-node"))?;
     Ok(Some(name))
 }
@@ -2383,7 +2420,7 @@ fn install_pm(bin_dir: &Path) -> std::io::Result<()> {
     if which("pm").is_some() || link.symlink_metadata().is_ok() || !target.exists() {
         return Ok(());
     }
-    std::os::unix::fs::symlink("pointman", &link)
+    crate::compat::fs::symlink("pointman", &link)
 }
 
 /// This machine's node service: the command that restarts it, and the program it runs where that can be
@@ -2394,6 +2431,7 @@ struct Service {
 }
 
 /// This machine's node service, where its file is: launchd's job on a Mac, the systemd user unit elsewhere.
+#[cfg(unix)]
 fn node_service(home: &Path) -> Option<Service> {
     if cfg!(target_os = "macos") {
         let plist = home.join("Library/LaunchAgents").join(format!("{RUST_LABEL}.plist"));
@@ -2411,6 +2449,12 @@ fn node_service(home: &Path) -> Option<Service> {
         .find_map(|l| l.strip_prefix("ExecStart=").and_then(|v| v.split_whitespace().next()))
         .map(|p| PathBuf::from(p.replace("%h", &home.display().to_string())));
     Some(Service { restart: vec!["systemctl".into(), "--user".into(), "restart".into(), RUST_UNIT.into()], runs })
+}
+
+/// Windows: no node service yet (MB-362's logon task).
+#[cfg(windows)]
+fn node_service(_home: &Path) -> Option<Service> {
+    None
 }
 
 /// The first of a launchd job's ProgramArguments (plutil reads any plist).
@@ -2525,7 +2569,7 @@ pub(crate) fn link_rust_cli(bin_dir: &Path) -> std::io::Result<bool> {
     // a new link, then a rename over what was there: `pointman` is never missing
     let new = bin_dir.join(".pointman.new");
     std::fs::remove_file(&new).ok();
-    std::os::unix::fs::symlink("pointman-node", &new)?;
+    crate::compat::fs::symlink("pointman-node", &new)?;
     std::fs::rename(&new, &link)?;
     Ok(true)
 }
@@ -2759,6 +2803,7 @@ mod tests {
         assert_eq!(g("rota"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_behind_a_link_stays_a_link() {
         let d = scratch("links");
@@ -2773,6 +2818,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn unpacks_plain_files_and_folders_only() {
         let dest = scratch("unpack");

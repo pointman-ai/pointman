@@ -37,6 +37,7 @@ pub mod install;
 pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
+pub mod board_files; // MB-817
 pub mod content; // TYPES-9
 pub mod engine; // VOICE-16
 pub mod outputs; // MB-353
@@ -66,14 +67,16 @@ use crate::docs_publish;
 use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::{Command, Extension, Offer, OfferChange};
+use crate::journal::Journal;
 use crate::secrets::Vault;
-use crate::stream::Stream;
+use crate::stream::{Changed, Stream};
+use crate::vault_cache::{Kept, Lookup, VaultCache};
 use crate::types::pointman::v1::{
     CredentialCodeParams, CredentialCodeResult, CredentialSignInParams, CredentialSignInResult, CredentialWaitParams,
     CredentialWaitResult, DocsPublishParams, PublishParams, PublishResult, RenderJoinParams, RescanParams,
     RescanResult,
 };
-use host::{Host, Launch, NodeMethods};
+use host::{Host, Launch, NodeMethods, Refusal};
 use manifest::{Manifest, ToolDecl};
 
 /// One `[[tools]]` entry of a running extension, as a session's tool list has it (agent_tools.rs).
@@ -93,8 +96,9 @@ use wire::{
     agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
     CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
     FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
-    FilesPutResponse, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest,
-    SessionPrepareRequest,
+    FilesPutResponse, NotesChangedRequest, OauthSharedClientResponse, OauthTokenRequest, OauthTokenResponse, OwnFile,
+    Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest, SessionPrepareRequest,
+    SyncsChangedRequest,
 };
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -104,8 +108,18 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(10);
 /// How long one look at the extensions' folders waits on them: a folder macOS holds while it asks whether
 /// the node may open it (a development copy linked into ~/Documents) is passed over until it answers.
 const LOOK_WAIT: Duration = Duration::from_secs(3);
-/// How often each extension's credentials are counted from the vault (MB-154's minute).
-const CREDENTIALS_EVERY: Duration = Duration::from_secs(60);
+/// How often each extension's credentials are counted from the vault anyway (MB-154; an hour since VEL-15): a `vault`
+/// frame, the stream coming up and an extension starting each count them at once, so this only catches what they miss.
+/// It's also core's backstop for sealing: each count's `GET /v1/node/vault` has core seal the extension's items this
+/// machine has no seal of yet, by a machine that holds them and is online then (ext_vault.follow, MB-585). So an item
+/// none of its holders was online to seal when the extension came here is sealed within the hour after one is, even
+/// if nothing else changes (velocity, thread 28818 [30062]). Keep it counting every hour, whatever else asks.
+const CREDENTIALS_EVERY: Duration = Duration::from_secs(3600);
+/// How long a re-count waits after what asked for it, so a burst of vault changes is one count of every extension.
+const RECOUNT_SETTLE: Duration = Duration::from_secs(2);
+/// How long an extension that started is waited for to be running, to count its credentials then (VEL-15): one slower
+/// than this is counted at the hour.
+const RUNNING_WAIT: Duration = Duration::from_secs(600);
 /// How long a new version gets to start beside the old one before it's given up (START_WAIT).
 const START_WAIT: Duration = Duration::from_secs(30);
 /// What each extension with `[sessions]` gets to prepare a run: a run never waits longer on one.
@@ -118,6 +132,19 @@ const SLOW_PREPARE: Duration = Duration::from_millis(500);
 const SIGN_IN_KINDS: &[&str] = &["credential.sign_in", "credential.code", "credential.wait"];
 /// How long a sign-in that waits gives its extension: under core's 15 minutes for it (sign_ins.GIVE_UP_WAITING).
 const SIGN_IN_WAIT: Duration = Duration::from_secs(14 * 60);
+
+/// A sign-in link's state that comes back by redirect (MB-816): URL-safe, and too long to guess (core's
+/// sign_ins.STATE).
+fn redirect_state(s: &str) -> bool {
+    (16..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b))
+}
+
+/// The page a sign-in starts at (EXT-156), as core's sign_ins.start_page: an https link with a host, at most 2,048
+/// characters, no spaces or control characters.
+fn start_page(s: &str) -> bool {
+    let host = s.strip_prefix("https://").map(|rest| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    s.len() <= 2048 && host.is_some_and(|h| !h.is_empty()) && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
 
 /// Core's kinds without a dot that an extension's `<id>.<verb>` takes: share_file's `publish` and
 /// `rescan` go to the extension that publishes the dailies folder.
@@ -175,6 +202,23 @@ const CORE_CALLS: &[(&str, &str)] = &[
 /// And the `github` extension's own, by method and whole path (MB-707): the board's GitHub App and short-lived tokens
 /// for its installations, so agents work on GitHub as the App's bot and not as a person. No other extension gets them.
 const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST", "/v1/node/github/token")];
+
+/// And core's posts as the extension's robot member sees them, for one whose permissions say `read = true` (EXT-151;
+/// James, thread 49759 [54148]), GET only: `posts` (those linking pages), `posts/search`, and `threads/{id}/posts`.
+/// The node names the extension to core (`extension=`), over any the extension sent.
+const READ_POSTS: &str = "/v1/node/ext/";
+
+/// Whether a path is one of [`READ_POSTS`]' routes.
+fn reads_posts(path: &str) -> bool {
+    match path.strip_prefix(READ_POSTS) {
+        Some("posts" | "posts/search") => true,
+        Some(rest) => rest
+            .strip_prefix("threads/")
+            .and_then(|t| t.strip_suffix("/posts"))
+            .is_some_and(|t| !t.is_empty() && !t.contains('/')),
+        None => false,
+    }
+}
 
 /// And `GET /v1/node/messages/{id}`, for a post the extension made itself (its `files.publish` with a `post`,
 /// whose answer has the `message_id`, or its `board.post`): just its reactions, so a ✅ on a Resolve marker's post
@@ -359,6 +403,13 @@ pub struct Extensions {
     behaviours: Mutex<BTreeMap<String, Extension>>,
     /// the calls this node hosts and their engine's host (VOICE-16, [`Extensions::start_calls`])
     calls: std::sync::OnceLock<(Arc<crate::calls::Hosted>, Arc<Host>)>,
+    /// the seals of the vault this node keeps, and the journal its uses go in (MB-730, vault_cache.rs)
+    vault_cache: Arc<VaultCache>,
+    journal: Arc<Journal>,
+    /// a count of every extension's credentials wanted soon ([`Extensions::recount`], VEL-15): one waiting at most,
+    /// and what [`Extensions::start`] counts them on
+    recount_ask: mpsc::Sender<()>,
+    recount_asked: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 /// What an extension's settings were when it was started: its config.toml as it was read (None when there
@@ -558,6 +609,10 @@ impl Extensions {
         let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
         let mcp = mcp::Mcp::new(&opts.state_dir);
         let base_kinds = Mutex::new(opts.base_kinds.clone());
+        let journal = Journal::new(&opts.state_dir);
+        let offline = crate::config::vault_offline(Some(&opts.agent_config));
+        let vault_cache = VaultCache::new(&opts.state_dir, journal.clone(), offline);
+        let (recount_ask, recount_asked) = mpsc::channel(1);
         Arc::new(Extensions {
             opts,
             stream,
@@ -596,6 +651,10 @@ impl Extensions {
             moving_settings: AtomicBool::new(false),
             behaviours: Mutex::default(),
             calls: std::sync::OnceLock::new(),
+            vault_cache,
+            journal,
+            recount_ask,
+            recount_asked: Mutex::new(Some(recount_asked)),
         })
     }
 
@@ -700,6 +759,13 @@ impl Extensions {
     /// What `agents.sessions` answers with: the waker's agents ([`crate::wakes::Waker::agent_sessions`]).
     pub fn set_agents(&self, agents: AgentSessions) {
         *self.agents.lock().unwrap() = Some(agents);
+    }
+
+    /// Calls agents here are in now: their panes (keep-awake's working mode counts them: awake/).
+    pub fn calls_going(&self) -> usize {
+        let lives = self.lives.lock().unwrap();
+        let panes: std::collections::HashSet<&String> = lives.values().map(|(_, pane)| pane).collect();
+        panes.len()
     }
 
     /// What agents see of the calls' shares (call_sight.rs): set before [`Extensions::start_calls`].
@@ -1097,11 +1163,22 @@ impl Extensions {
         Some(host)
     }
 
-    /// Starts what's wanted, and keeps up with it every 10 s; counts credentials every minute.
+    /// Starts what's wanted, and keeps up with it every 10 s; counts credentials when asked to
+    /// ([`Extensions::recount`]), as each extension with credentials is running, and every hour.
     pub fn start(self: &Arc<Self>) {
         self.panes.start();
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
         *self.events.lock().unwrap() = Some(tx);
+        if let Some(mut asked) = self.recount_asked.lock().unwrap().take() {
+            let me = self.clone();
+            tokio::spawn(async move {
+                while asked.recv().await.is_some() {
+                    tokio::time::sleep(RECOUNT_SETTLE).await;
+                    while asked.try_recv().is_ok() {} // asked again while it settled: this count is theirs too
+                    me.refresh_credentials().await;
+                }
+            });
+        }
         let me = self.clone();
         tokio::spawn(async move {
             let mut counted = Instant::now() - CREDENTIALS_EVERY;
@@ -1127,6 +1204,30 @@ impl Extensions {
                 if !again.is_empty() {
                     info!("extensions: settings changed: {}", again.join(", "));
                     me.changed.notify_one();
+                }
+            }
+        });
+        // core's notes and syncs (VEL-9): the running extensions told when they change, and each time the stream comes
+        // up for what changed while it was down, so none polls them
+        let (tx, mut changes) = mpsc::unbounded_channel::<Changed>();
+        self.stream.take_changes(tx);
+        let mut up = self.stream.watch_up();
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    c = changes.recv() => match c {
+                        Some(c) => me.tell_changed(&[c]),
+                        None => return,
+                    },
+                    r = up.changed() => {
+                        if r.is_err() {
+                            return;
+                        }
+                        if *up.borrow_and_update() {
+                            me.tell_changed(&[Changed::Notes, Changed::Syncs]);
+                        }
+                    }
                 }
             }
         });
@@ -1201,6 +1302,7 @@ impl Extensions {
                 continue;
             }
             new.start();
+            self.count_once_running(&new);
             match old {
                 None => {
                     self.hosts.lock().unwrap().insert(id.clone(), new.clone());
@@ -1296,6 +1398,7 @@ impl Extensions {
             }
             None => {
                 new.start();
+                self.count_once_running(&new);
                 format!("started {id} {} again", new.manifest.version())
             }
         };
@@ -1877,10 +1980,24 @@ impl Extensions {
         let failed = |message: String| Outcome { status: "failed", message, result: None };
         // one part of a render split across machines (splits.py)
         let part = params.as_object_mut().and_then(|p| p.remove("part"));
-        if let Some(link) = params["file"].as_str().filter(|f| splits::asset_link(f).is_some()).map(str::to_string) {
-            self.patch(&path, json!({"message": "fetching the file from the board"})).await;
-            match self.fetch(&link, &host).await {
-                Ok(local) => params["file"] = json!(local),
+        // its board files, each with the access of whoever asked for the job (board_files.rs, MB-817)
+        let links = board_files::links(host.manifest.command(&kind).and_then(|c| c.params_schema()).as_ref(), &params);
+        if !links.is_empty() {
+            let what = match links.len() {
+                1 => "fetching the file from the board".to_string(),
+                n => format!("fetching {n} files from the board"),
+            };
+            self.patch(&path, json!({"message": what})).await;
+            // Blender's .zip is a .blend and its textures; anything else's is a file like any other
+            let unpack = splits::UNPACKS.contains(&kind.as_str());
+            match self.fetch(cmd.id, &links, &host, unpack).await {
+                Ok(paths) => {
+                    for (l, local) in links.iter().zip(paths) {
+                        if let Some(v) = params.pointer_mut(&l.pointer) {
+                            *v = json!(local);
+                        }
+                    }
+                }
                 Err(e) => return failed(format!("{e:#}")),
             }
         }
@@ -1995,18 +2112,61 @@ impl Extensions {
         }
     }
 
-    /// A board file a job names (`pointman://asset/<id>`), fetched into its extension's folder.
-    async fn fetch(&self, link: &str, host: &Host) -> anyhow::Result<PathBuf> {
+    /// The board files a job names (board_files.rs), each fetched into its extension's folder, in `links`' order. Core
+    /// is asked for every one through the job (`/v1/node/requests/{job}/assets/{id}`), so it's the access of the member
+    /// who asked for it, never the node's, and a file already in the folder is asked for too (MB-817). Any it refuses
+    /// fails the job, saying which, before anything is downloaded; so do a `?v=` that names none of the file's versions
+    /// and too little room for what isn't here yet.
+    async fn fetch(
+        &self,
+        job: i64,
+        links: &[board_files::Link],
+        host: &Host,
+        unpack: bool,
+    ) -> anyhow::Result<Vec<PathBuf>> {
         let files = self.files.lock().unwrap().clone();
         let Some(files) = files else { anyhow::bail!("this node can't fetch board files yet") };
-        let Some((id, query)) = splits::asset_link(link) else { anyhow::bail!("{link} isn't a board file") };
-        let (status, asset) =
-            self.core("GET", &format!("/v1/node/assets/{id}"), Map::new(), None).await.map_err(anyhow::Error::msg)?;
-        if status >= 400 {
-            let why = asset["detail"].as_str().map(str::to_string).unwrap_or_else(|| asset.to_string());
-            anyhow::bail!("couldn't get board file {id} ({status}): {why}");
+        let mut assets = Vec::with_capacity(links.len());
+        for l in links {
+            let Some((id, query)) = splits::asset_link(&l.link) else { anyhow::bail!("{} isn't a board file", l.link) };
+            let at = format!("/v1/node/requests/{job}/assets/{id}");
+            let (status, asset) = self.core("GET", &at, Map::new(), None).await.map_err(anyhow::Error::msg)?;
+            if status >= 400 {
+                let why = asset["error"]["message"]
+                    .as_str()
+                    .or_else(|| asset["detail"].as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| asset.to_string());
+                anyhow::bail!("couldn't get board file {} ({status}): {why}", l.link);
+            }
+            assets.push((asset, query));
         }
-        splits::fetch(files.as_ref(), &asset, &query, &host.state_dir).await
+        // room on the disk for what isn't in the folder yet, each file once
+        let mut need = HashMap::new();
+        for (l, (asset, query)) in links.iter().zip(&assets) {
+            // a pin to no version of it, or one with no original, fails here, before anything is downloaded
+            let (sha, size) = splits::to_fetch(asset, query, &host.state_dir)
+                .map_err(|e| anyhow::anyhow!("couldn't get board file {}: {e:#}", l.link))?;
+            need.insert(sha, size);
+        }
+        let need: u64 = need.values().sum();
+        if need > 0 {
+            let dir = host.state_dir.join("files");
+            std::fs::create_dir_all(&dir).map_err(|e| anyhow::anyhow!("making {}: {e}", dir.display()))?;
+            let free = crate::health::disk::free(&dir).map_err(anyhow::Error::msg)?;
+            if need > free {
+                anyhow::bail!(
+                    "its board files need {} MB on this node's disk and {} MB is free: make room, or run it on another machine",
+                    need.div_ceil(1 << 20),
+                    free >> 20
+                );
+            }
+        }
+        let mut paths = Vec::with_capacity(assets.len());
+        for (asset, query) in &assets {
+            paths.push(splits::fetch(files.as_ref(), asset, query, &host.state_dir, unpack).await?);
+        }
+        Ok(paths)
     }
 
     /// `render.join`: a split render's parts as one video, published as the render's file.
@@ -2323,9 +2483,34 @@ impl Extensions {
         if label.is_some() && value.is_none() {
             return Err(format!("no vault item {name} sealed for this machine"));
         }
+        let fields = value.as_deref().map(|record| key_fields(spec, record.as_bytes())).transpose();
+        if let Some(env) = fields.map_err(|why| format!("the client's vault key {name}: {why}"))?.flatten() {
+            return Ok(env);
+        }
+        // A seal opens to the vault's record, {"kind":"env","vars":{…}}: the client gets the key inside it.
+        let value = value
+            .map(|record| crate::mcp_records::value_of(&name, record.as_bytes()))
+            .transpose()
+            .map_err(|why| format!("the client's vault key {name}: {why}"))?;
         spec.apply_client_key(&home_root, handle, value.as_deref())
             // Never return an adapter error that could include the value it was handed.
             .map_err(|_| "the client's vault key could not be delivered".to_string())
+    }
+
+    /// Core's notes or syncs changed (VEL-9): every running extension is told, and reads them again if it reads them
+    /// (one that doesn't skips the notification). One that starts later reads them as it starts.
+    fn tell_changed(&self, what: &[Changed]) {
+        for host in self.running() {
+            for c in what {
+                let sent = match c {
+                    Changed::Notes => host.notify(&NotesChangedRequest::default()),
+                    Changed::Syncs => host.notify(&SyncsChangedRequest::default()),
+                };
+                if let Err(e) = sent {
+                    debug!("{} wasn't told core's {c:?} changed: {e}", host.id);
+                }
+            }
+        }
     }
 
     /// Tells them how a run ended, with its account's limits as Claude Code last reported them.
@@ -2366,6 +2551,26 @@ impl Extensions {
             .unwrap_or_default())
     }
 
+    /// Counts every extension's credentials soon (VEL-15): asks made within [`RECOUNT_SETTLE`] of each other are one
+    /// count, and one made while a count is going gets another after it. Never waits.
+    pub fn recount(&self) {
+        let _ = self.recount_ask.try_send(()); // full: a count is asked for already
+    }
+
+    /// Counts every extension's credentials once `host` is running (VEL-15), not at the hour: the count passes over
+    /// one still starting, and a start returns before it's running (a Python extension on a loaded Mac takes seconds).
+    fn count_once_running(self: &Arc<Self>, host: &Arc<Host>) {
+        if host.manifest.credentials.is_empty() {
+            return;
+        }
+        let (me, host) = (self.clone(), host.clone());
+        tokio::spawn(async move {
+            if host.wait_ready(RUNNING_WAIT).await {
+                me.recount();
+            }
+        });
+    }
+
     /// Counts each extension's credentials (MB-154): how many of the vault's items this machine
     /// holds match each form's `item`.
     pub async fn refresh_credentials(&self) {
@@ -2386,15 +2591,7 @@ impl Extensions {
                 .manifest
                 .credentials
                 .iter()
-                .map(|c| {
-                    let n = match c.item.strip_suffix("{label}") {
-                        Some(prefix) => {
-                            names.iter().filter(|n| n.starts_with(prefix) && n.len() > prefix.len()).count()
-                        }
-                        None => names.iter().filter(|n| **n == c.item).count(),
-                    };
-                    (c.id.clone(), n as u32)
-                })
+                .map(|c| (c.id.clone(), names.iter().filter(|n| c.counts(n)).count() as u32))
                 .collect();
             self.have.lock().unwrap().insert(host.id.clone(), counts);
         }
@@ -2419,43 +2616,168 @@ impl Extensions {
                     if form_id.is_empty() { "that" } else { form_id }
                 )
             })?;
-        let label = label.unwrap_or("").trim().to_lowercase();
-        let labelled = form.item.contains("{label}");
-        let label_ok = |l: &str| {
-            (1..=32).contains(&l.len())
-                && l.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-                && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
-        };
-        if labelled && !label_ok(&label) {
-            return Err("a label: lowercase letters, digits, . _ -".into());
-        }
-        let item = if labelled { form.item.replace("{label}", &label) } else { form.item.clone() };
+        let item = form.name(label.unwrap_or(""))?;
         Ok((host, form, item))
     }
 
-    /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
+    /// Core's shared OAuth client for a provider (MB-841, `GET /v1/node/oauth/{provider}/client`): None on a 404, when
+    /// this core has none (a self-hosted core). Any other answer refuses, never falls back to core's own callback.
+    async fn shared_client(&self, provider: &str) -> Result<Option<OauthSharedClientResponse>, Refusal> {
+        if !provider_name(provider) {
+            return Err(format!("{provider:?} isn't a provider: lowercase letters, digits and _").into());
+        }
+        let path = format!("/v1/node/oauth/{provider}/client");
+        let (status, body) = self.core("GET", &path, Map::new(), None).await?;
+        match status {
+            200 => {
+                let text = |k: &str| body.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+                let redirect_uri = text("redirect_uri").filter(|u| u.starts_with("https://"));
+                let (Some(client_id), Some(redirect_uri)) = (text("client_id"), redirect_uri) else {
+                    let why = format!("core's shared {provider} client has no client_id or https redirect_uri");
+                    return Err(why.into());
+                };
+                Ok(Some(OauthSharedClientResponse { shared: true, client_id, redirect_uri, ..Default::default() }))
+            }
+            404 => Ok(None),
+            _ => Err(core_refusal(status, &body)),
+        }
+    }
+
+    /// `oauth.shared_client` (MB-841): the provider's shared client, or `shared` false when core has none.
+    async fn oauth_shared_client(&self, manifest: &Manifest, provider: &str) -> Result<Reply, Refusal> {
+        shared_provider(manifest, provider)?;
+        Ok(Reply::OauthSharedClient(self.shared_client(provider).await?.unwrap_or_default()))
+    }
+
+    /// `oauth.token` (MB-841): a code exchanged, or a refresh token refreshed, with the provider's shared client,
+    /// through core (`POST /v1/node/oauth/{provider}/token`), which the cloud answers with the provider's own answer.
+    /// Core's refusal comes back with its code. Nothing here logs the code, verifier or tokens.
+    async fn oauth_token(&self, manifest: &Manifest, r: OauthTokenRequest) -> Result<Reply, Refusal> {
+        use wire::oauth_token_request::Grant;
+        let provider = r.provider.as_str();
+        shared_provider(manifest, provider)?;
+        let (body, did) = match &r.grant {
+            Some(Grant::Code(c)) => {
+                if c.code.is_empty() || c.verifier.is_empty() || !c.redirect_uri.starts_with("https://") {
+                    return Err("oauth.token's code needs its code, verifier and https redirect_uri".into());
+                }
+                let (code, verifier, redirect_uri) = (&c.code, &c.verifier, &c.redirect_uri);
+                let body = json!({"grant": "code", "code": code, "verifier": verifier, "redirect_uri": redirect_uri});
+                (body, "exchanged a code")
+            }
+            Some(Grant::RefreshToken(t)) if !t.is_empty() => {
+                (json!({"grant": "refresh", "refresh_token": t}), "refreshed a token")
+            }
+            _ => return Err("oauth.token needs a code or a refresh_token".into()),
+        };
+        let path = format!("/v1/node/oauth/{provider}/token");
+        let (status, got) = self.core("POST", &path, Map::new(), Some(body)).await?;
+        if status != 200 {
+            return Err(core_refusal(status, &got));
+        }
+        let text = |k: &str| got.get(k).and_then(Value::as_str).map(str::to_string);
+        let access_token = text("access_token").filter(|t| !t.is_empty());
+        let access_token = access_token.ok_or_else(|| format!("core's {provider} token answer has no access_token"))?;
+        info!("extension {} {did} with the shared {provider} client, through core", manifest.id());
+        Ok(Reply::OauthToken(OauthTokenResponse {
+            access_token,
+            expires_in: got.get("expires_in").and_then(Value::as_i64).unwrap_or(0),
+            token_type: text("token_type").unwrap_or_default(),
+            scope: text("scope").unwrap_or_default(),
+            refresh_token: text("refresh_token"),
+            id_token: text("id_token"),
+            ..Default::default()
+        }))
+    }
+
+    /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py), or one of its
+    /// panes to sign in in (EXT-156).
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
         let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
+        // the page the person typed in the form's Sign-in page row (EXT-156): https only, as core checked it
+        let start = p.start.clone().filter(|s| !s.is_empty());
+        if let Some(s) = start.as_deref() {
+            if !start_page(s) {
+                return Err("start: the sign-in page's https link".into());
+            }
+        }
+        let mut redirect_uri = self.redirect_or_refuse()?;
+        // a form with a shared client comes back to the shared client's redirect_uri (the cloud's callback, which
+        // routes it to this core) when core has one; core's own on a 404 (a self-hosted core); refused on anything else
+        // (MB-841)
+        if let Some(provider) = form.shared_client.as_deref() {
+            let shared = self.shared_client(provider).await;
+            if let Some(shared) = shared.map_err(|e| format!("the shared {provider} client: {}", e.message))? {
+                redirect_uri = shared.redirect_uri;
+            }
+        }
         let person = Some(p.person.name.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
             label: p.label.as_deref().unwrap_or("").to_lowercase(),
             person: person.into(),
             session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
+            // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816), or the
+            // shared client's (MB-841)
+            redirect_uri,
+            start,
             ..Default::default()
         };
         let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
+        let name = &host.manifest.extension.name;
+        // one that signs in in a pane of its own (EXT-156): the apps open it beside the form, and Save sends the code
+        // "save". Only one of its own panes, and nothing to open or paste besides.
+        if let Some(pane) = got.pane.as_option() {
+            if got.waits || got.state.as_deref().is_some_and(|s| !s.is_empty()) {
+                return Err(format!("{name} said its sign-in is in a pane and also waits or comes back by redirect"));
+            }
+            if host.manifest.pane(&pane.open).is_none() {
+                return Err(format!(
+                    "{name} gave the pane {:?} to sign in in, which isn't one of its panes",
+                    pane.open
+                ));
+            }
+            let said = "Sign in in the pane, then tap Save.";
+            let prompt: String =
+                got.prompt.as_deref().filter(|p| !p.is_empty()).unwrap_or(said).chars().take(200).collect();
+            let out = CredentialSignInResult {
+                prompt,
+                secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(),
+                pane: crate::types::pointman::v1::sign_in::Pane {
+                    open: pane.open.clone(),
+                    target: pane.target.clone(),
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            };
+            return Ok((format!("Sign in in {name}'s pane for {item}"), jobparams::value(&out)));
+        }
         let url = Some(got.url.as_str()).filter(|u| u.starts_with("https://"));
-        let url = url.ok_or_else(|| format!("{} didn't give a sign-in link", host.manifest.extension.name))?;
-        let prompt: String = got
-            .prompt
-            .as_deref()
-            .unwrap_or("Sign in, then paste the code the page shows.")
-            .chars()
-            .take(200)
-            .collect();
-        let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), ..Default::default() };
+        let url = url.ok_or_else(|| format!("{name} didn't give a sign-in link"))?;
+        // one that comes back by redirect (MB-816): its state goes up in the result, which core takes out and keeps
+        // in memory, so the code the redirect brings finds this sign-in. Nothing to paste.
+        let state = got.state.as_deref().filter(|s| !s.is_empty());
+        if let Some(s) = state {
+            if got.waits {
+                return Err(format!("{name} said its sign-in both waits and comes back by redirect"));
+            }
+            if !redirect_state(s) {
+                return Err(format!("{name} gave a state that isn't 16 to 128 URL-safe characters"));
+            }
+        }
+        let said = if state.is_some() {
+            "Sign in on the page that opens: it finishes by itself."
+        } else {
+            "Sign in, then paste the code the page shows."
+        };
+        let prompt: String = got.prompt.as_deref().unwrap_or(said).chars().take(200).collect();
+        let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), state: state.map(str::to_string), ..Default::default() };
+        if let Some(s) = state {
+            // people get core's go link; the provider's goes up beside the state, for core to keep in memory (MB-820)
+            (out.url, out.provider_url) = (self.go_link(s)?, Some(url.to_string()));
+        }
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
         if got.waits {
             let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
@@ -2508,7 +2830,18 @@ impl Extensions {
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
-        Ok((message, jobparams::value(&CredentialCodeResult { secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), version, ..Default::default() })))
+        // its line for the person about what it kept (EXT-156: a session cut down to its site's to fit the vault)
+        let note =
+            got.note.as_deref().map(|n| n.trim().chars().take(300).collect::<String>()).filter(|n| !n.is_empty());
+        Ok((
+            message,
+            jobparams::value(&CredentialCodeResult {
+                secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(),
+                version,
+                note,
+                ..Default::default()
+            }),
+        ))
     }
 
     /// A signed-in value into the vault: core makes the sign-in's one version, this node seals it to every machine
@@ -2564,17 +2897,52 @@ impl Extensions {
             ));
         }
         let key = self.vault.key().map_err(|e| format!("{}'s key for secrets: {e}", self.opts.machine))?;
-        let mut q = Map::new();
-        q.insert("machine".into(), json!(self.opts.machine));
         // Existing extension-owned credentials keep their namespaced path. Ordinary named
         // items carry the actual caller and need its robot's explicit grant in core.
-        if !legacy_vault_item(name) {
+        let named = !legacy_vault_item(name);
+        let caller = if named { "robot" } else { "node" };
+        // the seal this node keeps of it, if core's grant still holds as far as it knows (MB-730)
+        let owner = self.vault_owner(&key);
+        let held = match self.vault_cache.lookup(&owner, name, extension, caller) {
+            Lookup::Hit(k) => match pointman_vault::unseal(&k.sealed, &key, k.secret) {
+                Ok(bytes) => match self.vault_cache.used(&k) {
+                    Ok(()) => return String::from_utf8(bytes).map(Some).map_err(|_| format!("{name} isn't text")),
+                    Err(e) => {
+                        debug!("vault cache: {name} from core this time ({e})");
+                        None
+                    }
+                },
+                Err(_) => {
+                    self.vault_cache.forget(name, extension, caller);
+                    None
+                }
+            },
+            Lookup::Held(why) => Some(why),
+            Lookup::Miss => None,
+        };
+        let mut q = Map::new();
+        q.insert("machine".into(), json!(self.opts.machine));
+        if named {
             q.insert("extension".into(), json!(extension));
         }
         let path = format!("/v1/node/vault/{}", name);
-        let (status, got) = self.core("GET", &path, q, None).await?;
+        let asked = self.vault_cache.now();
+        let (status, got) = match self.core("GET", &path, q, None).await {
+            Ok(answer) => answer,
+            Err(_) if held.is_some() && !self.stream.is_up() => {
+                return Err(format!(
+                    "core is unreachable and {name} needs a fresh check: {}",
+                    held.unwrap_or_default()
+                ))
+            }
+            Err(e) => return Err(e),
+        };
         if status == 404 {
             return Ok(None);
+        }
+        if status == 403 {
+            // no grant now: what's kept of this one goes (a 401, the node's token, empties it all: follow_vault)
+            self.vault_cache.forget(name, extension, caller);
         }
         if status >= 300 {
             return Err(format!("core answered {status} for {name}"));
@@ -2585,8 +2953,155 @@ impl Extensions {
             .ok_or_else(|| format!("core didn't say which version of {name} its seal is for"))?;
         let sealed = got.get("sealed").and_then(Value::as_str).ok_or_else(|| format!("core gave no seal of {name}"))?;
         let bytes = pointman_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
-        String::from_utf8(bytes).map(Some).map_err(|_| format!("{name} isn't text"))
+        let value = String::from_utf8(bytes).map_err(|_| format!("{name} isn't text"))?;
+        // only what core marks may be kept (shipwright's condition 2)
+        if got.get("cacheable").and_then(Value::as_bool) == Some(true) {
+            let k = Kept {
+                name: name.to_string(),
+                extension: extension.to_string(),
+                caller: caller.to_string(),
+                secret,
+                version: got.get("version").and_then(Value::as_i64),
+                sealed: sealed.to_string(),
+                fetched_at: asked,
+            };
+            self.vault_cache.keep(&owner, &k);
+        }
+        Ok(Some(value))
     }
+
+    /// Whom the kept seals are for: this machine's key and the node's token, so a new one of either empties the cache
+    /// (shipwright's condition 7). vault_cache.rs keeps only a hash of it.
+    fn vault_owner(&self, key: &pointman_vault::MachineKey) -> String {
+        let token = self.core.lock().unwrap().as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
+        format!("{}\n{token}", key.public_key())
+    }
+
+    /// What's kept of the vault, checked with core (POST /v1/node/vault/sync): the stale deleted, the rest used again.
+    /// False when core didn't answer, so it's asked again.
+    async fn sync_vault(&self) -> bool {
+        let (asked, held) = self.vault_cache.held();
+        for part in held.chunks(512) {
+            let list: Vec<Value> = part
+                .iter()
+                .map(|k| {
+                    let extension = (k.caller == "robot").then_some(&k.extension);
+                    json!({"name": k.name, "secret": k.secret, "extension": extension})
+                })
+                .collect();
+            let body = json!({"machine": self.opts.machine, "held": list});
+            let got = match self.core("POST", "/v1/node/vault/sync", Map::new(), Some(body)).await {
+                Ok((200, got)) => got,
+                // the route refuses only the node itself (not a node's token, another machine's): nothing kept is used
+                Ok((status @ (401 | 403), _)) => {
+                    warn!("vault cache: core answered {status} to a sync; every kept seal is deleted");
+                    self.vault_cache.refused();
+                    return false;
+                }
+                Ok((status, _)) => {
+                    warn!("vault cache: core answered {status} to a sync; what's kept isn't used until it answers");
+                    return false;
+                }
+                Err(e) => {
+                    debug!("vault cache: no sync ({e})");
+                    return false;
+                }
+            };
+            let stale: Vec<(String, Option<String>, i64)> = got
+                .get("stale")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| {
+                            Some((
+                                s.get("name")?.as_str()?.to_string(),
+                                s.get("extension").and_then(Value::as_str).map(str::to_string),
+                                s.get("secret")?.as_i64()?,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (name, _, _) in &stale {
+                info!("vault cache: {name} is stale, as core says; it's deleted");
+            }
+            self.vault_cache.synced(asked, part, &stale);
+        }
+        true
+    }
+
+    /// Keeps what's kept of the vault in step with core (MB-730): a `vault` frame stops every use of it as the stream
+    /// reads it, and a sync follows; the stream coming up does the same, and it going down starts the offline limit.
+    /// Core refusing the node's token deletes everything kept at once. A sync that fails is tried again a minute later.
+    /// Uses go to the journal, which this sends to core too. Ends when `stop` turns true.
+    pub fn follow_vault(self: &Arc<Self>, stop: watch::Receiver<bool>) {
+        let nudge = Arc::new(tokio::sync::Notify::new());
+        {
+            let (cache, nudge, recount) = (self.vault_cache.clone(), nudge.clone(), self.recount_ask.clone());
+            self.stream.on_vault_frames(Arc::new(move || {
+                cache.changed();
+                nudge.notify_one();
+                let _ = recount.try_send(()); // what's held may have changed: the credentials are counted again (VEL-15)
+            }));
+            let cache = self.vault_cache.clone();
+            self.stream.on_refused(Arc::new(move || cache.refused()));
+        }
+        self.journal.follow(self.stream.clone(), self.opts.machine.clone(), stop.clone());
+        let x = self.clone();
+        tokio::spawn(async move {
+            let mut stop = stop;
+            let mut up = x.stream.watch_up();
+            up.mark_changed();
+            loop {
+                tokio::select! {
+                    _ = stop.wait_for(|s| *s) => break,
+                    () = nudge.notified() => {}
+                    Ok(()) = up.changed() => {
+                        if *up.borrow_and_update() {
+                            x.vault_cache.up();
+                            x.recount(); // a frame sent while it was down is lost: count again (VEL-15)
+                        } else {
+                            x.vault_cache.down();
+                            continue;
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_secs(60)) => {}
+                }
+                if x.stream.is_up() && x.vault_cache.owed() {
+                    x.sync_vault().await;
+                }
+            }
+        });
+    }
+}
+
+/// A client key's record that sets several values, as a form with fields seals them (MB-912), for its run's environment
+/// (AGC-88): only a key given by env takes them, the key's own env among them, and otherwise only names the client lists
+/// in api_keys, so a record never sets PATH or what keeps a run apart. None for a record of one value, which goes in the
+/// key's own env name. Errors hold no value.
+fn key_fields(
+    spec: &dyn crate::clientspec::ClientSpec,
+    record: &[u8],
+) -> Result<Option<Vec<(String, String)>>, String> {
+    let Ok(vars) = pointman_vault::environment(record) else { return Ok(None) };
+    if vars.len() < 2 {
+        return Ok(None);
+    }
+    let Some(env) = spec.client_key().and_then(|k| k.env.as_deref()) else {
+        return Err("it holds several values, and only a key given by env takes them".into());
+    };
+    if !vars.iter().any(|(name, _)| name == env) {
+        return Err(format!("it doesn't set {env}, the client's key"));
+    }
+    for (name, value) in &vars {
+        if name != env && !spec.api_keys().contains(name) {
+            return Err(format!("it sets {name}, which isn't one of the client's api_keys"));
+        }
+        if value.trim().is_empty() || value.contains(['\n', '\r', '\0']) {
+            return Err(format!("its {name} is empty or has a line break in it"));
+        }
+    }
+    Ok(Some(vars))
 }
 
 /// Check the manifest read from the selected installed release, rather than trusting a cached spec
@@ -2616,7 +3131,8 @@ fn validate_client_key(dir: &Path, state: &Path, client: &str, name: &str) -> Re
     Ok(())
 }
 
-/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault.
+/// A key label a session hook may name (EXT-113): the part after `<client>.key.` in the vault, and so the only labels a
+/// fixed credential item takes (`/grok add work`, EXT-115).
 fn valid_key_label(l: &str) -> bool {
     (1..=32).contains(&l.len())
         && l.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -2714,7 +3230,7 @@ impl crate::runs::Hooks for Extensions {
 }
 
 impl NodeMethods for Extensions {
-    fn answer<'a>(&'a self, manifest: &'a Manifest, call: Call) -> BoxFuture<'a, Result<Reply, String>> {
+    fn answer<'a>(&'a self, manifest: &'a Manifest, call: Call) -> BoxFuture<'a, Result<Reply, Refusal>> {
         Box::pin(async move {
             let id = manifest.id();
             match call {
@@ -2724,7 +3240,7 @@ impl NodeMethods for Extensions {
                     let prefix = r.prefix;
                     if !manifest.lists_secrets(&prefix) {
                         let may: Vec<String> = manifest.secret_prefixes().iter().map(|p| format!("\"{p}\"")).collect();
-                        return Err(format!("secret.list takes a prefix {id} may list: {}", may.join(", ")));
+                        return Err(format!("secret.list takes a prefix {id} may list: {}", may.join(", ")).into());
                     }
                     let mut names: Vec<String> =
                         self.vault_names(&prefix).await?.into_iter().filter(|n| manifest.allows_secret(n)).collect();
@@ -2735,7 +3251,7 @@ impl NodeMethods for Extensions {
                 Call::SecretGet(r) => {
                     let name = r.secret.name.clone();
                     if !manifest.allows_secret(&name) {
-                        return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
+                        return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions").into());
                     }
                     let value = self.open_secret(&name, id, manifest.installed_release).await?;
                     info!("extension {id} used the secret {name}");
@@ -2752,14 +3268,15 @@ impl NodeMethods for Extensions {
                     }
                     Ok(Reply::FilesPublish(published_as_reply(&published)))
                 }
-                Call::FilesPut(r) => self.own_file_put(id, r).await,
-                Call::FilesList(r) => self.own_file_list(id, r).await,
-                Call::FilesGet(r) => self.own_file_get(id, r).await,
+                Call::FilesPut(r) => Ok(self.own_file_put(id, r).await?),
+                Call::FilesList(r) => Ok(self.own_file_list(id, r).await?),
+                Call::FilesGet(r) => Ok(self.own_file_get(id, r).await?),
                 Call::AgentsSessions(_) => {
                     if !manifest.permissions.agents {
                         return Err(format!(
                             "{id} may not list this node's agents: its permissions have no agents = true"
-                        ));
+                        )
+                        .into());
                     }
                     let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
                     // each agent with both halves: the ids it lacks asked for first, a few seconds at most; one still
@@ -2778,13 +3295,15 @@ impl NodeMethods for Extensions {
                     if !manifest.permissions.agents {
                         return Err(format!(
                             "{id} may not have agents join calls: its permissions have no agents = true"
-                        ));
+                        )
+                        .into());
                     }
-                    self.live_call(id, call).await
+                    Ok(self.live_call(id, call).await?)
                 }
                 Call::BoardPost(r) => {
                     if !manifest.permissions.post {
-                        return Err(format!("{id} may not post on the board: its permissions have no post = true"));
+                        let why = format!("{id} may not post on the board: its permissions have no post = true");
+                        return Err(why.into());
                     }
                     let thread = wire::thread_number(&r.thread)
                         .ok_or("board.post needs the thread to post in (thr_<number>)")?;
@@ -2795,7 +3314,7 @@ impl NodeMethods for Extensions {
                         return Err("board.post posts text, never a slash command".into());
                     }
                     if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
-                        return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}"));
+                        return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}").into());
                     }
                     if r.side_of.as_option().is_some_and(|p| wire::post_number(p).is_none()) {
                         return Err("board.post's side_of is the post whose side thread it's in (post_<number>)".into());
@@ -2827,11 +3346,16 @@ impl NodeMethods for Extensions {
                         };
                         return Ok(core_reply(status, &body));
                     }
-                    let ok = (CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
+                    let reads = m == "GET" && reads_posts(path) && !path.contains("..");
+                    if reads && !manifest.permissions.read {
+                        return Err(format!("{id} may not read posts: its permissions have no read = true").into());
+                    }
+                    let ok = (reads
+                        || CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
                         || (id == "github" && GITHUB_CALLS.iter().any(|(cm, p)| *cm == m && path == *p)))
                         && !path.contains("..");
                     if !ok {
-                        return Err(format!("{id} may not call {m} {path} on core"));
+                        return Err(format!("{id} may not call {m} {path} on core").into());
                     }
                     let body = r.body.as_option().map(wire::from_value);
                     let (status, body) = if r.gzip {
@@ -2847,18 +3371,36 @@ impl NodeMethods for Extensions {
                             _ => None,
                         });
                         let mut query = query.take().unwrap_or_default();
+                        // a key the path repeats (`link=a&link=b`) goes to core as every value, as a list in
+                        // `query` does, not as the last
+                        let mut in_path = Map::new();
                         for pair in query_string.split('&').filter(|x| !x.is_empty()) {
                             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                            query.insert(unescape(k), json!(unescape(v)));
+                            let (k, v) = (unescape(k), json!(unescape(v)));
+                            let all = match in_path.remove(&k) {
+                                None => v,
+                                Some(Value::Array(mut all)) => {
+                                    all.push(v);
+                                    Value::Array(all)
+                                }
+                                Some(first) => Value::Array(vec![first, v]),
+                            };
+                            in_path.insert(k, all);
+                        }
+                        query.extend(in_path);
+                        if reads {
+                            query.insert("extension".into(), json!(id));
                         }
                         self.core(&m, path, query, body).await?
                     };
                     Ok(core_reply(status, &body))
                 }
                 call @ (Call::OauthLoad(_) | Call::OauthSave(_) | Call::OauthPeople(_)) if manifest.mcp.is_some() => {
-                    self.oauth(manifest, call).await
+                    Ok(self.oauth(manifest, call).await?)
                 }
-                other => Err(format!("no method {}", other.method())),
+                Call::OauthSharedClient(r) => self.oauth_shared_client(manifest, &r.provider).await,
+                Call::OauthToken(r) => self.oauth_token(manifest, r).await,
+                other => Err(format!("no method {}", other.method()).into()),
             }
         })
     }
@@ -2884,6 +3426,31 @@ fn core_reply(status: u16, body: &Value) -> Reply {
         body: Some(wire::to_value(body)).into(),
         ..Default::default()
     })
+}
+
+/// An `oauth.*` call for a provider none of its sign-in forms names as `shared_client` is refused before core is asked
+/// (MB-841).
+fn shared_provider(manifest: &Manifest, provider: &str) -> Result<(), Refusal> {
+    if manifest.shares_client(provider) {
+        return Ok(());
+    }
+    let id = manifest.id();
+    let why = format!("{id} may not use a shared {provider:?} client: none of its sign-in forms names it");
+    Err(why.into())
+}
+
+/// A provider as a form's `shared_client` names it, and core's routes take it: `google`.
+fn provider_name(p: &str) -> bool {
+    (1..=32).contains(&p.len())
+        && p.starts_with(|c: char| c.is_ascii_lowercase())
+        && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Core's refusal as an extension gets it (MB-841): what core said, and its error's code kept (`invalid_grant`,
+/// `upstream`, `not_yours`), so the extension can tell signing in again from trying later.
+fn core_refusal(status: u16, body: &Value) -> Refusal {
+    let code = body["error"]["code"].as_str().filter(|c| host::is_code(c)).map(str::to_string);
+    Refusal { message: core_said(status, body), code }
 }
 
 /// What core said was wrong in an answer that wasn't what was asked for.
@@ -3054,6 +3621,7 @@ mod tests {
 
     /// MB-708 (James, thread 8446 [27013]): each extension's `[sessions] path` folders go first on a run's PATH, by
     /// extension id, and only real folders inside its own state folder; with none, PATH is left as it is.
+    #[cfg(unix)]
     #[test]
     fn an_extensions_own_folders_go_first_on_a_runs_path() {
         let root = std::env::temp_dir().join(format!("mbn-session-path-{}", std::process::id()));
@@ -3156,6 +3724,11 @@ env = "VAULT_FIXTURE_KEY"
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// What a client's key form seals: the vault's record, as the apps make it, not the bare value.
+    fn key_record(name: &str, value: &str) -> Vec<u8> {
+        json!({"kind": "env", "vars": {name: value}}).to_string().into_bytes()
+    }
+
     struct ResidentKey<'a>(&'a crate::clientmanifest::ManifestClient);
 
     impl crate::clientspec::ClientSpec for ResidentKey<'_> {
@@ -3200,7 +3773,10 @@ env = "VAULT_FIXTURE_KEY"
         assert!(error.contains("resident"));
         assert!(rx.try_recv().is_err(), "resident key delivery must fail before reading the vault");
         let key = x.vault.key().unwrap();
-        let sealed = pointman_vault::seal(b"fixture-key-never-in-errors", &key.public_key(), 17, false).unwrap();
+        let record = key_record("vaulttoy.key", "fixture-key-never-in-errors");
+        let sealed = pointman_vault::seal(&record, &key.public_key(), 17, false).unwrap();
+        // Not a record: the run must not start with it, and the error must not hold it.
+        let bare = pointman_vault::seal(b"fixture-key-never-in-errors", &key.public_key(), 17, false).unwrap();
         for (id, spec) in [
             ("vaulttoy", &toy as &dyn crate::clientspec::ClientSpec),
             ("vaultother", &other as &dyn crate::clientspec::ClientSpec),
@@ -3212,6 +3788,7 @@ env = "VAULT_FIXTURE_KEY"
                 (500, json!({"detail": "fixture-key-never-in-errors"}), None),
                 (200, json!({"secret": 17, "sealed": "fixture-key-never-in-errors"}), None),
                 (200, json!({"sealed": sealed}), None),
+                (200, json!({"secret": 17, "sealed": bare}), None),
             ] {
                 let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene", None));
                 let answer = async {
@@ -3255,7 +3832,8 @@ env = "VAULT_FIXTURE_KEY"
         let toy = key_client(&dir, "vaulttoy");
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
-        let sealed = pointman_vault::seal(b"labelled-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        let record = key_record("vaulttoy.key.work", "labelled-fixture-key");
+        let sealed = pointman_vault::seal(&record, &x.vault.key().unwrap().public_key(), 17, false).unwrap();
         for (status, body) in [(200, json!({"secret": 17, "sealed": sealed})), (404, json!({"detail": "none"}))] {
             let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&toy, "labelled", Some("work")));
             let answer = async {
@@ -3271,6 +3849,54 @@ env = "VAULT_FIXTURE_KEY"
             } else {
                 let error = got.unwrap_err();
                 assert!(error.contains("vaulttoy.key.work"), "{error}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_client_key_with_fields_gives_the_run_each_one_its_client_takes() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-fields-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        key_client(&dir, "vaultform");
+        let file = dir.join("ext/vaultform/0.1.0/extension.toml");
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace(r#"["VAULT_FIXTURE_KEY"]"#, r#"["VAULT_FIXTURE_URL", "VAULT_FIXTURE_ORG"]"#);
+        std::fs::write(&file, &text).unwrap();
+        let form = crate::clientmanifest::ManifestClient::new(&dir.join("ext"), &text).unwrap();
+        let x = demo_node(&dir, "/nowhere/python3");
+        let mut rx = x.stream.connect_for_test();
+        let key = x.vault.key().unwrap().public_key();
+        let seal = |vars: Value| {
+            let record = json!({"kind": "env", "vars": vars}).to_string();
+            pointman_vault::seal(record.as_bytes(), &key, 17, false).unwrap()
+        };
+        let both = seal(json!({"VAULT_FIXTURE_URL": "https://h.example/r", "VAULT_FIXTURE_KEY": "fields-fixture-key"}));
+        // A name the client doesn't take never reaches the run's environment, nor does the value beside it; nor does a
+        // record without the key, or with a value of only spaces.
+        let stray = seal(json!({"VAULT_FIXTURE_KEY": "fields-fixture-key", "PATH": "/elsewhere"}));
+        let keyless = seal(json!({"VAULT_FIXTURE_URL": "https://h.example/r", "VAULT_FIXTURE_ORG": "o"}));
+        let spaces = seal(json!({"VAULT_FIXTURE_URL": "  ", "VAULT_FIXTURE_KEY": "fields-fixture-key"}));
+        let cases = [(both, None), (stray, Some("PATH")), (keyless, Some("VAULT_FIXTURE_KEY")), (spaces, Some("URL"))];
+        for (sealed, refused) in cases {
+            let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&form, "fields", None));
+            let answer = async {
+                let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.expect("a vault read").unwrap();
+                let frame = Stream::today_for_test(&raw);
+                let body = json!({"secret": 17, "sealed": sealed});
+                assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), 200, &body));
+            };
+            let (got, ()) = tokio::join!(delivery, answer);
+            let got = got.expect("key delivery must finish after core's reply");
+            if let Some(named) = refused {
+                let error = got.unwrap_err();
+                assert!(error.contains(named) && !error.contains("fields-fixture-key"), "{error}");
+            } else {
+                let env: BTreeMap<_, _> = got.unwrap().into_iter().collect();
+                assert_eq!(env["VAULT_FIXTURE_URL"], "https://h.example/r");
+                assert_eq!(env["VAULT_FIXTURE_KEY"], "fields-fixture-key");
+                assert_eq!(env.len(), 2);
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -3294,8 +3920,8 @@ env = "VAULT_FIXTURE_KEY"
         assert!(rx.try_recv().is_err(), "missing home root fails before reading the vault");
         let home_root = dir.join("waker-state");
         x.set_client_home_root(home_root.clone());
-        let sealed =
-            pointman_vault::seal(b"file-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        let record = key_record("vaultfile.key", "file-fixture-key");
+        let sealed = pointman_vault::seal(&record, &x.vault.key().unwrap().public_key(), 17, false).unwrap();
         let answer = async {
             let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
             let f = Stream::today_for_test(&raw);
@@ -3311,6 +3937,279 @@ env = "VAULT_FIXTURE_KEY"
         );
         assert!(!dir.join("state/homes").exists(), "extension state is not the waker's home root");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Core's stand-in for the vault cache's tests: answers each call to a path in `answers` once (in any order), and
+    /// the journal's by taking every record, until all of `answers` are answered. The calls it saw.
+    async fn core_answers(
+        rx: &mut mpsc::UnboundedReceiver<String>,
+        stream: &Stream,
+        mut answers: Vec<(&str, u16, Value)>,
+    ) -> Vec<Value> {
+        let mut seen = Vec::new();
+        while !answers.is_empty() {
+            let raw = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("a call to core").unwrap();
+            let f = Stream::today_for_test(&raw);
+            if f["t"] != "call" {
+                continue;
+            }
+            let (id, path) = (f["id"].as_u64().unwrap(), f["path"].as_str().unwrap().to_string());
+            match answers.iter().position(|(p, _, _)| *p == path) {
+                Some(i) => {
+                    let (_, status, body) = answers.remove(i);
+                    assert!(stream.answer_for_test(id, status, &body));
+                }
+                None if path == "/v1/node/journal" => {
+                    let took: Vec<Value> = f["body"]["records"].as_array().unwrap().iter()
+                        .map(|r| json!({"key": r["key"], "result": "ok"})).collect();
+                    stream.answer_for_test(id, 200, &json!({"records": took}));
+                }
+                None => panic!("a call core's stand-in wasn't told of: {f}"),
+            }
+            seen.push(f);
+        }
+        seen
+    }
+
+    /// A node for the vault cache's tests: on the stream, following core's vault frames, with rota.work's seal (17)
+    /// and the rest of what they need.
+    struct CacheNode {
+        dir: PathBuf,
+        x: Arc<Extensions>,
+        rx: mpsc::UnboundedReceiver<String>,
+        _stop: watch::Sender<bool>,
+    }
+
+    impl CacheNode {
+        async fn new(name: &str, toml: &str) -> CacheNode {
+            let dir = std::env::temp_dir().join(format!("mbn-vnode-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let x = demo_node_with(&dir, "/nowhere/python3", toml);
+            let rx = x.stream.connect_for_test();
+            let (stop_tx, stop) = watch::channel(false);
+            x.follow_vault(stop);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            CacheNode { dir, x, rx, _stop: stop_tx }
+        }
+
+        fn sealed(&self, value: &str, secret: i64) -> String {
+            pointman_vault::seal(value.as_bytes(), &self.x.vault.key().unwrap().public_key(), secret, false).unwrap()
+        }
+
+        fn given(&self, value: &str, secret: i64, cacheable: bool) -> Value {
+            json!({"name": "rota.work", "secret": secret, "version": secret - 16, "sealed": self.sealed(value, secret),
+                   "cacheable": cacheable})
+        }
+
+        /// A use of rota.work with core answering `answers` meanwhile: what the use gave, and the calls core saw.
+        async fn use_it(&mut self, answers: Vec<(&str, u16, Value)>) -> (Result<String, String>, Vec<Value>) {
+            let (got, seen) = tokio::join!(
+                tokio::time::timeout(Duration::from_secs(5), self.x.open_secret("rota.work", "rota", true)),
+                core_answers(&mut self.rx, &self.x.stream, answers)
+            );
+            (got.expect("a use finishes"), seen)
+        }
+
+        /// A use core isn't asked about.
+        async fn use_kept(&mut self) -> String {
+            let got = self.x.open_secret("rota.work", "rota", true).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(self.asked(), 0, "core wasn't asked");
+            got
+        }
+
+        /// The calls to core since the last look, but the journal's (taken, as core would).
+        fn asked(&mut self) -> usize {
+            let mut n = 0;
+            while let Ok(raw) = self.rx.try_recv() {
+                let f = Stream::today_for_test(&raw);
+                if f["t"] != "call" {
+                    continue;
+                }
+                if f["path"] == "/v1/node/journal" {
+                    let took: Vec<Value> = f["body"]["records"].as_array().unwrap().iter()
+                        .map(|r| json!({"key": r["key"], "result": "ok"})).collect();
+                    self.x.stream.answer_for_test(f["id"].as_u64().unwrap(), 200, &json!({"records": took}));
+                } else {
+                    n += 1;
+                }
+            }
+            n
+        }
+
+        fn journal(&self) -> String {
+            std::fs::read_to_string(self.dir.join("state/journal/pending.jsonl")).unwrap_or_default()
+        }
+
+        fn kept(&self) -> usize {
+            let dir = self.dir.join("state/vault-cache");
+            let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            entries.filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()
+        }
+    }
+
+    impl Drop for CacheNode {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const ROTA: &str = "/v1/node/vault/rota.work";
+    const SYNC: &str = "/v1/node/vault/sync";
+
+    #[tokio::test]
+    async fn a_cacheable_seal_is_used_again_without_core_and_each_use_is_journalled() {
+        let mut n = CacheNode::new("hit", "").await;
+        let (got, seen) = n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await;
+        assert_eq!(got.unwrap(), "rota-fixture-secret");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(n.kept(), 1);
+        let started = Instant::now();
+        for _ in 0..5 {
+            assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let journal = n.journal();
+        let records: Vec<Value> = journal.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(records.len(), 5, "one record a use made from the cache, none for core's own");
+        assert_eq!(records[0]["body"], json!({"name": "rota.work", "secret": 17, "extension": null}));
+        assert_eq!(records[0]["by"], "rota");
+        assert!(!journal.contains("rota-fixture-secret"), "a value never goes in the journal");
+        let kept = std::fs::read_dir(n.dir.join("state/vault-cache")).unwrap().flatten()
+            .map(|e| std::fs::read(e.path()).unwrap()).collect::<Vec<_>>().concat();
+        assert!(!String::from_utf8_lossy(&kept).contains("rota-fixture-secret"), "nor on disk: it's kept sealed");
+    }
+
+    #[tokio::test]
+    async fn one_core_didnt_mark_cacheable_is_asked_for_each_time() {
+        let mut n = CacheNode::new("uncacheable", "").await;
+        for _ in 0..2 {
+            let (got, seen) = n.use_it(vec![(ROTA, 200, n.given("brief", 17, false))]).await;
+            assert_eq!((got.unwrap(), seen.len()), ("brief".to_string(), 1));
+        }
+        assert_eq!((n.kept(), n.journal().len()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_revoke_stops_its_use_as_the_vault_frame_is_read_and_the_sync_deletes_it() {
+        let mut n = CacheNode::new("revoke", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 1}));
+        // the very next use asks core, which says no seal; the sync names it stale
+        let stale = json!({"stale": [{"name": "rota.work", "extension": null, "secret": 17, "why": "gone"}]});
+        let (got, seen) = n.use_it(vec![(ROTA, 404, json!({"detail": "none"})), (SYNC, 200, stale)]).await;
+        assert!(got.unwrap_err().contains("has no seal of rota.work"));
+        let sync = seen.iter().find(|f| f["path"] == SYNC).unwrap();
+        assert_eq!(sync["body"]["held"], json!([{"name": "rota.work", "secret": 17, "extension": null}]));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.kept(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_empties_the_cache_at_once_with_no_offline_minutes() {
+        // shipwright's review [28970]: a revoked node token stops kept uses now, not 10 minutes later
+        let mut n = CacheNode::new("refused", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+        // core no longer knows the node's token: a call made with it is answered 401
+        let home = "/v1/node/vault/rota.home";
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(&mut n.rx, &n.x.stream, vec![(home, 401, json!({"detail": "that token isn't recognised"}))])
+        );
+        assert!(got.is_err());
+        assert_eq!(n.kept(), 0, "every kept seal is deleted at once");
+        n.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let error = n.x.open_secret("rota.work", "rota", true).await.unwrap_err();
+        assert!(error.contains("didn't answer") && !error.contains("rota-fixture-secret"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_grant_core_refuses_now_forgets_only_that_seal() {
+        let mut n = CacheNode::new("forbidden", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        let home = n.sealed("home-fixture-secret", 21);
+        let given = json!({"name": "rota.home", "secret": 21, "version": 1, "sealed": home, "cacheable": true});
+        let home_path = "/v1/node/vault/rota.home";
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(&mut n.rx, &n.x.stream, vec![(home_path, 200, given)])
+        );
+        assert_eq!(got.unwrap(), "home-fixture-secret");
+        assert_eq!(n.kept(), 2);
+        // core says the vault changed; then a use of rota.home is refused (its grant is gone): only it goes
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 1}));
+        let (got, _) = tokio::join!(
+            n.x.open_secret("rota.home", "rota", true),
+            core_answers(
+                &mut n.rx,
+                &n.x.stream,
+                vec![(home_path, 403, json!({"detail": "no grant"})), (SYNC, 200, json!({"stale": []}))]
+            )
+        );
+        assert!(got.unwrap_err().contains("403"));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.kept(), 1, "rota.work is still kept");
+    }
+
+    #[tokio::test]
+    async fn a_rotated_seal_is_fetched_again_once_and_then_kept() {
+        let mut n = CacheNode::new("rotate", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("v1", 17, true))]).await.0.unwrap();
+        n.x.stream.core_sent_for_test(&json!({"t": "vault", "version": 2}));
+        let stale = json!({"stale": [{"name": "rota.work", "extension": null, "secret": 17, "why": "rotated"}]});
+        // the sync first, so the new version's seal isn't caught by it
+        core_answers(&mut n.rx, &n.x.stream, vec![(SYNC, 200, stale)]).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (got, _) = n.use_it(vec![(ROTA, 200, n.given("v2", 18, true))]).await;
+        assert_eq!(got.unwrap(), "v2");
+        assert_eq!(n.use_kept().await, "v2");
+        assert!(n.journal().contains("\"secret\":18"));
+    }
+
+    #[tokio::test]
+    async fn with_core_unreachable_kept_seals_are_used_for_a_while_then_say_why_not() {
+        let mut n = CacheNode::new("offline", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        n.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.use_kept().await, "rota-fixture-secret", "within the 10 minutes");
+        // back: checked with core before it's used again, and used once core keeps it
+        n.rx = n.x.stream.connect_for_test();
+        let calls = core_answers(&mut n.rx, &n.x.stream, vec![(SYNC, 200, json!({"stale": []}))]).await;
+        assert_eq!(calls.len(), 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(n.use_kept().await, "rota-fixture-secret");
+
+        let mut none = CacheNode::new("offline0", "[local]\nvault_offline_minutes = 0\n").await;
+        none.use_it(vec![(ROTA, 200, none.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        none.x.stream.disconnect_for_test();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let error = none.x.open_secret("rota.work", "rota", true).await.unwrap_err();
+        assert!(error.contains("core is unreachable and rota.work needs a fresh check"), "{error}");
+        assert!(!error.contains("rota-fixture-secret"));
+    }
+
+    #[tokio::test]
+    async fn a_kept_seals_use_takes_milliseconds_not_a_trip_to_core() {
+        // MB-730's before and after: a use asked core over the stream (~235 ms p50 on mac-m4, step 1's inventory in
+        // thread 26805 [27606]); a kept one is opened here, journalled, and given
+        let mut n = CacheNode::new("cost", "").await;
+        n.use_it(vec![(ROTA, 200, n.given("rota-fixture-secret", 17, true))]).await.0.unwrap();
+        let mut took: Vec<f64> = Vec::new();
+        for _ in 0..200 {
+            let t = Instant::now();
+            n.x.open_secret("rota.work", "rota", true).await.unwrap();
+            took.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        assert_eq!(n.asked(), 0, "none of them asked core");
+        took.sort_by(f64::total_cmp);
+        let (p50, p95) = (took[100], took[190]);
+        eprintln!("a kept seal's use: p50 {p50:.3} ms, p95 {p95:.3} ms, max {:.3} ms (200, debug build)", took[199]);
+        assert!(p50 < 50.0, "p50 {p50} ms");
     }
 
     #[test]
@@ -3359,7 +4258,12 @@ for line in sys.stdin:
     }
 
     fn demo_node(dir: &Path, py: &str) -> Arc<Extensions> {
-        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\n").unwrap();
+        demo_node_with(dir, py, "")
+    }
+
+    /// demo_node with more of agent.toml (`[local]`, say).
+    fn demo_node_with(dir: &Path, py: &str, more: &str) -> Arc<Extensions> {
+        std::fs::write(dir.join("agent.toml"), format!("extensions = [\"demo\"]\n{more}")).unwrap();
         Extensions::new(
             Options {
                 extensions_dir: dir.join("ext"),
@@ -3479,7 +4383,7 @@ for line in sys.stdin:
         std::fs::remove_file(dev.join("extension.toml")).unwrap();
         assert_eq!(x.root_for("demo").unwrap(), released);
         let call = wire::call("secret.get", json!({"secret": {"name": "MIXPANEL_SA_SECRET"}})).unwrap().unwrap();
-        let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core");
+        let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core").message;
         assert!(error.contains("development copy") && error.contains("install a released version"), "{error}");
         assert!(x.make("demo", &released).unwrap().manifest.installed_release);
         // Existing extension-owned credentials retain their previous route.
@@ -3842,6 +4746,23 @@ for line in sys.stdin:
         assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
         let waited = CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: None, ..Default::default() };
         assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
+        // a sign-in is refused while the node doesn't know core's address, rather than sent an empty redirect_uri (MB-820)
+        assert!(x.redirect_or_refuse().unwrap_err().contains("doesn't know the board's address"));
+        x.set_core_url("https://core.example/");
+        assert_eq!(x.redirect_or_refuse().unwrap(), "https://core.example/oauth/callback");
+        // and the link people get for one that comes back by redirect: core's go link, by the state's hash (MB-820)
+        assert_eq!(
+            x.go_link("st-james").unwrap(),
+            "https://core.example/oauth/go/253b1730802f809c8d93cd9477b0625a22ffbe393496e00b5cae62a2429a4776"
+        );
+        // one that comes back by redirect (MB-816): its state goes up as `state`, which core takes out before keeping it
+        let state = "St-8_x.y~".repeat(4);
+        let redirected = CredentialSignInResult { url: "https://accounts.google.com/o/oauth2/v2/auth".into(), prompt: "Sign in".into(), state: Some(state.clone()), ..Default::default() };
+        assert_eq!(jobparams::value(&redirected)["state"], json!(state));
+        assert!(redirect_state(&state) && redirect_state(&"a".repeat(16)) && redirect_state(&"a".repeat(128)));
+        for bad in ["a".repeat(15), "a".repeat(129), "abcdefgh ijklmnop".into(), "abcdefgh/ijklmnop".into(), "abcdefgh+ijklmnop=".into()] {
+            assert!(!redirect_state(&bad), "{bad}");
+        }
 
         for kind in BARE_KINDS {
             let fixture = job_fixture(kind);

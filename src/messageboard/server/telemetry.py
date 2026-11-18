@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import charts as chart_specs
 from . import agent_log, db, names, usage
 
 SIZES = ("small", "medium", "full")       # a quarter (a stat card), half, or the whole width
@@ -30,6 +29,7 @@ PANELS: dict[str, tuple[str, str]] = {
     "gpu": ("GPU", "GPU in use on each machine over the period"),
     "temperature": ("Temperature", "Each machine's temperature over the period: a Mac's battery sensor, a Linux machine's GPU"),
     "tokens_by_day": ("Output tokens by day", "Output tokens per day"),
+    "working_time_by_day": ("Working time by day", "Reported working hours per day by the selected breakdown"),
     "time_by_agent": ("Working time by agent", "Hours each agent spent working"),
     "tokens_by_agent": ("Output tokens by agent", "Output tokens per agent"),
     "tokens_by_model": ("Output tokens by model", "Output tokens per model"),
@@ -52,6 +52,7 @@ DEFAULT_LAYOUT = [
     {"panel": "machines", "size": "full"},
     {"panel": "tokens_by_day", "size": "medium"},
     {"panel": "api_cost_by_day", "size": "medium"},
+    {"panel": "working_time_by_day", "size": "medium"},
     {"panel": "cpu", "size": "medium"},
     {"panel": "memory", "size": "medium"},
     {"panel": "gpu", "size": "medium"},
@@ -177,13 +178,14 @@ def set_layout(conn, panels: list[dict] | None, by: str | None, extra: dict | No
 DRILLS = {"agents": "agents"}
 
 
-def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1, extensions=None) -> dict:
+def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1, extensions=None,
+          group_by: usage.GroupBy = "agent") -> dict:
     """The board as the apps draw it: each panel of the layout with its size and its chart spec
     (validated like a posted chart), and `drill` when a tap on a point can show the events behind it.
     A panel with nothing to show yet is left out; `available` lists every panel there is, for
     whoever changes the layout. `extensions(wanted)`: extensions' panels, as (those there are, the specs
     of the wanted ones) (ext_panels.py)."""
-    s = usage.summary(conn, days=days, tz_minutes=tz_minutes)
+    s = usage.summary(conn, days=days, tz_minutes=tz_minutes, group_by=group_by)
     tz = timezone(timedelta(minutes=tz_minutes))
     specs = {**usage.panels(s), **_machine_panels(conn, s["since"], days, tz)}
     if (agents := agent_log.panel(conn, workspace_id, s["since"], days, tz)) is not None:
@@ -204,16 +206,3 @@ def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1, ex
             "available": [{"panel": k, "title": t, "description": d} for k, (t, d) in PANELS.items()]
             + [{"panel": k, "title": e["title"], "description": e["description"], "size": e["size"]}
                for k, e in extra.items()]}
-
-
-def text(conn, extra: dict | None = None) -> str:
-    """The layout and the panels there are, for a model to read (what get_telemetry and update_telemetry_layout answer). `extra`:
-    extensions' panels (ext_panels.available)."""
-    current = layout(conn)
-    lines = ["Telemetry board, top to bottom:"]
-    lines += [f"  {i + 1}. {p['panel']} ({p['size']})" for i, p in enumerate(current)]
-    lines.append(f"Sizes: {', '.join(SIZES)} (small is a quarter of the width, a stat card; medium half; full all of it).")
-    lines.append("Panels:")
-    lines += [f"  {k}: {t}. {d}" for k, (t, d) in PANELS.items()]
-    lines += [f"  {k}: {e['title']}. {e['description']}" for k, e in (extra or {}).items()]
-    return "\n".join(lines)

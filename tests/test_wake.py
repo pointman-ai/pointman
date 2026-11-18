@@ -9,6 +9,7 @@ from messageboard.server.wake_prompts import prompt_v4
 from tests.fake_waker import general, kept, post, world  # noqa: F401  (world is a fixture)
 from tests.test_board import call
 from tests.test_server import make_token
+from tests.test_typed_events import cursor, of, since
 
 
 def runs(http, headers, **params) -> list[dict]:
@@ -225,16 +226,13 @@ def test_the_board_hears_what_a_woken_session_is_doing(world):
     ch = general(http, james)
     post(http, james, ch, "@scene relight the loft please")
     rid = node.take("agent.wake")["params"]["run_id"]
-
-    def rev():
-        return next(c["rev"] for c in http.get("/api/changes", params={"wait": 0}, headers=james).json()["channels"]
-                    if c["id"] == ch)
-    before = rev()
+    before = cursor(http, james)
     assert runs(http, james, active="true")[0]["activity"] is None       # nothing said yet
     node.run(rid, activity="Rendering the loft", steps=1)
     run = runs(http, james, active="true")[0]
     assert (run["activity"], run["steps"]) == ("Rendering the loft", 1)
-    assert rev() != before                        # so an open app reloads the thread and shows it
+    told = [e["runUpdated"]["run"] for e in of(since(http, james, before), "runUpdated")]
+    assert any(r.get("activity") == "Rendering the loft" for r in told), told     # so an open app shows it
 
 
 def test_a_post_in_any_thread_goes_into_the_running_run(world):
@@ -247,14 +245,14 @@ def test_a_post_in_any_thread_goes_into_the_running_run(world):
     first = node.take("agent.wake")["params"]
     reply = post(http, james, ch, "@scene and warmer, please", thread_id=root["id"])
     into = node.take("agent.prompt")["params"]
-    assert into["run_id"] == first["run_id"] and "thread" not in into
+    assert into["run_id"] == first["run_id"] and into["thread"] == root["id"]
     assert f"[{reply['id']}] mention from @james in #general" in into["text"] and f"(thread {root['id']})" in into["text"]
     # out of its inbox, so it won't start another run
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == reply["id"]
     other = post(http, james, ch, "@scene and the barn?")
     also = node.take("agent.prompt")["params"]
     assert also["run_id"] == first["run_id"] and f"[{other['id']}]" in also["text"] \
-        and f"(thread {other['id']})" in also["text"]
+        and f"(thread {other['id']})" in also["text"] and also["thread"] == other["id"]
     node.quiet()
     node.finish(first["run_id"])
     node.quiet()

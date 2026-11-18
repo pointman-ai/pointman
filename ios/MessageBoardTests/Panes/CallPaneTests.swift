@@ -25,6 +25,7 @@ final class CallPaneTests: XCTestCase {
         super.setUp()
         CallFeed.makeSound = { _, ends in FakeCallSound(ends) }          // never the microphone
         FakeCallSound.made = []
+        TermAttach.network = { true }                                   // fakes dial; a test build lists no LAN otherwise
     }
 
     override func tearDown() {
@@ -32,6 +33,7 @@ final class CallPaneTests: XCTestCase {
         CallFeed.pingEvery = 5
         CallFeed.silence = 15
         CallFeed.ownAddresses = LocalAddresses.mine
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
         CallFeed.makeSound = { _, ends in FakeCallSound(ends) }         // and none after either
         super.tearDown()
     }
@@ -734,6 +736,9 @@ final class CallPaneTests: XCTestCase {
     /// attach in lines, then frames as a 4-byte length and the bytes both ways, and the empty frame a ping answered
     /// with one.
     func testIrohForReal() async throws {
+        #if os(macOS)
+        throw XCTSkip("A real iroh endpoint is a UDP bind past loopback: macOS asks to find devices on local networks (MB-788)")
+        #endif
         func endpoint(_ alpns: [Data]) async throws -> Endpoint {
             let builder = EndpointBuilder()
             builder.applyMinimal()

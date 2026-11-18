@@ -90,7 +90,7 @@ struct PermissionCard: View {
         VStack(alignment: .leading, spacing: 6) {
             header(canDecide: canDecide)
             Text(p.rule)
-                .font(.callout.monospaced())
+                .font(.mono(.callout))
                 .foregroundStyle(p.isOpen || p.isAdding ? .primary : .secondary)
                 .lineLimit(6)
                 .textSelection(.enabled)
@@ -105,7 +105,7 @@ struct PermissionCard: View {
                 Text(why).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if p.isFailed, let result = p.result, !result.isEmpty {
-                Text(result).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(result).font(.mono(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if canDecide { buttons }
             if canDecide, sending, tryingAgain { TryingAgainLine() }
@@ -193,7 +193,7 @@ struct PermissionCard: View {
                     .frame(minHeight: 32)
                     #endif
                 }
-                .buttonStyle(.borderedProminent).tint(Tone.warm)
+                .inkButton()
                 .disabled(sending)
                 .accessibilityHint("Signs it with this device's key")
                 .accessibilityIdentifier("permission-approve")

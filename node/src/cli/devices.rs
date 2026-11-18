@@ -1,8 +1,8 @@
 //! `pointman devices list | add | remove` (James, thread 4551 [5364]): your phones and Macs, and machines,
 //! each one in or waiting, and whether this machine trusts them. They're one network (terminals-signing.md, "One check per device"; James, 1018
-//! [8579]): a device that's in works on every machine, and each machine trusts the network through the one
-//! device `pointman init` pins, your network's first device. Core can't add one. A machine that's in lets a
-//! device in itself (`sudo pointman devices add`, [8608], [8628]).
+//! [8579]): a device that's in works on every machine. A device is in once you sign in on it (VEL-100), each
+//! machine pins one device itself (`pointman init`, your network's first device) and takes core's word for the
+//! rest. A machine that's in lets a removed device back in itself (`sudo pointman devices add`, [8608], [8628]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -19,10 +19,10 @@ use serde_json::{json, Value};
 use crate::{config, signed, wakes};
 
 #[derive(Args)]
-#[command(after_help = "A device's fingerprint is under Settings › This device on it. A new device joins from \
-                        one that's in (Settings › Devices › Let in, or sudo pointman devices add on a machine \
-                        that's in), and then works on every machine. What needs a signature here: pointman allow \
-                        --require-signed.")]
+#[command(after_help = "A device's fingerprint is under Settings › This device on it. A device is in once you \
+                        sign in on it, and then works on every machine; one you removed comes back from one that's \
+                        in (Settings › Devices › Let in, or sudo pointman devices add on a machine that's in). \
+                        What needs a signature here: pointman allow --require-signed.")]
 pub struct DevicesArgs {
     #[command(subcommand)]
     pub cmd: DevicesCmd,

@@ -234,7 +234,7 @@ struct TraceNavigator: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if let link { linkRow(link) }
                         ForEach(PaneTraceSummaries.sections(items), id: \.title) { section in
-                            Text(section.title.uppercased()).font(.caption2.weight(.semibold)).tracking(0.6).foregroundStyle(.secondary)
+                            Text(section.title.uppercased()).typeStyle(.label).foregroundStyle(.secondary)
                                 .padding(.horizontal, Space.m).padding(.top, Space.m).padding(.bottom, Space.xs)
                             ForEach(section.items) { item in
                                 row(item, picked: item.id == sel)
@@ -253,7 +253,7 @@ struct TraceNavigator: View {
                         }
                         if summaries.more, link == nil {
                             Button("Older traces") { older() }
-                                .buttonStyle(.bordered).controlSize(.small).clickable()
+                                .buttonStyle(.bordered).controlSize(.small).font(.smallControl).clickable()
                                 .frame(maxWidth: .infinity).padding(Space.m)
                                 .onAppear { older() }                     // reached the end: the next page
                         }
@@ -355,7 +355,7 @@ struct TraceNavigator: View {
                     HStack(spacing: 4) { Circle().fill(Tone.working).frame(width: 6, height: 6); Text("Live") }
                         .font(.caption.weight(.semibold)).foregroundStyle(Tone.working)
                 } else if let end = item.end {
-                    Text(Fmt.ago(end.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(Fmt.ago(end.timeIntervalSince1970)).font(.mono(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
@@ -537,7 +537,10 @@ struct TraceNavigator: View {
             }
             return .handled
         }
-        guard focus == .list else { return .ignored }
+        // the trace gave the keys back, so the list has them unless the search does: not `focus == .list`, which
+        // AppKit makes true a moment after `focus = .list` (on a busy Mac over 0.2 s), and a second Esc that
+        // came sooner was lost, leaving the trace open (MB-779)
+        guard focus != .search else { return .ignored }
         let at = items.firstIndex { $0.id == sel } ?? 0
         func pick(_ i: Int) { if items.indices.contains(i) { selected = items[i].id } }
         switch Keys.shared.pressed(in: "trace") {

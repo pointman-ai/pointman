@@ -136,11 +136,13 @@ enum LocalTimes {
     private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern + #"|[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]>]*"#)
     private static let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }()
 
-    /// One time found: where it is, as written, and the moment it names.
+    /// One time found: where it is, as written, the moment it names, and whether it's drawn with its seconds: only when
+    /// they aren't :00 (MB-769: "11:30:00Z" reads 19:30, and "+00:00" is the zone, not seconds).
     struct Found: Equatable {
         let range: NSRange
         let written: String
         let at: Date
+        var seconds = false
     }
 
     /// The UTC times in `text`, each resolved against `posted` (the post's time; a time with no day is on its UTC day,
@@ -172,15 +174,16 @@ enum LocalTimes {
                     c.year = at > posted ? y - 1 : y + 1
                     at = utc.date(from: c) ?? at
                 }
-                return Found(range: m.range, written: ns.substring(with: m.range), at: at)
+                return Found(range: m.range, written: ns.substring(with: m.range), at: at, seconds: (c.second ?? 0) != 0)
             }
             guard let hour = c.hour, hour < 24, let minute = c.minute, minute < 60, let at = utc.date(from: c) else { return nil }
-            return Found(range: m.range, written: ns.substring(with: m.range), at: at)
+            return Found(range: m.range, written: ns.substring(with: m.range), at: at, seconds: (c.second ?? 0) != 0)
         }
     }
 
     /// How a time reads where you are: "19:30"; "Wed 07:30" on another day than the post's, here; "3 Nov 19:30" more
-    /// than six days from it. Seconds when it was written with them.
+    /// than six days from it. Seconds when it was written with ones that aren't :00. The hour's digits and the space
+    /// before AM/PM are the locale's, so they differ between iOS versions ("1:00" or "01:00").
     static func shown(_ at: Date, posted: Date, seconds: Bool = false, zone: TimeZone = .current, locale: Locale = .current) -> String {
         var here = Calendar(identifier: .gregorian)
         here.timeZone = zone
@@ -200,12 +203,11 @@ enum LocalTimes {
         var out = text
         for f in find(text, posted: posted).reversed() {
             guard let range = Range(f.range, in: out) else { continue }
-            let seconds = f.written.filter { $0 == ":" }.count > 1
             var link = URLComponents()
             (link.scheme, link.host) = ("pointman", "time")
             link.queryItems = [URLQueryItem(name: "as", value: f.written), URLQueryItem(name: "at", value: f.at.ISO8601Format())]
             guard let url = link.url else { continue }
-            out.replaceSubrange(range, with: "[\(shown(f.at, posted: posted, seconds: seconds, zone: zone, locale: locale))](\(url.absoluteString))")
+            out.replaceSubrange(range, with: "[\(shown(f.at, posted: posted, seconds: f.seconds, zone: zone, locale: locale))](\(url.absoluteString))")
         }
         return out
     }
@@ -216,8 +218,7 @@ enum LocalTimes {
         var out = text
         for f in find(text, posted: posted).reversed() {
             guard let range = Range(f.range, in: out) else { continue }
-            out.replaceSubrange(range, with: shown(f.at, posted: posted, seconds: f.written.filter { $0 == ":" }.count > 1,
-                                                   zone: zone, locale: locale))
+            out.replaceSubrange(range, with: shown(f.at, posted: posted, seconds: f.seconds, zone: zone, locale: locale))
         }
         return out
     }
@@ -614,13 +615,17 @@ enum PostLinks {
 /// the pointing hand over them (SwiftUI's Text keeps the I-beam there).
 struct LinkRun: TextAttribute {}
 
+/// The link h/l have ringed in a selected post's text (the Mac's PostItems, MB-682), marked so its ring can be drawn round it.
+struct ItemRing: TextAttribute {}
+
 enum LinkText {
-    /// The text with every link run marked as a LinkRun.
-    static func text(_ attributed: AttributedString) -> Text {
+    /// The text with every link run marked as a LinkRun; `ring`'s runs as an ItemRing too.
+    static func text(_ attributed: AttributedString, ring: URL? = nil) -> Text {
         var out = Text("")
         for (url, range) in attributed.runs[\.link] {
             let piece = Text(AttributedString(attributed[range]))
-            out = out + (url == nil ? piece : piece.customAttribute(LinkRun()))
+            guard let url else { out = out + piece; continue }
+            out = out + (url == ring ? piece.customAttribute(LinkRun()).customAttribute(ItemRing()) : piece.customAttribute(LinkRun()))
         }
         return out
     }
@@ -643,17 +648,29 @@ private struct Clickable: ViewModifier {
     }
 }
 
-/// @mentions of you stand out from the rest (those are only bold): tinted, as in Slack.
+/// @mentions of you stand out from the rest (those are only bold): tinted, as in Slack, in Needs you's red (brand v2: a
+/// mention of you asks for you; Fill.mention). A run of text has no edge, so it's the tint and the colour alone.
 enum MentionsOfYou {
     static func highlight(_ text: inout AttributedString, me: String) {
         var from = text.startIndex
         while from < text.endIndex, let r = text[from...].range(of: "@" + me, options: .caseInsensitive) {
             let next = r.upperBound < text.endIndex ? text.characters[r.upperBound] : " "
             if !(next.isLetter || next.isNumber || next == "_" || next == "-") {   // not @james in @jamesbot
-                text[r].backgroundColor = Color.accentColor.opacity(0.18)
-                text[r].foregroundColor = Color.accentColor
+                text[r].backgroundColor = Tone.needsYou.opacity(Fill.mention)
+                text[r].foregroundColor = Tone.needsYou
             }
             from = r.upperBound
+        }
+    }
+}
+
+/// A link in a post is blue, `Tone.new`, whatever the tint (MB-803: the tint is chrome's, black or white in Night and
+/// Day). A person's @name is the exception: a name isn't a colour, so it keeps the text's.
+enum LinkColour {
+    static func mark(_ text: inout AttributedString) {
+        for run in text.runs where run.link != nil && run.swiftUI.foregroundColor == nil {
+            guard let link = run.link, !(link.host() == "member" && (link.scheme == "pointman" || link.scheme == "messageboard")) else { continue }
+            text[run.range].foregroundColor = Tone.new
         }
     }
 }
@@ -665,7 +682,7 @@ enum InlineCode {
     static func mark(_ text: inout AttributedString) {
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
             text[run.range].backgroundColor = Color.primary.opacity(0.12)
-            text[run.range].font = .callout.monospaced()     // a step down: monospaced letters read bigger than the words
+            text[run.range].font = .mono(.callout).weight(.regular)   // a step down: monospaced letters read bigger than the words
         }
     }
 }
@@ -713,34 +730,38 @@ enum PillText {
     /// `live` gives what a link is now when core has said (GitHubLinkStates): its colour and icon
     /// then follow its state, and its CI shows as a mark after the label. When core also says what
     /// to show (the GitHub integration's toml), the pill is those parts in that order.
-    /// `flows` gives what a workflow is now (WorkflowStates), for its pill (MB-657).
+    /// `flows` gives what a workflow is now (WorkflowStates), for its pill (MB-657). `ring`'s pill or link is marked as an
+    /// ItemRing, for the ring h/l put round it (MB-682).
     static func text(_ attributed: AttributedString, dark: Bool = true,
                      live: (URL) -> BoardV1.GitHubLink? = { _ in nil },
                      links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                      flows: (URL) -> WorkflowLook? = { _ in nil },
-                     refs: (URL, String) -> RefLook? = { _, _ in nil }) -> Text {
+                     refs: (URL, String) -> RefLook? = { _, _ in nil },
+                     ring: URL? = nil) -> Text {
         var out = Text("")
         var id = 0
         for (url, range) in attributed.runs[\.link] {
+            var part: Text?                                      // this link's pieces, one ring round them all
+            func add(_ piece: Text) { part = part.map { $0 + piece } ?? piece }
+            defer { if let part { out = out + (url != nil && url == ring ? part.customAttribute(ItemRing()) : part) } }
             let piece = AttributedString(attributed[range])
             if let url, PostRefs.pill(url), let kind = RefKind(url) {     // a machine, a run…: with its state (MB-660)
                 id += 1
                 let written = String(piece.characters)
-                out = out + refPill(written, look: refs(url, written) ?? RefLook(kind, written), url: url, id: id, dark: dark)
+                add(refPill(written, look: refs(url, written) ?? RefLook(kind, written), url: url, id: id, dark: dark))
                 continue
             }
             if let url, let link = WorkflowRefs.link(url) {
                 id += 1
-                out = out + workflowPill(String(piece.characters), link, look: flows(url), url: url, id: id, dark: dark)
+                add(workflowPill(String(piece.characters), link, look: flows(url), url: url, id: id, dark: dark))
                 continue
             }
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
                 if let url, let ext = ExtensionLinks.parse(url.absoluteString, rules: links) {
                     id += 1
-                    out = out + extensionPill(String(piece.characters), ext, url: url, pill: Pill(id: id, kind: "extension"),
-                                              dark: dark)
+                    add(extensionPill(String(piece.characters), ext, url: url, pill: Pill(id: id, kind: "extension"), dark: dark))
                 } else {
-                    out = out + (url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
+                    add(url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
                 }
                 continue
             }
@@ -750,8 +771,7 @@ enum PillText {
             let pill = Pill(id: id, kind: look?.tone ?? link.kind)
             let tint = color(look?.tone ?? link.kind, dark: dark)
             if let now, let show = GitHub.show(now) {
-                out = out + parts(show, of: now, link: link, written: String(piece.characters), url: url,
-                                  pill: pill, tint: tint, dark: dark)
+                add(parts(show, of: now, link: link, written: String(piece.characters), url: url, pill: pill, tint: tint, dark: dark))
                 continue
             }
             var label = AttributedString(unbroken(String(piece.characters)))
@@ -760,14 +780,13 @@ enum PillText {
             label.font = .body.weight(.medium)
             var icon = Text("\u{00A0}\(Image(systemName: look?.icon ?? link.icon))\u{202F}")
             if let look { icon = icon.accessibilityLabel(look.words + ":") }
-            out = out
-                + icon.font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
-                + Text(label).customAttribute(pill)
+            add(icon.font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
+                + Text(label).customAttribute(pill))
             if let ci = GitHub.checks(now) {
-                out = out + Text("\u{202F}\(Image(systemName: ci.icon))").accessibilityLabel(", " + ci.words)
-                    .font(.caption2.weight(.heavy)).foregroundStyle(color(ci.tone, dark: dark)).customAttribute(pill)
+                add(Text("\u{202F}\(Image(systemName: ci.icon))").accessibilityLabel(", " + ci.words)
+                    .font(.caption2.weight(.heavy)).foregroundStyle(color(ci.tone, dark: dark)).customAttribute(pill))
             }
-            out = out + Text("\u{00A0}").customAttribute(pill)
+            add(Text("\u{00A0}").customAttribute(pill))
         }
         return out
     }

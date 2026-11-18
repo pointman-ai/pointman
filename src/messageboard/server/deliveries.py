@@ -23,6 +23,12 @@ directly, the bytes aren't on the board: the blob's row says where they are (`he
 and an upload of the same bytes later stores them and clears it. A delivery that fails posts one line saying why, with
 no mention, so nobody's woken for it, unless share_file is still waiting on it: then the tool tells its caller, and
 nothing is posted (`follow`; MB-593).
+
+**Shared into a thread** from the sender's own machine (share_file with a path outside the Mac's watched folder,
+MB-873; `share`): one job, `file.upload` on S, `{path, delivery: {by, path, post: {thread_id | channel_id + title,
+text, link}}}`, with no `to_machine`. S's node sends from its own folders and from the agent `by`'s own there (its
+folder, private home and scratch, as S's registry has them). Once it's done, core has the bytes: the record is a
+version of `shared/<by>/<name>` and a post as the sender in that thread, with its text (`_shared`), and no fetch.
 """
 
 from __future__ import annotations
@@ -75,7 +81,7 @@ def clean_into(into: str | None) -> str | None:
 
 def resolve_to(conn, to: str, workspace_id: int) -> tuple[str, str | None]:
     """`to` as (D, the agent): `@editor` is the machine the agent is registered on, anything else a machine."""
-    from .v1.agents import IN_REGISTRY      # (v1's routers import this module)
+    from .agent_registry import IN_REGISTRY
 
     to = (to or "").strip()
     if to.startswith("@"):
@@ -119,6 +125,33 @@ def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace
                         member_id, names.known_machine(conn, machine),
                         workspace_id, t, t)).fetchone()[0]
     return {"id": rid, "from": machine, "to_machine": dest, "to_agent": agent}
+
+
+def share(conn, streams, *, member_id: int, handle: str, machine: str, workspace_id: int, path: str,
+          thread_id: int | None = None, channel_id: int | None = None, title: str | None = None,
+          text: str | None = None, link: dict | None = None) -> int:
+    """Inside a transaction: a file shared into a thread from the sender's own machine (S), as it is (share_file with a
+    path outside the Mac's watched folder, MB-873). One job, `file.upload` on S, by `handle`: S's node sends only from
+    its own folders and that agent's own there (its folder, private home and scratch, as S's registry has them). Its
+    end is the record (`_shared`), not a fetch. Its id; refused when the path isn't a full one, there's nowhere to
+    post, the thread isn't theirs to post in, or S's node doesn't take uploads."""
+    path = (path or "").strip()
+    if not path.startswith("/") or "\0" in path:
+        raise Refused(400, f"path: {path!r} isn't a full path on {machine} (/…)")
+    post = where(conn, member_id, thread_id, channel_id, title)
+    if post is None:
+        raise Refused(400, "say where: a thread, or a channel and a title for a new thread")
+    if not streams.takes(machine, UPLOAD, workspace_id):
+        raise Refused(409, f"{machine}'s node isn't connected, or doesn't take {UPLOAD}: update it (`pointman upgrade` "
+                           "there)")
+    post |= {k: v for k, v in (("text", text or None), ("link", link)) if v}
+    t = db.now()
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
+                                                 created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (UPLOAD, db.dumps(jobparams.params(UPLOAD, {"path": path, "delivery": {
+                            "post": post, "by": handle, "path": path}})), handle, member_id,
+                         names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def where(conn, member_id: int, thread_id: int | None, channel_id: int | None, title: str | None) -> dict | None:
@@ -186,10 +219,12 @@ def ended(conn, job_id: int, ctx) -> None:
         if not done:
             return _failed(conn, job, delivery, why)
         sha = result.get("sha256") if isinstance(result.get("sha256"), str) else params.get("sha256")
-        blob = conn.execute("SELECT size, held_on FROM blobs WHERE sha256 = ?", (sha,)).fetchone() \
+        blob = conn.execute("SELECT size, mime, held_on FROM blobs WHERE sha256 = ?", (sha,)).fetchone() \
             if isinstance(sha, str) and HEX64.fullmatch(sha) else None
         if blob is None or blob["held_on"] is not None:
             return _fail(conn, job, delivery, f"core hasn't got {str(sha)[:12]}… (its upload didn't finish)")
+        if delivery.get("post") and not delivery.get("to_machine"):
+            return _shared(conn, job, params, delivery, result, sha, blob, ctx)    # into a thread: no fetch follows
         file = {**(delivery.get("file") or {}), "sha256": sha, "size": blob["size"]}   # what was uploaded
         name = file.get("name") or "file"
         nxt = {"sha256": sha, "size": blob["size"], "name": name, "into": delivery.get("into"),
@@ -263,13 +298,15 @@ def _fail(conn, job, delivery: dict, why: str, path: str | None = None) -> None:
 
 
 def follow(conn, delivery_id: int, waiting: bool) -> None:
-    """Inside a transaction: share_file is waiting on this delivery (for FOLLOW_LEASE more seconds), or has stopped."""
-    row = conn.execute("SELECT params FROM requests WHERE id = ?", (delivery_id,)).fetchone()
+    """Inside a transaction: share_file is waiting on this delivery, or share (its first job: a file.offer, or a
+    share's file.upload), for FOLLOW_LEASE more seconds, or has stopped."""
+    row = conn.execute("SELECT kind, params FROM requests WHERE id = ?", (delivery_id,)).fetchone()
     params = (db.loads(row["params"], {}) or {}) if row else {}
-    if row is None or not isinstance(params, dict):
+    if row is None or row["kind"] not in (OFFER, UPLOAD) or not isinstance(params, dict):
         return
     params["followed_until"] = db.now() + FOLLOW_LEASE if waiting else 0
-    conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(jobparams.params(OFFER, params)), delivery_id))
+    conn.execute("UPDATE requests SET params = ? WHERE id = ?",
+                 (db.dumps(jobparams.params(row["kind"], params)), delivery_id))
 
 
 def _followed(conn, delivery_id: int | None) -> bool:
@@ -285,7 +322,8 @@ def _failed(conn, job, delivery: dict, why: str, path: str | None = None) -> Non
         return
     name = (delivery.get("file") or {}).get("name") or PurePosixPath(path or delivery.get("path") or "file").name
     agent, machine = _agent(delivery), delivery.get("to_machine")
-    line = f"couldn't deliver {name} to {f'{agent} on {machine}' if agent else machine}: {why}"
+    line = f"couldn't deliver {name} to {f'{agent} on {machine}' if agent else machine}: {why}" if machine else \
+        f"couldn't share {name} from {job['machine']}: {why}"         # a share into a thread (_shared)
     _post(conn, job, delivery, line)
 
 
@@ -296,8 +334,15 @@ def _agent(delivery: dict) -> str | None:
 
 def _post(conn, job, delivery: dict, text: str, attachment: tuple[int, int] | None = None,
           shared: str | None = None) -> int | None:
-    """A post as the sender where the delivery asked; else the receiving agent's DM with the sender; else none."""
+    """A post as the sender where the delivery asked; else the receiving agent's DM with the sender; else none. At most
+    one a delivery: posted already (a job of it that ended a second time, PFE-91), it's that one, and nobody's woken
+    again."""
     post, agent = delivery.get("post") or {}, _agent(delivery)
+    if (earlier := conn.execute("""SELECT id FROM messages WHERE author_id = ? AND meta IS NOT NULL
+                                          AND (meta::jsonb ->> 'delivery') = ? ORDER BY id LIMIT 1""",
+                                (job["member_id"], str(delivery.get("id") or job["id"]))).fetchone()) is not None:
+        log.warning("delivery %s: posted already (post %s), not again", delivery.get("id") or job["id"], earlier[0])
+        return earlier[0]
     try:
         if post.get("thread_id"):
             cid, thread, title = board.message(conn, post["thread_id"])["channel_id"], post["thread_id"], None
@@ -352,7 +397,8 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
             "source": {"path": _sent(delivery), "size": size, "mtime": file.get("mtime"), "host": source},
             "meta": {"delivered": delivered}}
     try:
-        asset_id, version_id, _, _ = ctx.insert_version(conn, body, delivery.get("by") or job["created_by"])
+        asset_id, version_id, _, _ = ctx.insert_version(conn, body, delivery.get("by") or job["created_by"],
+                                                        job["workspace_id"])
     except HTTPException as e:
         return _fail(conn, job, delivery, f"core couldn't record it: {e.detail}")
     agent = _agent(delivery)
@@ -363,6 +409,30 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
     conn.execute("UPDATE requests SET result = ? WHERE id = ?", (db.dumps({**result, "delivered": {
         "asset_id": asset_id, "version_id": version_id, "message_id": message_id, "path": path, "via": via}}),
         job["id"]))
+
+
+def _shared(conn, job, params: dict, delivery: dict, result: dict, sha: str, blob, ctx) -> None:
+    """A file shared into a thread from S is on the board (`share`): a version of `shared/<handle>/<name>`, by the
+    sender, as it is (kind other; an image stays an image), and the post, as the sender, in the thread, with what they
+    said. Shared again at the same path, it's that asset's next version (MB-873)."""
+    from fastapi import HTTPException
+
+    by = delivery.get("by") or job["created_by"]
+    sent = params.get("path") or delivery.get("path") or "file"
+    name = PurePosixPath(sent).name or "file"
+    rel = f"shared/{by}/{name}"
+    post = delivery.get("post") or {}
+    body = {"project": {"slug": "shared", "name": "shared"}, "asset": {"path": rel, "title": name, "kind": "other"},
+            "files": [{"role": "file", "sha256": sha, "name": name, "size": blob["size"], "mime": blob["mime"]}],
+            "source": {"path": sent, "size": blob["size"], "host": job["machine"]},
+            "meta": {"link": post["link"]} if post.get("link") else {}}
+    try:
+        asset_id, version_id, _, _ = ctx.insert_version(conn, body, by, job["workspace_id"])
+    except HTTPException as e:
+        return _fail(conn, job, delivery, f"core couldn't record it: {e.detail}")
+    message_id = _post(conn, job, delivery, post.get("text") or "", (asset_id, version_id), rel)
+    conn.execute("UPDATE requests SET result = ? WHERE id = ?", (db.dumps({**result, "delivered": {
+        "asset_id": asset_id, "version_id": version_id, "message_id": message_id, "path": sent}}), job["id"]))
 
 
 def hold(conn, sha: str, size: int | None, mime: str | None, places: list[dict]) -> None:

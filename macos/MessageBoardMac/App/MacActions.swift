@@ -36,10 +36,10 @@ struct MacActions {
         return content.project
     }
 
-    /// the agent Choose Voice… picks for (VOICE-8): the profile on top of the window's pages, an agent's (not a session's),
+    /// the agent Choose Voice… picks for (VOICE-8): the profile in the panel with the keys, an agent's (not a session's),
     /// for owners and admins
     var voiceAgent: String? {
-        guard model.canEditAgents, case .profile(let handle)? = nav.detailPath.last,
+        guard model.canEditAgents, let handle = nav.panels.focusedPanel?.content.flatMap({ $0.kind == .profile ? $0.handle : nil }),
               model.members.contains(where: { $0.handle == handle && $0.isAgent && !$0.isSession }) else { return nil }
         return handle
     }
@@ -214,7 +214,10 @@ struct MacActions {
         case "panels.new": withAnimation(snappy) { panels.open(nil) }
         case "panels.split_right": withAnimation(snappy) { panels.split(.h) }
         case "panels.split_down": withAnimation(snappy) { panels.split(.v) }
-        case "panels.close": withAnimation(snappy) { panels.close() }
+        case "panels.close":                                // the panel that takes the focus takes the keys, as a focus move gives them
+            let typing = Navigator.typing, was = panels.focused
+            withAnimation(snappy) { panels.close() }
+            if panels.focused != was { nav.enterPanel(typing: typing) }
         case "panels.reopen": withAnimation(snappy) { panels.reopen() }
         case "panels.side_out": return withAnimation(snappy) { panels.moveSideOut() }
         case "panels.zoom": withAnimation(snappy) { panels.toggleZoom() }

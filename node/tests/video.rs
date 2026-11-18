@@ -126,7 +126,10 @@ for line in sys.stdin:
             video = {"codec": "CODEC_MJPEG", "width": 1280, "height": 720, "fps": 15, "extra": "dropped"}
             if targets[pid].get("sound"):
                 video["audio"] = {"codec": "CODEC_AAC", "rate": 48000, "channels": 1, "extra": "dropped"}
-            ok({"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": video})
+            answer = {"format": "PANE_FORMAT_VIDEO", "title": "Test pattern", "video": video}
+            if targets[pid].get("control"):
+                answer["control"] = True
+            ok(answer)
     elif meth == "pane.viewers":
         pid = p["pane"]["id"]
         watched[pid] = p.get("attached", 0)
@@ -593,6 +596,23 @@ async fn a_signed_video_pane_sends_its_frames_direct() {
     assert!(log.contains("video pane pane_31: signed by"), "{log}");
     assert!(log.contains("video pane_31: path 1 attached from 127.0.0.1"), "{log}");
     assert!(!log.contains("n=3;"), "nothing of a frame is logged");
+}
+
+/// EXT-156: a video pane whose extension answers `control: true` says so in `opened`, so the apps offer Control from
+/// it rather than from the extension's id; one whose extension doesn't say it, doesn't.
+#[tokio::test]
+async fn a_video_pane_its_extension_lets_people_control_says_so_in_opened() {
+    let dir = Scratch::new("vidctl");
+    let phone = Phone::new(9);
+    let (mut core, node, ctl) = ready(&dir, &phone, &[]).await;
+    let app = App::new(&dir, 41);
+    let open = app.open(&phone, 921, "pane_51", json!({"mode": "steady", "control": true}), 21, |_| {});
+    let (_, opened) = open_video(&mut core, &node, &ctl, open).await;
+    assert_eq!(opened["control"], true, "{opened}");
+    let other = App::new(&dir, 42); // each video pane has a key of its own
+    let open = other.open(&phone, 922, "pane_52", json!({"mode": "steady"}), 22, |_| {});
+    let (_, opened) = open_video(&mut core, &node, &ctl, open).await;
+    assert!(opened.get("control").is_none(), "{opened}");
 }
 
 /// Remote control (docs/dev/panes.md, "Remote control"; EXT-58): a grant the person's device signed, for this pane

@@ -3,7 +3,9 @@
 //! same Codex thread for each batch before ending the Pointman run.
 
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -115,6 +117,7 @@ fn step(what: &str) -> Event {
     Event::ToolUse { activity: Some(what.chars().take(300).collect()) }
 }
 
+#[cfg(unix)]
 fn private_write(path: &Path, text: &str) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -127,6 +130,12 @@ fn private_write(path: &Path, text: &str) -> Result<(), String> {
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn private_write(path: &Path, _text: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).to_string())
+}
+
 /// How Codex runs for an agent: its command line, and the environment it runs with.
 pub type Run = (Vec<String>, Vec<(String, String)>);
 
@@ -134,6 +143,7 @@ pub type Run = (Vec<String>, Vec<(String, String)>);
 /// subscription login. Tokens stay in an owner-only config, never in the command line. User-wide
 /// MCP servers are imported only for `mcp = all`; the agent's Pointman server always replaces them. `bin`: the
 /// codex its wake found (clients.rs).
+#[cfg(unix)]
 pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
     let home = Codex.agent_home(state, &wake.handle).ok_or("no Codex home")?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
@@ -197,6 +207,12 @@ pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<R
     ))
 }
 
+/// Windows: an agent's Codex home is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn setup(_bin: &Path, _state: &Path, _wake: &Wake, _servers: &Value) -> Result<Run, String> {
+    Err(crate::compat::not_yet("Codex agents").to_string())
+}
+
 fn file(logs: &Path, run: i64, ext: &str) -> PathBuf {
     logs.join(format!("run-{run}.{ext}"))
 }
@@ -204,6 +220,7 @@ fn file(logs: &Path, run: i64, ext: &str) -> PathBuf {
 /// Serializes accepting a new post with the keeper deciding that it has no more turns. An accepted
 /// post is flushed to disk before its request is acknowledged, including while the node restarts.
 struct Lock(std::fs::File);
+#[cfg(unix)]
 impl Lock {
     fn take(path: &Path) -> Result<Self, String> {
         let f = std::fs::OpenOptions::new()
@@ -220,6 +237,14 @@ impl Lock {
         Ok(Self(f))
     }
 }
+
+#[cfg(windows)]
+impl Lock {
+    fn take(path: &Path) -> Result<Self, String> {
+        Err(crate::compat::not_yet(&format!("locking {}", path.display())).to_string())
+    }
+}
+#[cfg(unix)]
 impl Drop for Lock {
     fn drop(&mut self) {
         unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
@@ -302,6 +327,7 @@ pub fn keep(logs: &Path, run: i64, argv: &[String]) -> i32 {
     code
 }
 
+#[cfg(unix)]
 fn run_turns(logs: &Path, run: i64, argv: &[String]) -> Result<String, String> {
     let initial: Value = serde_json::from_slice(&std::fs::read(file(logs, run, "prompt")).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -389,6 +415,12 @@ fn run_turns(logs: &Path, run: i64, argv: &[String]) -> Result<String, String> {
             None => return Ok(summary),
         }
     }
+}
+
+/// Windows: Codex's run files are owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+fn run_turns(_logs: &Path, _run: i64, _argv: &[String]) -> Result<String, String> {
+    Err(crate::compat::not_yet("Codex runs").to_string())
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ import SwiftUI
 struct ChartView: View {
     let spec: ChartSpec
     var height: CGFloat = 220
+    var showsLegend = true
 
     var body: some View {
         switch spec.type {
@@ -23,12 +24,12 @@ struct ChartView: View {
     /// Swift Charts needs concrete value types, so pick them from the channels' field types.
     @ViewBuilder private var xy: some View {
         switch (AxisKind(spec.encoding.x), AxisKind(spec.encoding.y)) {
-        case (.number, .number): XYChart<Double, Double>(spec: spec)
-        case (.date, .number): XYChart<Date, Double>(spec: spec)
-        case (.text, .number): XYChart<String, Double>(spec: spec)
-        case (.number, .text): XYChart<Double, String>(spec: spec)
-        case (.date, .text): XYChart<Date, String>(spec: spec)
-        case (.text, .text): XYChart<String, String>(spec: spec)
+        case (.number, .number): XYChart<Double, Double>(spec: spec, showsLegend: showsLegend)
+        case (.date, .number): XYChart<Date, Double>(spec: spec, showsLegend: showsLegend)
+        case (.text, .number): XYChart<String, Double>(spec: spec, showsLegend: showsLegend)
+        case (.number, .text): XYChart<Double, String>(spec: spec, showsLegend: showsLegend)
+        case (.date, .text): XYChart<Date, String>(spec: spec, showsLegend: showsLegend)
+        case (.text, .text): XYChart<String, String>(spec: spec, showsLegend: showsLegend)
         default: ChartTable(spec: spec)
         }
     }
@@ -36,8 +37,25 @@ struct ChartView: View {
 
 /// The chart as a post shows it: title, summary, drawing.
 struct ChartCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var plotScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .caption) private var legendDot: CGFloat = 8
     let spec: ChartSpec
     var height: CGFloat = 220
+
+    private var isXY: Bool { ["line", "area", "bar", "scatter"].contains(spec.type) }
+    private var plotHeight: CGFloat { dynamicTypeSize.isAccessibilitySize && isXY ? height * plotScale : height }
+
+    /// A chart's fixed plot height must not also contain an arbitrarily tall accessibility legend.
+    private var separateLegend: Bool {
+        dynamicTypeSize.isAccessibilitySize && spec.options.legend && spec.encoding.series != nil
+            && isXY && !seriesNames.isEmpty
+    }
+
+    private var seriesNames: [String] {
+        guard let index = spec.column(spec.encoding.series) else { return [] }
+        return ChartTheme.unique(spec.orderedRows.map { $0[index].nameText })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -45,7 +63,23 @@ struct ChartCard: View {
             if let d = spec.description, !d.isEmpty {
                 Text(d).font(.caption).foregroundStyle(.secondary)
             }
-            ChartView(spec: spec, height: height)
+            ChartView(spec: spec, height: plotHeight, showsLegend: !separateLegend)
+            if separateLegend {
+                let scale = ChartTheme.scale(spec, names: seriesNames)
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ForEach(Array(scale.domain.enumerated()), id: \.offset) { index, name in
+                        HStack(alignment: .top, spacing: Space.s) {
+                            Circle().fill(scale.range[index])
+                                .frame(width: legendDot, height: legendDot)
+                                .padding(.top, Space.xs)
+                                .accessibilityHidden(true)
+                            Text(name).font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(12)
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: 12))        // on the theme's surface
@@ -144,6 +178,7 @@ extension EnvironmentValues {
 struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
     @Environment(\.chartPick) private var pick
     let spec: ChartSpec
+    var showsLegend = true
     @State private var selected: X?
 
     private var e: ChartSpec.Encoding { spec.encoding }
@@ -182,7 +217,7 @@ struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
             }
         }
         .chartForegroundStyleScale(domain: scale.domain, range: scale.range)
-        .chartLegend(spec.options.legend && bySeries ? .visible : .hidden)
+        .chartLegend(showsLegend && spec.options.legend && bySeries ? .visible : .hidden)
         .chartXAxisLabel(e.x?.label ?? "")
         .chartYAxisLabel(e.y?.label ?? "")
         .chartYAxis {
@@ -419,7 +454,7 @@ struct StatView: View {
         VStack(alignment: .leading, spacing: 4) {
             if let row, let yi = spec.column(e.y) {
                 Text(ChartFormat.cell(row[yi], e.y))
-                    .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .font(.largeTitle).monospacedDigit()
                 Text(spec.column(e.label).map { row[$0].display } ?? e.y?.title ?? "")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let fields = spec.tooltip?.fields, !fields.isEmpty {

@@ -108,7 +108,7 @@ struct PaneCardList: View {
                                 at: TodayText.date(item.at)?.timeIntervalSince1970, title: item.title, text: item.subtitle ?? "",
                                 note: item.note)
                         .padding(Space.m)
-                        .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
+                        .background { card(lit: needs(item) != nil) }
                 }
                 .buttonStyle(.plain)
                 .disabled(!open.opens(item))
@@ -131,6 +131,15 @@ struct PaneCardList: View {
             if let limit, shown.count > limit { ShowAll(count: shown.count, all: $all) }
         }
         .onChange(of: refused) { _, r in if r?.block == id { gone = nil } }
+    }
+
+    /// A card's ground: lit (NeedsYouLit) when it's Needs you's own, waiting on you; else the theme's surface.
+    @ViewBuilder private func card(lit: Bool) -> some View {
+        if lit {
+            NeedsYouLit()
+        } else {
+            RoundedRectangle(cornerRadius: Radius.card).fill(LookSurface())
+        }
     }
 
     /// What a card names, for its menu (MB-660): who it's from, then the links in its words.

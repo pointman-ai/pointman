@@ -76,6 +76,20 @@ pub struct Offer {
     /// The coding clients installed here (clients.rs), which its agents can run on. Always sent, so core tells a node
     /// with none from one from before it reported them.
     pub clients: Vec<crate::clients::Installed>,
+    /// Its node.toml and what keeping the machine awake comes to (nodesettings.rs, MB-782); None before the keeper's
+    /// first look.
+    pub report: Option<SettingsReport>,
+}
+
+/// What the node says of its machine's own settings (MB-782): NodeOffer's settings, settings_version and awake, which
+/// core keeps as Node's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettingsReport {
+    /// node.toml as NodeSettings; None when it can't be read (`awake` says why).
+    pub settings: Option<crate::types::pointman::v1::NodeSettings>,
+    /// The file's version (nodesettings::version).
+    pub version: String,
+    pub awake: Option<crate::types::pointman::v1::KeepAwakeStatus>,
 }
 
 /// The node's hello (NodeHelloFrame).
@@ -87,6 +101,7 @@ pub struct Hello<'a> {
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
     pub clients: &'a [crate::clients::Installed],
+    pub report: Option<&'a SettingsReport>,
     /// The calls it hosts now (VOICE-16): core ends its machine's other live calls.
     pub calls: Vec<String>,
     /// The run steps (workflow.run jobs) it holds now (FLOW-37): core fails its others, never sending one again.
@@ -103,22 +118,29 @@ impl<'a> Hello<'a> {
             kinds: &offer.kinds,
             extensions: &offer.extensions,
             clients: &offer.clients,
+            report: offer.report.as_ref(),
             calls: vec![],
             run_steps: vec![],
         }
     }
 }
 
-/// What the node takes changed, without reconnecting (UpdateFrame).
+/// What the node takes, or says of its settings, changed, without reconnecting (UpdateFrame): the whole offer.
 pub struct Update<'a> {
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
     pub clients: &'a [crate::clients::Installed],
+    pub report: Option<&'a SettingsReport>,
 }
 
 impl<'a> Update<'a> {
     pub fn new(offer: &'a Offer) -> Self {
-        Update { kinds: &offer.kinds, extensions: &offer.extensions, clients: &offer.clients }
+        Update {
+            kinds: &offer.kinds,
+            extensions: &offer.extensions,
+            clients: &offer.clients,
+            report: offer.report.as_ref(),
+        }
     }
 }
 
@@ -213,6 +235,7 @@ mod tests {
                 version: "0.154.0".into(),
                 how: "pointman".into(),
             }],
+            report: None,
         };
         assert_eq!(
             wire(UpdateFrame::from(&Update::new(&offer))),

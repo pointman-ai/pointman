@@ -761,6 +761,14 @@ def _parsed(sha: str, text: str) -> manifest.Manifest:
 
 
 _left_out: set[str] = set()     # the manifests (by hash) catalogue() has said it leaves out: each said once
+# each release's manifest, as catalogue() read it, by its row (its database, id, package hash and when it came): a row
+# is never changed, only deleted, so it's read once, not on every catalogue (VEL-9: every version's manifest, each
+# time, was among the thread page's slowest reads)
+_texts: dict[tuple, str] = {}
+
+
+def _text_key(conn, r) -> tuple:
+    return getattr(conn, "url", None), r["id"], r["sha256"], r["created_at"]
 
 
 def _version_key(v: str) -> tuple[int, int, int]:
@@ -799,19 +807,26 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
         cond = f"{cond} AND NOT {HELD}"
     out: dict[str, Entry] = {}
     builds: dict[tuple, dict[str, str]] = {}           # (workspace, ext, version) → platform → sha256
-    rows = conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256, manifest,
+    rows = conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256,
                                    created_at, platform FROM extension_releases WHERE {cond}
                             ORDER BY id""", args).fetchall()
+    keys = {r["id"]: _text_key(conn, r) for r in rows}
+    if new := [n for n, k in keys.items() if k not in _texts]:
+        if len(_texts) + len(new) > 10_000:         # (deleted releases' are never asked for again)
+            _texts.clear()
+            new = list(keys)
+        _texts.update((keys[n], text) for n, text in conn.execute(
+            f"SELECT id, manifest FROM extension_releases WHERE id IN ({','.join('?' * len(new))})", new))
     # newest first (by version, then by when it came; ties as they came), so once one of an extension's is in, its
     # older ones aren't read: an old manifest core's checks have since tightened is left out without a word each time
     # (AGC-17's v1 clients warned ~90 times a minute, thread 16150)
     for r in sorted(rows, key=lambda r: (_version_key(r["version"]), r["created_at"]), reverse=True):
         if r["platform"]:
             builds.setdefault((r["workspace_id"], r["ext"], r["version"]), {})[r["platform"]] = r["sha256"]
-        if r["ext"] in out:
+        if r["ext"] in out or keys[r["id"]] not in _texts:      # (one deleted between the two reads: as if gone)
             continue
         try:
-            m = _parsed(r["sha256"], r["manifest"])
+            m = _parsed(r["sha256"], _texts[keys[r["id"]]])
         except (manifest.ManifestError, ValueError) as e:      # a manifest core's checks have since tightened
             if r["sha256"] not in _left_out:
                 _left_out.add(r["sha256"])

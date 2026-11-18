@@ -726,6 +726,12 @@ final class SearchTaskTests: XCTestCase {
         let gb = Locale(identifier: "en_GB")
         let posted = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-27T10:10:17Z"))
         func plain(_ s: String) -> String { LocalTimes.plain(s, posted: posted, zone: wita, locale: gb) }
+        // The hour's padding and the space before AM/PM are the locale data's, and they differ between simulators
+        // ("Wed 1:00" on the Air's, where this test expected "Wed 01:00"; a narrow no-break space before PM): compared
+        // without them, so the test checks the zone, the day and the seconds rather than the platform (MB-769).
+        func clock(_ s: String) -> String {
+            s.replacing("\u{202F}", with: " ").replacing("\u{00A0}", with: " ").replacing(/(^|\s)0(\d:)/) { "\($0.1)\($0.2)" }
+        }
 
         let text = "@james About 11:30 UTC for core and both nodes."
         XCTAssertEqual(LocalTimes.find(text, posted: posted).map(\.written), ["11:30 UTC"])
@@ -737,15 +743,17 @@ final class SearchTaskTests: XCTestCase {
 
         // each form a post writes one in
         XCTAssertEqual(plain("11:30:05 UTC"), "19:30:05")
-        XCTAssertEqual(plain("2026-10-27T11:30:00Z"), "19:30")
-        XCTAssertEqual(plain("2026-10-27 11:30+00:00"), "19:30")
+        XCTAssertEqual(plain("2026-10-27T11:30:00Z"), "19:30", ":00 seconds aren't drawn")
+        XCTAssertEqual(plain("2026-10-27 11:30+00:00"), "19:30", "+00:00 is the zone, not seconds")
+        XCTAssertEqual(LocalTimes.find("11:30:00 UTC, 2026-10-27 11:30+00:00 and 11:30:05 UTC", posted: posted).map(\.seconds),
+                       [false, false, true])
         XCTAssertEqual(plain("2026-10-27T11:30:05.123Z"), "19:30:05")
         XCTAssertEqual(plain("27 Oct 11:30 UTC"), "19:30")
         XCTAssertEqual(plain("11:30 UTC 27 Oct"), "19:30")
         XCTAssertEqual(plain("by 11:30UTC, then"), "by 19:30, then")
         // its day: the post's, unless that's more than 12 hours away; another day where you are says which
-        XCTAssertEqual(plain("17:00 UTC"), "Wed 01:00", "the next day where you are")
-        XCTAssertEqual(plain("23:40 UTC"), "07:40", "13 hours after the post: last night's, this morning here")
+        XCTAssertEqual(clock(plain("17:00 UTC")), "Wed 1:00", "the next day where you are")
+        XCTAssertEqual(clock(plain("23:40 UTC")), "7:40", "13 hours after the post: last night's, this morning here")
         XCTAssertEqual(plain("3 Nov 11:30 UTC"), "3 Nov 19:30", "a week away says its date")
         // left alone: a bare time, one in another zone, code, a link, a time that isn't one, no post
         for same in ["10:30", "11:30 CET", "2026-10-27T11:30:00+05:00", "`11:30 UTC`", "[at 11:30 UTC](https://example.com)",
@@ -753,7 +761,7 @@ final class SearchTaskTests: XCTestCase {
             XCTAssertEqual(plain(same), same, same)
         }
         XCTAssertEqual(LocalTimes.plain("11:30 UTC", posted: nil), "11:30 UTC", "no post, no day to read it on")
-        XCTAssertEqual(LocalTimes.shown(posted, posted: posted, zone: wita, locale: Locale(identifier: "en_US")), "6:10 PM")
+        XCTAssertEqual(clock(LocalTimes.shown(posted, posted: posted, zone: wita, locale: Locale(identifier: "en_US"))), "6:10 PM")
 
         // as a post's words draw it: a link, the words kept
         let drawn = MessageText.attributed("About 11:30 UTC", posted: posted)

@@ -3,6 +3,9 @@
 //! seals on this machine, so what core gets opens with the machine's key and never holds the value.
 //! node/scripts/e2e_secrets_cli.py does the same against a real local core, beside the Python command.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

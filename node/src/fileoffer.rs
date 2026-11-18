@@ -20,7 +20,6 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
@@ -35,6 +34,7 @@ use tokio::io::AsyncBufReadExt;
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
+use crate::compat::fs::FileExt;
 use crate::direct::Conn;
 use crate::irohpaths;
 
@@ -183,7 +183,7 @@ impl Offers {
             }
             let tmp = self.file.with_extension("json.new");
             std::fs::write(&tmp, serde_json::to_vec(&list).unwrap_or_default())?;
-            std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+            crate::compat::set_mode(&tmp, 0o600)?;
             std::fs::rename(&tmp, &self.file)
         };
         if let Err(e) = write() {
@@ -337,6 +337,12 @@ impl std::fmt::Display for RangeError {
 
 /// A connection to the node offering a file (`offer`: `{iroh, relay, addrs}`), on a fetch's own QUIC.
 pub async fn dial(endpoint: &Endpoint, offer: &Value) -> Result<Connection, RangeError> {
+    dial_within(endpoint, offer, IDLE).await
+}
+
+/// [`dial`], given up on after `within` in all: a fetch's first contact waits no longer than it would for a direct
+/// path (MB-908).
+pub async fn dial_within(endpoint: &Endpoint, offer: &Value, within: Duration) -> Result<Connection, RangeError> {
     let lost = RangeError::Lost;
     let id = offer["iroh"].as_str().and_then(|s| s.parse().ok()).ok_or(RangeError::Refused("no iroh ID".into()))?;
     let mut addr = EndpointAddr::new(id);
@@ -352,13 +358,15 @@ pub async fn dial(endpoint: &Endpoint, offer: &Value) -> Result<Connection, Rang
             Err(_) => warn!("files: {a} isn't an address; left out"),
         }
     }
-    let within = |_| lost(format!("no way to it within {} s", IDLE.as_secs()));
     let opts = ConnectOptions::new().with_transport_config(fetching());
-    let connecting = tokio::time::timeout(IDLE, endpoint.connect_with_opts(addr, ALPN, opts))
+    let reaching = async {
+        let connecting =
+            endpoint.connect_with_opts(addr, ALPN, opts).await.map_err(|e| lost(format!("reaching it: {e}")))?;
+        connecting.await.map_err(|e| lost(format!("reaching it: {e}")))
+    };
+    tokio::time::timeout(within, reaching)
         .await
-        .map_err(within)?
-        .map_err(|e| lost(format!("reaching it: {e}")))?;
-    tokio::time::timeout(IDLE, connecting).await.map_err(within)?.map_err(|e| lost(format!("reaching it: {e}")))
+        .map_err(|_| lost(format!("no way to it within {:.0} s", within.as_secs_f64())))?
 }
 
 /// The answer's first line, on a stream just asked: `{"ok": true}`, else what it says.

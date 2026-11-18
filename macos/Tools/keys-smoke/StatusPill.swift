@@ -29,7 +29,7 @@ import SwiftUI
         nav.show(thread: 101)
         await settle(0.4)
     }
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.2)

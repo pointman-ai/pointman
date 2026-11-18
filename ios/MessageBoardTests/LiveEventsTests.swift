@@ -108,6 +108,25 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertFalse(model.boardReloadWaiting, "nothing asked")
     }
 
+    /// Asked of you (MB-849) comes on needs_you.changed beside Needs you's list, oldest first, as Needs you's shape; it's
+    /// lower than Needs you, so never on a badge. An event without it: nothing's asked.
+    func testAskedOfYouComesOnTheEvents() throws {
+        let model = try model()
+        XCTAssertNil(model.asked, "not known yet")
+        let linked = Typed.linked(threads: [Typed.threadSummary(40, channel: 3, title: "Chargers")])
+        let asks: [[String: Any]] = [
+            ["kind": "KIND_REQUEST", "post": Typed.post(810, thread: 40, author: 2, text: "Run /gcal add work", at: "2026-11-04T02:00:00Z")],
+            ["kind": "KIND_QUESTION", "post": Typed.post(812, thread: 40, author: 2, text: "@james a 140 W charger?", at: "2026-11-04T03:00:00Z")]]
+        model.apply([try event("ev_2", "needs_you.changed", ["asked": asks], channel: nil, thread: nil, linked: linked)])
+        XCTAssertEqual(model.asked?.map(\.id), [810, 812], "oldest first, as core sends them")
+        XCTAssertEqual(model.asked?.map(\.label), ["Request", "Question"])
+        XCTAssertEqual(model.badge(.today), 0, "asks aren't Needs you's")
+        XCTAssertEqual(model.badge(.needsYou), 0)
+        XCTAssertEqual(model.needsItem(post: 810), .post(810), "a post's menu offers Mark Complete and Dismiss on an ask")
+        model.apply([try event("ev_3", "needs_you.changed", channel: nil, thread: nil)])
+        XCTAssertEqual(model.asked, [], "answered: none asked")
+    }
+
     /// Today reads its sections again when core says they moved (today.updated), while it's on screen.
     func testTodayUpdatedReadsTodayAgain() async throws {
         let model = try model()
@@ -187,4 +206,26 @@ final class LiveEventsTests: XCTestCase {
         await loop.value
         XCTAssertEqual(ticks, 1, "on again once back")
     }
+
+    /// An event holds every payload inline, and at -Onone each copy of one on a frame is the whole event. Keep-awake's
+    /// fields on `Node` (MB-782) grew it by 800 bytes, to 36,016, and the follower's mapping overflowed a cooperative
+    /// thread's 512 KB (keys-smoke `workflows`, SIGBUS in `BoardEvent.kind(of:)`); the mapping now runs on DeepStack. Two
+    /// paths still read whole events on 512 KB: the page's decode inside the generated `listEvents`, and the stream's
+    /// `Frame` (Terminals.swift). The budget guards those: past it, move them onto DeepStack too before raising it.
+    func testAnEventStaysWithinItsSizeBudget() {
+        let size = MemoryLayout<BoardEvent.TypedEvent>.size
+        print("MemoryLayout<Components.Schemas.Event>.size = \(size) bytes, budget \(Self.eventBudget)")
+        XCTAssertLessThanOrEqual(size, Self.eventBudget, "an event is \(size) bytes, over its budget of \(Self.eventBudget): "
+            + "move the listEvents decode and the stream's Frame decode onto DeepStack before raising it")
+    }
+
+    /// A page of events is mapped on a thread with a deep stack (DeepStack), not on the follower's 512 KB one.
+    func testAPageIsMappedOnADeepStack() async {
+        let (stack, value) = await DeepStack.run { (Thread.current.stackSize, 42) }
+        XCTAssertGreaterThanOrEqual(stack, DeepStack.size, "the work ran on the deep stack's thread")
+        XCTAssertEqual(value, 42, "and its answer comes back")
+    }
+
+    /// The most bytes an event may take: 36,016 at MB-782, with ~14% room (see testAnEventStaysWithinItsSizeBudget)
+    static let eventBudget = 40_960
 }

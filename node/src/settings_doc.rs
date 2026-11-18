@@ -415,6 +415,9 @@ mod tests {
         ("agent-toml", "node/src/extensions/settings.rs", What::Gets(None, r#"\bagent_toml\.get\("(\w+)"\)"#), ""),
         ("node-allow", "node/src/wakes.rs", What::Struct("Allow"), ""),
         ("node-toml", "node/src/nodetoml.rs", What::Struct("NodeToml"), ""),
+        ("node-toml", "node/src/nodetoml.rs", What::Struct("KeepAwakeToml"), "keep_awake."),
+        ("node-toml", "node/src/nodetoml.rs", What::Struct("WindowToml"), "keep_awake.windows[]."),
+        ("node-toml", "node/src/nodetoml.rs", What::Struct("SessionToml"), "keep_awake.session."),
         ("wake-toml", "node/src/cli/setup.rs", What::Gets(Some("parse"), r#"\b(?:set|d\.get)\("(\w+)"\)"#), ""),
         (
             "wake-toml",
@@ -473,6 +476,46 @@ mod tests {
     #[test]
     fn node_toml_keys_are_listed() {
         files_match("node-toml");
+    }
+
+    /// node.toml's group is NodeSettings's (MB-780, MB-781; proto/pointman/v1/node_settings.proto): its keys in their
+    /// order (a list of tables by its items' fields, `keep_awake.windows[].days`), each one's type, default and values
+    /// as the descriptor has them.
+    #[test]
+    fn node_toml_is_node_settings() {
+        type Row = (String, Kind, Option<toml::Value>, Option<Vec<String>>);
+        let listed: Vec<Row> = group("node-toml")
+            .unwrap()
+            .setting
+            .iter()
+            .map(|s| (s.key.clone(), s.kind, s.default.clone(), s.values.clone()))
+            .collect();
+        let proto: Vec<Row> = crate::nodetoml::keys()
+            .iter()
+            .filter(|k| k.kind != "list")
+            .map(|k| {
+                let kind = match k.kind {
+                    "bool" => Kind::Bool,
+                    "number" => Kind::Number,
+                    "integer" => Kind::Int,
+                    "enum" => Kind::Enum,
+                    "enums" => Kind::List,
+                    // a time as written (`10m`), not this file's seconds
+                    _ => Kind::String,
+                };
+                let values = (!k.values.is_empty()).then(|| k.values.clone());
+                // as the file writes a default: a number or a bool as it is, a word quoted
+                let default = toml::from_str::<toml::Table>(&format!("v = {}", k.default))
+                    .ok()
+                    .and_then(|mut t| t.remove("v"))
+                    .or_else(|| k.default_value());
+                (k.name.clone(), kind, default, values)
+            })
+            .collect();
+        assert_eq!(
+            listed, proto,
+            "node/settings.toml's node.toml group: as NodeSettings has it (key, type, default, values)"
+        );
     }
 
     // ------------------------------------------------------------ pointman run

@@ -99,14 +99,6 @@ struct TilesView: View {
         return CGRect(x: inset, y: inset, width: max(0, size.width - 2 * inset), height: max(0, size.height - 2 * inset))
     }
 
-    /// Whether the tiles fit side by side in the columns' right-hand side, `width` wide. At accessibility text
-    /// sizes a tile narrower than 200 pt can't hold a word a line, so the iPad shows them one at a time as the
-    /// iPhone does (loupe, thread 7376 [7660]); the tree stays as it is, and with room they're tiles again.
-    static func fit(_ tree: PanelNode, width: CGFloat, typeSize: DynamicTypeSize) -> Bool {
-        guard typeSize.isAccessibilitySize, tree.count > 1 else { return true }
-        return tree.frames(in: room(CGSize(width: width, height: 800), multi: true), gap: gap).values.allSatisfy { $0.width >= 200 }
-    }
-
     /// The panel and zone under a panel being moved (by its number, or by two fingers), if it's over another.
     private func moveTarget(_ frames: [UUID: CGRect]) -> (panel: UUID, zone: PanelDropZone)? {
         guard let mover = hands.lift.map({ (panel: $0.panel, at: $0.at) }) ?? moving else { return nil }
@@ -234,7 +226,7 @@ private struct TilePanel: View {
             Spacer(minLength: Space.xs)
             // an agent's session: read-only until its keys are taken, here on its bar (James, 5179 [10123])
             if let session = TerminalTile.session(panel, in: model), TerminalKeysButton.offered(session) {
-                TerminalKeysButton(session: session, compact: narrow).controlSize(.small)
+                TerminalKeysButton(session: session, compact: narrow).controlSize(.small).font(.smallControl)
             }
             // a screen pane: Control, its Mac's pointer and keys from here (EXT-60)
             if let pane = model.shownPane(panel), pane.control != nil { PaneControlSwitch(pane: pane, compact: narrow) }

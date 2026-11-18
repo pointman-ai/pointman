@@ -455,6 +455,22 @@ first post `thread_for` makes.
 - **On a post:** `PostOut.item` and `ThreadOut.item` (the first post's) are `{id, ref, title, state,
   category}`, or null. `PostOut.items` is every item the post is about, once each: `item` first, then those
   its text names in the order written. The typed `Post` has the same as `item` and `links` (with pages outside Pointman, EXT-83).
+- **Linked after it's written** (MB-535; James, thread 2141 [15655]; server/post_tasks.py): `LinkPost {post,
+  task, own?}` gives a post a task, its own when it has none or with `own` (the one it had stays among its tasks),
+  else one of the others it was given (post_tasks, as CreatePost's `tasks`, at most 10). `UnlinkPost {post, task}`
+  takes one off, its own or another, and it stays off, even in the task's own thread. A task it has already, any of
+  the three ways, changes nothing; a task its words name can't come off (409: edit the post). Anyone who can see the
+  post may do either (404 for one they can't), never on @board's auto mode alerts (409: their task says who has heard
+  about it) or in an archived thread. `task` is a ref, a moved task's old one too (MB-625), or an id. Each change is
+  a `post.edited` (its `updated_at`, not `edited_at`: no "edited" mark), audited `post.link` / `post.unlink`.
+  Twins: `link_post` and `unlink_post`, `pointman posts link|unlink <post> --task MB-12`, `/posts link|unlink`.
+- **Suggested tasks** (MB-535): `SuggestTasks {post, limit? (6)}` (`POST …/tasks:suggest`, `suggest_tasks`,
+  `pointman tasks suggest --post`, `/tasks suggest`) answers `[{task, score, why}]`, best first, the tasks' summaries
+  in Linked. Each signal adds to a score (0 to 1) and `why` is the one that added most: the post names it, the thread
+  is its own, other posts in the thread have it ("linked 2× in this thread"), the thread names it, the post's words
+  (BM25 over tasks, plus the search service's meaning when it answers within 200 ms: "matches 'relay'"), the thread's
+  words, and a little for active work. Tasks the post has already, and those in an archived project, are left out.
+  Open ones come first; a closed one only when something names it or the post has most of its title's words.
 - **On the item:** `GET …/items/{item}/posts` lists them newest first, each with its thread, paged
   (`next` → `after`); `elsewhere=true` leaves out the item's own thread. Only posts in channels are
   listed: a DM's post can carry or name an item, but the item's card is the workspace's. `ItemOut.post_count`

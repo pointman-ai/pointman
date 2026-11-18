@@ -382,6 +382,7 @@ struct PageFile {
 
 impl PageFile {
     /// The file, or the status to answer (404, 413).
+    #[cfg(unix)]
     fn open(folder: &Path, path: &str) -> Result<PageFile, u16> {
         use std::os::unix::fs::OpenOptionsExt;
         if !valid_page_path(path) {
@@ -407,6 +408,13 @@ impl PageFile {
             return Err(413);
         }
         Ok(PageFile { file: file.take(meta.len()), mime: mime_of(&real) })
+    }
+
+    /// Windows: a page's files aren't served yet (MB-358): opening one without following a link put in its
+    /// place needs what Unix's O_NOFOLLOW gives.
+    #[cfg(windows)]
+    fn open(_folder: &Path, _path: &str) -> Result<PageFile, u16> {
+        Err(404)
     }
 
     /// The next part, at most [`PART`] bytes, and whether it's the last: short when the file shrank.
@@ -1600,6 +1608,10 @@ impl Panes {
             let shape = video_shape(first).map_err(|why| format!("{} sent {why}", live.ext))?;
             video.set_sound(shape.get("audio").is_some());
             let mut opened = json!({"format": format, "title": title, "video": shape});
+            // a pane its extension lets people control (EXT-156): the apps offer Control from this, not its id
+            if answer.control == Some(true) {
+                opened["control"] = json!(true);
+            }
             let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
             if let Some(d) = terminals.pane_opened(video.clone()).await {
                 opened["direct"] = d;
@@ -1667,6 +1679,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn page_files_come_only_from_the_folder() {
         let dir = std::env::temp_dir().join(format!("mbn-pagefiles-{}", std::process::id()));
@@ -1740,14 +1753,16 @@ mod tests {
     // ---------------------------------------------------------------- a pane on a test stream
 
     struct NoMethods;
+    use super::super::host::Refusal;
+    use super::super::wire::Reply;
 
     impl super::super::host::NodeMethods for NoMethods {
         fn answer<'a>(
             &'a self,
             _: &'a super::super::manifest::Manifest,
             _: super::super::wire::Call,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<super::super::wire::Reply, String>> + Send + 'a>> {
-            Box::pin(async { Err("nothing here".to_string()) })
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Reply, Refusal>> + Send + 'a>> {
+            Box::pin(async { Err(Refusal::from("nothing here")) })
         }
     }
 

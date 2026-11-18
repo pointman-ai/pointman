@@ -61,12 +61,11 @@ enum PanelKeys {
                 if let panels = navigator?()?.panels, panels.showingKeys { panels.showingKeys = false }
             }
         }
-        // not while a page is open over the panels (a file, a profile): its clicks are its own. Focusing the panel it covers
-        // there put that panel's thread in the Navigator, which closed the page (James, 1018 [15386]: Play on an audio file)
         // In a panel split with a side thread, the half clicked takes the keys (James, thread 649 [18017])
-        // A press handed back by PanelPickup was focused as it came: it goes straight to the views
+        // A press handed back by PanelPickup was focused as it came: it goes straight to the views; so does one zoomed
+        // (ZoomedClicks moved it, or it's AppKit's copy of one), which was focused where it was pressed
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            guard let nav = nav(), !PanelPickup.passes(event) else { return event }
+            guard let nav = nav(), !PanelPickup.passes(event), !ZoomedClicks.isMoved(event) else { return event }
             focus(event, nav: nav, model: model())
             return PanelPickup.down(event, nav: nav)
         }
@@ -75,8 +74,9 @@ enum PanelKeys {
     }
 
     private static func focus(_ event: NSEvent, nav: Navigator, model: AppModel?) {
-        guard nav.detailPath.isEmpty, !nav.panels.isSingle || !nav.panels.sides.isEmpty, isMain(event.window),
+        guard !nav.panels.isSingle || !nav.panels.sides.isEmpty, isMain(event.window),
               let hit = panel(at: event.locationInWindow, in: event.window) else { return }
+        nav.keysLeaveParts()                 // a click in a panel takes the mark from the sidebar or the list (MB-736)
         let panels = nav.panels
         if panels.sides.side(in: hit) != nil, let f = frames[hit], let p = point(event.locationInWindow, in: event.window) {
             // the panel's body, under its strip when there's one, halved as SideSplitView halves it
@@ -232,7 +232,7 @@ enum PanelPickup {
         installed = true
         navigator = nav
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { event in
-            guard !passes(event), let held = press, let nav = nav() else { return event }
+            guard !passes(event), !ZoomedClicks.isMoved(event), let held = press, let nav = nav() else { return event }
             return moved(event, held, nav.panels)
         }
     }
@@ -267,7 +267,7 @@ enum PanelPickup {
 
     /// The panel a press would pick up, and where it was pressed in PanelKeys.frames' space.
     private static func holdable(_ event: NSEvent, nav: Navigator) -> (UUID, CGPoint)? {
-        guard event.type == .leftMouseDown, let window = event.window, PanelKeys.isMain(window), nav.detailPath.isEmpty,
+        guard event.type == .leftMouseDown, let window = event.window, PanelKeys.isMain(window),
               let id = pickable(event, panels: nav.panels),
               !takesPress(ZoomedClicks.target(at: event.locationInWindow, in: window)),
               let from = PanelKeys.point(event.locationInWindow, in: window) else { return nil }

@@ -130,8 +130,9 @@ enum InboxWhy {
     /// Where it says which channel it's in: everything but a DM, which is its own place.
     static func showsChannel(_ why: String) -> Bool { why != "dm" }
 
-    /// Needs you is red, as everywhere else (Tokens.swift); the rest are the accent.
-    static func tone(_ why: String) -> Color { why == "needs" ? Tone.needsYou : Tone.new }
+    /// Needs you and a mention of you are red, as everywhere else (Tokens.swift: a mention of you asks for you); the rest
+    /// are the accent.
+    static func tone(_ why: String) -> Color { why == "needs" || why == "mention" ? Tone.needsYou : Tone.new }
 }
 
 extension PanelContent {
@@ -206,7 +207,7 @@ struct SideRootLine: View {
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                if !keys.isEmpty { Text(keys).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
+                if !keys.isEmpty { Text(keys).font(.mono(.caption2)).foregroundStyle(.tertiary) }
             }
             .font(.footnote)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -288,7 +289,7 @@ struct AnswerBar: View {
             if let alsoInThread {
                 Toggle("Also post in the thread", isOn: alsoInThread)
                     #if os(macOS)
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.checkbox).inAccent(Tone.new)     // its white tick on the accent (AccentToggle, MB-803)
                     #else
                     .toggleStyle(CheckToggle())
                     #endif
@@ -361,17 +362,6 @@ extension AppModel {
         await loadFollows()
     }
 
-    /// Done with a followed side thread: off the Followed list's unread until something new comes (and read).
-    func markDone(_ root: Int) async throws {
-        guard let api else { return }
-        try await api.followDone(root)
-        if let i = follows?.firstIndex(where: { $0.root.id == root }) {
-            follows?[i].done = true
-            follows?[i].unread = 0
-        }
-        sideRead(root)
-    }
-
     /// A side thread read up to `post` (its newest): its read point moves, not the main stream's, and its line's
     /// count of new replies goes.
     /// `known`: its line as the side thread has it, for a root no event has told of yet.
@@ -383,75 +373,5 @@ extension AppModel {
     func sideRead(_ root: Int, known: SideInfo? = nil) {
         if var s = sides[root] ?? known, s.unread > 0 || sides[root] == nil { s.unread = 0; sides[root] = s }
         if let i = follows?.firstIndex(where: { $0.root.id == root }), follows?[i].unread != 0 { follows?[i].unread = 0 }
-    }
-}
-
-/// A side thread you follow, in the inbox's Followed list: whose post it hangs off, the thread it's in, its newest
-/// reply, and how many are new (or Done).
-struct FollowRow: View {
-    let follow: SideFollow
-
-    var body: some View {
-        let latest = follow.latest ?? follow.root
-        HStack(alignment: .top, spacing: 10) {
-            if let author = follow.root.author {      // whose post it hangs off: their profile, a tap of its own (MB-660)
-                RefLink(Ref.member(author.handle)) { Avatar(member: author, size: 28) }
-                    #if os(macOS)
-                    .help("Open \(author.name)'s profile")
-                    #endif
-            } else {
-                Avatar(member: follow.root.author, size: 28)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Image(systemName: "bubble.left.and.bubble.right.fill").font(.caption2).foregroundStyle(.tint)
-                    HStack(spacing: 0) {       // the row opens the side thread; its thread's title, the thread
-                        Text("Side thread in ")
-                        RefLink(Ref.thread(follow.thread.id)) { Text(follow.thread.title) }
-                            #if os(macOS)
-                            .help("Open the thread")
-                            #endif
-                    }
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(Fmt.ago(latest.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
-                    if follow.unread > 0 {
-                        Text("\(follow.unread)").font(.caption2.weight(.bold)).monospacedDigit()
-                            .foregroundStyle(Tone.ink)
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Tone.new, in: Capsule())
-                            .accessibilityLabel("\(follow.unread) new")
-                    } else if follow.done {
-                        Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(Tone.done)
-                            .accessibilityLabel("Done")
-                    }
-                }
-                (Text(follow.root.author?.name ?? "Someone").fontWeight(.semibold)
-                 + Text("  " + Replies.quoteText(Replies.quote(of: follow.root))).foregroundStyle(.secondary))
-                    .font(.callout).lineLimit(1)
-                if let reply = follow.latest {
-                    (Text(reply.author?.name ?? "Someone").fontWeight(.medium)
-                     + Text("  " + Replies.quoteText(Replies.quote(of: reply))).foregroundStyle(.secondary))
-                        .font(.callout).lineLimit(2)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("follow-row")
-    }
-
-    /// What it names, for its row's menu and the selection's references (MB-660): who wrote the post and the newest
-    /// reply, the thread, and the links in both.
-    @MainActor
-    static func refs(_ follow: SideFollow) -> [RefTarget] {
-        var out: [RefTarget] = []
-        for m in [follow.root, follow.latest].compactMap({ $0 }) {
-            if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        }
-        out.append(.thread(follow.thread.id, title: follow.thread.title))
-        return out + RefTargets.links(inPost: follow.root.body) + (follow.latest.map { RefTargets.links(inPost: $0.body) } ?? [])
     }
 }

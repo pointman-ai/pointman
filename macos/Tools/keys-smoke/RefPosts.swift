@@ -77,7 +77,7 @@ import SwiftUI
     }
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     if let main = nav.panels.tree.leaves.first(where: { $0.content?.isMainThread == true }) { nav.panels.focus(main.id) }
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.show(thread: 100)                                       // another thread open, c3's row the sidebar's
     nav.sidebar = .channel(3)
     window.makeFirstResponder(nil)
@@ -104,7 +104,7 @@ import SwiftUI
 
     /// the thread's posts with the keys, from its first down `down` posts
     @MainActor func onPost(_ down: Int) async {
-        nav.detailPath = []
+        nav.closeRoutes()
         model.notice = nil
         await settle(0.5)
         nav.postsFocus = true
@@ -114,38 +114,47 @@ import SwiftUI
         await settle(0.3)
     }
     // the post keys on Relay, open whatever the @ checks did
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.show(thread: 160)
     window.makeFirstResponder(nil)
     await settle(1.0)
     // P on a post: its author's profile, over the thread, as a click on their name or face opens it
     await onPost(1)                                             // 1601, Loupe's
     await press("p", window: window)
-    for _ in 0..<12 where nav.detailPath.last != .profile("loupe") { await settle(0.25) }
+    for _ in 0..<12 where nav.lastRoute != .profile("loupe") { await settle(0.25) }
     check("P on a selected post opens its author's profile, as their name and face do",
-          nav.detailPath.last == .profile("loupe") && nav.thread == 160, "path \(nav.detailPath), thread \(String(describing: nav.thread))")
+          nav.lastRoute == .profile("loupe") && nav.thread == 160, "path \(nav.routes), thread \(String(describing: nav.thread))")
 
-    // U on a reply: the post it answers (its quote's), so P there opens that post's author, not the reply's
-    await onPost(2)                                             // 1602, James's, quoting 1601
-    await press("u", window: window, gap: 0.8)
-    await press("p", window: window)
-    for _ in 0..<12 where nav.detailPath.last == nil { await settle(0.25) }
-    let up = nav.detailPath.last
+    // U on a reply: the post it answers (its quote's), so P there opens that post's author, not the reply's. U picks
+    // that post only once its jump has placed itself (go(to:) → land: 0.3 s for a first jump, then two 0.3 s passes),
+    // so P waits past that; a slow Mac gets a longer wait, each from the reply again. The smoke can't read the thread's
+    // selection, so the detail says which wait it took: a slip from 1.2 s towards 3 s is a slower U, seen in the log
+    var up = nav.lastRoute
+    var landedBy: Double?
+    for wait in [1.2, 2.0, 3.0] {
+        await onPost(2)                                         // 1602, James's, quoting 1601
+        await press("u", window: window, gap: wait)
+        await press("p", window: window)
+        for _ in 0..<12 where nav.lastRoute == nil { await settle(0.25) }
+        up = nav.lastRoute
+        if up == .profile("loupe") { landedBy = wait; break }
+    }
     await onPost(4)                                             // 1604: answers none
     await press("u", window: window, gap: 0.6)
     check("U on a reply goes to the post it answers, as its quote does; on one that answers none, it says so",
           up == .profile("loupe") && model.notice == "That post doesn't answer another",
-          "P after U \(String(describing: up)), notice \(model.notice ?? "none")")
+          "U landed by \(landedBy.map { "\($0) s" } ?? "none of 1.2, 2, 3 s"), P after U \(String(describing: up)), "
+            + "notice \(model.notice ?? "none")")
 
     // T on a post about a task: its task's card, as its chip opens it
     await onPost(3)                                             // 1603, about PFE-12
     await press("t", window: window)
-    for _ in 0..<12 where nav.detailPath.last != .item("PFE-12") { await settle(0.25) }
-    check("T on a selected post opens the task its first chip names (of two: MB-618)", nav.detailPath.last == .item("PFE-12"), "path \(nav.detailPath)")
+    for _ in 0..<12 where nav.lastRoute != .item("PFE-12") { await settle(0.25) }
+    check("T on a selected post opens the task its first chip names (of two: MB-618)", nav.lastRoute == .item("PFE-12"), "path \(nav.routes)")
 
     // W on a post that links a workflow (MB-657): the Workflows panel, its editor on the workflow, as its pill opens it;
     // on one that links none, it says so
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.cardKeys = false
     let panelsBefore = nav.panels.count
     await onPost(5)                                             // 1605: flow_12, and its run 3
@@ -167,7 +176,7 @@ import SwiftUI
           workflowPanel && sheet && WorkflowStates.shared.asked == nil && model.notice == "That post doesn't link a workflow",
           "panel \(workflowPanel), sheet \(sheet), ask left \(String(describing: WorkflowStates.shared.asked)), notice \(model.notice ?? "none")")
 
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.cardKeys = false
     model.notice = nil
     model.channels = channelsBefore

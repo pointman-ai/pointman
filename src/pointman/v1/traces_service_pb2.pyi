@@ -35,14 +35,18 @@ class ListRunEventsResponse(_message.Message):
     def __init__(self, events: _Optional[_Iterable[_Union[_traces_pb2.RunEvent, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
 
 class AppendRunEventsRequest(_message.Message):
-    __slots__ = ("workspace", "run", "events")
+    __slots__ = ("workspace", "run", "events", "activity", "steps")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     EVENTS_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     run: _refs_pb2.RunRef
     events: _containers.RepeatedCompositeFieldContainer[_traces_pb2.RunEvent]
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., events: _Optional[_Iterable[_Union[_traces_pb2.RunEvent, _Mapping]]] = ...) -> None: ...
+    activity: str
+    steps: int
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., events: _Optional[_Iterable[_Union[_traces_pb2.RunEvent, _Mapping]]] = ..., activity: _Optional[str] = ..., steps: _Optional[int] = ...) -> None: ...
 
 class AppendRunEventsResponse(_message.Message):
     __slots__ = ("last",)

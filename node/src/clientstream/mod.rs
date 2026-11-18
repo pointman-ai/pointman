@@ -1,7 +1,8 @@
 //! Turn-at-a-time client streams. Keep the vendor's NDJSON and decode only its documented events.
 
 use std::io::{BufRead, Write};
-use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,8 @@ use crate::clientspec::{Event, Outcome, Protocol};
 
 pub mod grok;
 pub mod opencode;
+pub mod sessions;
+pub mod vibe;
 pub mod zcode;
 
 pub fn events(protocol: Protocol, line: &str) -> Vec<Event> {
@@ -27,6 +30,7 @@ fn vendor_events(protocol: Protocol, line: &str) -> Vec<Event> {
         Protocol::GrokStream => grok::events(line),
         Protocol::ZcodeStream => zcode::events(line),
         Protocol::OpencodeStream => opencode::events(line),
+        Protocol::VibeStream => vibe::events(line),
         _ => Vec::new(),
     }
 }
@@ -34,16 +38,43 @@ fn vendor_events(protocol: Protocol, line: &str) -> Vec<Event> {
 /// These clients take the prompt in argv and finish a turn before taking more posts.
 /// OpenCode 2.2.1 can repair completed text from its transcript without a final step.
 /// Only a clean exit with completed text from the requested session accepts that path.
+/// Vibe's end is the `export.json` it writes in its `--output-dir` on every exit, read once it has exited.
 pub fn keep(logs: &Path, run: i64, argv: &[String], protocol: Protocol) -> i32 {
     keep_with_startup_timeout(logs, run, argv, protocol, Duration::from_secs(120))
 }
 
+#[cfg(unix)]
 fn keep_with_startup_timeout(
     logs: &Path,
     run: i64,
     argv: &[String],
     protocol: Protocol,
     startup_timeout: Duration,
+) -> i32 {
+    keep_with_environment(logs, run, argv, protocol, startup_timeout, std::env::var_os("POINTMAN_ZCODE_SESSIONS"))
+}
+
+#[cfg(unix)]
+pub(crate) fn keep_with_environment(
+    logs: &Path,
+    run: i64,
+    argv: &[String],
+    protocol: Protocol,
+    startup_timeout: Duration,
+    pairing_dir: Option<std::ffi::OsString>,
+) -> i32 {
+    let zcode_pairs = if protocol == Protocol::ZcodeStream { pairing_dir.map(std::path::PathBuf::from) } else { None };
+    keep_with_pairing(logs, run, argv, protocol, startup_timeout, zcode_pairs.as_deref())
+}
+
+#[cfg(unix)]
+fn keep_with_pairing(
+    logs: &Path,
+    run: i64,
+    argv: &[String],
+    protocol: Protocol,
+    startup_timeout: Duration,
+    zcode_pairs: Option<&Path>,
 ) -> i32 {
     let path = |ext: &str| logs.join(format!("run-{run}.{ext}"));
     let fail = |why: String| {
@@ -53,6 +84,11 @@ fn keep_with_startup_timeout(
         let _ = std::fs::write(path("exit"), "1");
         1
     };
+    if protocol == Protocol::ZcodeStream
+        && !zcode_pairs.is_some_and(|dir| dir.is_absolute() && dir.is_dir() && dir.join("woken-session").is_file())
+    {
+        return fail("ZCode needs POINTMAN_ZCODE_SESSIONS naming the pairing folder prepared by the node".into());
+    }
     let Some(program) = argv.first() else { return fail("no command to run".into()) };
     let expected_session = argv
         .iter()
@@ -64,6 +100,13 @@ fn keep_with_startup_timeout(
     if protocol == Protocol::OpencodeStream && expected_session.is_none() {
         return fail("OpenCode needs an explicit session for this agent".into());
     }
+    let export = match protocol {
+        Protocol::VibeStream => match vibe_export(argv) {
+            Ok(export) => Some(export),
+            Err(why) => return fail(why),
+        },
+        _ => None,
+    };
     let err = match std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path("log")) {
         Ok(f) => f,
         Err(e) => return fail(format!("its log: {e}")),
@@ -174,6 +217,43 @@ fn keep_with_startup_timeout(
         }
     }
     let mut code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    // Vibe's end, from the export it wrote as it exited: kept as one line of its own, its config left out.
+    if let Some(export) = export.as_deref().and_then(|p| {
+        let bytes = std::fs::read(p).ok();
+        // read once: it holds Vibe's effective config, its MCP headers too, which the private home has in config.toml
+        let _ = std::fs::remove_file(p);
+        bytes
+    }) {
+        match serde_json::from_slice::<Value>(&export) {
+            Ok(v) => {
+                let line = vibe::export_line(&v).to_string();
+                for event in vendor_events(protocol, &line) {
+                    if let Event::Result(result) = event {
+                        if result.session.is_some() {
+                            session = result.session.clone();
+                        }
+                        // Vibe's own session for the core one this run was woken for, for the next wake to resume
+                        // (without it, that wake starts a new session rather than failing)
+                        if let Some(dir) = vibe::output_dir(argv) {
+                            let _ = match &result.session {
+                                Some(own) => vibe::keep_own(&dir, own),
+                                None if result.error => vibe::forget_lost(&dir, &result.text),
+                                None => Ok(()),
+                            };
+                        }
+                        if result.error && earlier_error.is_none() {
+                            earlier_error = Some(result.clone());
+                        }
+                        terminal = Some(result);
+                    }
+                }
+                if writeln!(out, "{line}").is_err() {
+                    read_error = Some("keeping its end".into());
+                }
+            }
+            Err(e) => read_error = Some(format!("reading Vibe's export.json: {e}")),
+        }
+    }
     // OpenCode's CLI-level startup failures are JSON on stderr, while turn events use stdout.
     // Decode them after exit too, retaining account state and a useful sign-in error.
     if protocol == Protocol::OpencodeStream {
@@ -227,7 +307,8 @@ fn keep_with_startup_timeout(
     }
     result.session = result.session.map(|id| protocol.core_session(&id));
     if !result.error && result.text.is_empty() {
-        result.text = said;
+        // Vibe's messages are whole, each kept on its own lines: its last line's end isn't part of the answer
+        result.text = if protocol == Protocol::VibeStream { said.trim_end().to_string() } else { said };
     }
     if code != 0 || terminal.is_none() || read_error.is_some() {
         let why = read_error.unwrap_or_else(|| {
@@ -252,6 +333,17 @@ fn keep_with_startup_timeout(
             result.text.push_str(&format!("; {why}"));
         }
     }
+    if let Some(dir) = zcode_pairs {
+        let paired = match result.session.as_deref() {
+            Some(own) => sessions::keep_own(dir, own),
+            None if result.error => sessions::forget_lost(dir, &result.text),
+            None => Ok(()),
+        };
+        if let Err(error) = paired {
+            result.error = true;
+            result.text.push_str(&format!("; keeping ZCode session: {error}"));
+        }
+    }
     // Vendor terminal events remain in the raw log but are not exposed as Result until the process exits.
     let final_line = json!({"type": "pointman.result", "is_error": result.error, "result": result.text,
         "session_id": result.session, "total_cost_usd": result.cost});
@@ -262,8 +354,23 @@ fn keep_with_startup_timeout(
     code
 }
 
+/// Windows: a run's output is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+fn keep_with_startup_timeout(
+    logs: &Path,
+    run: i64,
+    _argv: &[String],
+    _protocol: Protocol,
+    _startup_timeout: Duration,
+) -> i32 {
+    eprintln!("run {run}: {}", crate::compat::not_yet("keeping a run"));
+    let _ = std::fs::write(logs.join(format!("run-{run}.exit")), "1");
+    1
+}
+
 /// Wait for actual stdout, rather than a newline or a vendor event. Polling the pipe avoids
 /// leaving a blocked reader thread behind when a silent child (or its descendants) holds it open.
+#[cfg(unix)]
 fn first_stdout_byte(
     child: &mut std::process::Child,
     stdout: &mut std::process::ChildStdout,
@@ -314,6 +421,23 @@ fn first_stdout_byte(
     }
 }
 
+/// Where Vibe will write its end (`--output-dir`'s export.json), cleared first so an earlier run's is never read.
+#[cfg(unix)]
+fn vibe_export(argv: &[String]) -> Result<std::path::PathBuf, String> {
+    let dir = vibe::output_dir(argv).ok_or("Vibe needs an absolute --output-dir for its end (export.json)")?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("Vibe's output folder: {e}"))?;
+    let export = dir.join("export.json");
+    match std::fs::remove_file(&export) {
+        Ok(()) => Ok(export),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(export),
+        Err(e) => Err(format!("clearing Vibe's last export.json: {e}")),
+    }
+}
+
 fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
     out.write_all(bytes)?;
     if !bytes.ends_with(b"\n") {
@@ -322,9 +446,84 @@ fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Supply the pairing state a real ZCode command prepares, without changing the test process's environment.
+    fn fixture_pairing(dir: &Path, argv: &mut Vec<String>, protocol: Protocol) -> Option<std::ffi::OsString> {
+        if protocol != Protocol::ZcodeStream {
+            return None;
+        }
+        let pairs = dir.join("pairs");
+        sessions::woken(&pairs, argv, "--resume", "fixture-core-session").unwrap();
+        Some(pairs.into_os_string())
+    }
+
+    #[test]
+    fn zcode_pairs_first_turn_resumes_and_recovers_only_a_lost_session() {
+        let dir = std::env::temp_dir().join(format!("zcode-pair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pairs = dir.join("pairs");
+        let core = "core-session";
+        let own = "sess_00000000-0000-4000-8000-000000000001";
+        let mut argv: Vec<String> = vec!["zcode".into(), "--resume".into(), core.into()];
+        sessions::woken(&pairs, &mut argv, "--resume", core).unwrap();
+        assert_eq!(argv, vec!["zcode"]);
+        // A session.created event alone is enough to retain a saved conversation on a failed turn.
+        let line = json!({"type":"session.created", "sessionId":own});
+        std::fs::write(dir.join("input"), format!("{line}\n")).unwrap();
+        // use an absolute input path; tests needn't change their process working directory
+        let command = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cat \"$1/input\"; exit 1".into(),
+            "fixture".into(),
+            dir.to_string_lossy().into_owned(),
+        ];
+        assert_eq!(
+            keep_with_pairing(&dir, 1, &command, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs)),
+            1
+        );
+        assert_eq!(sessions::own_session(&pairs, core).as_deref(), Some(own));
+        let mut second = vec!["zcode".into(), "--resume".into(), core.into()];
+        sessions::woken(&pairs, &mut second, "--resume", core).unwrap();
+        assert_eq!(second[2], own);
+        // A result id also pairs, even if there is no session.created event.
+        std::fs::write(dir.join("input"), format!("{}\n", json!({"type":"result","sessionId":own,"response":"ok"})))
+            .unwrap();
+        let run = |id, error: &str| {
+            let args = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "printf '%s\\n' \"$1\" >&2; exit 1".into(),
+                "fixture".into(),
+                error.into(),
+            ];
+            keep_with_pairing(&dir, id, &args, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs))
+        };
+        let success = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cat \"$1\"".into(),
+            "fixture".into(),
+            dir.join("input").to_string_lossy().into_owned(),
+        ];
+        assert_eq!(
+            keep_with_pairing(&dir, 2, &success, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs)),
+            0
+        );
+        assert_eq!(run(3, "Provider authentication failed"), 1);
+        assert_eq!(sessions::own_session(&pairs, core).as_deref(), Some(own));
+        assert_eq!(run(4, &format!("Session not found: {own}")), 1);
+        assert!(sessions::own_session(&pairs, core).is_none());
+        let mut after = vec!["zcode".into(), "--resume".into(), core.into()];
+        sessions::woken(&pairs, &mut after, "--resume", core).unwrap();
+        assert_eq!(after, vec!["zcode"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn opencode_silent_startup_is_bounded_and_the_process_is_reaped() {
@@ -392,7 +591,7 @@ mod tests {
                 if protocol == Protocol::OpencodeStream { &serialized[1..] } else { &serialized },
             )
             .unwrap();
-            let argv = vec![
+            let mut argv = vec![
                 "/bin/sh".into(),
                 "-c".into(),
                 script.into(),
@@ -401,7 +600,8 @@ mod tests {
                 "--session".into(),
                 "s1".into(),
             ];
-            assert_eq!(keep_with_startup_timeout(&dir, 1, &argv, protocol, Duration::from_millis(50)), 0);
+            let pairing = fixture_pairing(&dir, &mut argv, protocol);
+            assert_eq!(keep_with_environment(&dir, 1, &argv, protocol, Duration::from_millis(50), pairing), 0);
             let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
             assert_eq!(output.lines().next().unwrap(), serialized);
             assert!(
@@ -414,7 +614,7 @@ mod tests {
     #[test]
     fn a_keeper_failure_is_a_terminal_error_for_either_client() {
         let line = r#"{"type":"pointman.result","is_error":true,"result":"client exited 1"}"#;
-        for protocol in [Protocol::GrokStream, Protocol::ZcodeStream, Protocol::OpencodeStream] {
+        for protocol in [Protocol::GrokStream, Protocol::ZcodeStream, Protocol::OpencodeStream, Protocol::VibeStream] {
             assert_eq!(
                 events(protocol, line),
                 vec![Event::Result(Outcome { error: true, text: "client exited 1".into(), cost: None, session: None })]
@@ -451,7 +651,8 @@ mod tests {
         if protocol == Protocol::OpencodeStream {
             argv.extend(["--session".into(), "s1".into()]);
         }
-        let code = keep(&dir, 1, &argv, protocol);
+        let pairing = fixture_pairing(&dir, &mut argv, protocol);
+        let code = keep_with_environment(&dir, 1, &argv, protocol, Duration::from_secs(120), pairing);
         let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
         let result = match events(protocol, output.lines().last().unwrap()).pop().unwrap() {
             Event::Result(result) => result,
@@ -460,6 +661,114 @@ mod tests {
         assert_eq!(code == 0, !result.error);
         let _ = std::fs::remove_dir_all(dir);
         result
+    }
+
+    /// A fake Vibe: prints `lines`, writes `export` (if any) as its export.json in its --output-dir, exits `exit`.
+    fn run_vibe(name: &str, lines: &[Value], export: Option<Value>, exit: i32) -> (i32, Outcome, String) {
+        let dir = std::env::temp_dir().join(format!("mb-stream-vibe-{name}-{}", std::process::id()));
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        // an earlier run's end, which must never be read as this one's
+        std::fs::write(
+            out.join("export.json"),
+            json!({"outcome":"finished","exit_code":0,"session_id":"stale"}).to_string(),
+        )
+        .unwrap();
+        let input = dir.join("input.jsonl");
+        std::fs::write(&input, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+        let export_file = dir.join("export.src");
+        let write = match export {
+            Some(e) => {
+                std::fs::write(&export_file, e.to_string()).unwrap();
+                "cp \"$2\" \"$3/export.json\";"
+            }
+            None => "",
+        };
+        let argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("cat \"$1\"; {write} exit {exit}"),
+            "fixture".into(),
+            input.to_string_lossy().into_owned(),
+            export_file.to_string_lossy().into_owned(),
+            out.to_string_lossy().into_owned(),
+            "--output-dir".into(),
+            out.to_string_lossy().into_owned(),
+        ];
+        let code = keep(&dir, 1, &argv, Protocol::VibeStream);
+        assert!(!out.join("export.json").exists(), "an export is read once, then gone");
+        let log = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+        let result = match events(Protocol::VibeStream, log.lines().last().unwrap()).pop().unwrap() {
+            Event::Result(result) => result,
+            other => panic!("not terminal: {other:?}"),
+        };
+        assert_eq!(code == 0, !result.error);
+        let _ = std::fs::remove_dir_all(dir);
+        (code, result, log)
+    }
+
+    fn vibe_turn() -> Vec<Value> {
+        let s = "d6b3268a-9bcc-754f-d11e-5cac6d663ca2";
+        vec![
+            json!({"type":"message","role":"user","source":"turn_start","sessionId":s,"generationStatus":"completed",
+                "content":[{"type":"text","text":"What word?"}]}),
+            json!({"type":"reasoning","sessionId":s,"generationStatus":"completed","text":"private"}),
+            json!({"type":"message","role":"assistant","sessionId":s,"generationStatus":"completed",
+                "content":[{"type":"text","text":"walnut"}]}),
+            json!({"type":"effect","sessionId":s,"generationStatus":"completed","title":"file_system.bash",
+                "detail":{"toolName":"file_system.bash"},"state":{"status":"completed"}}),
+            json!({"type":"message","role":"assistant","sessionId":s,"generationStatus":"completed",
+                "content":[{"type":"text","text":"It printed: hi"}]}),
+        ]
+    }
+
+    #[test]
+    fn vibe_ends_with_its_own_export_never_an_earlier_one() {
+        let s = "d6b3268a-9bcc-754f-d11e-5cac6d663ca2";
+        let export = json!({"outcome":"finished","stop_reason":null,"error":null,"session_id":s,"cost_usd":0.0104,
+            "exit_code":0,"config":{"mcp_servers":[{"auth":{"headers":{"Authorization":"Bearer secret"}}}]}});
+        let (code, result, log) = run_vibe("ok", &vibe_turn(), Some(export), 0);
+        assert_eq!(code, 0);
+        assert_eq!(result.text, "walnut\nIt printed: hi");
+        assert_eq!(result.session.as_deref(), Some(s));
+        assert_eq!(result.cost, Some(0.0104));
+        assert!(!log.contains("Bearer secret"), "Vibe's effective config stays out of the run's log");
+        assert!(log.lines().any(|l| l.contains("\"vibe.export\"")));
+        // no export this time: the earlier run's success must not stand in for it
+        let (code, result, _) = run_vibe("missing", &vibe_turn(), None, 0);
+        assert_ne!(code, 0);
+        assert!(result.error && result.text.contains("without a terminal result"));
+    }
+
+    #[test]
+    fn vibe_failures_keep_their_words_and_session_and_a_limit_is_reported() {
+        let error = json!({"message":"Rate limit exceeded","code":"resource_exhausted"});
+        let export = json!({"outcome":"infrastructure_failure","error":error,
+            "session_id":"d6b3268a-9bcc-754f-d11e-5cac6d663ca2","exit_code":1});
+        let (code, result, log) = run_vibe("limit", &vibe_turn(), Some(export), 1);
+        assert_eq!(code, 1);
+        assert_eq!(result.text, "Rate limit exceeded");
+        assert!(result.session.is_some());
+        assert!(log.lines().flat_map(|l| events(Protocol::VibeStream, l)).any(|e| matches!(e, Event::Limit { .. })));
+        let export = json!({"outcome":"config_error","error":{"message":"Missing MISTRAL_API_KEY environment variable for mistral provider","code":null},"session_id":null,"exit_code":1});
+        let (_, result, _) = run_vibe("key", &[], Some(export), 1);
+        assert!(result.error && result.text.contains("/vibe add"));
+        // a finished export can't hide a failed process
+        let export = json!({"outcome":"finished","error":null,"session_id":"s","exit_code":0});
+        let (code, result, _) = run_vibe("exit", &vibe_turn(), Some(export), 3);
+        assert_eq!(code, 3);
+        assert!(result.error);
+    }
+
+    #[test]
+    fn vibe_needs_an_output_dir_for_its_end() {
+        let dir = std::env::temp_dir().join(format!("mb-stream-vibe-nodir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let argv = vec!["/bin/sh".into(), "-c".into(), "exit 0".into()];
+        assert_eq!(keep(&dir, 1, &argv, Protocol::VibeStream), 1);
+        let log = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
+        assert!(log.contains("--output-dir"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

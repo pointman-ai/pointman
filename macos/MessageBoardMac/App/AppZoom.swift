@@ -257,6 +257,12 @@ enum ZoomedClicks {
     /// double-click at 150% panned it instead of fitting it again)
     @MainActor private static var sent: [NSEvent] = []
 
+    /// A press, drag or release ZoomedClicks moved, or AppKit's copy of one (a press held back, sent again at the moved
+    /// place): it's where its host reads it, not where the pointer is. The app's event monitors read a press where it
+    /// is, so they leave these: the moved place lies nearer the host's top left, over another panel (MB-737: at 150% a
+    /// double-click on a file's image in the right panel focused the thread's panel to its left, and didn't fit it).
+    @MainActor static func isMoved(_ event: NSEvent) -> Bool { sent.contains { $0.type == event.type && same($0, event) } }
+
     /// the window and frame classes whose methods were taken (sendEvent moves a click, the frame's hit test answers it)
     @MainActor private static var taken = Set<ObjectIdentifier>()
 

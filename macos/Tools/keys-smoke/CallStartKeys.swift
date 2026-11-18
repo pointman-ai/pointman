@@ -81,7 +81,7 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
     nav.show(thread: 101)
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.2)
@@ -93,6 +93,7 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
     /// the picker's own window, which a shot of the main one leaves out: by day and by night, as shots() does
     func pickerShots() async {
         guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
+        let keptAppearance = NSApp.appearance
         for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
             await settle(0.8)
@@ -100,7 +101,7 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
                 try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-callstart-picker-popover-\(scheme).png"))
             }
         }
-        NSApp.appearance = nil
+        NSApp.appearance = keptAppearance
         await settle(0.4)
     }
     func acts() -> [String] { core.acts.withLock { $0 } }

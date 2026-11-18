@@ -266,6 +266,21 @@ def test_a_video_panes_sound_passes_in_its_opened(core):
                                                     "title": "Camera", "video": {**VIDEO, "audio": sound}}
 
 
+def test_a_video_pane_its_extension_lets_people_control_says_so_in_its_opened(core):
+    """EXT-156: an extension's `pane.open` answer with `control: true` makes the node's `opened` say `control`, and
+    core passes it to the apps, which offer Control from it rather than from the extension's id. Only a true."""
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        body, asked = video_open(core)
+        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]
+        next_of(node, "command")
+        opened = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Sign in", "video": VIDEO}
+        node.send_json({**opened, "control": False})
+        assert next_of(app, "pane", "pane_ctl") == opened
+        node.send_json({**opened, "control": True})
+        assert next_of(app, "pane", "pane_ctl") == {**opened, "control": True}
+
+
 def test_a_video_pane_closed_by_its_app_records_the_count_its_node_sends_after(core):
     """vidnode, 11576 [11673]: the node answers every close of a video pane with `closed` and its bytes_down,
     one core or the app asked for too, which comes after core has let the pane go."""

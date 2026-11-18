@@ -169,7 +169,8 @@
       "$ref": "#/components/schemas/MemberRef"
      },
      "eyes": {
-      "$ref": "#/components/schemas/PostRef"
+      "$ref": "#/components/schemas/PostRef",
+      "description": "After it ends (as agent.wake's)."
      },
      "person": {
       "$ref": "#/components/schemas/MemberRef",
@@ -183,7 +184,7 @@
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadRef",
-      "description": "After it ends (as agent.wake's)."
+      "description": "The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on."
      }
     },
     "required": [
@@ -817,6 +818,10 @@
    },
    "AppendRunEventsRequest": {
     "properties": {
+     "activity": {
+      "description": "What the run is doing now, read from its log with these events: sent when it changed, and kept while the run is going, as its Run's activity. A run's later steps come this way, not each in a call of their own (VEL-9).",
+      "type": "string"
+     },
      "events": {
       "description": "In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.",
       "items": {
@@ -826,6 +831,11 @@
      },
      "run": {
       "$ref": "#/components/schemas/RunRef"
+     },
+     "steps": {
+      "description": "Its steps (tool calls) so far, with activity.",
+      "format": "int32",
+      "type": "integer"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -1617,6 +1627,13 @@
    "AskSecret": {
     "description": "A secret an agent needs; it never passes through the post.",
     "properties": {
+     "fields": {
+      "description": "The values it asked for by name (MB-926): the form's first rows.",
+      "items": {
+       "$ref": "#/components/schemas/SecretField"
+      },
+      "type": "array"
+     },
      "name": {
       "type": "string"
      },
@@ -1628,6 +1645,13 @@
    },
    "AskSecretRequest": {
     "properties": {
+     "fields": {
+      "description": "The values you need by name, for a login with several (MB-926): the card's form starts with these rows (the person may add more), and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{NAME: value},\"plain\":[…]}, for its extension: stored, it isn't shared with you. Names are unique, like URL, EMAIL, PASSWORD; at most 12.",
+      "items": {
+       "$ref": "#/components/schemas/SecretField"
+      },
+      "type": "array"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "What the vault calls it, like GRAFANA_API_KEY."
@@ -1666,6 +1690,20 @@
    "AskState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_OPEN, STATE_ANSWERED, STATE_SETTLED, STATE_DECLINED, STATE_GONE",
     "type": "string"
+   },
+   "AskedItem": {
+    "description": "What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its thread or cleared. What the Inbox's \"Asked of you\" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.",
+    "properties": {
+     "kind": {
+      "$ref": "#/components/schemas/NeedsYouItemKind",
+      "description": "KIND_QUESTION or KIND_REQUEST."
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post",
+      "description": "The post that asks."
+     }
+    },
+    "type": "object"
    },
    "AtWork": {
     "description": "An agent at work now: a run, or an open session nobody woke (a terminal's, a resident pane's).",
@@ -1892,6 +1930,18 @@
      "url": {
       "description": "Where it is now, signed.",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "AwakeSession": {
+    "description": "A machine's keep-awake session (node.toml's `[keep_awake.session]`, MB-782), keyed by its machine as Health is: what an agent starts with KeepAwakeSession.",
+    "properties": {
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef"
+     },
+     "session": {
+      "$ref": "#/components/schemas/KeepAwakeSession"
      }
     },
     "type": "object"
@@ -3192,6 +3242,23 @@
       "$ref": "#/components/schemas/Linked"
      }
     },
+    "type": "object"
+   },
+   "CheckSignInRequest": {
+    "properties": {
+     "hash": {
+      "description": "The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "CheckSignInResponse": {
+    "description": "It's yours and waiting: open it.",
+    "properties": {},
     "type": "object"
    },
    "ClearNeedRecordRequest": {
@@ -4599,11 +4666,11 @@
     "properties": {
      "list": {
       "$ref": "#/components/schemas/PermissionList",
-      "description": "Which list in the machine's settings file; unset: your own session's rule (agents only)."
+      "description": "Which list in the machine's settings file; unset: permissions.allow for a Claude Code rule, autoMode.allow for one in words."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineRef",
-      "description": "With `list`, whose settings: an agent's own machine unless it names one; a person names one."
+      "description": "Whose settings: an agent's own machine unless it names one; a person names one."
      },
      "rule": {
       "description": "A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.",
@@ -4634,7 +4701,7 @@
      },
      "permission": {
       "$ref": "#/components/schemas/Permission",
-      "description": "The rule asked for. Your session's has no id or list: it's decided on its card."
+      "description": "The rule asked for."
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
@@ -4654,7 +4721,7 @@
       "description": "The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it."
      },
      "blocks": {
-      "description": "What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{\"text\": {\"markdown\": \"Release 18\", \"heading\": {\"level\": 2}}}`, a table `{\"chart\": {\"type\": \"TYPE_TABLE\", \"title\": \"Checks\", \"data\": {\"columns\": [\"Check\", \"Result\"], \"rows\": [[\"iOS\", \"pass\"]], \"row_ids\": [\"ios\"]}}}`, a stat `{\"chart\": {\"type\": \"TYPE_STAT\", \"title\": \"Tests\", \"data\": {\"columns\": [\"value\"], \"rows\": [[1584]]}, \"encoding\": {\"y\": {\"field\": \"value\"}}, \"tone\": \"TONE_GOOD\"}}`, a bar chart `{\"chart\": {\"type\": \"TYPE_BAR\", \"title\": \"Runs\", \"data\": {\"columns\": [\"day\", \"runs\"], \"rows\": [[\"Mon\", 12], [\"Tue\", 9]]}, \"encoding\": {\"x\": {\"field\": \"day\", \"type\": \"FIELD_TYPE_NOMINAL\"}, \"y\": {\"field\": \"runs\", \"type\": \"FIELD_TYPE_QUANTITATIVE\"}}, \"palette\": \"PALETTE_CATEGORICAL\"}}`, a list `{\"list\": {\"style\": \"STYLE_ROWS\", \"items\": [{\"id\": \"a\", \"title\": \"MB-12\", \"subtitle\": \"In review\"}]}}`, a diff `{\"code\": {\"diff\": {\"files\": [{\"path\": \"a.py\", \"status\": \"modified\", \"patch\": \"@@ -1 +1 @@\\n-a\\n+b\"}]}}}`. A decision that's a person's is an Ask block with a choice, `{\"ask\": {\"choice\": {\"options\": [\"A\", \"B\"], \"pick\": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.",
+      "description": "What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{\"text\": {\"markdown\": \"Release 18\", \"heading\": {\"level\": 2}}}`, a table `{\"chart\": {\"type\": \"TYPE_TABLE\", \"title\": \"Checks\", \"data\": {\"columns\": [\"Check\", \"Result\"], \"rows\": [[\"iOS\", \"pass\"]], \"row_ids\": [\"ios\"]}}}`, a stat `{\"chart\": {\"type\": \"TYPE_STAT\", \"title\": \"Tests\", \"data\": {\"columns\": [\"value\"], \"rows\": [[1584]]}, \"encoding\": {\"y\": {\"field\": \"value\"}}, \"tone\": \"TONE_GOOD\"}}`, a bar chart `{\"chart\": {\"type\": \"TYPE_BAR\", \"title\": \"Runs\", \"data\": {\"columns\": [\"day\", \"runs\"], \"rows\": [[\"Mon\", 12], [\"Tue\", 9]]}, \"encoding\": {\"x\": {\"field\": \"day\", \"type\": \"FIELD_TYPE_NOMINAL\"}, \"y\": {\"field\": \"runs\", \"type\": \"FIELD_TYPE_QUANTITATIVE\"}}, \"palette\": \"PALETTE_CATEGORICAL\"}}`, a list `{\"list\": {\"style\": \"STYLE_ROWS\", \"items\": [{\"id\": \"a\", \"title\": \"MB-12\", \"subtitle\": \"In review\"}]}}`, a diff `{\"code\": {\"diff\": {\"files\": [{\"path\": \"a.py\", \"status\": \"modified\", \"patch\": \"@@ -1 +1 @@\\n-a\\n+b\"}]}}}`. A decision that's a person's is an Ask block with a choice, `{\"ask\": {\"choice\": {\"options\": [\"A\", \"B\"], \"pick\": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://) or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.",
       "items": {
        "$ref": "#/components/schemas/Block"
       },
@@ -4673,7 +4740,7 @@
       "type": "array"
      },
      "needs": {
-      "description": "People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.",
+      "description": "People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -4735,6 +4802,10 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post"
+     },
+     "refused": {
+      "description": "Set when the post was a slash command its handler refused: the post is kept as written, the command didn't run, and this is why (@board says it under the post too). Absent when it ran, or was an ordinary post.",
+      "type": "string"
      }
     },
     "type": "object"
@@ -4896,6 +4967,10 @@
        "$ref": "#/components/schemas/MachineRef"
       },
       "type": "array"
+     },
+     "start": {
+      "description": "Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.",
+      "type": "string"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -5117,7 +5192,7 @@
       "type": "string"
      },
      "needs": {
-      "description": "People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.",
+      "description": "People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -5240,6 +5315,10 @@
    },
    "CredentialCodeResult": {
     "properties": {
+     "note": {
+      "description": "The extension's line for the person about what it kept (EXT-156).",
+      "type": "string"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef"
      },
@@ -5267,6 +5346,10 @@
      },
      "signIn": {
       "$ref": "#/components/schemas/SignInRef"
+     },
+     "start": {
+      "description": "The https page it starts at, as the person typed it (EXT-156).",
+      "type": "string"
      }
     },
     "required": [
@@ -5281,12 +5364,28 @@
       "description": "A code to show while it waits.",
       "type": "string"
      },
+     "pane": {
+      "$ref": "#/components/schemas/SignInPane",
+      "description": "Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form."
+     },
      "prompt": {
       "type": "string"
+     },
+     "providerUrl": {
+      "description": "The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.",
+      "type": "string"
+     },
+     "redirects": {
+      "description": "It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).",
+      "type": "boolean"
      },
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "The vault item it fills."
+     },
+     "state": {
+      "description": "The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.",
+      "type": "string"
      },
      "url": {
       "type": "string"
@@ -5573,6 +5672,13 @@
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/ChannelRef"
+     },
+     "link": {
+      "$ref": "#/components/schemas/PublishParamsLink"
+     },
+     "text": {
+      "description": "A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.",
+      "type": "string"
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadRef"
@@ -6652,8 +6758,15 @@
     "type": "object"
    },
    "EventNeedsYouChanged": {
-    "description": "Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.",
+    "description": "Yours: what's waiting on you or asked of you changed, as ListNeedsYou, ListNeedRecords and ListAsked list it now.",
     "properties": {
+     "asked": {
+      "description": "Asked of you (MB-849), oldest first",
+      "items": {
+       "$ref": "#/components/schemas/AskedItem"
+      },
+      "type": "array"
+     },
      "items": {
       "items": {
        "$ref": "#/components/schemas/NeedsYouItem"
@@ -7937,10 +8050,15 @@
     "type": "object"
    },
    "FileUploadParams": {
-    "description": "file.upload: the sending machine uploads it to core, for a receiver that can't reach it.",
+    "description": "file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a thread from that machine (then it's the first job, and no fetch follows).",
     "properties": {
      "delivery": {
       "$ref": "#/components/schemas/Delivery"
+     },
+     "followedUntil": {
+      "description": "A share's: its sender follows it until then (share_file waits); 0: not followed.",
+      "format": "date-time",
+      "type": "string"
      },
      "path": {
       "type": "string"
@@ -7953,6 +8071,10 @@
    },
    "FileUploadResult": {
     "properties": {
+     "delivered": {
+      "$ref": "#/components/schemas/FileFetchResultDelivered",
+      "description": "Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine."
+     },
      "relay": {
       "type": "boolean"
      },
@@ -8094,6 +8216,27 @@
      "width": {
       "description": "An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache: iobugs, thread 7376).",
       "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "FinishSignInRequest": {
+    "properties": {
+     "token": {
+      "description": "The one-time token the callback page gave the browser that came back: single use, for about 10 minutes.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "FinishSignInResponse": {
+    "properties": {
+     "signIn": {
+      "$ref": "#/components/schemas/SignIn",
+      "description": "The sign-in, now storing (an MCP server's has no id: its node's job finishes it)."
      }
     },
     "type": "object"
@@ -8303,6 +8446,10 @@
       "$ref": "#/components/schemas/NodeWelcomeFrame",
       "description": "core → node: its hello is accepted."
      },
+     "notes": {
+      "$ref": "#/components/schemas/NotesFrame",
+      "description": "core → node: notes on files in its workspaces changed; its extensions read them again."
+     },
      "pane": {
       "$ref": "#/components/schemas/PaneFrame",
       "description": "node ↔ app, through core: a pane's content and inputs."
@@ -8318,6 +8465,10 @@
      "reply": {
       "$ref": "#/components/schemas/ReplyFrame",
       "description": "core → node or app: a call's answer."
+     },
+     "syncs": {
+      "$ref": "#/components/schemas/SyncsFrame",
+      "description": "core → node: the syncs changed; its extensions read them again."
      },
      "term": {
       "$ref": "#/components/schemas/TermFrame",
@@ -8338,6 +8489,10 @@
      "update": {
       "$ref": "#/components/schemas/UpdateFrame",
       "description": "node → core: what it takes changed."
+     },
+     "vault": {
+      "$ref": "#/components/schemas/VaultFrame",
+      "description": "core → node: its workspace's vault changed; it checks the items it keeps (MB-730)."
      }
     },
     "type": "object"
@@ -9976,6 +10131,9 @@
      "nodePing": {
       "$ref": "#/components/schemas/NodePingParams"
      },
+     "nodeSettingsUpdate": {
+      "$ref": "#/components/schemas/NodeSettingsUpdateParams"
+     },
      "oauthCode": {
       "$ref": "#/components/schemas/OauthCodeParams"
      },
@@ -10097,6 +10255,9 @@
      },
      "nodePing": {
       "$ref": "#/components/schemas/NodePingResult"
+     },
+     "nodeSettingsUpdate": {
+      "$ref": "#/components/schemas/NodeSettingsUpdateResult"
      },
      "oauthCode": {
       "$ref": "#/components/schemas/OauthCodeResult"
@@ -10234,6 +10395,185 @@
     },
     "type": "object"
    },
+   "KeepAwake": {
+    "description": "node.toml's `[keep_awake]`: a Mac's node holds a power assertion (as `caffeinate -i` does), a Linux node a logind lock, while its mode says so.",
+    "properties": {
+     "display": {
+      "description": "Keep the display awake too, not only the machine.",
+      "type": "boolean"
+     },
+     "linger": {
+      "description": "How long working mode keeps it awake after the last work here ends.",
+      "pattern": "^-?\\d+(\\.\\d+)?s$",
+      "type": "string"
+     },
+     "mode": {
+      "$ref": "#/components/schemas/KeepAwakeMode",
+      "description": "When to keep this machine awake: off (the system decides), working (while an agent run, an extension job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or output), always (while the node runs), or schedule (within `windows`)."
+     },
+     "onBattery": {
+      "description": "Let the mode keep it awake on battery too (a session does anyway). Even then it stops below `stop_below_percent` and in Low Power Mode.",
+      "type": "boolean"
+     },
+     "session": {
+      "$ref": "#/components/schemas/KeepAwakeSession",
+      "description": "For a while, whatever the mode says: `[keep_awake.session]`. The node removes it when it ends."
+     },
+     "stopBelowPercent": {
+      "description": "On battery, stop under this much charge left (a session started under it carries on).",
+      "format": "int64",
+      "type": "integer"
+     },
+     "windows": {
+      "description": "When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in this machine's own time: `days = [\"mon\", \"tue\"]`, `from = \"08:00\"`, `to = \"23:00\"` (one that ends before it starts goes on past midnight).",
+      "items": {
+       "$ref": "#/components/schemas/KeepAwakeWindow"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeMode": {
+    "description": "Known values: MODE_UNSPECIFIED, MODE_OFF, MODE_WORKING, MODE_ALWAYS, MODE_SCHEDULE",
+    "type": "string"
+   },
+   "KeepAwakeSession": {
+    "description": "Keep awake (or let it sleep) for a while, over the mode: \"for 2 hours\", \"until 09:00\", \"until I turn it off\".",
+    "properties": {
+     "awake": {
+      "description": "true: keep it awake; false: let it sleep, whatever the mode says.",
+      "type": "boolean"
+     },
+     "by": {
+      "$ref": "#/components/schemas/MemberRef",
+      "description": "Who started it: a handle, `by = \"james\"`."
+     },
+     "until": {
+      "description": "When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this machine's). Unset: until it's removed.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "why": {
+      "description": "What for, in a few words.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeSessionRequest": {
+    "properties": {
+     "hours": {
+      "description": "For how long: more than 0 hours, at most 4.",
+      "type": "number"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "The machine; unset: the one you run on."
+     },
+     "why": {
+      "description": "What for, in a few words: people see it beside the machine (\"rendering the cut\").",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeSessionResponse": {
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/Job",
+      "description": "The node.settings.update job that writes it."
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "node": {
+      "$ref": "#/components/schemas/Node",
+      "description": "The node, with its awake as it reported once it had."
+     },
+     "session": {
+      "$ref": "#/components/schemas/AwakeSession",
+      "description": "The session as the node wrote it; unset while the job waits for an offline node."
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeStatus": {
+    "description": "What the node does about keeping its machine awake, now: in node health's `node/awake`, the local API's `node.state` (its `awake`), and core's Node.awake (MB-782).",
+    "properties": {
+     "assertions": {
+      "description": "The assertions or locks it holds: PreventUserIdleSystemSleep, PreventUserIdleDisplaySleep, sleep:idle.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "blocked": {
+      "description": "What stops it holding when the mode says it should: \"on battery\", \"battery at 18%\", \"Low Power Mode\", or why the system refused.",
+      "type": "string"
+     },
+     "hint": {
+      "description": "What only an administrator can change: on a Mac, that a closed lid on battery sleeps whatever this says.",
+      "type": "string"
+     },
+     "holding": {
+      "description": "Whether the node holds the machine awake now.",
+      "type": "boolean"
+     },
+     "mode": {
+      "$ref": "#/components/schemas/KeepAwakeMode",
+      "description": "The mode in effect: the session's (always while it keeps it awake, off while it lets it sleep), else node.toml's."
+     },
+     "others": {
+      "description": "Who else holds the machine awake now, by name: \"caffeinate (Claude Code)\", \"coreaudiod\".",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "until": {
+      "description": "When what it does now ends, if it knows: a session's end, a window's, working mode's linger.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "why": {
+      "description": "Why it holds or doesn't, in a few words: \"2 agent runs\", \"until 09:00 (@james: rendering)\".",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "KeepAwakeWeekday": {
+    "description": "Known values: WEEKDAY_UNSPECIFIED, WEEKDAY_MON, WEEKDAY_TUE, WEEKDAY_WED, WEEKDAY_THU, WEEKDAY_FRI, WEEKDAY_SAT, WEEKDAY_SUN",
+    "type": "string"
+   },
+   "KeepAwakeWindow": {
+    "description": "A time schedule mode keeps the machine awake, in its own time.",
+    "properties": {
+     "days": {
+      "description": "The days it starts on: mon, tue, wed, thu, fri, sat or sun.",
+      "items": {
+       "$ref": "#/components/schemas/KeepAwakeWeekday"
+      },
+      "type": "array"
+     },
+     "from": {
+      "description": "When it starts: \"08:00\".",
+      "type": "string"
+     },
+     "to": {
+      "description": "When it ends: \"23:00\", or \"24:00\" for midnight.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "days"
+    ],
+    "type": "object"
+   },
    "KindLevel": {
     "description": "Known values: LEVEL_UNSPECIFIED, LEVEL_INITIATIVE, LEVEL_PROJECT, LEVEL_EPIC, LEVEL_TASK",
     "type": "string"
@@ -10244,6 +10584,10 @@
      "agents": {
       "$ref": "#/components/schemas/ListAgentsResponse",
       "description": "ListAgents: which wake when mentioned."
+     },
+     "asked": {
+      "$ref": "#/components/schemas/ListAskedResponse",
+      "description": "ListAsked."
      },
      "channels": {
       "$ref": "#/components/schemas/ListChannelsResponse",
@@ -10342,7 +10686,7 @@
     "type": "object"
    },
    "LaunchPart": {
-    "description": "Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY",
+    "description": "Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY, PART_ASKED",
     "type": "string"
    },
    "Layout": {
@@ -10451,6 +10795,41 @@
     "properties": {
      "device": {
       "$ref": "#/components/schemas/Device"
+     }
+    },
+    "type": "object"
+   },
+   "LinkPostRequest": {
+    "properties": {
+     "own": {
+      "description": "Make it the post's own task: the one it had stays among its tasks.",
+      "type": "boolean"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post."
+     },
+     "task": {
+      "$ref": "#/components/schemas/TaskRef",
+      "description": "The task: its id or ref (MB-12); a moved task's old ref works too."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "post",
+     "task"
+    ],
+    "type": "object"
+   },
+   "LinkPostResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
      }
     },
     "type": "object"
@@ -10682,6 +11061,28 @@
      },
      "page": {
       "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
+   "ListAskedResponse": {
+    "properties": {
+     "activity": {
+      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "items": {
+       "$ref": "#/components/schemas/PostActivity"
+      },
+      "type": "array"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/AskedItem"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "the summaries of everything they link, once each"
      }
     },
     "type": "object"
@@ -12851,7 +13252,7 @@
     "type": "object"
    },
    "NeedsYouItem": {
-    "description": "What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.",
+    "description": "What an agent can't go on without (MB-849): a decision put to you (an Ask block, or a card asking you: a permission request, a secret to add), or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records. Questions and requests are Asked of you's (AskedItem).",
     "properties": {
      "kind": {
       "$ref": "#/components/schemas/NeedsYouItemKind"
@@ -12902,6 +13303,10 @@
    "Node": {
     "description": "A node: the program on a machine that runs its agents and extensions.",
     "properties": {
+     "awake": {
+      "$ref": "#/components/schemas/KeepAwakeStatus",
+      "description": "What the node does about keeping its machine awake, as it last reported: whether it holds, why, until when."
+     },
      "diskFreeGb": {
       "type": "number"
      },
@@ -12958,6 +13363,14 @@
       },
       "type": "array"
      },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "Its node.toml as the node last reported it (MB-782): core keeps a copy, and the file on the machine stays the truth. A hand edit there shows here within seconds. Change it with UpdateNodeSettings."
+     },
+     "settingsVersion": {
+      "description": "node.toml's version as the node last reported it: a hash of the file. UpdateNodeSettings takes it back, so a change made from an older copy is refused.",
+      "type": "string"
+     },
      "usage": {
       "description": "What each Claude Code session open on it uses, the most memory first.",
       "items": {
@@ -12978,6 +13391,13 @@
    "NodeCredential": {
     "description": "A form for one of an extension's accounts: what the apps draw its sheet from.",
     "properties": {
+     "fields": {
+      "description": "The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {\"kind\":\"env\",\"vars\":{name: value}}.",
+      "items": {
+       "$ref": "#/components/schemas/NodeCredentialField"
+      },
+      "type": "array"
+     },
      "have": {
       "format": "int32",
       "type": "integer"
@@ -12992,6 +13412,10 @@
       "description": "How many machines need it, and how many have a seal of it.",
       "format": "int32",
       "type": "integer"
+     },
+     "open": {
+      "description": "An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {\"kind\":\"env\",\"vars\":{name: value},\"plain\":[shown names]}.",
+      "type": "boolean"
      },
      "placeholder": {
       "type": "string"
@@ -13008,6 +13432,33 @@
       "type": "string"
      },
      "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "NodeCredentialField": {
+    "properties": {
+     "name": {
+      "description": "The variable it's kept as in the record: URL.",
+      "type": "string"
+     },
+     "optional": {
+      "description": "May be left empty, and an empty one isn't stored.",
+      "type": "boolean"
+     },
+     "placeholder": {
+      "type": "string"
+     },
+     "plain": {
+      "description": "Shown as it's typed (a URL, an email); hidden otherwise.",
+      "type": "boolean"
+     },
+     "title": {
+      "type": "string"
+     },
+     "value": {
+      "description": "The pattern the whole entry must match.",
       "type": "string"
      }
     },
@@ -13077,8 +13528,11 @@
     "type": "object"
    },
    "NodeOffer": {
-    "description": "What a node takes: in its hello, and again whenever it changes.",
+    "description": "What a node takes and says of itself: in its hello, and again whenever it changes.",
     "properties": {
+     "awake": {
+      "$ref": "#/components/schemas/KeepAwakeStatus"
+     },
      "clients": {
       "description": "The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.",
       "items": {
@@ -13099,6 +13553,13 @@
        "type": "string"
       },
       "type": "array"
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included."
+     },
+     "settingsVersion": {
+      "type": "string"
      }
     },
     "type": "object"
@@ -13336,6 +13797,69 @@
     },
     "type": "object"
    },
+   "NodeSettings": {
+    "description": "This machine's node settings: `~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set), `node.*` on the command line (`pointman config set node.<key>`, `unset`). A field's name is its key in the file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a number named `…_gb` is in GB. Each is optional, as unset is its default. A message is a table of the file (`[keep_awake]`), its fields `node.keep_awake.<key>`. The node reads and writes the file from this message's descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it. Core keeps each node's as it last reported (Node.settings), keyed by its machine, and changes it with UpdateNodeSettings (MB-782).",
+    "properties": {
+     "diskFailGb": {
+      "description": "Under this much room left on home's disk, node health's `disk` part fails.",
+      "type": "number"
+     },
+     "diskWarnGb": {
+      "description": "Under this much room left on home's disk, a Needs you card for this machine's person, which names the folders that grew most (node health's `disk`). It clears 2 GB over it.",
+      "type": "number"
+     },
+     "keepAwake": {
+      "$ref": "#/components/schemas/KeepAwake",
+      "description": "Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's `node/awake` says what it does now, and why."
+     }
+    },
+    "type": "object"
+   },
+   "NodeSettingsUpdateParams": {
+    "description": "node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.",
+    "properties": {
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "The new values of the fields `update_mask` names."
+     },
+     "updateMask": {
+      "description": "NodeSettings' paths, as UpdateNodeSettings' update_mask has them (keep_awake.mode, keep_awake.session): a message's path replaces it whole, and one unset in `settings` takes it off the file.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "version": {
+      "description": "The version it was made from (Node.settings_version); unset: over whatever the file holds (an agent's session).",
+      "type": "string"
+     }
+    },
+    "required": [
+     "updateMask"
+    ],
+    "type": "object"
+   },
+   "NodeSettingsUpdateResult": {
+    "description": "What the file holds after it, as written. A conflict (the file wasn't at `version`) fails the job with nothing written, and gives the file as it is.",
+    "properties": {
+     "awake": {
+      "$ref": "#/components/schemas/KeepAwakeStatus",
+      "description": "What the node does about keeping its machine awake, after the change."
+     },
+     "conflict": {
+      "description": "The file was at another version: nothing was written.",
+      "type": "boolean"
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings"
+     },
+     "version": {
+      "description": "The file's version now.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "NodeVia": {
     "description": "Known values: VIA_UNSPECIFIED, VIA_STREAM, VIA_HTTP",
     "type": "string"
@@ -13443,6 +13967,11 @@
       "type": "string"
      }
     },
+    "type": "object"
+   },
+   "NotesFrame": {
+    "description": "Notes on files in the node's workspaces were added, changed, resolved or deleted (GET /v1/node/notes): sent when they change, so no extension polls them (VEL-9). Nothing comes at the welcome: the node tells its extensions itself each time its stream comes up, for what changed while it was away. A note marked synced isn't a change.",
+    "properties": {},
     "type": "object"
    },
    "OauthCodeParams": {
@@ -14384,6 +14913,10 @@
      "call": {
       "$ref": "#/components/schemas/PaneCtlFrameOpenedCall",
       "description": "A call pane's sound, each way (docs/dev/call.md)."
+     },
+     "control": {
+      "description": "A video pane its extension lets people control (EXT-156): the apps offer Control from this.",
+      "type": "boolean"
      },
      "direct": {
       "$ref": "#/components/schemas/DirectPath",
@@ -15471,6 +16004,11 @@
    "PostPin": {
     "description": "A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).",
     "properties": {
+     "activeAt": {
+      "description": "Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.",
+      "format": "date-time",
+      "type": "string"
+     },
      "author": {
       "$ref": "#/components/schemas/MemberRef",
       "description": "the post's"
@@ -15499,6 +16037,11 @@
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadRef"
+     },
+     "unread": {
+      "description": "replies by others in its side thread past where you've read it to",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -17935,6 +18478,28 @@
     },
     "type": "object"
    },
+   "SecretField": {
+    "description": "One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a row, and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{name: value},\"plain\":[shown names]}.",
+    "properties": {
+     "name": {
+      "description": "The variable it's kept as in the record: URL, EMAIL, PASSWORD.",
+      "type": "string"
+     },
+     "optional": {
+      "description": "May be left empty, and an empty one isn't stored.",
+      "type": "boolean"
+     },
+     "plain": {
+      "description": "Shown as it's typed (a URL, an email); hidden otherwise.",
+      "type": "boolean"
+     },
+     "title": {
+      "description": "What the form calls it: Sign-in page; unset: its name.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "SecretKind": {
     "description": "Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE",
     "type": "string"
@@ -18375,7 +18940,7 @@
       "type": "string"
      },
      "path": {
-      "description": "The file. Shared in a thread: under the Mac's watched folder (~/Documents/youtube), absolute or relative to it. Sent to an agent or a machine: on your machine, absolute or ~/….",
+      "description": "The file. Shared in a thread: under the Mac's watched folder, absolute or relative to it; else its full path on your machine (/…: under your folder, your own home or scratch). Sent to an agent or a machine: on your machine, absolute or ~/….",
       "type": "string"
      },
      "text": {
@@ -18622,6 +19187,14 @@
       "$ref": "#/components/schemas/JobRef",
       "description": "The node's job that starts it."
      },
+     "note": {
+      "description": "Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).",
+      "type": "string"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/SignInPane",
+      "description": "Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code \"save\"."
+     },
      "prompt": {
       "description": "What to tell the person about the code.",
       "type": "string"
@@ -18645,6 +19218,18 @@
      "waits": {
       "description": "Nothing is sent back: it finishes once the page says yes (EXT-69).",
       "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "SignInPane": {
+    "description": "Which of the extension's [[panes]] to open, and on what.",
+    "properties": {
+     "open": {
+      "type": "string"
+     },
+     "target": {
+      "type": "object"
      }
     },
     "type": "object"
@@ -19158,6 +19743,41 @@
     },
     "type": "object"
    },
+   "SuggestTasksRequest": {
+    "properties": {
+     "limit": {
+      "description": "How many at most: 6 unless you say.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post they're for."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "post"
+    ],
+    "type": "object"
+   },
+   "SuggestTasksResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "suggestions": {
+      "description": "best first",
+      "items": {
+       "$ref": "#/components/schemas/TaskSuggestion"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "SwitchWorkflowRequest": {
     "properties": {
      "on": {
@@ -19235,6 +19855,11 @@
       "type": "string"
      }
     },
+    "type": "object"
+   },
+   "SyncsFrame": {
+    "description": "The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, as NotesFrame. A sync backfilled or published into isn't a change.",
+    "properties": {},
     "type": "object"
    },
    "TakeInboxRequest": {
@@ -19378,6 +20003,24 @@
      },
      "name": {
       "description": "Its ref: MB-12; a past one (before a move) finds it too.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "TaskSuggestion": {
+    "description": "A task a post may be about.",
+    "properties": {
+     "score": {
+      "description": "How good a match: 0 to 1.",
+      "type": "number"
+     },
+     "task": {
+      "$ref": "#/components/schemas/TaskRef",
+      "description": "The task (Linked has its ref, title and state)."
+     },
+     "why": {
+      "description": "Why, in a few words: \"linked in this thread\", \"matches 'relay'\".",
       "type": "string"
      }
     },
@@ -20983,6 +21626,37 @@
     },
     "type": "object"
    },
+   "UnlinkPostRequest": {
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostRef",
+      "description": "The post."
+     },
+     "task": {
+      "$ref": "#/components/schemas/TaskRef",
+      "description": "The task: its id or ref (MB-12)."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "post",
+     "task"
+    ],
+    "type": "object"
+   },
+   "UnlinkPostResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
    "UnpinPostRequest": {
     "properties": {
      "post": {
@@ -21702,6 +22376,49 @@
      },
      "memory": {
       "$ref": "#/components/schemas/Memory"
+     }
+    },
+    "type": "object"
+   },
+   "UpdateNodeSettingsRequest": {
+    "properties": {
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "The machine whose node.toml it is."
+     },
+     "settings": {
+      "$ref": "#/components/schemas/NodeSettings",
+      "description": "The new values of the fields `update_mask` names; the rest is ignored."
+     },
+     "updateMask": {
+      "description": "What to change: NodeSettings' paths, like keep_awake.mode or keep_awake.session. A message's path replaces it whole, and a path left unset in `settings` takes it off the file (back to its default). Without a mask, the settings `settings` gives are what changes, key by key inside [keep_awake] (`{\"keep_awake\": {\"mode\": ...}}` changes keep_awake.mode alone); taking a setting off the file needs the mask. No mask and no settings is an error.",
+      "type": "string"
+     },
+     "version": {
+      "description": "The settings_version you read (Node.settings_version). If node.toml has changed since, nothing is written and the answer is a conflict (409): read it again.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "required": [
+     "machine"
+    ],
+    "type": "object"
+   },
+   "UpdateNodeSettingsResponse": {
+    "properties": {
+     "job": {
+      "$ref": "#/components/schemas/Job",
+      "description": "The node.settings.update job: done once the node has written the file, queued while it's offline."
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "node": {
+      "$ref": "#/components/schemas/Node",
+      "description": "The node, with its settings, settings_version and awake as written once it has, else as last reported."
      }
     },
     "type": "object"
@@ -22892,6 +23609,17 @@
      "text": {
       "description": "It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "VaultFrame": {
+    "description": "An item in the node's workspace was revoked, given a new version, or had a grant or seal taken away (MB-730). The node stops using what it keeps of the vault until core has checked it (POST /v1/node/vault/sync), and drops what core says is stale.",
+    "properties": {
+     "version": {
+      "description": "How many such changes core has seen in the workspace since it started: only ever larger.",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -26506,6 +27234,37 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/asked": {
+   "get": {
+    "operationId": "listAsked",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListAskedResponse"
+        }
+       }
+      },
+      "description": "ListAskedResponse"
+     }
+    },
+    "summary": "What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.",
+    "tags": [
+     "NeedsYouService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/at-work": {
    "get": {
     "operationId": "listAtWork",
@@ -26750,6 +27509,47 @@
     "summary": "Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.",
     "tags": [
      "AvailableService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/awake-sessions:keep": {
+   "post": {
+    "operationId": "keepAwakeSession",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KeepAwakeSessionRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeepAwakeSessionResponse"
+        }
+       }
+      },
+      "description": "KeepAwakeSessionResponse"
+     }
+    },
+    "summary": "Keep a machine awake for a while, whatever its keep-awake mode says: your own machine unless you name one, for at most 4 hours. It writes node.toml's `[keep_awake.session]` (never the mode), and ends on time.",
+    "tags": [
+     "NodeService"
     ]
    }
   },
@@ -29925,7 +30725,7 @@
       "description": "ShareFileResponse"
      }
     },
-    "summary": "Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.",
+    "summary": "Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); any other file by its full path, as it is from your own machine (your folder there, your own home or scratch); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.",
     "tags": [
      "FileService"
     ]
@@ -33268,7 +34068,7 @@
       "description": "ListNeedsYouResponse"
      }
     },
-    "summary": "What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.",
+    "summary": "What's waiting on you, newest first: decisions for you, cards that ask you (a permission, a secret to add), and runs your posts woke that are stuck. Questions and requests are ListAsked's.",
     "tags": [
      "NeedsYouService"
     ]
@@ -33309,9 +34109,99 @@
       "description": "ClearNeedsYouResponse"
      }
     },
-    "summary": "Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.",
+    "summary": "Take a post off Needs you or Asked of you: you dealt with it somewhere else, or you're taking it off without acting.",
     "tags": [
      "NeedsYouService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/node-settings/{machine.id}": {
+   "patch": {
+    "operationId": "updateNodeSettings",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "machine.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateNodeSettingsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateNodeSettingsResponse"
+        }
+       }
+      },
+      "description": "UpdateNodeSettingsResponse"
+     }
+    },
+    "summary": "Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.",
+    "tags": [
+     "NodeService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/node-settings:update": {
+   "patch": {
+    "operationId": "updateNodeSettingsByName",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateNodeSettingsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateNodeSettingsResponse"
+        }
+       }
+      },
+      "description": "UpdateNodeSettingsResponse"
+     }
+    },
+    "summary": "Change a machine's node.toml (MB-782): the fields `update_mask` names (none: the ones `settings` gives), to their values in `settings`. Core sends its node a node.settings.update job and waits up to 10 seconds for it; an offline node takes it when it's back. For the person who approved the machine's key and the workspace's owners.",
+    "tags": [
+     "NodeService"
     ]
    }
   },
@@ -33962,7 +34852,7 @@
       "description": "CreatePermissionResponse"
      }
     },
-    "summary": "Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.",
+    "summary": "Ask for the rule a permission check stopped you on, once for that kind of work: it goes in your machine's ~/.claude/settings.json, so every agent there has it. A Claude Code rule like Bash(gh pr merge:*) (Bash(cmd:*) for a command with arguments; Bash(cmd) is only `cmd` alone) goes in permissions.allow; what auto mode refused, in words, in autoMode.allow. Word it for the kind of work, so the next one is covered too (\"merge a PR another agent approved on the board\"), never one PR, file or date, nor a whole tool. A card for the workspace's owners in the thread, approved in their app: once it's added your session starts again with it and their reply wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. The same rule asked again while it's open is that card. Not guests.",
     "tags": [
      "PermissionService"
     ]
@@ -34773,6 +35663,55 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/posts/{post.id}:link": {
+   "post": {
+    "operationId": "linkPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "post.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LinkPostRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinkPostResponse"
+        }
+       }
+      },
+      "description": "LinkPostResponse"
+     }
+    },
+    "summary": "Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it has none or with `own`, else one of its other tasks. A task it has already changes nothing.",
+    "tags": [
+     "PostService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/posts/{post.id}:pin": {
    "post": {
     "operationId": "pinPost",
@@ -34817,6 +35756,55 @@
      }
     },
     "summary": "Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.",
+    "tags": [
+     "PostService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/posts/{post.id}:unlink": {
+   "post": {
+    "operationId": "unlinkPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "post.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UnlinkPostRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UnlinkPostResponse"
+        }
+       }
+      },
+      "description": "UnlinkPostResponse"
+     }
+    },
+    "summary": "Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.",
     "tags": [
      "PostService"
     ]
@@ -36596,7 +37584,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
     "tags": [
      "SecretService"
     ]
@@ -36784,7 +37772,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
     "tags": [
      "SecretService"
     ]
@@ -37251,6 +38239,88 @@
      }
     },
     "summary": "The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node only, which turns it into the value and stores it.",
+    "tags": [
+     "SignInService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/signIns:check": {
+   "post": {
+    "operationId": "checkSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CheckSignInRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CheckSignInResponse"
+        }
+       }
+      },
+      "description": "CheckSignInResponse"
+     }
+    },
+    "summary": "Whether a sign-in's go link (<board>/oauth/go/<hash>) is one of your own waiting sign-ins (MB-832), which the app asks before it opens one in its sign-in window. One 404 for any other: unknown, ended, or someone else's, which it never names.",
+    "tags": [
+     "SignInService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/signIns:finish": {
+   "post": {
+    "operationId": "finishSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FinishSignInRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FinishSignInResponse"
+        }
+       }
+      },
+      "description": "FinishSignInResponse"
+     }
+    },
+    "summary": "Finish a sign-in that came back by redirect (MB-820): the provider's page sent the browser to core's /oauth/callback, which held the code and gave that browser a one-time token (pointman://finish-sign-in#<token>). Only the sign-in's own person finishes it; anyone else is refused, and the code is dropped.",
     "tags": [
      "SignInService"
     ]
@@ -38263,6 +39333,47 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/tasks:suggest": {
+   "post": {
+    "operationId": "suggestTasks",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SuggestTasksRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SuggestTasksResponse"
+        }
+       }
+      },
+      "description": "SuggestTasksResponse"
+     }
+    },
+    "summary": "The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.",
+    "tags": [
+     "PostService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/tasks:transition": {
    "post": {
     "operationId": "transitionTaskByName",
@@ -38375,6 +39486,15 @@
       "schema": {
        "format": "int32",
        "type": "integer"
+      }
+     },
+     {
+      "description": "Time-series breakdown: agent (default), model, client (the reported tool), machine or total.",
+      "in": "query",
+      "name": "group_by",
+      "required": false,
+      "schema": {
+       "type": "string"
       }
      }
     ],

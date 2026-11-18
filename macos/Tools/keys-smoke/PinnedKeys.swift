@@ -260,9 +260,10 @@ enum PinnedCore {
 }
 
 /// What the menu observer sees while it tracks (its closure is @Sendable: no captured vars).
-@MainActor private final class PinnedSeenMenu { var menu: NSMenu? }
+@MainActor private final class PinnedSeenMenu { var menu: NSMenu?; var ended = false }
 
-/// A right-click on the post whose text has `text`: its menu's items, read while it tracks and closed at once.
+/// A right-click on the post whose text has `text`: its menu's items, read while it tracks and closed at once. It returns once the
+/// menu has stopped tracking (3 s at most): a right-click sent while the last menu is still closing starts tracking nothing.
 @MainActor func rightClickPost(_ text: String, window: NSWindow) async -> [String] {
     guard let f = selectableTexts(window.contentView!).first(where: { $0.stringValue.contains(text) }) else { return ["no post"] }
     let at = f.convert(NSPoint(x: f.bounds.minX + 20, y: f.bounds.midY), to: nil)
@@ -275,7 +276,13 @@ enum PinnedCore {
                              forMode: .eventTracking)
         }
     }
-    defer { NotificationCenter.default.removeObserver(began) }
+    let ended = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { note in
+        MainActor.assumeIsolated { if let menu = note.object as? NSMenu, menu === seen.menu { seen.ended = true } }
+    }
+    defer {
+        NotificationCenter.default.removeObserver(began)
+        NotificationCenter.default.removeObserver(ended)
+    }
     for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
         if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
@@ -284,5 +291,6 @@ enum PinnedCore {
     }
     for _ in 0..<20 where seen.menu == nil { await settle(0.15) }
     await settle(0.6)
+    for _ in 0..<20 where seen.menu != nil && !seen.ended { await settle(0.15) }
     return (seen.menu?.items ?? []).filter { !$0.isSeparatorItem }.map(\.title)
 }

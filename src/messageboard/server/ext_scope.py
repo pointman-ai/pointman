@@ -125,6 +125,23 @@ def scope(conn, workspace_id: int, extension: str):
     return sorted(m for m in running_on(workspace_id, extension) if m)
 
 
+def scopes(conn, workspace_id: int):
+    """`scope` for any of a workspace's extensions, its MCP servers' and packaged scopes read in one statement, not
+    two for each (the list read them entry by entry: 56 of GET …/extensions' 71 statements; VEL-9)."""
+    servers, packaged = {}, {}
+    for r in conn.execute("""SELECT 0 AS packaged, name, nodes FROM mcp_servers WHERE workspace_id = ?
+                             UNION ALL SELECT 1, extension, nodes FROM extension_scopes WHERE workspace_id = ?""",
+                          (workspace_id, workspace_id)):
+        (packaged if r["packaged"] else servers)[r["name"]] = r["nodes"]
+
+    def of(extension: str):
+        got = servers.get(extension, packaged.get(extension))
+        if got is not None:
+            return db.loads(got, ALL)
+        return sorted(m for m in running_on(workspace_id, extension) if m)
+    return of
+
+
 def machines(conn, workspace_id: int, extension: str) -> list[str]:
     """The machines an extension is on, or meant to be ("all": every machine with a node in the workspace)."""
     from . import mcp_servers

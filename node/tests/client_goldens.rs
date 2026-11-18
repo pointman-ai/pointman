@@ -7,6 +7,9 @@
 //! The files say what the node does today: one that changes is a change in behaviour. `POINTMAN_GOLDEN_UPDATE=1`
 //! writes them again from what the node does now.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::collections::BTreeMap;
@@ -33,8 +36,10 @@ const API_KEYS: [&str; 7] = [
     "GOOGLE_GENAI_USE_VERTEXAI",
 ];
 
-/// What a shell or Python sets in its own environment, never the node.
-const NOISE: [&str; 5] = ["_", "PWD", "OLDPWD", "SHLVL", "LC_CTYPE"];
+/// What a shell or Python sets in its own environment, never the node. `/usr/bin/python3` is Xcode's shim on a Mac
+/// without another python3 first in PATH, and it adds the SDK's `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` to
+/// whatever it runs.
+const NOISE: [&str; 9] = ["_", "PWD", "OLDPWD", "SHLVL", "LC_CTYPE", "SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH"];
 
 fn goldens() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/clients")
@@ -149,6 +154,9 @@ impl Case {
         // a client that's an extension says its own (AGC-17's toy): only its runs go without it
         if s.tag == "opencode-wakes" {
             env.push(("XDG_DATA_HOME", dir.path("machine-data")));
+        }
+        if s.tag == "vibe-wakes" {
+            env.push(("MISTRAL_API_KEY", PathBuf::from("must-not-reach-vibe")));
         }
         env.push(("TOY_API_KEY", PathBuf::from("must-not-reach-toy")));
         let pairs: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
@@ -772,6 +780,95 @@ resume = ["--session", "{value}"]
                 "Check this."
             ])
         );
+    }
+    assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
+}
+
+/// Patchbay's real Mistral Vibe 3.1.0 captures (5 Nov 2026, mac-m4): a new session told to remember "walnut", then
+/// the same session resumed, recalling it and running `echo hi`. Each ends with the export.json Vibe wrote, its
+/// effective config left out (streams/vibe-source.md). Core names the agent's session itself and Vibe can't take
+/// that name, so the second wake resumes Vibe's own session for it. A third finds that session gone ("Session not
+/// found"), and the fourth starts a new one rather than failing the same way.
+#[tokio::test]
+async fn manifest_vibe_runs_once_per_wake_resumes_its_session_and_ends_from_its_export() {
+    let manifest = r#"
+[extension]
+id = "vibe"
+name = "Mistral Vibe"
+version = "0.1.0"
+[client]
+binaries = ["vibe"]
+protocol = "vibe-stream"
+home_env = "HOME"
+api_keys = ["MISTRAL_API_KEY"]
+[client.install]
+from = "pypi"
+package = "vibe-fixture"
+[client.run]
+args = ["-p", "{prompt}", "--output", "streaming", "--output-dir", "{home}/.vibe/run", "--trust", "{session}", "{model}", "{permissions}"]
+resume = ["--resume", "{value}"]
+model = ["--model", "{value}"]
+[client.run.env]
+VIBE_HOME = "{home}/.vibe"
+[client.run.permissions]
+default = ["--agent", "auto-approve"]
+auto = ["--agent", "auto-approve"]
+"#;
+    let mut c = Case::start(Setup {
+        tag: "vibe-wakes",
+        handle: "vibes",
+        allow: "",
+        plan: &["vibe-s1", "vibe-s2", "vibe-unsaved", "vibe-s1"],
+        behaviours: false,
+        codex_home: None,
+        flags: &[],
+        manifests: &[("vibe", manifest, "vibe")],
+    })
+    .await;
+    // core's id for the agent's session (waking.py's uuid5), and the one Vibe made for it
+    const CORE: &str = "03f34556-0441-5571-bee2-32bf433ad907";
+    const SESSION: &str = "d6b3268a-9bcc-754f-d11e-5cac6d663ca2";
+    for (index, how) in ["new", "resume", "resume", "resume"].into_iter().enumerate() {
+        let run = 940 + index as i64;
+        let mut w = wake("vibes", run, "vibe", &c.work(), (CORE, how), "Check this.");
+        w["model"] = json!("devstral-2");
+        c.send(120 + index as i64, "agent.wake", w);
+        assert_eq!(c.report(120 + index as i64).await["status"], "done");
+        let reports = c.run_reports(run, async |_: &Case, _| {}).await;
+        let final_report = reports.last().unwrap();
+        if index == 2 {
+            assert_eq!(final_report["status"], "failed");
+            assert_eq!(final_report["error"], format!("Session not found: {SESSION}"));
+            continue;
+        }
+        assert_eq!(final_report["status"], "done");
+        assert_eq!(final_report["summary"], ["OK", "walnut\nwalnut\nIt printed: hi", "", "OK"][index]);
+        // Vibe's export says each run's own cost (the node rounds to a millionth of a dollar)
+        let cost = final_report["cost_usd"].as_f64().expect("its cost");
+        assert!((cost - [0.0079275, 0.0103911, 0.0, 0.0079275][index]).abs() < 1e-6, "{cost}");
+    }
+    let calls = c.calls();
+    assert_eq!(calls.len(), 4);
+    let out = |call: &Value| {
+        let args = call["args"].as_array().unwrap();
+        let at = args.iter().position(|a| a == "--output-dir").unwrap();
+        args[at + 1].as_str().unwrap().to_string()
+    };
+    for (index, call) in calls.iter().enumerate() {
+        // never core's id: Vibe's own while it has it, else a new session
+        let session: &[&str] = if matches!(index, 1 | 2) { &["--resume", SESSION] } else { &[] };
+        let dir = out(call);
+        let want: Vec<Value> = ["-p", "Check this.", "--output", "streaming", "--output-dir", dir.as_str(), "--trust"]
+            .into_iter()
+            .chain(session.iter().copied())
+            .chain(["--model", "devstral-2", "--agent", "auto-approve"])
+            .map(|a| json!(a))
+            .collect();
+        assert_eq!(call["args"], json!(want));
+        assert!(dir.ends_with("homes/vibe/vibes/.vibe/run"), "{dir}");
+        assert!(call["env"]["VIBE_HOME"].as_str().unwrap().ends_with("homes/vibe/vibes/.vibe"));
+        // the harness records a key the node took out of the run's environment as null
+        assert_eq!(call["env"].get("MISTRAL_API_KEY"), Some(&Value::Null), "the node's own key never reaches a run");
     }
     assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
 }

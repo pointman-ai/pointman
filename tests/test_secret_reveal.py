@@ -184,9 +184,12 @@ def test_a_bad_signature_or_a_device_thats_not_in(vault):
     body["signature"] = signed(v, to=base64.b64encode(os.urandom(32)).decode())["signature"]    # over another payload
     r = reveal(v, body)
     assert r.status_code == 400 and "verify" in r.json()["error"]["message"]
-    k, public = device_key()                                            # registered, but neither pinned nor joined
+    k, public = device_key()                                            # registered (in at once), then taken out
     ipad = {"label": "iPad", "key": public, "kind": "KIND_MOBILE"}
-    fp = c.post("/v1/me/devices", headers=v["james"], json={"device": ipad}).json()["device"]["fingerprint"]
+    d = c.post("/v1/me/devices", headers=v["james"], json={"device": ipad}).json()["device"]
+    fp = d["fingerprint"]
+    out = sign(v["k"], v["fp"], op="device.leave", ws="ws_1", device=fp)
+    assert c.post(f"/v1/me/devices/{d['id']}:leave", headers=v["james"], json={"signed": out}).status_code == 200
     r = reveal(v, sign(k, fp, op="secret.reveal", ws="ws_1", name=NAME, to=TO))
     assert r.status_code == 403 and "isn't in" in r.json()["error"]["message"]
 

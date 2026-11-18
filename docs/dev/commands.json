@@ -312,7 +312,7 @@
     {
       "name": "needs-you",
       "usage": "/needs-you list · /needs-you clear --post <post id> [flags]",
-      "summary": "What's waiting on you: posts, and records programs and agents report",
+      "summary": "What's waiting on you, and what's been asked of you: posts, and records programs and agents report",
       "verbs": [
         "list",
         "clear"
@@ -321,9 +321,19 @@
       "typed": true
     },
     {
+      "name": "asked",
+      "usage": "/asked list",
+      "summary": "What's waiting on you, and what's been asked of you: posts, and records programs and agents report",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
       "name": "need-records",
       "usage": "/need-records list · /need-records acknowledge --record <need record id> [flags] · /need-records dismiss --record <need record id> [flags] · /need-records raise --id <text> --title <text> [flags] · /need-records clear [flags]",
-      "summary": "What's waiting on you: posts, and records programs and agents report",
+      "summary": "What's waiting on you, and what's been asked of you: posts, and records programs and agents report",
       "verbs": [
         "list",
         "acknowledge",
@@ -566,12 +576,14 @@
     },
     {
       "name": "sign-ins",
-      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text>",
-      "summary": "sign-ins: create, get, answer",
+      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text> · /sign-ins finish --token <text> · /sign-ins check [flags]",
+      "summary": "sign-ins: create, get, answer, finish, check",
       "verbs": [
         "create",
         "get",
-        "answer"
+        "answer",
+        "finish",
+        "check"
       ],
       "thread": false,
       "typed": true
@@ -744,6 +756,26 @@
       "typed": true
     },
     {
+      "name": "node-settings",
+      "usage": "/node-settings update --version <text> (--machine <machine name> | --machine-id <machine id>) [flags]",
+      "summary": "node-settings: update",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "awake-sessions",
+      "usage": "/awake-sessions keep --hours <number> --why <text> [flags]",
+      "summary": "awake-sessions: keep",
+      "verbs": [
+        "keep"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
       "name": "machines",
       "usage": "/machines list [flags] · /machines approve <machine> --fingerprint <text> [flags] · /machines reject <machine> [flags]",
       "summary": "machines: list, approve, reject",
@@ -822,8 +854,8 @@
     },
     {
       "name": "tasks",
-      "usage": "/tasks list [flags] · /tasks get <task> [flags] · /tasks create <title> (--project <project name> | --project-id <project id>) [flags] · /tasks update <task> [flags] · /tasks delete <task> [flags] · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> [flags] · /tasks move <task> (--to <project name> | --to-id <project id>) [flags]",
-      "summary": "tasks: list, get, create, update, delete, transition, rank, discuss, move",
+      "usage": "/tasks list [flags] · /tasks get <task> [flags] · /tasks create <title> (--project <project name> | --project-id <project id>) [flags] · /tasks update <task> [flags] · /tasks delete <task> [flags] · /tasks transition <task> --to <text> [flags] · /tasks rank <task> [flags] · /tasks discuss <task> [flags] · /tasks move <task> (--to <project name> | --to-id <project id>) [flags] · /tasks suggest --post <post id> [flags]",
+      "summary": "tasks: list, get, create, update, delete, transition, rank, discuss, move, suggest",
       "verbs": [
         "list",
         "get",
@@ -833,7 +865,8 @@
         "transition",
         "rank",
         "discuss",
-        "move"
+        "move",
+        "suggest"
       ],
       "thread": false,
       "typed": true
@@ -1176,8 +1209,8 @@
     },
     {
       "name": "posts",
-      "usage": "/posts create <blocks>... --thread <thread id> [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post>",
-      "summary": "posts: create, list, get, update, delete, search, pin, unpin",
+      "usage": "/posts create <blocks>... --thread <thread id> [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post> · /posts link <post> (--task <task name> | --task-id <task id>) [flags] · /posts unlink <post> (--task <task name> | --task-id <task id>)",
+      "summary": "posts: create, list, get, update, delete, search, pin, unpin, link, unlink",
       "verbs": [
         "create",
         "list",
@@ -1186,7 +1219,9 @@
         "delete",
         "search",
         "pin",
-        "unpin"
+        "unpin",
+        "link",
+        "unlink"
       ],
       "thread": false,
       "typed": true
@@ -1317,7 +1352,7 @@
     },
     {
       "name": "run-events",
-      "usage": "/run-events list --run <run id> [flags] · /run-events append --run <run id> --events <list of RunEvent>",
+      "usage": "/run-events list --run <run id> [flags] · /run-events append --run <run id> --events <list of RunEvent> [flags]",
       "summary": "run-events: list, append",
       "verbs": [
         "list",

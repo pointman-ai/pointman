@@ -35,14 +35,16 @@ class GetUsageResponse(_message.Message):
     def __init__(self, usage: _Optional[_Union[_usage_pb2.Usage, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class GetTelemetryRequest(_message.Message):
-    __slots__ = ("workspace", "days", "tz")
+    __slots__ = ("workspace", "days", "tz", "group_by")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     DAYS_FIELD_NUMBER: _ClassVar[int]
     TZ_FIELD_NUMBER: _ClassVar[int]
+    GROUP_BY_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     days: int
     tz: int
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., tz: _Optional[int] = ...) -> None: ...
+    group_by: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., tz: _Optional[int] = ..., group_by: _Optional[str] = ...) -> None: ...
 
 class GetTelemetryResponse(_message.Message):
     __slots__ = ("telemetry",)

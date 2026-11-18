@@ -4,7 +4,11 @@
 //!
 //! - **A reading every minute:** the room this user has left on home's volume (`statvfs`'s `f_bavail`; on a Mac,
 //!   /System/Volumes/Data), kept for an hour, so the part says how fast it's going.
-//! - **Part `disk`:** "45 GB free, −12 GB in the last hour", and `failing` under 20 GB.
+//! - **GB are decimal** (10⁹ bytes), as core's node list (reports.rs's `disk_free_gb`) and Finder count them: the part
+//!   once said GiB as "GB", so nixos's said 48 GB beside the node list's 51.7 (MB-773; shipwright, [29549]).
+//! - **Part `disk`:** "45 GB free, −12 GB in the last hour", and `failing` under 20 GB. While the record is up it
+//!   names the line too ("48.1 GB free, under the 50 GB warning line"): the part stays `ok` until it fails, and
+//!   "48 GB free, ok" beside a 50 GB line read as a broken warning (MB-773).
 //! - **A Needs you record,** `health/disk`, for the machine's person while it's under 50 GB: core's part states have
 //!   no warning, so the card is the warning. It clears 2 GB over the line, so a reading near it doesn't flap. Its
 //!   words change only by a whole GB or a new measure, never with the minute's readings: core keeps a new version
@@ -51,7 +55,8 @@ const NEAR_GB: f64 = 20.0;
 const KEPT: Duration = Duration::from_secs(60 * 60);
 /// The longest one folder's `du` may take.
 const DU_FOR: Duration = Duration::from_secs(10 * 60);
-const GB: u64 = 1 << 30;
+/// Decimal, as the node list and Finder count (MB-773).
+const GB: u64 = 1_000_000_000;
 /// Under this (GB) its record is raised, and under this it fails, unless node.toml says otherwise.
 pub const WARN_GB: f64 = 50.0;
 pub const FAIL_GB: f64 = 20.0;
@@ -59,8 +64,8 @@ pub const FAIL_GB: f64 = 20.0;
 const CLEAR_MARGIN_GB: f64 = 2.0;
 /// How far a reading must be past the whole GB the record says, either way, before it says another.
 const SHOWN_MARGIN: u64 = GB / 4;
-/// Growth under this (KiB) isn't worth naming.
-const GREW_AT_LEAST_KB: u64 = 100 * 1024;
+/// Growth under this (KiB, 100 MB) isn't worth naming.
+const GREW_AT_LEAST_KB: u64 = GB / 10 / 1024;
 /// Its record, under the machine.
 pub const KEY: &str = "health/disk";
 pub const PART: &str = "disk";
@@ -108,6 +113,7 @@ impl Default for Lines {
 }
 
 /// The room this user has left on the volume `path` is on, in bytes.
+#[cfg(unix)]
 pub fn free(path: &Path) -> Result<u64, String> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| "a path with a NUL in it".to_string())?;
@@ -119,6 +125,11 @@ pub fn free(path: &Path) -> Result<u64, String> {
     Ok(s.f_bavail as u64 * s.f_frsize as u64)
 }
 
+#[cfg(windows)]
+pub fn free(path: &Path) -> Result<u64, String> {
+    crate::compat::free_bytes(path).map_err(|e| format!("free space on {}: {e}", path.display()))
+}
+
 /// Bytes as people read them: whole GB from 10 GB, else to a tenth.
 fn size(b: u64) -> String {
     let g = b as f64 / GB as f64;
@@ -127,6 +138,12 @@ fn size(b: u64) -> String {
     } else {
         format!("{g:.1} GB")
     }
+}
+
+/// Bytes to a tenth of a GB, rounded down: the room left while the record is up, so it never reads as the line it's
+/// under ("19.9 GB free, under the 20 GB warning line", where [`size`] says 20).
+fn tenths_down(b: u64) -> String {
+    format!("{:.1} GB", (b / (GB / 10)) as f64 / 10.0)
 }
 
 /// A change in bytes, signed: "−12 GB", "+0.4 GB".
@@ -509,11 +526,21 @@ impl Watch {
         }
     }
 
-    /// "45 GB free, −12 GB in the last hour", and while its record is up, what grew most: the part's words.
+    /// "45 GB free, −12 GB in the last hour", and while its record is up, the line it's under (or where it clears, in
+    /// the margin over it) and what grew most: the part's words. A failing part says only its room.
     fn words(&self, seen: &Seen, free: u64) -> String {
-        let mut w = format!("{} free", size(free));
+        let lines = self.lines();
+        let named = seen.raised && free >= lines.fail;
+        let mut w = format!("{} free", if named { tenths_down(free) } else { size(free) });
         if let Some((d, took)) = seen.trend() {
             w += &format!(", {} {}", change(d), over(took));
+        }
+        if named {
+            w += &if free < lines.warn {
+                format!(", under the {} warning line", size(lines.warn))
+            } else {
+                format!(", its warning clears at {} free", size(lines.clear()))
+            };
         }
         if let Some(g) = seen.raised.then(|| seen.grew(&self.home)).flatten() {
             w += &format!("; {g}");
@@ -677,7 +704,7 @@ mod tests {
         let w = watch(calls.clone());
         let t = Instant::now();
         let kb = |l: &[(&str, f64)]| -> BTreeMap<PathBuf, Du> {
-            l.iter().map(|(p, g)| (PathBuf::from(p), Du::clean((g * 1024.0 * 1024.0) as u64))).collect()
+            l.iter().map(|(p, g)| (PathBuf::from(p), Du::clean((g * GB as f64 / 1024.0) as u64))).collect()
         };
         // over 40: no measure is wanted
         w.take(gb(45.0), t);
@@ -709,7 +736,8 @@ mod tests {
         let why = w.part().unwrap().why.unwrap();
         assert_eq!(
             why,
-            "18 GB free, −27 GB in the last hour; grew most in the last hour: ~/Documents +14 GB, /private/tmp +3.1 GB"
+            "18.0 GB free, −27 GB in the last hour, under the 20 GB warning line; grew most in the last hour: \
+             ~/Documents +14 GB, /private/tmp +3.1 GB"
         );
         let msg = calls.take().pop().unwrap().1.unwrap().msg.unwrap();
         assert!(msg.contains("grew most in the last hour: ~/Documents +14 GB, /private/tmp +3.1 GB."), "{msg}");
@@ -720,7 +748,10 @@ mod tests {
         assert!(!w.measure_due(later));
         w.measured(Measure { at: later, free: None, du: BTreeMap::new() });
         w.take(gb(18.0), later);
-        assert_eq!(w.part().unwrap().why.as_deref(), Some("18 GB free, −27 GB in the last hour"));
+        assert_eq!(
+            w.part().unwrap().why.as_deref(),
+            Some("18.0 GB free, −27 GB in the last hour, under the 20 GB warning line")
+        );
     }
 
     #[test]
@@ -732,14 +763,14 @@ mod tests {
         let now = m(&[
             ("/a", 3_000_000),
             ("/b", 500_000),
-            ("/c", 50 + 102_400),
-            ("/d", 10 + 102_399),
+            ("/c", 50 + 97_656),
+            ("/d", 10 + 97_655),
             ("/e", 1),
             ("/f", 9_000_000),
         ]);
         assert_eq!(
             grew(&before, &now),
-            [(PathBuf::from("/a"), 2_000_000), (PathBuf::from("/b"), 500_000), (PathBuf::from("/c"), 102_400)]
+            [(PathBuf::from("/a"), 2_000_000), (PathBuf::from("/b"), 500_000), (PathBuf::from("/c"), 97_656)]
         );
     }
 
@@ -773,7 +804,7 @@ mod tests {
         let du = |a: u64, b: u64| -> BTreeMap<PathBuf, Du> {
             [(PathBuf::from("/Users/james/a"), Du::clean(a)), (PathBuf::from("/Users/james/b"), Du::clean(b))].into()
         };
-        let gb_kb = 1024 * 1024;
+        let gb_kb = GB / 1024;
         w.take(gb(39.0), t);
         w.measured(Measure { at: t, free: Some(40 * GB), du: du(10 * gb_kb, 5 * gb_kb) });
         w.measured(Measure { at: t + MEASURE_EVERY, free: Some(29 * GB), du: du(12 * gb_kb, 5 * gb_kb) });
@@ -803,7 +834,10 @@ mod tests {
         let got = calls.take();
         assert_eq!(got.len(), 2);
         assert_eq!(got[0], got[1], "the same record");
-        assert_eq!(w.part().unwrap().why.as_deref(), Some("19 GB free, −0.3 GB in the last 10 min"));
+        assert_eq!(
+            w.part().unwrap().why.as_deref(),
+            Some("19.3 GB free, −0.3 GB in the last 10 min, under the 20 GB warning line")
+        );
         w.take(gb(18.7), t + Duration::from_secs(11 * 60));
         assert_ne!(calls.take()[0].1, got[0].1, "a whole GB less: new words");
     }
@@ -841,6 +875,29 @@ mod tests {
         );
         // cleared, then raised again: the reading's GB, not the one said before
         assert_eq!(said(&[30.0, 19.1]), ["mac-m4 has 19 GB"]);
+    }
+
+    /// MB-773: the part's state stays ok over the fail line, so while its record is up its words name the line, with
+    /// the room to a tenth rounded down (never "20 GB free, under the 20 GB warning line"); in the margin over the
+    /// line they say where the warning clears; failing, and once cleared, neither.
+    #[test]
+    fn while_its_record_is_up_the_part_names_the_line() {
+        let w = watch(Arc::new(Calls::default()));
+        let t = Instant::now();
+        let said = |g: f64| {
+            w.take(gb(g), t);
+            let p = w.part().unwrap();
+            (p.state, p.why.unwrap())
+        };
+        assert_eq!(said(25.0), ("ok".to_string(), "25 GB free".to_string()));
+        assert_eq!(said(19.97), ("ok".to_string(), "19.9 GB free, under the 20 GB warning line".to_string()));
+        assert_eq!(said(9.0), ("failing".to_string(), "9.0 GB free".to_string()));
+        assert_eq!(said(21.0), ("ok".to_string(), "21.0 GB free, its warning clears at 22 GB free".to_string()));
+        assert_eq!(said(23.0), ("ok".to_string(), "23 GB free".to_string()), "cleared");
+        // what nixos said on 31 Oct, with the default lines: 51.7 GB was "48 GB" in GiB, under a 50 GiB line
+        w.set_lines(Lines::default());
+        assert_eq!(said(51.7).1, "52 GB free");
+        assert_eq!(said(48.1).1, "48.1 GB free, under the 50 GB warning line");
     }
 
     #[test]
@@ -897,6 +954,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_s_measured_leaves_out_library_and_guarded_folders_without_an_agent() {
         let home = std::env::temp_dir().join(format!("mbn-disk-{}", std::process::id()));

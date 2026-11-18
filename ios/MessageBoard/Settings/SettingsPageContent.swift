@@ -54,6 +54,8 @@ struct SettingsPageContent: View {
             #else
             MarketplaceSection()
             #endif
+        case .machines:
+            MachineSettingsContent()
         case .security:
             MachinesSection()
             VaultSection()
@@ -83,7 +85,7 @@ struct BoardSection: View {
                 }
             }
             .settingStop(SettingsItem.board.id)
-            SwitchWorkspaceRow()
+            if model.keychainLoaded { SwitchWorkspaceRow() }   // it reads your account once, when it's made (MB-770)
             PairDeviceRow()
         }
     }
@@ -428,7 +430,7 @@ struct TraceKeepSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(TraceKeep.footer(canChange: keep.canChange || keep.workspace == nil))
-                Link("What we keep of agents' runs", destination: TraceKeep.privacy)
+                Link("What we keep of agents' runs", destination: TraceKeep.privacy).tint(Tone.new)   // a link: blue whatever the tint (MB-803)
                     .settingRef(SettingsItem.traces.id, TraceKeep.privacy)
                     .accessibilityIdentifier("security-traces-privacy")
             }

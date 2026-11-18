@@ -102,11 +102,18 @@ pub fn when(stamp: &str) -> Option<f64> {
 }
 
 /// When the file was made: its birth time where the system keeps one, else its last status change.
+#[cfg(unix)]
 fn born(meta: &Metadata) -> f64 {
     meta.created().map(secs).unwrap_or_else(|_| {
         use std::os::unix::fs::MetadataExt;
         meta.ctime() as f64
     })
+}
+
+/// Windows keeps a birth time for every file.
+#[cfg(windows)]
+fn born(meta: &Metadata) -> f64 {
+    meta.created().map(secs).unwrap_or(0.0)
 }
 
 /// (session, quarter hour, model)

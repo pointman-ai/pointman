@@ -23,6 +23,7 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -169,6 +170,7 @@ pub fn listed(ips: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
 }
 
 /// This machine's own addresses on interfaces that are up, as [`listed`] gives them.
+#[cfg(unix)]
 pub fn addresses() -> Vec<String> {
     let mut ips = Vec::new();
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -207,7 +209,39 @@ pub fn addresses() -> Vec<String> {
     listed(ips)
 }
 
+/// Windows: the machine's addresses aren't read yet (MB-358), so none, as when they can't be.
+#[cfg(windows)]
+pub fn addresses() -> Vec<String> {
+    Vec::new()
+}
+
 // ------------------------------------------------------------------------------- the listener
+
+/// An IPv6 socket that takes IPv6 only (IPV6_V6ONLY), so the IPv4 one on the same port is its own.
+#[cfg(unix)]
+fn ipv6_only(s: &TcpSocket) -> std::io::Result<()> {
+    let on: libc::c_int = 1;
+    // SAFETY: IPV6_V6ONLY takes an int, on the socket just made
+    let r = unsafe {
+        libc::setsockopt(
+            s.as_raw_fd(),
+            libc::IPPROTO_IPV6,
+            libc::IPV6_V6ONLY,
+            (&on as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if r != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Windows: its IPv6 sockets take IPv6 only already.
+#[cfg(windows)]
+fn ipv6_only(_s: &TcpSocket) -> std::io::Result<()> {
+    Ok(())
+}
 
 /// The listener's sockets and the port they're on: every interface at `port`, IPv4 and IPv6 (each its own
 /// socket, so neither takes the other's), or only `only` (tests: `pointman run --direct-listen`). An IPv6
@@ -217,20 +251,7 @@ pub fn bind(port: u16, only: Option<SocketAddr>) -> std::io::Result<(Vec<TcpList
         let s = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
         s.set_reuseaddr(true)?;
         if v6_only {
-            let on: libc::c_int = 1;
-            // SAFETY: IPV6_V6ONLY takes an int, on the socket just made
-            let r = unsafe {
-                libc::setsockopt(
-                    s.as_raw_fd(),
-                    libc::IPPROTO_IPV6,
-                    libc::IPV6_V6ONLY,
-                    (&on as *const libc::c_int).cast(),
-                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-                )
-            };
-            if r != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
+            ipv6_only(&s)?;
         }
         s.bind(addr)?;
         s.listen(128)

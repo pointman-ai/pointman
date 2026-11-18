@@ -310,11 +310,14 @@ fn in_workspace(d: &Door) -> Result<bool> {
     Ok(msg.field_by_name("workspace").is_some())
 }
 
+/// The reads a person's terminal makes as them, though nodes may make them: core answers each caller with its own.
+const YOURS: [&str; 2] = ["ListSecrets", "GetSecret"];
+
 /// Core as whoever runs the command (TYPES-24): the token given (`--token`, $POINTMAN_TOKEN); else, in an agent's run
 /// (MB_RUN_ID), this machine's own token where nodes may make the call, and never its person (a run never acts as
 /// them: no card on their phone); else, in a person's terminal, them on their device for what only people may do
-/// (DeletePost), this machine's own token for a read nodes may make (ListExtensions) or a call only machines and
-/// agents may, and them on their device again for the rest, so a write from a terminal is theirs. agent.toml's
+/// (DeletePost), this machine's own token for a read nodes may make (ListExtensions; not the vault's, [`YOURS`]) or a call only
+/// machines and agents may, and them on their device again for the rest, so a write from a terminal is theirs. agent.toml's
 /// projects_token reaches only the project files since the switch (board.rs's Projects), so it isn't used here.
 fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> {
     let command = d.cli.trim_start_matches("pointman ");
@@ -334,7 +337,9 @@ fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> 
     if d.callers.iter().all(|c| c == "people") {
         return as_person(d);
     }
-    if may("nodes") && (d.http == "GET" || !may("people")) {
+    // the vault's reads are theirs too (MB-928): core shows a machine only the secrets it stored or was given, so
+    // with its own token `secrets list` said "None." in the terminal of someone whose vault is full
+    if may("nodes") && (d.http == "GET" || !may("people")) && !(may("people") && YOURS.contains(&d.method.as_str())) {
         return super::board()?.core(None);
     }
     if may("people") {

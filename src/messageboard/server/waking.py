@@ -213,8 +213,8 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
 
 def outgrown(conn, session_id: str | None) -> bool:
     """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
-    end) ended above it (MB-684). Only runs a node runs as `claude -p` say it, so a resident session, and one whose
-    client doesn't, carries on as before."""
+    end) ended above it (MB-684). A `claude -p` run says it, and a resident session's run since MB-897 (its node reads
+    its transcript); a session whose client doesn't carries on as before."""
     if not session_id:
         return False
     row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL
@@ -251,6 +251,25 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
         # its profile's optional dependencies not in place on its machine, {id, why, how}: the node
         # adds a line saying how to ask for them (dependencies.py)
         "missing": dependencies.missing(conn, workspace, a.get("profile"), a.get("machine"), handle)}
+
+
+# how far back a call's primer looks for the agent's newest posts: the last this many posts on the board (about four
+# days of them), so finding them stays quick however long the agent has been here
+PRIMER_WINDOW = 5000
+
+
+def call_primer(conn, member_id: int, handle: str, workspace_id: int) -> str:
+    """What a call's fresh session starts from (VOICE-49; James, thread 22556 [42608]: "a session for the call should
+    load in the latest 10 messages for that agent"): its newest posts, as its inbox has them (mentions, DMs, replies to
+    it, side threads it follows, what needs it), each with its thread so far, and where the rest of what it knows is.
+    Thanks alone are left out."""
+    from .wake_prompts import CALL_ITEMS, call_primer as primer
+
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+    rows = board.inbox(conn, member_id, since=max(0, top - PRIMER_WINDOW), limit=CALL_ITEMS * 2, newest_first=True,
+                       workspace_id=workspace_id)
+    items = [i for r, why in rows if (i := board.wake_item(conn, r, why)) and not i.get("thanks")][:CALL_ITEMS]
+    return primer(handle, items[::-1])
 
 
 def person_of(post: dict) -> str | None:
@@ -440,8 +459,12 @@ def held(waiting: list[dict], offered: dict[int, tuple[float, float | None, floa
     session, or not yet past OFFER_SECONDS) or, while the channel's lease is live, one too new for the channel
     to have offered yet (CHANNEL_GRACE). Posts after it wait too, so the inbox never moves past one the channel
     may still lose. Returns where (an index into `waiting`, or None) and when to look again. Before, a live
-    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940])."""
+    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940]). It stops at a
+    post whose router may still answer (board.wake_item's `held`, routing.wakes) too, whatever the agent's session,
+    until its answer comes (a commit, which looks again) or its time is up."""
     for n, i in enumerate(waiting):
+        if i.get("held"):
+            return n, i["held"]
         if i.get("skip") or i.get("thanks"):
             continue        # not delivered anyway
         if i["id"] in offered:
@@ -521,7 +544,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200, wakes=True)
                     if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
                     and (i := board.wake_item(conn, r, why, handle))
-                    and not i.get("thanks") and not i.get("skip")] if room > 0 else []
+                    and not i.get("thanks") and not i.get("skip") and not i.get("held")] if room > 0 else []
             named = [i for i in back if i.get("why") in NAMED]
             named = named[max(0, len(named) - room):]
             rest = [i for i in back if i.get("why") not in NAMED]
@@ -543,7 +566,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 if not _claim(conn, m["id"], items):
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
-                rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
+                rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle, "thread": _root(woke),
                                                     "text": resident_prompt(items), "person": person_of(woke)},
                              a.get("machine"), m["id"],
                              items[0]["id"])
@@ -600,7 +623,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 keep_session(conn, handle, session_id)
                 run = create_run(conn, m["id"], trigger, session_id, through, a.get("machine"))
                 kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items),
-                                                "person": person_of(trigger)}
+                                                "thread": root, "person": person_of(trigger)}
             else:
                 # its session grew too long to resume (MB-684): a fresh one, told where what it knew is
                 fresh = outgrown(conn, known)
@@ -763,9 +786,38 @@ def stop_run(conn, run_id: int) -> int | None:
     return _queue(conn, "agent.stop", {"handle": r["handle"]}, r["machine"], r["member_id"])
 
 
+# how long a run of an agent that's gone stays quiet before core ends it (end_unreachable)
+UNREACHABLE_AFTER = 3600.0
+GONE = "its agent left the board, so no node could end it"
+
+
+def end_unreachable(conn, now: float | None = None) -> list[int]:
+    """Runs no node will end, ended by core (MB-785): their agent was despawned or isn't in the registry any more
+    (agent_registry.IN_REGISTRY), and they've been quiet an hour. Only a node ends a run (PATCH /api/runs) and a
+    person's Stop only asks it to, so one of these went on for good: run 105, @loft-pipeline's, stopping since
+    30 Sep and still at work in Runs. Cancelled, with why as its error; its agent isn't woken again, it's gone.
+    Hourly (core's janitor). The ids."""
+    from .agent_registry import IN_REGISTRY
+
+    t = db.now() if now is None else now
+    with db.transaction(conn):
+        ended = [r[0] for r in conn.execute(
+            f"""UPDATE agent_runs SET status = 'cancelled', finished_at = ?, error = COALESCE(error, ?)
+                WHERE status IN ('running', 'cancelling') AND COALESCE(activity_at, started_at) < ?
+                AND member_id IN (SELECT m.id FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+                                  WHERE m.kind = 'agent' AND (m.despawned_at IS NOT NULL OR NOT {IN_REGISTRY}))
+                RETURNING id""", (t, GONE, t - UNREACHABLE_AFTER)).fetchall()]
+    if ended:
+        log.info("waking: ended runs %s, whose agents are gone", ended)
+    return sorted(ended)
+
+
 def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
-    resumes them."""
+    resumes them. One grown past ROTATE_AT is stopped as soon as it's idle, and the next post starts it fresh
+    (MB-897: its node says its size at its run's end, as a `-p` run's, MB-684; shipwright's had reached 949k and
+    loupe's 735k, every call re-reading all of it). Its posts meanwhile wait for its channel, which is open no
+    longer, or go in the new session."""
     out = []
     moving = agent_moves.moving(conn)
     for s in conn.execute("""SELECT r.*, mc.name AS machine, m.handle FROM resident_sessions r
@@ -775,15 +827,22 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
         if a is None or a.get("machine") != s["machine"] or s["handle"] in moving:
             continue      # (one being moved is its nodes' to end and start)
         idle = float(a.get("idle_minutes") if a.get("idle_minutes") is not None else 30) * 60
-        if db.now() - (s["state_since"] or s["updated_at"]) < idle:
+        long = outgrown(conn, s["session_id"])
+        if not long and db.now() - (s["state_since"] or s["updated_at"]) < idle:
             continue
         busy = conn.execute("""SELECT 1 FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.handle = ?
                                AND r.status IN ('running', 'cancelling')""", (s["handle"],)).fetchone()
         if busy:
             continue
         with db.transaction(conn):
+            # (it was read outside this transaction: another look may have put it away since, MB-905)
+            if not conn.execute("""UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ?
+                                   AND member_id = ? AND state = 'idle'""",
+                                (s["machine_id"], s["member_id"])).rowcount:
+                continue
             rid = _queue(conn, "agent.stop", {"handle": s["handle"]}, s["machine"], None)
-            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ? AND member_id = ?",
-                         (s["machine_id"], s["member_id"]))
+        if long:
+            log.info("waking: @%s's session is past %s tokens: stopped, its next post starts it fresh", s["handle"],
+                     ROTATE_AT)
         out.append((s["handle"], rid))
     return out
