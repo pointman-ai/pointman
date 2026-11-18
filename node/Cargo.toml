@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.18"    # A client key form with fields gives its run each value by name (AGC-88)
+version = "0.4.19"    # An agent with a key of its own (<key>.<its handle>) runs on it: two Grok Bot agents on one machine (AGC-89)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
