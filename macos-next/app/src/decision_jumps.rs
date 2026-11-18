@@ -21,7 +21,8 @@ use std::rc::Rc;
 
 use next_board::FixtureBoard;
 
-/// The window on `board`, at Today (where it opens), the window's handle with the keys.
+/// The window on `board`, at Today (where it opens), the window's handle with the keys, and the key monitor the app's
+/// window has (`monitor_keys`, as main.rs installs it): without it a typed key never reaches the window's own keys.
 fn today(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     cx.update(|cx| {
         next_theme::install(cx, "day");
@@ -34,6 +35,7 @@ fn today(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut Vis
     cx.update(|window, cx| {
         a11y::add_screen(cx, &root);
         window.focus(&root.read(cx).focus);
+        crate::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
         window.draw(cx).clear();
     });
     assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today);
@@ -327,10 +329,19 @@ fn ask_state(fixture: &Rc<RefCell<FixtureBoard>>, thread: &str, side_root: Optio
 }
 
 /// Its option `n` (from 0) clicked with the pointer where the card draws it (its ask is the post's second block), then
-/// the frames after it drawn. Err: the option wasn't drawn.
+/// the frames after it drawn. Clicked only once two frames draw it in the same place, as a person clicks what's on the
+/// screen: gpui keeps each frame's debug bounds from two frames back where a cached view isn't painted again, so one
+/// read can be where the option was before the card changed (VEL-170: a click aimed at option 1 answered option 2 on
+/// the Air). Panics: the option wasn't drawn, or it was still moving.
 fn click_option(cx: &mut VisualTestContext, ask: &str, n: usize) {
     let sel: &'static str = Box::leak(format!("ask-button {ask}-b1-o{n}").into_boxed_str());
-    let at = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}: drawn")).center();
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        cx.update(|window, cx| window.draw(cx).clear());
+        seen.push(cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}: drawn")));
+    }
+    assert_eq!(seen[0], seen[1], "{sel}: drawn in the same place on two frames");
+    let at = seen[1].center();
     cx.simulate_click(at, gpui::Modifiers::none());
     cx.run_until_parked();
     for _ in 0..2 {
