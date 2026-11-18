@@ -911,6 +911,73 @@ async fn a_shell_that_waits_at_startup_fails_its_run_saying_why() {
     log_says(&node, "its shell didn't start its program within 3 s").await;
 }
 
+/// A session stuck mid-turn (MB-941): one quiet past the hung time with no tool going is put away, and its run
+/// fails with `give_back`, so core wakes the agent again with what it took; a turn whose one tool call runs longer
+/// than that isn't. `POINTMAN_RUN_HUNG_AFTER=3` stands in for 30 minutes, a 5-second tool for a 31-minute one.
+#[tokio::test]
+async fn a_session_quiet_mid_turn_is_put_away_but_one_in_a_long_tool_isnt() {
+    let dir = Scratch::new("hung");
+    let standin = standin(&dir);
+    let base = dir.0.canonicalize().unwrap();
+    let scout = base.join("agents/scout");
+    std::fs::create_dir_all(&scout).unwrap();
+    let claude_json = base.join("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+    std::fs::create_dir_all(base.join("tokens")).unwrap();
+    std::fs::write(base.join("tokens/scout.token"), "scout-tok-0123456789\n").unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let s = |p: &Path| p.to_string_lossy().to_string();
+    let (sb, cj, ad, af) = (s(&standin), s(&claude_json), s(&base.join("tokens")), s(&base.join("node-allow.toml")));
+    let extra = [
+        "--kinds",
+        "node_ping,agent.wake,agent.prompt,agent.stop",
+        "--machine",
+        "studio",
+        "--claude-bin",
+        sb.as_str(),
+        "--claude-json",
+        cj.as_str(),
+        "--agents-dir",
+        ad.as_str(),
+        "--allow-file",
+        af.as_str(),
+        "--wake-poll-ms",
+        "150",
+        "--shell",
+        "/bin/sh",
+    ];
+    let hung_after = [("POINTMAN_RUN_HUNG_AFTER", Path::new("3"))];
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &hung_after);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let send = |id: i64, kind: &str, params: Value| {
+        ctl.send(Ctl::Send(json!({"t": "command", "id": id, "kind": kind, "params": params, "machine": "studio"})))
+            .unwrap()
+    };
+
+    // one tool call longer than the hung time: the turn ends as it would, and its session stays
+    let wake = json!({"run_id": 140, "handle": "scout", "thread": 42, "folder": scout, "client": "claude",
+                      "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
+                      "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-9f0a1b2c3d4e", "how": "new"}, "prompt": "tool 5000"});
+    send(40, "agent.wake", wake);
+    assert_eq!(patched(&mut core, "/v1/node/requests/40").await["status"], "done");
+    assert_eq!(patched(&mut core, "/v1/node/runs/140").await, json!({"status": "done"}));
+    says(&scout, "standin: prompt 1: 9 chars").await;
+    wait_state(&node.socket, "scout", &["idle"], 10).await;
+
+    // a turn that says nothing more: put away once it's been quiet that long, its run failed, its posts given back
+    let t = Instant::now();
+    send(41, "agent.prompt", json!({"run_id": 141, "handle": "scout", "text": "hang"}));
+    assert_eq!(patched(&mut core, "/v1/node/requests/41").await["status"], "done");
+    let run = patched(&mut core, "/v1/node/runs/141").await;
+    println!("run ended {:.2} s after the prompt: {run}", t.elapsed().as_secs_f64());
+    assert_eq!((&run["status"], &run["give_back"]), (&json!("failed"), &json!(true)), "{run}");
+    assert!(run["error"].as_str().unwrap().starts_with("@scout's session said nothing for "), "{run}");
+    assert!(t.elapsed() >= Duration::from_millis(2900), "ended before its bound: {:.2} s", t.elapsed().as_secs_f64());
+    wait_state(&node.socket, "scout", &["exited", "missing"], 10).await;
+    log_says(&node, "it's put away as hung").await;
+}
+
 /// Restarting agents' sessions when each is next idle (`pointman agents restart`, restarts.rs; James, thread 7940
 /// [9454]): sessions an earlier build of the node started, as wakes.json kept them. An idle one restarts, its
 /// conversation resumed with this build's settings; a busy one waits until it's idle; one the node didn't start is

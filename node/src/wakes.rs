@@ -29,7 +29,10 @@
 //!   before it worked. Kept on disk, so a restarted node still finishes them. A session whose `--model`
 //!   Claude Code can't use doesn't exit: it answers with its model error and goes idle, so a run that
 //!   would end done ends failed with that error when it's the reply on screen (James, thread 1018
-//!   [5839]). The session stays open: core decides what happens to it.
+//!   [5839]). The session stays open: core decides what happens to it. One working that says nothing for
+//!   [`HUNG_AFTER`] with no tool going is hung (MB-941): put away, and its run fails with `give_back`, so what it
+//!   took and didn't answer wakes it again. A tool going, or a session whose hooks never say one started (an older
+//!   build's), has no such clock.
 //! - **Sessions to core:** `POST /v1/node/agent/resident` with every session (`{handle, state, session_id,
 //!   since, state_since}`), whenever one changes (core replaces its last report). A core without that
 //!   endpoint (404) is carried on past.
@@ -915,6 +918,18 @@ pub fn run_end(state: State, seen_working: bool, elapsed: f64) -> Option<(&'stat
     }
 }
 
+/// How long a working session may say nothing with no tool going before it's taken for hung (MB-941): 3× Claude
+/// Code's own 10-minute request timeout, so no model call that's still answering lasts it. Each tool's start stops
+/// the clock and its end starts it again. `POINTMAN_RUN_HUNG_AFTER` (seconds) for tests.
+pub const HUNG_AFTER: f64 = 1800.0;
+
+/// Whether a run's session is hung: working, and quiet since `quiet` (status.rs's `quiet_since`: None while a tool
+/// is going, or for a session whose hooks never say one started) for longer than [`HUNG_AFTER`].
+pub fn hung(state: State, quiet: Option<f64>, now: f64) -> bool {
+    let after = std::env::var("POINTMAN_RUN_HUNG_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(HUNG_AFTER);
+    state == State::Working && quiet.is_some_and(|at| now - at > after)
+}
+
 /// How Claude Code answers a prompt when its `--model` isn't one it can use (`sonnet-5.5`). The warning
 /// it prints before that (`"x" isn't described by this version's model catalog`) is only a warning.
 const MODEL_ERROR: &str = "There's an issue with the selected model";
@@ -1646,11 +1661,13 @@ impl Waker {
     }
 
     fn finish_run(&self, run_id: i64, status: &'static str, error: Option<String>) {
-        self.finish(run_id, status, error, None, None)
+        self.finish(run_id, status, error, None, None, false)
     }
 
     /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs), and `context`, its
-    /// session's size then (MB-897: core starts the next one fresh past 200k, as a `-p` run's, MB-684).
+    /// session's size then (MB-897: core starts the next one fresh past 200k, as a `-p` run's, MB-684). `give_back`:
+    /// its session never read what it was given (hung, MB-941), so core gives those posts back, as a refused wake's,
+    /// and they wake the agent again.
     fn finish(
         &self,
         run_id: i64,
@@ -1658,6 +1675,7 @@ impl Waker {
         error: Option<String>,
         limit: Option<crate::limits::Limit>,
         context: Option<u64>,
+        give_back: bool,
     ) {
         self.live.lock().unwrap().remove(&run_id);
         self.keep();
@@ -1670,6 +1688,9 @@ impl Waker {
         }
         if let Some(tokens) = context {
             body["context_tokens"] = tokens.into();
+        }
+        if give_back {
+            body["give_back"] = true.into();
         }
         match &error {
             Some(e) => info!("run {run_id} {status}: {e}"),
@@ -1767,7 +1788,7 @@ impl Waker {
             }
         }
         if let (Some(status), true) = (self.status.get(), spec.hooks()) {
-            status.expect(&wake.session_id, &wake.handle, false);
+            status.started(&wake.session_id, &wake.handle, false);
         }
         let mut system = wake.prompt.trim().to_string();
         if let Some(i) = j.instructions.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
@@ -1963,7 +1984,7 @@ impl Waker {
         }
         if let (Some(status), true) = (self.status.get(), spec.hooks()) {
             // its hooks report as this session id from its first moment
-            status.expect(&wake.session_id, &wake.handle, wake.resident);
+            status.started(&wake.session_id, &wake.handle, wake.resident);
         }
         if !wake.resident {
             // not resident: `claude -p`, which ends with its turn (runs.rs)
@@ -2829,7 +2850,7 @@ impl Waker {
         }
         self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
         if let (Some(status), Some(id)) = (self.status.get(), &id) {
-            status.expect(id, handle, true);
+            status.started(id, handle, true);
         }
         let (pane, state) = self
             .start_again(l, argv, prepared)
@@ -2935,7 +2956,7 @@ impl Waker {
                 };
                 let prepared = me.runs.prepare(l.info()).await;
                 if let Some(status) = me.status.get() {
-                    status.expect(&id, &handle, true);
+                    status.started(&id, &handle, true);
                 }
                 match me.start_again(l, argv, prepared).await {
                     Ok((pane, state)) => {
@@ -3006,7 +3027,7 @@ impl Waker {
             // its shell never started its program (MB-801): the run fails saying what its terminal showed, though a
             // session that hadn't reported counted as working (starting), which would have ended it done
             if let Some(why) = view.and_then(|v| v.never_started.clone()) {
-                self.finish(r.run_id, "failed", Some(format!("@{}'s shell {why}", r.handle)), None, None);
+                self.finish(r.run_id, "failed", Some(format!("@{}'s shell {why}", r.handle)), None, None, false);
                 continue;
             }
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
@@ -3014,6 +3035,21 @@ impl Waker {
                     run.seen_working = true;
                 }
                 changed = true;
+                continue;
+            }
+            let quiet = view.and_then(|v| self.status.get()?.quiet_since(&v.pane));
+            if hung(state, quiet, now()) {
+                // put away first, so what core sends next isn't typed into it too (its next wake resumes its
+                // conversation); then its run fails, and what it took and didn't answer wakes it again (MB-941)
+                let put_away = self.sessions.stop_session(&r.handle).await.is_ok();
+                if self.launched.lock().unwrap().remove(&r.handle).is_some() {
+                    self.keep();
+                }
+                let mins = (now() - quiet.unwrap_or_default()) / 60.0;
+                let why =
+                    format!("@{}'s session said nothing for {mins:.0} min mid-turn, with no tool going", r.handle);
+                warn!("run {}: {why}: it's put away as hung", r.run_id);
+                self.finish(r.run_id, "failed", Some(why), None, None, put_away);
                 continue;
             }
             if let Some((mut status, error)) = run_end(state, r.seen_working, now() - r.started) {
@@ -3037,7 +3073,7 @@ impl Waker {
                     }
                 }
                 let context = self.context_of(&r.handle, view);
-                self.finish(r.run_id, status, error, limit, context);
+                self.finish(r.run_id, status, error, limit, context, false);
             }
         }
         if changed {
@@ -4101,6 +4137,19 @@ mod tests {
             Some(("failed", Some("its session closed before it started work")))
         );
         assert_eq!(run_end(State::Missing, true, 6.0), Some(("done", None)));
+    }
+
+    /// A session is hung only when it's working with no tool going and has said nothing for 30 minutes (MB-941). A
+    /// tool going (one 31-minute call), a question to a person, or a session whose hooks never say a tool started
+    /// (an older build's) has no quiet clock: status.rs's `quiet_since` is None for them.
+    #[test]
+    fn a_session_is_hung_after_30_quiet_minutes_between_tools() {
+        let t = 1_000_000.0;
+        assert!(!hung(State::Working, Some(t - 29.0 * 60.0), t));
+        assert!(hung(State::Working, Some(t - 31.0 * 60.0), t));
+        assert!(!hung(State::Working, None, t), "in a 31-minute tool call, or an older build's session");
+        assert!(!hung(State::Blocked, Some(t - 31.0 * 60.0), t), "waiting on a person");
+        assert!(!hung(State::Idle, Some(t - 31.0 * 60.0), t));
     }
 
     /// The top of a session's screen as Claude Code 2.1.284 drew it with `--model sonnet-5.5`.

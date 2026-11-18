@@ -182,6 +182,7 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
 |---|---|
 | SessionStart | idle (a compaction mid-turn changes nothing) |
 | UserPromptSubmit | working |
+| PreToolUse | a tool started: while one's going the session isn't hung, however long it's quiet (async: never slows a tool) |
 | PermissionRequest | blocked, the moment Claude Code asks: `permission` (`question` for AskUserQuestion) |
 | Notification | `permission_prompt`: blocked (permission); `elicitation_dialog`, `agent_needs_input`: blocked (question); `elicitation_url_dialog`: blocked (auth); `idle_prompt`: idle (a denial at the machine ends a turn without a Stop); `auth_success`, `quota_auto_resume_*` |
 | PostToolUse, PostToolUseFailure | a tool ran, so what it asked was answered: working (async: never slows a tool) |
@@ -225,6 +226,10 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
   If what it said to the run is Claude Code's model error (`There's an issue with the selected model
   (sonnet-5.5)…`: a `--model` it can't use), the run fails with that error instead, the session left
   open for core. A despawn closes the agent's session as `agent.stop` does.
+- A session `working` that says nothing for 30 minutes with no tool going (its tools counted from PreToolUse to
+  PostToolUse) is hung (MB-941): the node puts it away and fails its run with `give_back`, and core gives back what
+  the run took and didn't answer, as a refused wake's, so it wakes the agent in a new run, which resumes the
+  conversation. A session whose hooks never sent PreToolUse (an older build's) has no such clock.
 - After its agent's `idle_minutes` in core's registry (default 30, PRD open question 3) idle, core
   stops it (`agent.stop`); the next post resumes it (`--resume`), conversation intact.
 - If the node isn't running, the agent is woken the old way (`claude -p`), so nothing is lost.

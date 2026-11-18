@@ -1869,6 +1869,8 @@ ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS given_back bigint;
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS held_at double precision;
 -- the run its node said had ended when it refused a prompt for it (waking.wake_again, MB-520): no more prompts go to it
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS ended_run bigint;
+-- the newest post a hung run gave back (waking.give_back_run, MB-941): one that hangs on it again doesn't give it back
+ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS hung_through bigint;
 -- can't-answer notices (unheard.py, MB-416): where the mentions were last looked at, and what each thread was told
 CREATE TABLE IF NOT EXISTS unheard_seen (k text PRIMARY KEY, last_id bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS unheard (
