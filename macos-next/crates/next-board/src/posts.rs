@@ -195,23 +195,25 @@ pub fn signs_answer(q: &pb::ask::Question, nodes: &[crate::Node]) -> bool {
     machine_name(q.machine.as_option(), nodes).is_some() && q.pane.as_deref().is_some_and(|p| !p.is_empty())
 }
 
-/// The option an answered question's answer chose, from 1: core's choice (it sends the option's place and label), or
-/// the option with the words Next shows at once (`decided`). None: open, or an answer that's none of its options.
-/// MB-944: why an ask that's no longer open closed, and when (core's answer time, in seconds, where it gives one), for
-/// its card's one line: "Closed: asked again below, 05:01". `who` names a member as the card does. None: still open.
+/// MB-944: the one line of an ask that's no longer open, and when (core's answer time, in seconds, where it gives one):
+/// "Answered by @x" or "Declined by @x" for an answer, else "Closed: <why>" ("Closed: asked again below"). The card adds
+/// the time. `who` names a member as the card does. None: still open.
 pub fn closed_why(a: &pb::Ask, who: impl Fn(&pb::MemberRef) -> String) -> Option<(String, Option<i64>)> {
     use pb::__buffa::oneof::ask::Kind;
     use pb::ask::State;
     use pb::ask::answer::How;
     let ans = a.answer.as_option();
+    let at = |ans: Option<&pb::ask::Answer>| ans.and_then(|x| x.at.as_option()).map(|t| t.seconds).filter(|s| *s > 0);
     let by = ans.and_then(|x| x.by.as_option()).map(&who).filter(|h| !h.is_empty());
     let named = |what: &str| match &by {
         Some(b) => format!("{what} by @{b}"),
         None => what.to_string(),
     };
+    // an answer isn't a close: it says who answered (loupe [70397]); the rest closed with no answer, and say why
     let why = match a.state.as_known() {
         None | Some(State::STATE_OPEN | State::STATE_UNSPECIFIED) => return None,
-        Some(State::STATE_ANSWERED) => named("answered"),
+        Some(State::STATE_ANSWERED) => return Some((named("Answered"), at(ans))),
+        Some(State::STATE_DECLINED) => return Some((named("Declined"), at(ans))),
         Some(State::STATE_SETTLED) => match ans.and_then(|x| x.how.as_known()) {
             Some(How::HOW_ASKED_AGAIN) => "asked again below".into(),
             Some(How::HOW_ASKER) => named("settled"),
@@ -222,16 +224,16 @@ pub fn closed_why(a: &pb::Ask, who: impl Fn(&pb::MemberRef) -> String) -> Option
             Some(How::HOW_MARKED) => named("marked decided"),
             _ => named("decided in the thread"),
         },
-        Some(State::STATE_DECLINED) => named("declined"),
         Some(State::STATE_GONE) => match a.kind {
             Some(Kind::Question(_) | Kind::Permission(_)) => "the request ended before an answer".into(),
             _ => "no longer needed".into(),
         },
     };
-    let at = ans.and_then(|x| x.at.as_option()).map(|t| t.seconds).filter(|s| *s > 0);
-    Some((why, at))
+    Some((format!("Closed: {why}"), at(ans)))
 }
 
+/// The option an answered question's answer chose, from 1: core's choice (it sends the option's place and label), or
+/// the option with the words Next shows at once (`decided`). None: open, or an answer that's none of its options.
 pub fn question_chosen(a: &pb::Ask) -> Option<i32> {
     use pb::__buffa::oneof::ask::Kind;
     let Some(Kind::Question(q)) = &a.kind else { return None };
@@ -346,6 +348,8 @@ impl crate::FixtureBoard {
     pub(crate) fn fixture_answer(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
         let me = self.you();
         let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        // MB-944: a new answer clears what the last one was told (shipwright [70394]); a refusal says it again below
+        self.answers_refused.remove(post);
         // MB-944: closed as the answer went: core turns it down (the live board's answer comes back refused) and the
         // card shows the ask as core has it now, saying so
         if let Some(i) = self.closing.iter().position(|x| x == post) {
@@ -400,6 +404,7 @@ impl crate::FixtureBoard {
     pub(crate) fn fixture_decide(&mut self, post: &str, approve: bool) -> Result<(), String> {
         let me = self.you();
         let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        self.answers_refused.remove(post);
         open_permission(&p).ok_or_else(|| why_not(&p))?;
         let now = decided(&p, approve, None, &me).ok_or_else(|| why_not(&p))?;
         self.each_post(|l| {
@@ -458,23 +463,24 @@ mod tests {
         from(v)
     }
 
-    /// MB-944: each way an ask closes says why, and when core gives the time; an open one says nothing
+    /// MB-944: each way an ask closes says why, and when core gives the time; an answered or declined one says who (it
+    /// wasn't closed); an open one says nothing
     #[test]
     fn a_closed_ask_says_why_and_when() {
         let who = |m: &pb::MemberRef| m.name.clone();
         let at = Some(1_794_978_092); // 2026-11-18T05:01:32Z
         let cases = [
             ("STATE_OPEN", None, "choice", None),
-            ("STATE_SETTLED", Some("HOW_ASKED_AGAIN"), "choice", Some(("asked again below", at))),
-            ("STATE_SETTLED", Some("HOW_ASKER"), "choice", Some(("settled by @loupe", at))),
-            ("STATE_SETTLED", Some("HOW_REPLY"), "choice", Some(("decided by a reply from @loupe", at))),
-            ("STATE_SETTLED", Some("HOW_MARKED"), "choice", Some(("marked decided by @loupe", at))),
-            ("STATE_SETTLED", None, "choice", Some(("decided in the thread", None))),
-            ("STATE_ANSWERED", Some("HOW_ANSWER"), "choice", Some(("answered by @loupe", at))),
-            ("STATE_DECLINED", Some("HOW_ANSWER"), "permission", Some(("declined by @loupe", at))),
-            ("STATE_GONE", None, "question", Some(("the request ended before an answer", None))),
-            ("STATE_GONE", None, "permission", Some(("the request ended before an answer", None))),
-            ("STATE_GONE", None, "choice", Some(("no longer needed", None))),
+            ("STATE_SETTLED", Some("HOW_ASKED_AGAIN"), "choice", Some(("Closed: asked again below", at))),
+            ("STATE_SETTLED", Some("HOW_ASKER"), "choice", Some(("Closed: settled by @loupe", at))),
+            ("STATE_SETTLED", Some("HOW_REPLY"), "choice", Some(("Closed: decided by a reply from @loupe", at))),
+            ("STATE_SETTLED", Some("HOW_MARKED"), "choice", Some(("Closed: marked decided by @loupe", at))),
+            ("STATE_SETTLED", None, "choice", Some(("Closed: decided in the thread", None))),
+            ("STATE_ANSWERED", Some("HOW_ANSWER"), "choice", Some(("Answered by @loupe", at))),
+            ("STATE_DECLINED", Some("HOW_ANSWER"), "permission", Some(("Declined by @loupe", at))),
+            ("STATE_GONE", None, "question", Some(("Closed: the request ended before an answer", None))),
+            ("STATE_GONE", None, "permission", Some(("Closed: the request ended before an answer", None))),
+            ("STATE_GONE", None, "choice", Some(("Closed: no longer needed", None))),
         ];
         for (state, how, kind, want) in cases {
             let got = closed_why(&closed(state, how, kind), who);

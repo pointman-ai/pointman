@@ -1117,14 +1117,14 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
     let open = state == 1;
     let asker = ctx.member_handle(&a.asker.as_option().map(|m| m.id.clone()).unwrap_or_default(), &a.asker.as_option().map(|m| m.name.clone()).unwrap_or_default());
     let who: Vec<String> = a.decides.iter().map(|m| format!("@{}", ctx.member_handle(&m.id, &m.name))).collect();
-    // MB-944: an ask that's no longer open says so in one line, why and when ("Closed: asked again below, 05:01"), its
-    // options dimmed: before, a closed card's options only went dim, which read as broken
+    // MB-944: an ask that's no longer open says so in one line, who answered or why it closed, and when ("Answered by
+    // @x, 13:01", "Closed: asked again below, 05:01"), its options dimmed: before, a closed card's options only went dim, which read as broken
     let closed = next_board::posts::closed_why(a, |m| ctx.member_handle(&m.id, &m.name));
     let status = match (state, &closed) {
         (1, _) if who.is_empty() => format!("@{asker} is waiting for an answer"),
         (1, _) => format!("@{asker} is waiting on {}", who.join(", ")),
-        (_, Some((why, Some(at)))) => format!("Closed: {why}, {}", crate::fmt::time(*at, crate::fmt::now())),
-        (_, Some((why, None))) => format!("Closed: {why}"),
+        (_, Some((line, Some(at)))) => format!("{line}, {}", crate::fmt::time(*at, crate::fmt::now())),
+        (_, Some((line, None))) => line.clone(),
         _ => String::new(),
     };
     // MB-944: a tap core turned down (it closed first, most often) says so here, where it was made, not only on the

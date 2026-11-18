@@ -153,6 +153,8 @@ pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: 
         let me = me_ref(&st);
         let (_, was) = find(&st, post).ok_or("That post isn't loaded here")?;
         let now = posts::answered(&was, choice, text, &me).ok_or_else(|| posts::why_not(&was))?;
+        // MB-944: a new try clears what the last was told (shipwright [70394]); a refusal says it again
+        st.asks_refused.remove(post);
         show(&mut st, post, Some(&now));
         let write = st.post_writes.hold(post, Shown::Now(now.clone()));
         (was, now, write)
@@ -215,6 +217,8 @@ fn answer_question(shared: &Arc<Shared>, client: &Client, post: &str, q: posts::
         let me = me_ref(&st);
         let (_, was) = find(&st, post).ok_or("That post isn't loaded here")?;
         let made = posts::decided(&was, true, Some(&q.label), &me).ok_or_else(|| posts::why_not(&was))?;
+        // MB-944: a new try clears what the last was told (shipwright [70394]); a refusal says it again
+        st.asks_refused.remove(post);
         show(&mut st, post, Some(&made));
         let write = st.post_writes.hold(post, Shown::Now(made.clone()));
         (was, made, write)
@@ -255,6 +259,8 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
         let (_, was) = find(&st, post).ok_or("That post isn't loaded here")?;
         let perm = posts::open_permission(&was).ok_or_else(|| posts::why_not(&was))?;
         let made = posts::decided(&was, approve, None, &me).ok_or_else(|| posts::why_not(&was))?;
+        // MB-944: a new try clears what the last was told (shipwright [70394]); a refusal says it again
+        st.asks_refused.remove(post);
         show(&mut st, post, Some(&made));
         let write = st.post_writes.hold(post, Shown::Now(made.clone()));
         let machine = posts::machine_name(perm.machine.as_option(), &st.nodes).unwrap_or_default();
@@ -704,6 +710,24 @@ mod tests {
         assert_eq!(state(&b, "post_1"), Some(5), "gone, as core has it: not back to open");
         assert_eq!(b.take_refused(), vec![rules::ANSWER_LATE.to_string()], "and on the status line");
         assert!(post(&b, "post_4").is_none(), "no reply");
+    }
+
+    /// MB-944 (shipwright [70394]): an answer turned down for another reason, then tapped again and taken: the card
+    /// says nothing turned down any more. Before, its "Couldn't answer" line stayed until Next restarted.
+    #[test]
+    fn an_answer_that_goes_after_one_turned_down_leaves_no_turned_down_line() {
+        let (mut b, _, c) = board();
+        c.refuse.store(true, Ordering::SeqCst);
+        b.answer_ask("post_1", Some(1), None).unwrap();
+        until("turned down", || b.answer_refused("post_1").is_some());
+        assert!(b.answer_refused("post_1").unwrap().starts_with("Couldn't answer: "));
+        until("put back", || state(&b, "post_1") == Some(OPEN));
+        c.refuse.store(false, Ordering::SeqCst);
+        b.answer_ask("post_1", Some(1), None).unwrap();
+        assert_eq!(b.answer_refused("post_1"), None, "cleared as the new answer starts");
+        until("your reply, kept", || post(&b, "post_4").is_some());
+        assert_eq!(state(&b, "post_1"), Some(ANSWERED));
+        assert_eq!(b.answer_refused("post_1"), None, "and once core took it");
     }
 
     /// Your post edited: the new words at once, then GetPost and UpdatePost as Swift's `edit` (the other blocks as core

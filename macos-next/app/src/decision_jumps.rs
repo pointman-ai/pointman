@@ -511,7 +511,7 @@ fn a_permission_prompt_that_closes_as_you_tap_says_so_on_its_card(cx: &mut TestA
     assert!(drawn(cx, "ask-refused", &ask, 0), "the card says the answer didn't go");
     assert!(drawn(cx, "ask-status", &ask, 0), "and why it closed");
     let a = fixture.borrow().posts(&thread).into_iter().find(|p| p.id == ask).and_then(|p| next_board::posts::ask_of(&p).cloned()).expect("its ask");
-    assert_eq!(next_board::posts::closed_why(&a, |m| m.name.clone()), Some(("the request ended before an answer".into(), None)));
+    assert_eq!(next_board::posts::closed_why(&a, |m| m.name.clone()), Some(("Closed: the request ended before an answer".into(), None)));
 }
 
 /// MB-944 (loupe [70337]): a decision asked again ([70013], settled at 05:01:32 when [70069] replaced it) says
@@ -533,5 +533,5 @@ fn a_decision_asked_again_says_so_and_its_options_send_nothing(cx: &mut TestAppC
     assert!(fixture.borrow().answer_refused(&ask).is_none() && !drawn(cx, "ask-refused", &ask, 1), "nothing turned down");
     assert!(drawn(cx, "ask-status", &ask, 1), "its closed line");
     let a = fixture.borrow().posts(&thread).into_iter().find(|p| p.id == ask).and_then(|p| next_board::posts::ask_of(&p).cloned()).expect("its ask");
-    assert_eq!(next_board::posts::closed_why(&a, |m| m.name.clone()), Some(("asked again below".into(), Some(1_794_978_092))));
+    assert_eq!(next_board::posts::closed_why(&a, |m| m.name.clone()), Some(("Closed: asked again below".into(), Some(1_794_978_092))));
 }
