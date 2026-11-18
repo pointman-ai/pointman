@@ -2356,7 +2356,7 @@ impl Extensions {
         let hosts = self.session_hosts(&client);
         // the client's keys to pick from, by label (EXT-113): the node reads its key, so no hook needs to open one.
         // Listed for every keyed client, as an agent may have a key of its own among them (AGC-89).
-        info.key_labels = match self.client_key_labels(&client).await {
+        let labels = match self.client_key_labels(crate::clientspec::named(&client)).await {
             Ok(labels) => labels,
             Err(e) => {
                 warn!("couldn't list {client}'s keys for run {}: {e}", info.run.id.trim_start_matches("run_"));
@@ -2364,6 +2364,9 @@ impl Extensions {
                 return crate::runs::Prepared { error: Some(e), ..Default::default() };
             }
         };
+        // another agent's own key here is never a hook's to hand out: its wake would start that agent's routine
+        let others = self.other_agents(&info.agent.name);
+        info.key_labels = hooks_key_labels(&labels, &others);
         let asks = hosts.iter().map(|host| {
             let info = &info;
             async move {
@@ -2415,7 +2418,7 @@ impl Extensions {
             }
         }
         // Required client credentials are delivered last, so session hooks cannot override them.
-        let key_label = run_key_label(&info.agent.name, &info.key_labels, key_label);
+        let key_label = run_key_label(&info.agent.name, &labels, key_label, &others);
         match self.prepare_client_key(&client, &info.agent.name, key_label.as_deref()).await {
             Ok(env) => {
                 out_env.extend(env);
@@ -2427,11 +2430,17 @@ impl Extensions {
 
     /// The labels of a client's own keys this machine holds a seal of (EXT-113): "" for its key itself, and each
     /// `<key>.<label>`'s label. Empty for a client with no vault key; an error when core can't say.
-    async fn client_key_labels(&self, client: &str) -> Result<Vec<String>, String> {
-        let Some(key) = crate::clientspec::named(client).and_then(|s| s.client_key()) else { return Ok(vec![]) };
+    async fn client_key_labels(&self, spec: Option<&dyn crate::clientspec::ClientSpec>) -> Result<Vec<String>, String> {
+        let Some(key) = spec.and_then(|s| s.client_key()) else { return Ok(vec![]) };
         let Some((ext, _)) = key.secret.split_once('.') else { return Ok(vec![]) };
         let names = self.vault_names(&format!("{ext}.")).await?;
         Ok(key_labels(&key.secret, &names))
+    }
+
+    /// This machine's agents other than `handle` (the waker's: [`Extensions::set_agents`]).
+    fn other_agents(&self, handle: &str) -> Vec<String> {
+        let Some(agents) = self.agents.lock().unwrap().clone() else { return vec![] };
+        agents().into_iter().map(|(h, _)| h).filter(|h| h != handle).collect()
     }
 
     /// Only an installed client's own declared key is fetched; built-in/vendor-login clients need none.
@@ -3141,14 +3150,20 @@ fn valid_key_label(l: &str) -> bool {
         && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// The client's key labels a run's session hooks may pick from: all but this machine's other agents' own keys.
+fn hooks_key_labels(labels: &[String], others: &[String]) -> Vec<String> {
+    labels.iter().filter(|l| !others.contains(l)).cloned().collect()
+}
+
 /// Which of a client's keys a run uses: the agent's own, `<key>.<its handle>`, when this machine holds it (AGC-89:
 /// two Grok Bot agents on one machine, each on its own routine), else the one a session hook named, else the key
-/// itself (None). A person sealed that key for that agent, so a hook's turn-taking never moves it off it.
-fn run_key_label(handle: &str, labels: &[String], hooked: Option<String>) -> Option<String> {
+/// itself (None). A person sealed that key for that agent, so a hook's turn-taking never moves it off it, and a
+/// hook's pick of another agent's own key (one of `others`, this machine's other agents) is refused.
+fn run_key_label(handle: &str, labels: &[String], hooked: Option<String>, others: &[String]) -> Option<String> {
     if valid_key_label(handle) && labels.iter().any(|l| l == handle) {
         return Some(handle.to_string());
     }
-    hooked
+    hooked.filter(|l| !others.contains(l))
 }
 
 /// The labels among the vault's `names` of the key `secret` (EXT-113): "" for `secret` itself, and each
@@ -3717,11 +3732,16 @@ env = "VAULT_FIXTURE_KEY"
         assert!(key_labels("vaulttoy.key", &["vaulttoy.other".into()]).is_empty());
         // an agent's own key wins over a hook's pick (AGC-89); without one, the hook's pick or the key itself
         let labels: Vec<String> = ["", "grokbot2", "work"].into_iter().map(String::from).collect();
-        assert_eq!(run_key_label("grokbot2", &labels, Some("work".into())).as_deref(), Some("grokbot2"));
-        assert_eq!(run_key_label("grokbot", &labels, Some("work".into())).as_deref(), Some("work"));
-        assert_eq!(run_key_label("grokbot", &labels, None), None);
+        let others = ["grokbot2".to_string()];
+        assert_eq!(run_key_label("grokbot2", &labels, Some("work".into()), &[]).as_deref(), Some("grokbot2"));
+        assert_eq!(run_key_label("grokbot", &labels, Some("work".into()), &others).as_deref(), Some("work"));
+        assert_eq!(run_key_label("grokbot", &labels, None, &others), None);
+        // the hooks never see another agent's own key, and their pick of one is refused: that agent's routine would answer
+        assert_eq!(hooks_key_labels(&labels, &others), ["", "work"]);
+        assert_eq!(hooks_key_labels(&labels, &[]), labels);
+        assert_eq!(run_key_label("grokbot", &labels, Some("grokbot2".into()), &others), None);
         // a handle that can't be a key's label never names one, even if a hook's label looks like it
-        assert_eq!(run_key_label("grok_bot", &["grok_bot".to_string()], None), None);
+        assert_eq!(run_key_label("grok_bot", &["grok_bot".to_string()], None, &[]), None);
         for (id, name) in [("vaulttoy", "other.key"), ("../vaulttoy", "../vaulttoy.key"), ("missing", "missing.key")] {
             assert!(validate_client_key(&ext, &state, id, name).is_err());
         }
@@ -3778,6 +3798,30 @@ env = "VAULT_FIXTURE_KEY"
         fn events(&self, line: &str) -> Vec<crate::clientspec::Event> {
             self.0.events(line)
         }
+    }
+
+    /// A run doesn't start when core can't list its client's keys: it might be the agent's own key it misses (AGC-89).
+    #[tokio::test]
+    async fn listing_a_clients_keys_fails_when_core_cant_say() {
+        let dir = std::env::temp_dir().join(format!("mbn-key-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toy = key_client(&dir, "vaulttoy");
+        let x = demo_node(&dir, "/nowhere/python3");
+        assert!(x.client_key_labels(Some(&toy)).await.is_err(), "core offline");
+        assert_eq!(x.client_key_labels(None).await, Ok(vec![]), "no keyed client, nothing to list");
+        let mut rx = x.stream.connect_for_test();
+        for (status, got) in [(500, Err(())), (200, Ok(vec!["".to_string(), "grokbot2".to_string()]))] {
+            let listing = tokio::time::timeout(Duration::from_secs(2), x.client_key_labels(Some(&toy)));
+            let answer = async {
+                let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+                let frame = Stream::today_for_test(&raw);
+                let body = json!({"items": ["vaulttoy.key", "vaulttoy.key.grokbot2"]});
+                assert!(x.stream.answer_for_test(frame["id"].as_u64().unwrap(), status, &body));
+            };
+            let (listed, ()) = tokio::join!(listing, answer);
+            assert_eq!(listed.unwrap().map_err(|_| ()), got);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
