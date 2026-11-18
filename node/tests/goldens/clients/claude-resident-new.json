@@ -25,7 +25,9 @@
             "args": [
               "channel",
               "--name",
-              "pointman-agent-channel"
+              "pointman-agent-channel",
+              "--socket",
+              "$DIR/node.sock"
             ],
             "command": "$EXE",
             "env": {

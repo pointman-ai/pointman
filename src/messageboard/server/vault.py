@@ -448,12 +448,15 @@ def _hash(t: str) -> str:
 
 
 def log(conn, action: str, *, secret=None, item: str | None = None, member_id: int | None = None,
-        machine: str | None = None, detail: str | None = None) -> None:
-    conn.execute(f"INSERT INTO vault_log (secret_id, item_id, action, member_id, machine_id, detail, at) "
-                 f"VALUES (?, {ITEM_ID}, ?, ?, ?, ?, ?)",
+        machine: str | None = None, detail: str | None = None, at: float | None = None,
+        reported_at: float | None = None) -> None:
+    """One line of an item's log, now; or at `at`, told at `reported_at` (a node's use of a seal it kept, MB-730)."""
+    conn.execute(f"INSERT INTO vault_log (secret_id, item_id, action, member_id, machine_id, detail, at, reported_at) "
+                 f"VALUES (?, {ITEM_ID}, ?, ?, ?, ?, ?, ?)",
                  (secret["id"] if secret is not None else None, item or (secret["item"] if secret is not None
                                                                           else None),
-                  action, member_id, machine_number(conn, machine), detail, db.now()))
+                  action, member_id, machine_number(conn, machine), detail, db.now() if at is None else at,
+                  reported_at))
 
 
 def on_request_done(conn, req, result: dict | None) -> None:

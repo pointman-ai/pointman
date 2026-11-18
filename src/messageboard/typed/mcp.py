@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
+import uuid
 from types import SimpleNamespace
 from typing import Annotated, Any, Callable, Literal
 
@@ -37,6 +39,8 @@ from ..server.v1.models import NewDM
 from . import refs, text
 from .doors import descriptors, doors
 from .routes import Call, from_text, kind_of, message, violations
+
+log = logging.getLogger(__name__)
 
 PLAIN = ("text", "integer", "number", "true or false")   # door types a JSON schema type says by itself
 DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$")   # 1h30m, 45m, 90s, 90
@@ -69,8 +73,8 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
 
 # reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's
 YOURS = {"MeService.GetMe", "MeService.GetMyProgress", "InboxService.ListInbox", "InboxService.ListUnreadMentions",
-         "NeedsYouService.ListNeedsYou", "FollowService.ListFollows", "GithubFollowService.ListGithubFollows",
-         "MemoryService.ListMemories"}
+         "NeedsYouService.ListNeedsYou", "NeedsYouService.ListAsked", "FollowService.ListFollows",
+         "GithubFollowService.ListGithubFollows", "MemoryService.ListMemories"}
 
 
 def reading() -> set[str]:
@@ -356,6 +360,14 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 raise ToolError(str(e.detail)) from None
             except ValidationError as e:
                 raise ToolError(str(e)) from None
+            except board.BoardError as e:          # words for the caller ("this post's words are in 3 blocks: …")
+                raise ToolError(str(e)) from None
+            except Exception as e:  # noqa: BLE001 - anything else is core's own failure: said in words, with a ref
+                # MB-765: MCP answered only "Error executing tool <name>", and the caller had nothing to go on (MB-763)
+                ref = f"err_{uuid.uuid4().hex[:10]}"
+                log.exception("%s failed (%s)", door["mcp"], ref)
+                raise ToolError(f"Core failed on {door['mcp']} ({type(e).__name__}): its log has the details under "
+                                f"{ref}. Retrying won't help until it's fixed: give the ref to whoever runs this Pointman.") from None
             return text.view(out)
 
     params = [inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context)]

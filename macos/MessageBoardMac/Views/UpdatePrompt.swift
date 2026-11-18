@@ -21,8 +21,9 @@ private struct OffersUpdates: ViewModifier {
 }
 
 /// The prompt: a build that's ready (Return restarts into it, Esc leaves it for when Pointman quits), or, asked for
-/// from Check for Updates…, each step and how it ended (Return or Esc closes it). A build that's ready waits
-/// `MacUpdater.armAfter` before its keys answer, so a key meant for something else doesn't.
+/// from Check for Updates…, each step and how it ended (Return or Esc closes it); after a restart that didn't happen
+/// with the new build installed, Return is Restart Pointman. Those two wait `MacUpdater.armAfter` before their keys
+/// answer, so a key meant for something else doesn't.
 struct UpdatePrompt: View {
     let updater: MacUpdater
     @State private var armed = false
@@ -69,6 +70,15 @@ struct UpdatePrompt: View {
                 .accessibilityIdentifier("update-restart")
         case .restarting:
             EmptyView()
+        case .failed where updater.installed != nil:            // the new build on disk, this one still running (MB-775)
+            Button("Later") { updater.later() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(!armed)
+                .accessibilityIdentifier("update-later")
+            Button("Restart Pointman") { updater.restartInstalled() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!armed)
+                .accessibilityIdentifier("update-restart")
         case .checking, .fetching:
             Button("Hide") { updater.later() }
                 .keyboardShortcut(.cancelAction)
@@ -86,19 +96,19 @@ struct UpdatePrompt: View {
         }
     }
 
-    private var title: String {
+    var title: String {
         switch updater.state {
         case .idle, .checking: "Checking for updates…"
         case .fetching(let r): "Fetching Pointman \(r.build)…"
         case .ready(let r, _): "Pointman \(r.build) is ready"
         case .restarting(let r): "Restarting into Pointman \(r.build)…"
         case .upToDate: "Pointman is up to date"
-        case .failed: "Pointman couldn't update"
+        case .failed: updater.installed.map { "Pointman \($0) is installed" } ?? "Pointman couldn't update"
         case .notTheDownload: "This Pointman doesn't update itself"
         }
     }
 
-    private var detail: String {
+    var detail: String {
         let have = updater.running.map { "You have \($0). " } ?? ""
         switch updater.state {
         case .idle, .checking:
@@ -113,7 +123,7 @@ struct UpdatePrompt: View {
         case .upToDate:
             return "\(have)That's the newest build of the download."
         case .failed(let why):
-            return "\(why) The Pointman you have stays as it is."
+            return updater.installed == nil ? "\(why) The Pointman you have stays as it is." : "\(why) Restart Pointman to use it."   // a newer build on disk (MB-775)
         case .notTheDownload(let why):
             return why
         }
@@ -141,7 +151,7 @@ struct UpdatesSection: View {
                 .accessibilityIdentifier("general-updates")
             LabeledContent("This build", value: build)
             LabeledContent(status) {
-                Button(isReady ? "Restart Now" : "Check Now") { act() }
+                Button(isReady ? "Restart Now" : installed != nil ? "Restart Pointman" : "Check Now") { act() }
                     .disabled(busy || updater.whyNot != nil)
             }
             .settingStop("general.updates.check", activate: { act() })
@@ -179,13 +189,19 @@ struct UpdatesSection: View {
         case .ready(let r, _): return updater.atQuit ? "\(r.build) goes in when you quit" : "\(r.build) is ready"
         case .restarting(let r): return "Restarting into \(r.build)…"
         case .upToDate: return "Up to date\(when)"
-        case .failed(let why): return "Last check didn't work\(when): \(why)"
+        case .failed(let why): return installed.map { "\($0) is installed: restart Pointman to use it" } ?? "Last check didn't work\(when): \(why)"
         case .notTheDownload: return "Not the download"
         }
     }
 
+    /// the new build on disk with this one still running, after a step that failed (read only then: it's a disk read)
+    private var installed: String? {
+        if case .failed = updater.state { return updater.installed }
+        return nil
+    }
+
     private func act() {
-        if isReady { updater.restartNow() } else { Task { await updater.check() } }
+        if isReady { updater.restartNow() } else if installed != nil { updater.restartInstalled() } else { Task { await updater.check() } }
     }
 
     private func save(_ on: Bool) {

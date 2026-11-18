@@ -33,7 +33,8 @@ import SwiftUI
         }
         if method == "POST", path.hasSuffix("/posts:search") {           // as core answers "AGC-16": that task alone
             var found: [String: Any] = ["posts": [post], "threads": [thread], "linked": linked]
-            if !older.withLock({ $0 }) { found["items"] = [["task": TypedJSON.id("task", 16)]] }
+            // an ItemRef: the task's id alone (TYPES-20)
+            if !older.withLock({ $0 }) { found["items"] = [TypedJSON.id("task", 16)] }
             return (200, TypedJSON.data(found))
         }
         if method == "GET", path.contains("/threads/thr_160") { return (200, head) }
@@ -58,12 +59,12 @@ import SwiftUI
     let sidebarBefore = nav.sidebar
     defer {
         nav.search = ""
-        nav.detailPath = []
+        nav.closeRoutes()
         nav.sidebar = sidebarBefore
     }
     nav.sidebar = .today
     nav.search = ""
-    nav.detailPath = []
+    nav.closeRoutes()
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     window.makeFirstResponder(nil)
     await settle(0.8)
@@ -77,10 +78,10 @@ import SwiftUI
         return editor.isFieldEditor && editor.delegate is NSSearchField
     }
     func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.contains("/posts:search") && $0.contains(#""query":"AGC-16""#) } }
-    func card() -> Bool { nav.detailPath.last == .item("AGC-16") }
+    func card() -> Bool { nav.lastRoute == .item("AGC-16") }
     func said() -> String {
         let responder = String(describing: window.firstResponder.map { type(of: $0) })
-        return "search \(nav.search.debugDescription), path \(nav.detailPath), thread \(nav.thread.map(String.init) ?? "none"), keys in \(String(describing: nav.keysIn)), rows \(results()?.numberOfRows ?? -1), first responder \(responder)"
+        return "search \(nav.search.debugDescription), path \(nav.routes), thread \(nav.thread.map(String.init) ?? "none"), keys in \(String(describing: nav.keysIn)), rows \(results()?.numberOfRows ?? -1), first responder \(responder)"
     }
     let agc16 = ["shift+a", "shift+g", "shift+c", "-", "1", "6"]
 
@@ -104,10 +105,10 @@ import SwiftUI
     await press("enter", window: window)
     for _ in 0..<12 where nav.keysIn != .list { await settle(0.25) }
     check("Return again in the field, its card on top: the keys go to the results, and no second card",
-          typing && nav.keysIn == .list && nav.detailPath.filter { $0 == .item("AGC-16") }.count == 1, "typing \(typing), \(said())")
+          typing && nav.keysIn == .list && nav.routes.filter { $0 == .item("AGC-16") }.count == 1, "typing \(typing), \(said())")
 
     // ↓ in the field: the results take the keys with the task picked; ↓ on to the thread, Return opens it; ↑ back, Return
-    nav.detailPath = []
+    nav.closeRoutes()
     await settle(0.8)
     check("the results are 1 task above 1 thread: two headers, two rows", results()?.numberOfRows == 4, said())
     await searchShots(window)
@@ -119,7 +120,7 @@ import SwiftUI
     await press("down", window: window)
     await press("enter", window: window)
     for _ in 0..<20 where nav.thread != 160 { await settle(0.25) }
-    check("↓ there goes on from Tasks to Threads, and Return opens the thread", nav.thread == 160 && nav.detailPath.isEmpty, said())
+    check("↓ there goes on from Tasks to Threads, and Return opens the thread", nav.thread == 160 && nav.routes.isEmpty, said())
     await settle(0.6)
     await press("up", window: window)
     await press("enter", window: window)
@@ -127,7 +128,7 @@ import SwiftUI
     check("↑ back to the task, and Return opens its card", card() && nav.keysIn == .list, said())
 
     // ⌥⌘2 from nowhere in particular gives the results the keys too, J and K moving
-    nav.detailPath = []
+    nav.closeRoutes()
     window.makeFirstResponder(nil)
     await settle(0.6)
     await press("opt+cmd+2", window: window)
@@ -140,7 +141,7 @@ import SwiftUI
 
     // an older core, no `items`: no Tasks section, and Return in the field opens its top thread
     older.withLock { $0 = true }
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.thread = nil
     nav.search = ""
     window.makeFirstResponder(nil)
@@ -152,7 +153,7 @@ import SwiftUI
     await press("enter", window: window)
     for _ in 0..<20 where nav.thread != 160 { await settle(0.25) }
     check("from an older core with no tasks: no Tasks section, and Return opens the top thread",
-          results()?.numberOfRows == 2 && nav.thread == 160 && nav.detailPath.isEmpty, said())
+          results()?.numberOfRows == 2 && nav.thread == 160 && nav.routes.isEmpty, said())
     older.withLock { $0 = false }
     await leaveSearch(nav, window)
 }
@@ -160,7 +161,7 @@ import SwiftUI
 /// Nothing of the search checks left for the checks after them (loupe, 9495 [17109]): no search, no card, no keys held.
 @MainActor func leaveSearch(_ nav: Navigator, _ window: NSWindow) async {
     nav.search = ""
-    nav.detailPath = []
+    nav.closeRoutes()
     window.makeFirstResponder(nil)
     await settle(0.8)
 }
@@ -198,7 +199,7 @@ import SwiftUI
     let sidebarBefore = nav.sidebar
     defer {
         nav.search = ""
-        nav.detailPath = []
+        nav.closeRoutes()
         nav.sidebar = sidebarBefore
     }
 
@@ -216,15 +217,15 @@ import SwiftUI
           words == ["channel-3", "task-item_16", "task-item_17", "thread-160"], "\(words)")
 
     func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.contains("/posts:search") && $0.contains(#""query":"AGC-16""#) } }
-    func card() -> Bool { nav.detailPath.last == .item("AGC-16") }
+    func card() -> Bool { nav.lastRoute == .item("AGC-16") }
     func said() -> String {
-        "path \(nav.detailPath), thread \(nav.thread.map(String.init) ?? "none"), search \(nav.search.debugDescription), sheet \(window.attachedSheet != nil), searched \(searched())"
+        "path \(nav.routes), thread \(nav.thread.map(String.init) ?? "none"), search \(nav.search.debugDescription), sheet \(window.attachedSheet != nil), searched \(searched())"
     }
     let agc16 = ["shift+a", "shift+g", "shift+c", "-", "1", "6"]
     @MainActor func jump(_ shots: String?) async -> Bool {
         sent.withLock { $0 = [] }
         nav.search = ""
-        nav.detailPath = []
+        nav.closeRoutes()
         window.makeFirstResponder(nil)
         await settle(0.6)
         await press("cmd+k", window: window)
@@ -257,7 +258,7 @@ import SwiftUI
     let thread = await jump(nil)
     for _ in 0..<20 where nav.thread != 160 { await settle(0.25) }
     check("⌘K from an older core with no tasks: AGC-16 and Return open the thread that names it",
-          thread && nav.thread == 160 && nav.detailPath.isEmpty && window.attachedSheet == nil, said())
+          thread && nav.thread == 160 && nav.routes.isEmpty && window.attachedSheet == nil, said())
     older.withLock { $0 = false }
     if let sheet = window.attachedSheet { window.endSheet(sheet) }
     await leaveSearch(nav, window)

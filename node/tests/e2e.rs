@@ -1,6 +1,9 @@
 //! The node end to end, against a mock core (tests/mock): the real binary, a real WebSocket, a real
 //! Unix socket. Run against a real local core with scripts/local_core.py (README).
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::collections::HashSet;

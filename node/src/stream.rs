@@ -29,7 +29,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tracing::{debug, info, warn};
 
 use crate::frames;
-use crate::proto::{Call, Hello, Offer, OfferChange, Order, Update, PROTOCOL};
+use crate::proto::{Call, Hello, Offer, OfferChange, Order, SettingsReport, Update, PROTOCOL};
 use crate::types::pointman::v1::{self as pb, frame::Kind as K};
 
 /// How long a call waits for the stream to come (back) up before giving up.
@@ -137,6 +137,34 @@ struct State {
     themes: Option<mpsc::UnboundedSender<Value>>,
     /// Where `call_relay` frames go: agents' live sessions in calls across machines (callrelay.rs, VOICE-23).
     call_relay: Option<mpsc::UnboundedSender<pb::CallRelayFrame>>,
+    /// Called as a `vault` frame is read: the vault changed, so what the node keeps of it stops being used at once,
+    /// before any other frame is read (vault_cache.rs, MB-730).
+    vault: Option<VaultChanged>,
+    /// Called when core refuses this node's token ([`Stream::on_refused`]).
+    refused: Option<Refused>,
+    /// Where `notes` and `syncs` frames go: what the extensions read from core changed (extensions, VEL-9).
+    changes: Option<mpsc::UnboundedSender<Changed>>,
+}
+
+/// What a `vault` frame does ([`Stream::on_vault_frames`]).
+pub type VaultChanged = Arc<dyn Fn() + Send + Sync>;
+/// What core refusing this node's token does ([`Stream::on_refused`]).
+pub type Refused = Arc<dyn Fn() + Send + Sync>;
+
+/// What core says changed of what the extensions read from it (`notes` and `syncs` frames, VEL-9), so they read it again
+/// then rather than polling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changed {
+    /// Notes on files in the node's workspaces: `GET /v1/node/notes`.
+    Notes,
+    /// The syncs: `GET /v1/node/syncs`.
+    Syncs,
+}
+
+/// Whether a close code is core refusing this node's token: 4401 (not a node's, or not known) and 4403 (it speaks for
+/// another machine), as core's stream.py closes them.
+fn refusal_close(c: &Option<CloseFrame>) -> bool {
+    c.as_ref().is_some_and(|c| matches!(u16::from(c.code), 4401 | 4403))
 }
 
 /// Who this node is, and where core is.
@@ -326,6 +354,31 @@ impl Stream {
         self.state.lock().unwrap().themes = Some(sink);
     }
 
+    /// From now on each `vault` frame from core calls `changed`, as it's read (MB-730).
+    pub fn on_vault_frames(&self, changed: VaultChanged) {
+        self.state.lock().unwrap().vault = Some(changed);
+    }
+
+    /// From now on `refused` is called whenever core refuses this node's token (MB-730, shipwright's review [28970]):
+    /// the stream's handshake answered 401 or 403, core closed it with 4401 or 4403, or a call made with the stream's
+    /// own token was answered 401. What it does mustn't wait: it's called where that's found.
+    pub fn on_refused(&self, refused: Refused) {
+        self.state.lock().unwrap().refused = Some(refused);
+    }
+
+    fn refused(&self, why: &str) {
+        warn!("core refused this node's token ({why})");
+        let f = self.state.lock().unwrap().refused.clone();
+        if let Some(f) = f {
+            f();
+        }
+    }
+
+    /// From now on `notes` and `syncs` frames from core go to `sink` (VEL-9).
+    pub fn take_changes(&self, sink: mpsc::UnboundedSender<Changed>) {
+        self.state.lock().unwrap().changes = Some(sink);
+    }
+
     /// One frame that isn't a call (a terminal's or a pane's), given as today's object: it goes as its Frame when the
     /// stream is up. False when it wasn't sent: no stream, not one of stream.proto's frames, or over [`MAX_FRAME`].
     pub fn send_frame(&self, frame: String) -> bool {
@@ -367,6 +420,21 @@ impl Stream {
         if let Some(c) = change.clients {
             st.offer.clients = c;
         }
+        let sent = self.offer_changed(&mut st);
+        info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
+        (st.offer.clone(), sent)
+    }
+
+    /// What the node says of its machine's settings changed (nodesettings.rs, MB-782): core hears at once, in an
+    /// `update` with the whole offer, when the stream is up, else in the next `hello`. Whether it went now.
+    pub fn report(&self, report: SettingsReport) -> bool {
+        let mut st = self.state.lock().unwrap();
+        st.offer.report = Some(report);
+        self.offer_changed(&mut st)
+    }
+
+    /// The offer changed: counted, so a connection whose hello said an older one hears it, and sent if one is up.
+    fn offer_changed(&self, st: &mut State) -> bool {
         st.offered += 1;
         let frame = encode(pb::UpdateFrame::from(&Update::new(&st.offer)));
         let n = frame.len();
@@ -374,8 +442,7 @@ impl Stream {
         if sent {
             self.queued.fetch_add(n, Ordering::Relaxed);
         }
-        info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
-        (st.offer.clone(), sent)
+        sent
     }
 
     /// One request to core's HTTP API, over the stream. Waits for the stream if it's down.
@@ -407,7 +474,14 @@ impl Stream {
                 return Err(CallError::NotConnected);
             }
         };
+        // a call with a session's own token says nothing of the stream's
+        let own_token = !headers.keys().any(|k| k.eq_ignore_ascii_case("authorization"));
         let out = match timeout(CALL_TIMEOUT, rx).await {
+            // core doesn't know the stream's own token now
+            Ok(Ok(reply)) if reply.status == 401 && own_token => {
+                self.refused(&format!("{method} {path} answered 401"));
+                Ok(reply)
+            }
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(_)) => Err(CallError::Lost),
             Err(_) => {
@@ -514,6 +588,19 @@ impl Stream {
         rx
     }
 
+    /// For other modules' tests: the stream gone, as when core is unreachable.
+    #[cfg(test)]
+    pub(crate) fn disconnect_for_test(&self) {
+        self.detach();
+    }
+
+    /// For other modules' tests: a frame core sent, read as the stream reads it.
+    #[cfg(test)]
+    pub(crate) fn core_sent_for_test(&self, today: &Value) {
+        let (orders, _) = mpsc::unbounded_channel();
+        self.on_frame(&serde_json::to_string(&frames::typed(today).expect("one of stream.proto's")).unwrap(), &orders);
+    }
+
     /// For other modules' tests: a frame the node sent, as today's object (`{"t": "call", …}`), as their checks read it.
     #[cfg(test)]
     pub(crate) fn today_for_test(frame: &str) -> Value {
@@ -580,7 +667,12 @@ impl Stream {
         .await
         {
             Err(_) => bail!("connecting to {} timed out", link.url),
-            Ok(Err(tungstenite::Error::Http(resp))) => bail!("core refused the stream: HTTP {}", resp.status()),
+            Ok(Err(tungstenite::Error::Http(resp))) => {
+                if matches!(resp.status().as_u16(), 401 | 403) {
+                    self.refused(&format!("the stream's handshake: HTTP {}", resp.status()));
+                }
+                bail!("core refused the stream: HTTP {}", resp.status())
+            }
             Ok(Err(e)) => bail!("can't connect to {}: {e}", link.url),
             Ok(Ok(x)) => x,
         };
@@ -597,7 +689,12 @@ impl Stream {
                         Some(K::Error(e)) => bail!("core refused hello: {}", e.message),
                         _ => debug!("before welcome, ignoring a frame"),
                     },
-                    Some(Ok(Message::Close(c))) => bail!("core closed the stream before welcome ({})", close_text(&c)),
+                    Some(Ok(Message::Close(c))) => {
+                        if refusal_close(&c) {
+                            self.refused(&format!("closed before welcome, {}", close_text(&c)));
+                        }
+                        bail!("core closed the stream before welcome ({})", close_text(&c))
+                    }
                     Some(Ok(_)) => {}
                     Some(Err(e)) => bail!("before welcome: {e}"),
                     None => bail!("core closed the stream before welcome"),
@@ -663,6 +760,9 @@ impl Stream {
                         Some(Ok(Message::Text(t))) => self.on_frame(t.as_str(), orders),
                         Some(Ok(Message::Close(c))) => {
                             info!("core closed the stream ({})", close_text(&c));
+                            if refusal_close(&c) {
+                                self.refused(&format!("closed, {}", close_text(&c)));
+                            }
                             return Ok(Ended::Lost);
                         }
                         Some(Ok(_)) => {}           // pings (answered by tungstenite), pongs
@@ -767,7 +867,20 @@ impl Stream {
                     None => debug!("a call_relay frame, but nobody here takes them"),
                 }
             }
+            K::Notes(_) | K::Syncs(_) => {
+                let what = if matches!(kind, K::Notes(_)) { Changed::Notes } else { Changed::Syncs };
+                match self.state.lock().unwrap().changes.as_ref() {
+                    Some(sink) => {
+                        let _ = sink.send(what);
+                    }
+                    None => debug!("a {what:?} frame, but nobody here takes them"),
+                }
+            }
             K::Error(e) => warn!("core: {}", e.message),
+            K::Vault(_) => match self.state.lock().unwrap().vault.clone() {
+                Some(changed) => changed(),
+                None => debug!("a vault frame, but nothing here keeps the vault"),
+            },
             K::NodeWelcome(_) => debug!("a second welcome"),
             _ => debug!("ignoring a frame that isn't the node's"),
         }
@@ -832,6 +945,7 @@ pub fn ping_interval(asked: Option<f64>) -> Duration {
 /// A clock that goes on while the machine sleeps (macOS's CLOCK_MONOTONIC, Linux's CLOCK_BOOTTIME), unlike
 /// tokio's: on a Mac that stops with the machine (CLOCK_UPTIME_RAW), so a Mac that slept 30 minutes in short dark
 /// wakes would never add up a minute of silence (MB-577: James's Air kept a dead stream for 31 minutes).
+#[cfg(unix)]
 pub fn asleep_or_awake() -> Duration {
     #[cfg(target_os = "linux")]
     const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
@@ -843,6 +957,13 @@ pub fn asleep_or_awake() -> Duration {
         return Duration::ZERO;
     }
     Duration::new(ts.tv_sec.max(0) as u64, ts.tv_nsec.clamp(0, 999_999_999) as u32)
+}
+
+/// Windows: GetTickCount64, which goes on while the machine sleeps.
+#[cfg(windows)]
+pub fn asleep_or_awake() -> Duration {
+    // SAFETY: takes nothing and can't fail
+    Duration::from_millis(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() })
 }
 
 /// When core was last heard, on [`asleep_or_awake`]'s clock.
@@ -955,6 +1076,73 @@ mod tests {
         let (b, j) = (asleep_or_awake(), std::time::Instant::now());
         assert!(a > Duration::ZERO && b >= a + Duration::from_millis(25), "{a:?} {b:?}");
         assert!((b - a).abs_diff(j - i) < Duration::from_millis(20), "{:?} vs {:?}", b - a, j - i);
+    }
+
+    /// A stream core refuses at its handshake (a revoked token: core's stream.py closes before accepting, which is
+    /// HTTP 403) says so to whoever asked (MB-730: the vault cache empties).
+    #[tokio::test]
+    async fn a_handshake_core_refuses_is_said_as_a_refusal() {
+        use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                #[allow(clippy::result_large_err)]
+                let refuse = |_: &Request, _: Response| {
+                    let mut e = ErrorResponse::new(Some("no".into()));
+                    *e.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+                    Err(e)
+                };
+                let _ = tokio_tungstenite::accept_hdr_async(tcp, refuse).await;
+            }
+        });
+        let s = Stream::with_wait(Duration::from_millis(10), Offer::default());
+        let (tx, mut said) = mpsc::unbounded_channel();
+        s.on_refused(Arc::new(move || {
+            let _ = tx.send(());
+        }));
+        let link = Link {
+            url: format!("ws://{addr}/v1/stream"),
+            token: "revoked".into(),
+            name: "studio".into(),
+            machine: "studio".into(),
+            tls: None,
+        };
+        let (stop_tx, stop) = watch::channel(false);
+        let (orders, _) = mpsc::unbounded_channel();
+        let running = tokio::spawn(s.clone().run(link, orders, stop));
+        tokio::time::timeout(Duration::from_secs(5), said.recv()).await.expect("said as a refusal").unwrap();
+        let _ = stop_tx.send(true);
+        let _ = tokio::time::timeout(Duration::from_secs(5), running).await;
+        // a close core makes for that reason is one too, and an ordinary one isn't
+        let close = |code: u16| Some(CloseFrame { code: CloseCode::from(code), reason: "".into() });
+        assert!(refusal_close(&close(4401)) && refusal_close(&close(4403)));
+        assert!(!refusal_close(&close(1000)) && !refusal_close(&close(4429)) && !refusal_close(&None));
+    }
+
+    /// A call core answers 401 is a refusal of the stream's own token; one made with a session's own token isn't.
+    #[tokio::test]
+    async fn a_call_answered_401_with_the_streams_token_is_a_refusal() {
+        let s = Stream::with_wait(Duration::from_millis(200), Offer::default());
+        let refusals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = refusals.clone();
+        s.on_refused(Arc::new(move || {
+            n.fetch_add(1, Ordering::Relaxed);
+        }));
+        let mut rx = s.connect_for_test();
+        let session = BTreeMap::from([("Authorization".to_string(), "Bearer x".to_string())]);
+        let query = Map::new();
+        for (headers, refused) in [(BTreeMap::new(), 1), (session, 1)] {
+            let call = s.call("GET", "/v1/node/vault/rota.work", &query, &headers, None);
+            let answer = async {
+                let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+                let f = Stream::today_for_test(&raw);
+                assert!(s.answer_for_test(f["id"].as_u64().unwrap(), 401, &json!({"detail": "revoked?"})));
+            };
+            let (got, ()) = tokio::join!(call, answer);
+            assert_eq!(got.unwrap().status, 401);
+            assert_eq!(refusals.load(Ordering::Relaxed), refused);
+        }
     }
 
     #[test]

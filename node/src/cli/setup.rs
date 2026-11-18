@@ -11,6 +11,7 @@
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -88,6 +89,7 @@ pub struct Places {
 }
 
 impl Places {
+    #[cfg(unix)]
     pub fn here() -> Places {
         Places {
             home: config::home(),
@@ -98,6 +100,21 @@ impl Places {
             mac: cfg!(target_os = "macos"),
             // SAFETY: getuid has no preconditions and can't fail
             uid: unsafe { libc::getuid() },
+            uv: crate::uv::Source::here(),
+        }
+    }
+
+    /// Windows: no user id (launchd's `gui/<uid>` is a Mac's).
+    #[cfg(windows)]
+    pub fn here() -> Places {
+        Places {
+            home: config::home(),
+            config_dir: config::config_dir(),
+            agent_toml: config::default_config_path(),
+            wake_toml: wake_path(),
+            allow_file: wakes::default_allow_file(),
+            mac: false,
+            uid: 0,
             uv: crate::uv::Source::here(),
         }
     }
@@ -372,6 +389,7 @@ video = {{ height = 720, bitrate = "2500k" }}
 }
 
 /// Owner-only (it holds the machine's token).
+#[cfg(unix)]
 fn write_template(path: &Path, server: &str, token: &str, root: &Path) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -386,6 +404,12 @@ fn write_template(path: &Path, server: &str, token: &str, root: &Path) -> Result
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(template(server, token, root).as_bytes())?;
     Ok(())
+}
+
+/// Windows: agent.toml holds the machine's token, owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+fn write_template(path: &Path, _server: &str, _token: &str, _root: &Path) -> Result<()> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).into())
 }
 
 /// config.py's `set_name`: agent.toml's top-level `name` (`init --node`), before its first table, where
@@ -556,7 +580,7 @@ pub(crate) const APP_LABEL: &str = "ai.aurelio.pointman.node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 30] = [
+pub(crate) const NODE_KINDS: [&str; 31] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -592,6 +616,8 @@ pub(crate) const NODE_KINDS: [&str; 30] = [
     "call.relay",
     // a workflow's `run` step, a script run as its robot (workflow_run.rs, FLOW-37)
     "workflow.run",
+    // node.toml changed from the apps (nodesettings.rs, MB-782)
+    "node.settings.update",
 ];
 
 /// `--kinds` as given, with `all` as every kind this build takes ([`NODE_KINDS`]).
@@ -936,6 +962,7 @@ pub fn service(action: &str, p: &Places, m: &mut dyn Machine, out: &mut dyn Writ
 /// is ~/Library/Logs/message-board-node.log, and ~/.local/bin leads its PATH (its agents' sessions start from
 /// it). Then it takes over from a node `pointman init` set up here ([`take_over`]) and, with no
 /// `pointman` in ~/.local/bin, links one to this build for agents and for you. Neither stops the node.
+#[cfg(unix)]
 pub fn from_app_here() -> Result<()> {
     use std::os::fd::AsRawFd;
     let p = Places::here();
@@ -963,6 +990,12 @@ pub fn from_app_here() -> Result<()> {
     wait_for_setup(&p, &mut Real, &mut err)
 }
 
+/// Windows: there's no Pointman app's node there.
+#[cfg(windows)]
+pub fn from_app_here() -> Result<()> {
+    bail!("{}", crate::compat::not_yet("the Pointman app's node"))
+}
+
 /// A Mac the app hasn't set up yet: the app registers this job first, and the node makes agent.toml's folder
 /// (~/.config/pointman, and ~/.config on a new Mac), which the app's sandbox may write in but not make (platformer,
 /// thread 9927 [11833]: its exception is that folder alone). Then it waits there for the app's `init`.
@@ -985,6 +1018,7 @@ pub fn wait_for_setup(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> R
 /// (an app since moved) is replaced; any other `pointman` stays. And `pm`, its short name (`pm add codex`), as a
 /// link to `pointman` beside it, unless there's a `pm` there or on `path` already (James, thread 4555 [17034]:
 /// "zsh: command not found: pm" on a Mac the app set up).
+#[cfg(unix)]
 fn link_pointman(bin: &Path, exe: &Path, path: &std::ffi::OsStr, out: &mut dyn Write) -> Result<()> {
     let link = bin.join("pointman");
     if !link.exists() {
@@ -1616,12 +1650,31 @@ pub(crate) fn uuid4() -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
+/// A folder only its owner opens, its parents made if need be.
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+/// Windows: owner-only folders aren't there yet (MB-361).
+#[cfg(windows)]
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    Err(crate::compat::not_yet(&format!("making {} owner-only", dir.display())))
+}
+
 /// A file only its owner can read, from the moment it exists.
+#[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> Result<()> {
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(text.as_bytes())?;
     Ok(())
+}
+
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_private(path: &Path, _text: &str) -> Result<()> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).into())
 }
 
 /// `pointman spawn` of an agent this node runs (wake.py's `open_command`; MB-94, James, thread 2484
@@ -1688,7 +1741,7 @@ pub fn open_command(
     });
     if let Some(mcp) = mcp {
         // its own copy: a woken run of the same agent rewrites the shared one with its own session
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(files.mcp_dir)?;
+        private_dir(files.mcp_dir)?;
         let own = files.mcp_dir.join(format!("{handle}-open-{}.json", &session[..8]));
         write_private(&own, &mcp.to_string())?;
         argv.push("--mcp-config".into());
@@ -1871,6 +1924,7 @@ fn agent_from_core(core: &Core, machine: &str, handle: &str) -> Result<FromCore>
 }
 
 /// Opens Claude Code as one of this machine's agents: this process becomes it, in the agent's folder.
+#[cfg(unix)]
 fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let cfg = load_wake(&p.wake_toml, &p.home)?;
@@ -1901,6 +1955,13 @@ fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
     bail!("running {}: {err}", opened.argv[0])
 }
 
+/// Windows: opening an agent here isn't there yet (MB-358).
+#[cfg(windows)]
+fn open_here(handle: &str, _p: &Places, _machine: &str) -> Result<()> {
+    bail!("@{handle}: {}", crate::compat::not_yet("opening an agent here"))
+}
+
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

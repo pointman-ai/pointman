@@ -79,13 +79,13 @@ struct WorkflowsList: View {
                 Button(action: make) {
                     Label("Make a workflow", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
+                .inkButton()
                 .accessibilityIdentifier("workflows-make")
                 .help(Keys.shared.hint("Make a workflow", "workflows.new"))
                 #else
                 if makesHere {
                     Button(action: make) { Image(systemName: "plus") }
-                        .buttonStyle(.borderedProminent)
+                        .inkButton()
                         .accessibilityLabel("Make a workflow")
                         .accessibilityIdentifier("workflows-make")
                 }
@@ -206,8 +206,12 @@ struct WorkflowsList: View {
                 Toggle(isOn: Binding(get: { w.on }, set: { _ in toggle(w) })) {
                     Text(w.on ? "On" : "Off")
                 }
+                #if os(macOS)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.switch).inAccent(Tone.new)    // the system's, in the accent (AccentToggle)
+                #else                           // iOS: the chrome switch, from lookPalette (MB-803),
+                .labelsVisibility(.hidden)      // which reads this to draw its track alone
+                #endif
                 .accessibilityLabel("\(Workflows.name(w.title)): \(w.on ? "on" : "off")")
                 .accessibilityIdentifier("workflow-\(w.name)-switch")
                 Text(w.on ? "On" : "Off").font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -336,7 +340,7 @@ struct WorkflowSwitchSheet: View {
                     if editor.switching == .off {
                         Button("Switch off") { Task { if await editor.save(model.api) { done() } } }
                             .keyboardShortcut(.defaultAction)
-                            .buttonStyle(.borderedProminent)
+                            .inkButton()
                             .disabled(editor.busy || editor.loading)
                             .accessibilityIdentifier("workflow-switch-off")
                     }

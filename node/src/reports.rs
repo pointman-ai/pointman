@@ -2,11 +2,11 @@
 //! Rust-only): on with `run --reports`, which the switch sets once the Python node is gone, so two nodes
 //! on one machine never send these over each other.
 //!
-//! - **Heartbeat** (`/v1/node/agent/heartbeat`, every 10 s): that this machine's node is up ("online" is
-//!   seen in the last 90 s), with its version, platform and free disk, its extensions (the host's
-//!   status) and those it could add (`detected`), its agents and runs, and the devices it trusts. The
-//!   dailies extension's folder status goes where the Python node's own publishing was (`root`,
-//!   `queue`, `failures`), so the Machines page still shows it.
+//! - **Heartbeat** (`/v1/node/agent/heartbeat`, within 10 s of a change, else every 30 s: VEL-9): that this
+//!   machine's node is up ("online" is seen in the last 90 s), with its version, platform and free disk, its
+//!   extensions (the host's status) and those it could add (`detected`), its agents and runs, and the devices
+//!   it trusts. The dailies extension's folder status goes where the Python node's own publishing was
+//!   (`root`, `queue`, `failures`), so the Machines page still shows it.
 //! - **Sessions** (`/v1/node/agent/sessions`, within seconds of a change, else each minute): the Claude
 //!   Code sessions open here, from Claude Code's own registry (~/.claude/sessions/<pid>.json), each
 //!   with the hash of the board token it's set up with, so core knows whose it is without the token.
@@ -65,12 +65,18 @@ async fn post(stream: &Stream, path: &str, body: &Value) -> Result<u16, String> 
 
 // ------------------------------------------------------------------------------- sessions
 
+#[cfg(unix)]
 fn alive(pid: i64) -> bool {
     if pid <= 0 || pid > i32::MAX as i64 {
         return false;
     }
     let r = unsafe { libc::kill(pid as i32, 0) };
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn alive(pid: i64) -> bool {
+    u32::try_from(pid).is_ok_and(crate::compat::alive)
 }
 
 fn token_hash(server: &Value) -> Option<String> {
@@ -241,6 +247,7 @@ pub fn mac_sample() -> Value {
 
 /// The home volume's space in use, in %, as `df` counts it (of what isn't kept back for root): for the telemetry
 /// dashboard's machines (thread 15619).
+#[cfg(unix)]
 fn disk() -> Option<f64> {
     let home = std::ffi::CString::new(crate::config::home().into_os_string().into_encoded_bytes()).ok()?;
     // SAFETY: statvfs fills the struct it's given
@@ -251,6 +258,12 @@ fn disk() -> Option<f64> {
     let used = s.f_blocks.saturating_sub(s.f_bfree) as f64;
     let room = used + s.f_bavail as f64;
     (room > 0.0).then(|| (used * 1000.0 / room).round() / 10.0)
+}
+
+/// Windows: the volume's use isn't read yet (MB-358).
+#[cfg(windows)]
+fn disk() -> Option<f64> {
+    None
 }
 
 /// "nominal", or the warning level macOS has recorded (`pmset -g therm`); None when it can't say.
@@ -311,6 +324,7 @@ pub fn linux_sample() -> Value {
 
 /// The OS and its version, as Python's `platform.platform(terse=True)` says them: "macOS-26.5",
 /// "Linux-6.6.52".
+#[cfg(unix)]
 pub fn platform() -> String {
     if cfg!(target_os = "macos") {
         let v = run("sw_vers", &["-productVersion"]);
@@ -328,7 +342,14 @@ pub fn platform() -> String {
     format!("{}-{}", field(&u.sysname), field(&u.release))
 }
 
+/// Windows: "Windows", as Python's `platform.platform(terse=True)` starts.
+#[cfg(windows)]
+pub fn platform() -> String {
+    "Windows".into()
+}
+
 /// Free space where the node keeps its work, in GB to one place (the Python node's `disk_free_gb`).
+#[cfg(unix)]
 pub fn disk_free_gb(path: &Path) -> Option<f64> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: statvfs fills the struct it's given, from a NUL-terminated path
@@ -337,6 +358,12 @@ pub fn disk_free_gb(path: &Path) -> Option<f64> {
         return None;
     }
     let free = st.f_bavail as f64 * st.f_frsize as f64;
+    Some((free / 1e8).round() / 10.0)
+}
+
+#[cfg(windows)]
+pub fn disk_free_gb(path: &Path) -> Option<f64> {
+    let free = crate::compat::free_bytes(path).ok()? as f64;
     Some((free / 1e8).round() / 10.0)
 }
 
@@ -380,17 +407,78 @@ pub fn agents(wake_toml: &Path, agents_dir: &Path) -> Vec<String> {
     out
 }
 
+/// What [`publishing`] copies to the heartbeat's top from the dailies' status event.
+const PUBLISHING: [&str; 6] = ["root", "queue", "failures", "last_scan", "baseline", "last_error"];
+
 /// The dailies' folder status (its `dailies.status` event) as the Python node's own publishing said it.
 fn publishing(extensions: &Value) -> Option<Map<String, Value>> {
     let status = extensions.as_array()?.iter().find(|e| e["id"] == "dailies")?["events"].get("dailies.status")?;
     let mut out = Map::new();
-    for k in ["root", "queue", "failures", "last_scan", "baseline", "last_error"] {
+    for k in PUBLISHING {
         if let Some(v) = status.get(k) {
             out.insert(k.into(), v.clone());
         }
     }
     out.insert("dailies".into(), json!(true));
     Some(out)
+}
+
+// ------------------------------------------------------------------------------- the heartbeat
+
+/// How often the heartbeat's info is read: a change goes within this long.
+const BEAT_TICK: Duration = Duration::from_secs(10);
+/// The longest an unchanged heartbeat waits. Core stores an unchanged one at most every 30 s (app.py's
+/// HEARTBEAT_WRITE_SECONDS) and calls a node online for 90 s, so the two in three sent every 10 s were thrown away
+/// (VEL-9).
+const BEAT_EVERY: Duration = Duration::from_secs(30);
+/// Free disk moving less than this isn't a change: the next heartbeat, BEAT_EVERY at most, says it.
+const DISK_STEP_GB: f64 = 1.0;
+
+/// What core last took of the heartbeat, and when, so one that says nothing new waits.
+#[derive(Default)]
+struct Beat {
+    took: Option<(Value, std::time::Instant)>,
+}
+
+impl Beat {
+    /// Whether `info` goes now: core has none yet, BEAT_EVERY has passed, or it says something new.
+    fn due(&self, info: &Value, now: std::time::Instant) -> bool {
+        let Some((took, at)) = &self.took else { return true };
+        now.duration_since(*at) >= BEAT_EVERY || says_new(took, info)
+    }
+
+    fn took(&mut self, info: Value, at: std::time::Instant) {
+        self.took = Some((info, at));
+    }
+}
+
+/// Whether `now` says more than `was` did: anything in it, but free disk only once it moved DISK_STEP_GB, and
+/// extensions' events (with the dailies' status copied to the top) not at all. An extension whose events change
+/// often, progress or counts, made every tick new (velocity, VEL-9): they go with the next heartbeat, BEAT_EVERY at
+/// most, so a panel they refresh (rota's Accounts) goes stale up to 30 s after, not 10 s. Its state, error and
+/// version still go at once.
+fn says_new(was: &Value, now: &Value) -> bool {
+    let disk = |i: &Value| i["disk_free_gb"].as_f64();
+    let moved = match (disk(was), disk(now)) {
+        (Some(a), Some(b)) => (a - b).abs() >= DISK_STEP_GB,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    let rest = |i: &Value| {
+        let mut i = i.clone();
+        if let Some(o) = i.as_object_mut() {
+            o.remove("disk_free_gb");
+            for k in PUBLISHING.into_iter().chain(["dailies"]) {
+                o.remove(k);
+            }
+        }
+        if let Some(extensions) = i.get_mut("extensions").and_then(Value::as_array_mut) {
+            for e in extensions.iter_mut().filter_map(Value::as_object_mut) {
+                e.remove("events");
+            }
+        }
+        i
+    };
+    moved || rest(was) != rest(now)
 }
 
 // ------------------------------------------------------------------------------- the loops
@@ -485,6 +573,7 @@ impl Reports {
     async fn heartbeat(self: Arc<Self>) {
         let platform = tokio::task::spawn_blocking(platform).await.unwrap_or_else(|_| std::env::consts::OS.into());
         let (mut asked, mut table): (Option<std::time::Instant>, Value) = (None, Value::Null);
+        let mut beat = Beat::default();
         loop {
             // asked once an hour; the last answer stands while core can't say
             if asked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
@@ -496,10 +585,14 @@ impl Reports {
             // its files read off the runtime's threads (sandboxd's hang on 8 Oct)
             let (me, p, t) = (self.clone(), platform.clone(), table.clone());
             let info = tokio::task::spawn_blocking(move || me.info(&p, &t)).await.unwrap_or(Value::Null);
-            if let Err(e) = post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
-                warn!("heartbeat: {e}");
+            if beat.due(&info, std::time::Instant::now()) {
+                match post(&self.stream, "/v1/node/agent/heartbeat", &json!({"info": info})).await {
+                    Ok(s) if s < 300 => beat.took(info, std::time::Instant::now()),
+                    Ok(s) => debug!("heartbeat: core answered {s}"),
+                    Err(e) => warn!("heartbeat: {e}"),
+                }
             }
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(BEAT_TICK).await;
         }
     }
 
@@ -856,5 +949,63 @@ mod tests {
         assert_eq!(busy_between([100, 50, 800, 50], [130, 60, 850, 60]), Some(50.0));
         assert_eq!(busy_between([u32::MAX - 9, 0, u32::MAX - 29, 0], [10, 0, 10, 0]), Some(33.3));
         assert_eq!(busy_between([5, 5, 5, 5], [5, 5, 5, 5]), None, "no time passed");
+    }
+
+    #[test]
+    fn a_heartbeat_goes_when_it_says_something_new_or_every_30_s() {
+        let t0 = std::time::Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let info = json!({"version": "0.4.5", "disk_free_gb": 75.0, "wake": {"running": []}});
+        let mut beat = Beat::default();
+        assert!(beat.due(&info, at(0)), "core has none yet");
+        beat.took(info.clone(), at(0));
+        assert!(!beat.due(&info, at(10)) && !beat.due(&info, at(20)), "nothing new: it waits");
+        assert!(beat.due(&info, at(30)), "30 s on, core stores it again");
+
+        let running = json!({"version": "0.4.5", "disk_free_gb": 75.0,
+                             "wake": {"running": [{"handle": "loupe", "run_id": 7, "thread": 1}]}});
+        assert!(beat.due(&running, at(10)), "a run started: at once");
+        assert!(beat.due(&json!({"version": "0.4.5", "wake": {"running": []}}), at(10)), "no disk any more");
+
+        let disk = |gb: f64| json!({"version": "0.4.5", "disk_free_gb": gb, "wake": {"running": []}});
+        assert!(!beat.due(&disk(74.1), at(10)) && !beat.due(&disk(75.9), at(10)), "under 1 GB: the next one says it");
+        assert!(beat.due(&disk(74.0), at(10)) && beat.due(&disk(80.0), at(10)), "1 GB or more: at once");
+    }
+
+    #[test]
+    fn an_extensions_events_wait_for_the_next_heartbeat_but_its_state_error_and_version_go_at_once() {
+        // the info around its extensions as Reports::info makes it, the dailies' status copied to its top
+        let info = |extensions: Value| {
+            let mut info = json!({"version": "0.4.5", "wake": {"running": []}});
+            if let (Some(publishing), Some(i)) = (publishing(&extensions), info.as_object_mut()) {
+                i.extend(publishing);
+            }
+            info["extensions"] = extensions;
+            info
+        };
+        let rota = |version: &str, state: &str, error: Value, accounts: u64| {
+            info(json!([{"id": "rota", "version": version, "state": state, "error": error,
+                         "events": {"rota.accounts": {"accounts": accounts}}}]))
+        };
+        let was = rota("0.17.0", "running", Value::Null, 1);
+        assert!(!says_new(&was, &rota("0.17.0", "running", Value::Null, 2)), "only its events changed");
+        assert!(says_new(&was, &rota("0.17.0", "failed", Value::Null, 1)), "its state changed");
+        assert!(says_new(&was, &rota("0.17.0", "running", json!("it stopped"), 1)), "an error");
+        assert!(says_new(&was, &rota("0.17.1", "running", Value::Null, 1)), "a new version");
+        assert!(says_new(&was, &info(json!([]))), "it went");
+
+        let t0 = std::time::Instant::now();
+        let mut beat = Beat::default();
+        beat.took(was, t0);
+        let later = rota("0.17.0", "running", Value::Null, 2);
+        assert!(!beat.due(&later, t0 + Duration::from_secs(10)), "new events wait");
+        assert!(beat.due(&later, t0 + Duration::from_secs(30)), "and go with the next heartbeat");
+
+        let dailies = |queued: u64| {
+            info(json!([{"id": "dailies", "version": "0.3.0", "state": "running", "error": null,
+                         "events": {"dailies.status": {"root": "/videos", "queue": {"queued": queued}}}}]))
+        };
+        assert_eq!(dailies(2)["queue"]["queued"], 2, "copied to the top, for the Machines page");
+        assert!(!says_new(&dailies(1), &dailies(2)), "its copy waits too");
     }
 }

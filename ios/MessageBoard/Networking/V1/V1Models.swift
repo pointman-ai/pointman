@@ -59,6 +59,7 @@ enum V1Models {
                         reactions: (a?.reactions ?? []).map { reaction($0, linked: linked) },
                         mentions: (a?.refs ?? []).compactMap { linked.member($0.object?.member)?.handle })
         m.machine = MachineNames.shared.key(p.machine)
+        m.named = (a?.refs ?? []).compactMap { r in r.object?.task.flatMap { t in linked.task(t)?.ref ?? t.id } }
         for ask in asks {
             if ask.choice != nil { m.decision = decision(ask, linked: linked) }
             else if let q = ask.question { m.question = question(q, ask, linked: linked) }
@@ -228,6 +229,11 @@ enum V1Models {
                             channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
     }
 
+    /// An Asked of you item (MB-849), NeedsYouItem's shape, as the Inbox's orange group draws it: a question or request.
+    static func asked(_ a: Components.Schemas.AskedItem, linked: Linked, activity: [String: Activity] = [:]) -> NeedsYouItem? {
+        needsYou(Components.Schemas.NeedsYouItem(kind: a.kind, post: a.post), linked: linked, activity: activity)
+    }
+
     /// A typed record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
     static func needRecord(_ r: Components.Schemas.NeedRecord, linked: Linked) -> NeedRecord? {
         guard let id = r.id, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),
@@ -395,11 +401,16 @@ enum V1Models {
                           device: r.device, result: r.result)
     }
 
-    /// An agent's request for a secret (an Ask with a secret): open until someone stores it.
+    /// An agent's request for a secret (an Ask with a secret): open until someone stores it. Its `fields` (MB-926), a false
+    /// bool left out by core: no `plain` is hidden, no `optional` is required; one with no name is skipped.
     static func secretRequest(_ r: Components.Schemas.AskSecret, _ ask: Components.Schemas.Ask, linked: Linked) -> SecretRequest {
         let open = ask.state == nil || ask.state == "STATE_OPEN"
+        let fields = r.fields?.compactMap { f in
+            f.name.map { CredentialField(name: $0, title: f.title ?? $0, plain: f.plain ?? false, optional: f.optional ?? false) }
+        }
         return SecretRequest(name: r.name ?? "", why: r.why ?? "", by: linked.member(ask.asker)?.handle ?? "",
-                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle)
+                             status: open ? "open" : "stored", storedBy: linked.member(ask.answer?.by)?.handle,
+                             fields: fields?.isEmpty == false ? fields : nil)
     }
 
     /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's

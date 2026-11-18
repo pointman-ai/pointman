@@ -2,6 +2,9 @@
 //! (tests/mock) and, for agents' sessions, a resident session in a keeper of the node's own whose screen the test
 //! draws (tests/fixtures/standin_claude.rs, `--pane`). Shells are /bin/sh in a scratch folder.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::path::Path;
@@ -1049,7 +1052,7 @@ async fn shells_open_only_when_a_pinned_device_signs() {
         &ctl,
         1102,
         signed_shell(0, "term_g2", &app, &folder, oid, stranger.sign(&open_payload(&app, oid, &folder, 1))),
-        "hasn't joined",
+        "isn't in",
     )
     .await;
     // the stranger's signature under the phone's name
@@ -1266,11 +1269,11 @@ async fn answers_need_a_pinned_devices_signature() {
     assert_eq!(typed(&dir), "\x1b[B\x1b[B\r", "down, down, enter");
 }
 
-/// "One check per device" (terminals-signing.md): a device that isn't pinned here opens a shell once core
-/// shows a chain of joins from it back to one that is, checked here; with no chain, or one core made up (a
-/// join signed by a device that isn't in), it's refused.
+/// "One check per device" (terminals-signing.md, VEL-100): a device that isn't pinned here opens a shell once core
+/// gives its key, the key its fingerprint names, and its signature verifies under it; with no key from core, or
+/// a key core swapped in under its name, it's refused. Nothing asks for a chain of joins.
 #[tokio::test]
-async fn a_device_that_joined_opens_a_shell_and_one_core_made_up_doesnt() {
+async fn a_device_core_gives_opens_a_shell_and_a_key_core_swapped_in_doesnt() {
     let dir = Scratch::new("tjoin");
     let opts = Opts::default();
     let vault = opts.vault.clone();
@@ -1296,23 +1299,20 @@ async fn a_device_that_joined_opens_a_shell_and_one_core_made_up_doesnt() {
     );
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (folder, oid) = (dir.0.clone(), "open-0123456789abcdef");
-    let join = |by: &Phone| {
-        by.sign(&json!({"op": "device.join", "ws": "ws_1", "device": phone.fp, "key": phone.key, "name": "James's iPhone",
-                        "ts": unix_now(), "nonce": format!("{:032x}", 77)}))
-    };
-    let chain = |by: &Phone| json!({"chain": [{"device": phone.fp, "key": phone.key, "name": "James's iPhone", "join": join(by)}]});
+    let answer = |key: &str| json!({"device": {"fingerprint": phone.fp, "key": key, "name": "James's iPhone"}});
 
-    // core knows of no join
+    // core gives no key: not a device of anyone here, or taken out
     let app = App::new(&dir.path("secret.key"), 90, "shell");
     let open = phone.sign(&open_payload(&app, oid, &folder, 1));
-    refused(&mut core, &ctl, 1301, signed_shell(0, "term_j1", &app, &folder, oid, open), "hasn't joined").await;
-    // a join core made up: signed by a device that isn't in
-    vault.lock().unwrap().chains.insert(phone.fp.clone(), chain(&stranger));
+    refused(&mut core, &ctl, 1301, signed_shell(0, "term_j1", &app, &folder, oid, open), "isn't in").await;
+    // core swaps in a key of its own under the phone's fingerprint, and signs with it
+    vault.lock().unwrap().vouched.insert(phone.fp.clone(), answer(&stranger.key));
     let app = App::new(&dir.path("secret.key"), 91, "shell");
-    let open = phone.sign(&open_payload(&app, oid, &folder, 2));
-    refused(&mut core, &ctl, 1302, signed_shell(0, "term_j2", &app, &folder, oid, open), "hasn't joined").await;
-    // the Mac, pinned here, let the phone in: it opens
-    vault.lock().unwrap().chains.insert(phone.fp.clone(), chain(&mac));
+    let mut open = stranger.sign(&open_payload(&app, oid, &folder, 2));
+    open["device"] = json!(phone.fp);
+    refused(&mut core, &ctl, 1302, signed_shell(0, "term_j2", &app, &folder, oid, open), "isn't in").await;
+    // core gives the phone's own key: the phone's signature opens it
+    vault.lock().unwrap().vouched.insert(phone.fp.clone(), answer(&phone.key));
     let mut app = App::new(&dir.path("secret.key"), 92, "shell");
     let open = phone.sign(&open_payload(&app, oid, &folder, 3));
     ctl.send(Ctl::Send(signed_shell(1303, "term_j3", &app, &folder, oid, open))).unwrap();
@@ -1365,7 +1365,7 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     let untouched = std::fs::read_to_string(&settings).unwrap();
 
     refused(&mut core, &ctl, 1, cmd("perm_1", Value::Null), "has to be signed").await;
-    refused(&mut core, &ctl, 2, cmd("perm_1", stranger.sign(&pay(1, "perm_1", unix_now()))), "hasn't joined").await;
+    refused(&mut core, &ctl, 2, cmd("perm_1", stranger.sign(&pay(1, "perm_1", unix_now()))), "isn't in").await;
     refused(&mut core, &ctl, 3, cmd("perm_2", mac.sign(&pay(2, "perm_1", unix_now()))), "doesn't match").await;
     // signed ahead of this clock, or longer ago than core keeps an approval for a node that's away (a day; one
     // signed 10 min ago is taken: James, thread 1018 [13734])

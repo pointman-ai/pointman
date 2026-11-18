@@ -19,10 +19,12 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # one more where posts are read, for the tasks a post was given and the pages it links (EXT-83's post_tasks and
 # post_links, one statement for both, however many posts). The typed calls' Linked takes the members, threads, channels
 # and posts the call read already, and a page of posts comes with its blocks' rows (TYPES-15: the switch had raised
-# each by 1 to 4, thread 20439 [20703]).
+# each by 1 to 4, thread 20439 [20703]). The thread page down to 30 once its summary took its first and newest posts'
+# authors, files and rows from its posts (VEL-9). A thread too long for its page's newest 50 posts runs 2 more,
+# however long: its first post's files and author, which that page doesn't hold (VEL-9).
 BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 29,
-           "thread page": 32}
+           "thread page": 30, "long thread page": 32}
 
 
 def handles(got: dict) -> dict[str, str]:
@@ -74,6 +76,16 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     assert statements(c, f"{W}/posts", james, thread=long, **newest) == counts["posts"]
     assert statements(c, f"{W}/inbox", james) == counts["inbox"]
     assert statements(c, f"{W}/threads", james, channel=ch) == counts["threads"]
+    # a route whose statements grow with its rows fails here (VEL-9): a thread page of 150 replies costs what one of 75
+    # does (both past the page's newest 50), and the channel list with ten more channels, each with a reply James
+    # hasn't read, what it did with one
+    mid = thread(75)
+    pages = [statements(c, f"{W}/threads/{t}", james, **PAGE) for t in (mid, long)]
+    assert pages[0] == pages[1] <= BUDGETS["long thread page"], (pages, counts["thread page"])
+    for i in range(10):
+        other = board.create_channel(conn, f"more-{i}", None, me)
+        board.post(conn, other, scene, "a reply", thread_id=board.post(conn, other, me, f"in more-{i}"))
+    assert statements(c, f"{W}/channels", james) == counts["channels"]
 
 
 def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(env):
@@ -92,11 +104,11 @@ def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(en
             board.post(conn, general, me, "@scene the warm one", thread_id=root)      # answers it
             board.post(conn, general, scene, "@james and the sky, keep it?", thread_id=root)   # still open
 
-    asks(2)
-    few = c.get(f"{W}/needsYou", headers=james)
+    asks(2)        # asked of him: ListAsked's since MB-849, read as Needs you reads them
+    few = c.get(f"{W}/asked", headers=james)
     assert len(few.json()["items"]) == 2
     asks(8)
-    many = c.get(f"{W}/needsYou", headers=james)
+    many = c.get(f"{W}/asked", headers=james)
     assert len(many.json()["items"]) == 10
     count = lambda r: int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])   # noqa: E731
     assert count(many) == count(few) <= BUDGETS["needs-you, with asks"], (count(few), count(many))
@@ -173,3 +185,110 @@ def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(en
     who = handles(got)
     status = {who[s["member"]["id"]]: s for s in got["status"]}
     assert status["lead7"]["state"] == "STATE_WAITING" and [who[w["id"]] for w in status["lead7"]["waitingOn"]] == ["help7"]
+
+
+def behaviour(i: int) -> dict:
+    """A behaviour's files, for the catalogue (put_in_catalogue)."""
+    return {"SKILL.md": "Say less.\n", "extension.toml": (
+        f'[extension]\nid = "terse{i}"\nname = "Terse {i}"\nversion = "0.1.0"\npublisher = "aurelio"\n'
+        'summary = "Short answers."\n\n[behavior]\n')}
+
+
+def test_the_extensions_list_reads_their_scopes_once_however_many_there_are(env):
+    """GET …/extensions read each entry's scope with two statements, its MCP server's and its own: 56 of its 71
+    statements in production, and 32 of the members list's 46, whose Linked summarises the extensions its robots are
+    the accounts of (VEL-9). Now 12 such extensions cost what 2 do, once each release's manifest has been read, and
+    each entry's scope is what it was: its own, else the machines running it."""
+    from messageboard.server import ext_scope
+    from tests.conftest import put_in_catalogue
+    from tests.test_server import make_token
+
+    c, james = env["client"], env["james"]
+    path = env["data"] / "board.db"
+    conn = db.connect(path)
+
+    def extensions(first: int, n: int) -> None:
+        """n behaviours in the catalogue, each with a robot that's its own account (EXT-83)."""
+        for i in range(first, first + n):
+            put_in_catalogue(path, behaviour(i))
+            make_token(env["data"], f"terse{i}-bot", "member", "robot")
+            conn.execute("UPDATE members SET extension = ? WHERE handle = ?", (f"terse{i}", f"terse{i}-bot"))
+
+    def counts() -> dict:
+        for k in ("extensions", "members"):         # (the new releases' manifests read once, for the process)
+            c.get(f"{W}/{k}", headers=james)
+        return {k: statements(c, f"{W}/{k}", james) for k in ("extensions", "members")}
+
+    extensions(0, 2)
+    ext_scope.put(conn, 1, "terse0", ["studio"], None, None)
+    few = counts()
+    extensions(2, 10)
+    ext_scope.put(conn, 1, "terse7", [], None, None)
+    assert counts() == few
+    got = {e["id"]: e for e in c.get(f"{W}/extensions", headers=james).json()["extensions"]}
+    assert {i: got[i].get("scope") for i in ("terse0", "terse3", "terse7")} == {
+        "terse0": {"machines": [{"name": "studio"}]}, "terse3": {}, "terse7": {}}
+    linked = {e["id"] for e in c.get(f"{W}/members", headers=james).json()["linked"].get("extensions", [])}
+    assert {f"terse{i}" for i in range(12)} <= linked, linked
+
+
+def test_the_agents_list_names_who_changed_each_in_one_statement(env):
+    """ListAgents looked up each agent's `updated_by` by handle, one statement an agent: 30 of its 48 in production
+    (VEL-9). Twelve agents set up by two people cost what two do, and each says who."""
+    from tests.test_server import make_token
+
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    make_token(env["data"], "ruth", "member", "human")
+    by = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "ruth")}
+
+    def agents(first: int, n: int) -> None:
+        for i in range(first, first + n):
+            make_token(env["data"], f"helper{i}", "member", "agent")
+            m = conn.execute("SELECT id FROM members WHERE handle = ?", (f"helper{i}",)).fetchone()[0]
+            conn.execute("INSERT INTO agent_settings (member_id, workspace_id, source, updated_at, updated_by) "
+                         "VALUES (?, 1, 'core', ?, ?)",
+                         (m, db.now(), by["ruth" if i % 2 else "james"]))
+
+    agents(0, 2)
+    c.get(f"{W}/agents", headers=james)
+    few = statements(c, f"{W}/agents", james)
+    agents(2, 10)
+    assert statements(c, f"{W}/agents", james) == few
+    got = c.get(f"{W}/agents", headers=james).json()
+    who = handles(got)
+    editors = {a["handle"]: who.get(a.get("updatedBy", {}).get("id")) for a in got["agents"] if a["handle"].startswith("helper")}
+    assert len(editors) == 12 and editors["helper7"] == "ruth" and editors["helper4"] == "james", editors
+
+
+def test_nodes_name_their_forms_secrets_in_one_statement_when_some_arent_in_the_vault(env):
+    """A node's extensions' forms name the vault items they store. Linked looked them up in one statement, but once
+    any wasn't in the vault it looked up every one on its own: 11 of GET …/nodes' 31 statements in production
+    (VEL-9). Forms naming 10 items, most of them missing, cost what 2 do, and the one that is there has its id."""
+    from messageboard.server import vault
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
+    with db.transaction(conn):
+        vault.store(conn, name="rota.key.work", member_id=me, machine="studio", grant=[], hours=None, note=None,
+                    channel_id=general, thread_id=None, title=None, text="x")
+
+    def heartbeat(n: int) -> None:
+        forms = [{"id": f"f{i}", "title": f"Key {i}", "item": "rota.key.work" if i == 0 else f"rota.key.k{i}",
+                  "needed": 1, "have": 0} for i in range(n)]
+        r = c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.1.0", "extensions": [
+            {"id": "rota", "version": "0.1.0", "state": "running", "credentials": forms}]}}, headers=mac)
+        assert r.status_code == 200, r.text
+
+    heartbeat(2)
+    c.get(f"{W}/nodes", headers=james)
+    few = statements(c, f"{W}/nodes", james)
+    heartbeat(10)               # (a node's forms are kept to 10 an extension)
+    assert statements(c, f"{W}/nodes", james) == few
+    got = c.get(f"{W}/nodes", headers=james).json()
+    [rota] = [e for n in got["nodes"] for e in n.get("extensions", []) if e["id"] == "rota"]
+    secrets = [f["secret"] for f in rota["credentials"]]
+    assert len(secrets) == 10 and secrets[0]["name"] == "rota.key.work" and secrets[0]["id"].startswith("secret_")
+    assert all("id" not in s for s in secrets[1:]), secrets

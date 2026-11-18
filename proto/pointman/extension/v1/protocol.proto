@@ -98,6 +98,12 @@ service ExtensionProcessService {
   rpc AgentsTurn(AgentsTurnRequest) returns (google.protobuf.Empty);
   // The session is gone: always its last.
   rpc AgentsLeft(AgentsLeftRequest) returns (google.protobuf.Empty);
+
+  // Core's notes on files changed (core.call GET /v1/node/notes): read them again now. Every running extension is
+  // told, at its node's every connect and at each change, so none polls (VEL-9); one that doesn't read notes skips it.
+  rpc NotesChanged(NotesChangedRequest) returns (google.protobuf.Empty);
+  // Core's syncs changed (core.call GET /v1/node/syncs): read them again now, as NotesChanged.
+  rpc SyncsChanged(SyncsChangedRequest) returns (google.protobuf.Empty);
 }
 
 // What the node answers: an extension's requests and notifications to its node. The node checks each against the
@@ -157,6 +163,12 @@ service ExtensionHostService {
   rpc OauthSave(OauthSaveRequest) returns (OauthSaveResponse);
   // Whose tokens this machine refreshes.
   rpc OauthPeople(OauthPeopleRequest) returns (OauthPeopleResponse);
+  // The provider's shared OAuth client on this core, Pointman's own, or none (MB-841): for a provider one of its
+  // credentials forms names as its shared_client.
+  rpc OauthSharedClient(OauthSharedClientRequest) returns (OauthSharedClientResponse);
+  // A code exchanged, or a refresh token refreshed, with that shared client, through core; the client's secret never
+  // leaves the cloud.
+  rpc OauthToken(OauthTokenRequest) returns (OauthTokenResponse);
   // Bring an agent into one of its call panes as a live session (permissions.agents; docs/dev/call.md).
   rpc AgentsJoin(AgentsJoinRequest) returns (AgentsJoinResponse);
   // Words for the live session, as the person said them.
@@ -322,6 +334,8 @@ message PaneOpenResponse {
     Video video = 5;
     Call call = 6;
   }
+  // A video pane people may control (EXT-156): the apps offer Control, and its inputs come as PaneInput.
+  optional bool control = 7;
 
   // A page pane: its files, served to the app's web view by the node.
   message Page {
@@ -564,27 +578,49 @@ message CredentialsSignInRequest {
   // Who's signing in.
   optional pointman.v1.MemberRef person = 3;
   pointman.v1.SignInRef session = 4;
+  // Core's /oauth/callback, always sent: a link that comes back by redirect sends the browser there (MB-816).
+  string redirect_uri = 5;
+  // The https page the person typed in the form's Sign-in page row, to start at (EXT-156); unset: none typed.
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 
 message CredentialsSignInResponse {
-  string url = 1 [(buf.validate.field).string.prefix = "https://"];
+  // The page to sign in on; unset with `pane`.
+  string url = 1 [(buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE, (buf.validate.field).string.prefix = "https://"];
   // What to tell the person; unset: "Sign in, then paste the code the page shows."
   optional string prompt = 2 [(buf.validate.field).string.max_len = 200];
   // It finishes by itself (CredentialsWait), and `code` is what the person enters on the page.
   bool waits = 3;
   optional string code = 4 [(buf.validate.field).string.max_len = 64];
+  // The link comes back by redirect, to `redirect_uri` with this state and a code (MB-816): nothing to paste, and the
+  // code goes to CredentialsCode. Opaque and URL-safe; core keeps it in memory only, until the sign-in ends.
+  optional string state = 5 [(buf.validate.field).string.pattern = "^[A-Za-z0-9._~-]{16,128}$"];
+  // Sign in in one of its own panes, in place of `url` (EXT-156): the apps open it on this machine beside the form,
+  // with Control on, and show `prompt` and Save. Save sends CredentialsCode with the code "save", and its value is
+  // what's sealed.
+  optional Pane pane = 6;
+
+  message Pane {
+    // Which of its [[panes]].
+    string open = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,63}$"];
+    // What it opens on: {"session": "<id>"}.
+    google.protobuf.Struct target = 2;
+  }
 }
 
 message CredentialsCodeRequest {
   string form = 1 [(buf.validate.field).string.min_len = 1];
   pointman.v1.SignInRef session = 2;
-  // What the person pasted.
+  // What the person pasted, or what the redirect brought back (exchange it with the same `redirect_uri`).
   string code = 3 [(buf.validate.field).string.min_len = 1];
 }
 
 message CredentialsCodeResponse {
   // What goes in the vault: never shown or logged.
   string value = 1 [(buf.validate.field).string.min_len = 1];
+  // What to tell the person about what was kept, in a line (EXT-156: a session too big for the vault keeps only its
+  // site's cookies and storage). Never a value.
+  optional string note = 2 [(buf.validate.field).string.max_len = 300];
 }
 
 message CredentialsWaitRequest {
@@ -595,6 +631,56 @@ message CredentialsWaitRequest {
 message CredentialsWaitResponse {
   // What goes in the vault: never shown or logged.
   string value = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// A form with `shared_client` signs in with the provider's shared client, when core has one (MB-841): the extension
+// asks for it, sends people to Google with its client_id and the redirect_uri CredentialsSignIn gave (the cloud's
+// callback), and exchanges and refreshes through OauthToken. Only for a provider one of its forms names.
+message OauthSharedClientRequest {
+  // As the form's shared_client: google.
+  string provider = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{0,31}$"];
+}
+
+message OauthSharedClientResponse {
+  // False: this core has none for the provider (a self-hosted core), and the extension uses its own client.
+  bool shared = 1;
+  string client_id = 2;
+  // Where the provider sends the browser back: the cloud's callback, which routes it to this core.
+  string redirect_uri = 3;
+}
+
+// Core's error comes back as the call's error, with core's code kept (its JSON-RPC error's data.code): invalid_grant
+// (sign in again), upstream (try later), not_yours (a code or token issued to another workspace), no_shared_client.
+message OauthTokenRequest {
+  string provider = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{0,31}$"];
+  oneof grant {
+    option (buf.validate.oneof).required = true;
+    // A sign-in's code, exchanged.
+    OauthCodeGrant code = 2;
+    // A refresh token, refreshed. Never shown or logged.
+    string refresh_token = 3 [(buf.validate.field).string.min_len = 1];
+  }
+}
+
+// The code a sign-in's redirect brought back, with its PKCE verifier and the redirect_uri it was sent to. Never shown
+// or logged.
+message OauthCodeGrant {
+  string code = 1 [(buf.validate.field).string.min_len = 1];
+  string verifier = 2 [(buf.validate.field).string.min_len = 1];
+  string redirect_uri = 3 [(buf.validate.field).string.prefix = "https://"];
+}
+
+// The provider's own answer, fields as it names them. Never shown or logged.
+message OauthTokenResponse {
+  string access_token = 1;
+  // Seconds.
+  int64 expires_in = 2;
+  string token_type = 3;
+  string scope = 4;
+  // On an exchange, and when the provider gives a new one.
+  optional string refresh_token = 5;
+  // On an exchange.
+  optional string id_token = 6;
 }
 
 // ---- An [mcp] extension's server (docs/dev/extensions.md, MCP servers through the node)
@@ -791,6 +877,12 @@ message AgentsLeftRequest {
   }
 }
 
+// Core's notes changed: read them again (core.call GET /v1/node/notes).
+message NotesChangedRequest {}
+
+// Core's syncs changed: read them again (core.call GET /v1/node/syncs).
+message SyncsChangedRequest {}
+
 // ---- What an extension asks of its node
 
 message SecretGetRequest {
@@ -884,7 +976,7 @@ message AgentSessionOnMachine {
   optional string client = 2;
   // What the node resumes it with.
   string session_id = 3;
-  // The thread of its latest wake.
+  // The thread of the latest post it was woken for or had typed into its session.
   optional pointman.v1.ThreadRef thread = 4;
   // The folder that wake started it in.
   optional string folder = 5;

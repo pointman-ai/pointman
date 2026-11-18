@@ -19,7 +19,7 @@
 #   - in one place: list.* (the thread list), needs.* (Needs you's selected row), post.* (a selected post),
 #     pinned.* (Pinned's selected row), sidebar.* (the sidebar), files.* (a file open full size) and call.* (a call's
 #     panel) are taken only while that place has the focus, never while you type, so they can be a key on its own:
-#     "j", "shift+/" (?).
+#     "j", "shift+/" (?). A credential form's (form.*) are taken while you type in it, those with cmd or ctrl only.
 #   - not in a terminal: a terminal keeps every key without cmd (ctrl+w, ctrl+c, ctrl+h are the shell's
 #     and Neovim's there), as in Ghostty; ⌘ keys still work, and so do keys you set yourself, as Ghostty's
 #     keybinds do (James, thread 1018 [7106]).
@@ -633,6 +633,13 @@ doc = "Put the cursor in the selected thread's reply box (i: start typing, as in
 on = ["mac"]
 
 [[action]]
+id = "list.open_mention"
+name = "Open the Mention"
+keys = ["shift+enter"]
+doc = "On a thread whose row shows @N, open its next mention of you you haven't seen, as clicking @N does; on any other row, as Enter"
+on = ["mac"]
+
+[[action]]
 id = "list.select_post"
 name = "Into Its Posts"
 keys = ["l", "right"]
@@ -650,7 +657,14 @@ on = ["mac"]
 id = "list.done"
 name = "Done"
 keys = ["e"]
-doc = "In Needs you: mark the selected one done, or dismiss a done record or a decided approval"
+doc = "In Needs you: mark the selected one done, or dismiss a done record or a decided approval. In the inbox: clear the selected one from Asked of you"
+on = ["mac"]
+
+[[action]]
+id = "list.done_all"
+name = "All Done"
+keys = ["opt+e"]
+doc = "In the inbox: clear everything in Asked of you at once. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 [[action]]
@@ -661,10 +675,10 @@ doc = "Mark the selected thread read, its @mentions too, as Mail's Mark as Read 
 on = ["mac"]
 
 [[action]]
-id = "list.followed"
-name = "Followed"
-keys = ["f"]
-doc = "In the inbox: the side threads you follow, with what's new in each, or back to what's for you"
+id = "list.pinned"
+name = "Pinned"
+keys = ["p"]
+doc = "In the inbox: your pinned posts and side threads, newest activity first, or back to what's for you"
 on = ["mac"]
 
 [[action]]
@@ -757,17 +771,24 @@ doc = "Delete the selected post, if it's yours (dd, as in Neovim)"
 on = ["mac"]
 
 [[action]]
+id = "post.open_side"
+name = "Open Side Thread"
+keys = ["enter"]
+doc = "Open the selected post's side thread beside the thread, its posts with the keys; with none yet, start one, its reply box ready. In a side thread, reply to the selected post there"
+on = ["mac"]
+
+[[action]]
 id = "post.reply"
 name = "Reply"
-keys = ["o", "enter"]
-doc = "Reply to the selected post in its side thread, beside the thread, starting one if it has none (o: a new line below, as in Neovim)"
+keys = ["o"]
+doc = "Reply to the selected post in its side thread, beside the thread, its reply box ready, starting one if it has none (o: a new line below, as in Neovim)"
 on = ["mac"]
 
 [[action]]
 id = "post.quote"
 name = "Quote in Thread"
-keys = ["q"]
-doc = "Answer the selected post in the thread itself, with its quote above your reply"
+keys = ["shift+enter", "q"]
+doc = "Answer the selected post in the thread itself, with its quote above your reply; in a side thread, answer it there with its quote"
 on = ["mac"]
 
 [[action]]
@@ -796,6 +817,13 @@ id = "post.task"
 name = "Open Its Task"
 keys = ["t"]
 doc = "Open the selected post's task card, when it's about one (its chip says which)"
+on = ["mac"]
+
+[[action]]
+id = "post.link_task"
+name = "Link to Task…"
+keys = ["shift+t"]
+doc = "Give the selected post a task to be about: core's suggestions, then a search of the board's tasks (t opens its task, shift+t links one)"
 on = ["mac"]
 
 [[action]]
@@ -858,14 +886,28 @@ on = ["mac"]
 id = "post.to_reply"
 name = "Back to Typing"
 keys = ["i", "escape"]
-doc = "Leave the posts for the reply box (i: start typing); the draft is still there"
+doc = "Leave the posts for the reply box (i: start typing); the draft is still there. With an item ringed (h/l), Esc goes back to the post first"
 on = ["mac"]
 
 [[action]]
 id = "post.to_list"
 name = "Back to the List"
+keys = []
+doc = "Leave the posts for the thread list (⌥⌘← does it too, past the leftmost panel)"
+on = ["mac"]
+
+[[action]]
+id = "post.item_next"
+name = "Next Item in the Post"
+keys = ["l", "right"]
+doc = "Ring the selected post's next item: its author's face, then its chips and files, then the mentions and links in its text. ↩ opens the ringed one as a click does, Esc goes back to the post"
+on = ["mac"]
+
+[[action]]
+id = "post.item_previous"
+name = "Previous Item in the Post"
 keys = ["h", "left"]
-doc = "Leave the posts for the thread list"
+doc = "Ring the selected post's item before, from the last when none is ringed yet"
 on = ["mac"]
 
 [[action]]
@@ -1539,6 +1581,38 @@ id = "trace.pop_out"
 name = "Open in a Panel"
 keys = ["opt+enter"]
 doc = "In the trace navigator, the trace in a panel of its own (EXT-70)"
+on = ["mac"]
+
+# A credential form (form.*, MB-926 and EXT-156): an open form's values, where you name each one, and Sign in yourself's
+# Save. Taken while the cursor is in the form, typing too, so only keys with cmd or ctrl act there, as the workflow
+# editor's; Save also while you sign in on its page beside the form
+
+[[action]]
+id = "form.add_value"
+name = "Add a Value"
+keys = ["opt+cmd+a"]
+doc = "In an open form: a new value at the end, hidden, its name with the cursor"
+on = ["mac"]
+
+[[action]]
+id = "form.show_value"
+name = "Show or Hide the Value"
+keys = ["shift+cmd+."]
+doc = "The value with the cursor: shown as it's typed, so agents may see it, or hidden, so they use it but never see it"
+on = ["mac"]
+
+[[action]]
+id = "form.remove_value"
+name = "Remove the Value"
+keys = ["shift+cmd+delete"]
+doc = "The value with the cursor, but one an agent asked for by name; the cursor goes on to the next"
+on = ["mac"]
+
+[[action]]
+id = "form.save_sign_in"
+name = "Save the Sign-in"
+keys = ["cmd+s"]
+doc = "Sign in yourself: once you've signed in on the page beside the form, keep that session as this login"
 on = ["mac"]
 
 # Panels: Ghostty's keys and Neovim's ctrl+w ones

@@ -44,7 +44,7 @@ final class TodayOrderTests: XCTestCase {
         XCTAssertEqual(order.hidden.map(\.id), ["ext:github/reviews", "ext:dailies/standup"])
         XCTAssertEqual(order.hidden.map(\.title), ["Reviews", "Standup"], "an empty title is made from the id")
         XCTAssertEqual(order.hidden.map(\.detail), ["From github", "From dailies"])
-        XCTAssertEqual(order.shown.first?.detail, "Needs you, agents at work, nodes", "core's keep saying what they show")
+        XCTAssertEqual(order.shown.first?.detail, "Needs you, asked, agents, nodes", "core's keep saying what they show")
         XCTAssertFalse(order.changed, "offers alone change nothing saved")
     }
 

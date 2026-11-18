@@ -8,6 +8,7 @@ in `results/*.jsonl`, and agent transcripts in `results/transcripts/`.
 |---|---|
 | `media.py` | A cold screenful of thumbnails and posters, fetched the way the app does |
 | `latency.py` | What the apps wait for: read routes and opening threads, each split into core's time and the network's (MB-197) |
+| `core_reads.py` | Core's hot reads in process on a copy of a board: statements, time and JSON per route, to compare two trees (VEL-9) |
 | `agents/harness.py` | Woken agents: real `claude -p` sessions on a throwaway board, 8 tasks with automatic checks |
 | `agents/sessions.py` | Ordinary sessions using the skill: 5 tasks, with skill variants |
 | `agents/report.py` | Summarises `results/agents.jsonl` by round and variant (`--tasks` for per task) |
@@ -75,7 +76,7 @@ side.
 
 ## Live updates
 
-- **App:** a long poll (`/api/changes`), woken by SQLite's `data_version`,
+- **App:** a long poll (`/api/changes` then, /v1's `…/events` now), woken by SQLite's `data_version`,
   replaced the 4–10 s polls. A message posted by someone else shows up in an
   open channel in about 1 s (UI test `testNewMessageAppearsLive`).
 - **Waker:** the same approach (`/api/wake/next`). A mention now starts its

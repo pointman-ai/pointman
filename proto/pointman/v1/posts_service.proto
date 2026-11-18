@@ -73,6 +73,19 @@ service PostService {
 
   // Unpin a post you pinned.
   rpc UnpinPost(UnpinPostRequest) returns (UnpinPostResponse);
+
+  // Give a post you can see a task it's about, after it's written: its own task (the one it's filed under) when it
+  // has none or with `own`, else one of its other tasks. A task it has already changes nothing.
+  rpc LinkPost(LinkPostRequest) returns (LinkPostResponse);
+
+  // Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread.
+  // A task its words name can't be taken off: edit the post instead.
+  rpc UnlinkPost(UnlinkPostRequest) returns (UnlinkPostResponse);
+
+  // The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the
+  // title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first;
+  // a closed one only on a strong match. The tasks it has already are left out.
+  rpc SuggestTasks(SuggestTasksRequest) returns (SuggestTasksResponse);
 }
 
 // Reactions: one emoji at a time, yours.
@@ -143,7 +156,8 @@ message CreatePostRequest {
   // "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified",
   // "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask":
   // {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions,
-  // the words saying why. Their answer comes as a reply that mentions you.
+  // the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://)
+  // or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, in the same thread.
   optional PostRef reply_to = 4;
@@ -157,8 +171,8 @@ message CreatePostRequest {
   bool also_in_thread = 8;
   // The same id on a retry answers with the post it made the first time, never a second one.
   optional string request_id = 9 [(buf.validate.field).string.max_len = 200];
-  // People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you
-  // until they reply in the thread. Ways forward to pick from are a decision instead.
+  // People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under
+  // Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.
   repeated MemberRef needs = 10;
   // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
   // @mentions you once to ask where it stands.
@@ -257,6 +271,57 @@ message UnpinPostRequest {
 }
 
 message UnpinPostResponse {}
+
+message LinkPostRequest {
+  WorkspaceRef workspace = 1;
+  // The post.
+  PostRef post = 2 [(buf.validate.field).required = true];
+  // The task: its id or ref (MB-12); a moved task's old ref works too.
+  TaskRef task = 3 [(buf.validate.field).required = true];
+  // Make it the post's own task: the one it had stays among its tasks.
+  bool own = 4;
+}
+
+message LinkPostResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+message UnlinkPostRequest {
+  WorkspaceRef workspace = 1;
+  // The post.
+  PostRef post = 2 [(buf.validate.field).required = true];
+  // The task: its id or ref (MB-12).
+  TaskRef task = 3 [(buf.validate.field).required = true];
+}
+
+message UnlinkPostResponse {
+  Post post = 1;
+  Linked linked = 2;
+}
+
+message SuggestTasksRequest {
+  WorkspaceRef workspace = 1;
+  // The post they're for.
+  PostRef post = 2 [(buf.validate.field).required = true];
+  // How many at most: 6 unless you say.
+  optional int32 limit = 3 [(buf.validate.field).int32 = {gte: 1, lte: 20}];
+}
+
+message SuggestTasksResponse {
+  repeated TaskSuggestion suggestions = 1;   // best first
+  Linked linked = 2;
+}
+
+// A task a post may be about.
+message TaskSuggestion {
+  // The task (Linked has its ref, title and state).
+  TaskRef task = 1;
+  // How good a match: 0 to 1.
+  double score = 2;
+  // Why, in a few words: "linked in this thread", "matches 'relay'".
+  string why = 3;
+}
 
 message ListPostPinsRequest {
   WorkspaceRef workspace = 1;

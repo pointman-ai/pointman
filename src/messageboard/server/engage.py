@@ -156,13 +156,3 @@ def on_done(conn, member_id: int, message_id: int) -> None:
                        AND opened_at >= ?""", (member_id, thread, m["created_at"])).fetchone():
         return
     bump(conn, member_id, "thread", thread, "", "bad", db.now())
-
-
-def counters(conn, kind: str, subject_id: int, q: str | None = None) -> tuple[float, float]:
-    """(good, bad) for a subject, overall or under a query, decayed to now."""
-    row = conn.execute("SELECT good, bad, updated_at FROM nav_counters WHERE subject_kind = ? AND subject_id = ? "
-                       "AND query_key = ?", (kind, subject_id, search.query_key(q))).fetchone()
-    if row is None:
-        return 0.0, 0.0
-    now, h = db.now(), rank.HALF_LIFE["nav"]
-    return rank.decay(row["good"], row["updated_at"], now, h), rank.decay(row["bad"], row["updated_at"], now, h)

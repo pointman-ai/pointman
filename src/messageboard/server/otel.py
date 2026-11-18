@@ -19,12 +19,14 @@ With no endpoint it's off: nothing is set up, and the board's metrics below are 
 only sees connections made after it; `instrument(app)` once the FastAPI app exists.
 
 Nodes (MB-71) send theirs through core, `POST /v1/node/otlp/v1/<signal>` with their own token, and
-core passes it on as it is with its own credentials: a machine never holds the Grafana key. A post
-keeps the trace it was made in (`messages.traceparent`), and a node's woken run joins that trace.
+core passes it on as it is with its own credentials: a machine never holds the Grafana key. A node is
+answered at once and its export waits in a queue for Grafana (VEL-9: each call took half a second). A
+post keeps the trace it was made in (`messages.traceparent`), and a node's woken run joins that trace.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -44,8 +46,17 @@ LONG_POLLS = re.compile(r"^/(?:v1/node|api)/(?:channel|agent)/next(?:[/?]|$)"
                         r"|^/v1/workspaces/[^/]+/events(?:[/?]|$)")
 
 _on = False
-_transport = None                       # tests: where forward() sends, instead of the network
-_clients: dict = {}                     # forward()'s, one per event loop and transport, kept open (_client)
+_transport = None                       # tests: where nodes' exports go, instead of the network
+_clients: dict = {}                     # the queue's, one per event loop and transport, kept open (_client)
+# nodes' exports wait here for Grafana, so a node is answered at once (VEL-9: Grafana took ~550 ms a call):
+# a few workers send them on, a full queue drops the oldest
+WORKERS = 4
+QUEUE_MAX = 256                         # exports waiting
+QUEUE_BYTES = 64 << 20                  # and their bytes (one can be 8 MB, health.py's OTLP_MAX)
+RETRIES = (1.0, 4.0, 15.0)              # seconds before each try again, after a network error, a 429 or a 5xx
+RETRY_AFTER_MAX = 60.0                  # the longest Retry-After it waits
+_senders: dict = {}                     # one per event loop (_sender)
+dropped = 0                             # exports a full queue dropped, since core started
 _log_handler: logging.Handler | None = None
 meter = metrics.get_meter("pointman.core")
 # the board's own metrics: no-ops until start() installs a meter provider (the API's proxies follow it)
@@ -57,6 +68,9 @@ wake_latency = meter.create_histogram(
     "pointman.wake.latency", unit="s", description="From the post that woke an agent to its run starting")
 pane_ready = meter.create_histogram(
     "pointman.pane.ready", unit="s", description="From a pane's open to its first content from the node")
+otlp_lost = meter.create_counter(
+    "pointman.otlp.dropped", unit="{export}",
+    description="Nodes' exports never passed on: the queue was full, Grafana refused one, or every try failed")
 
 # each machine's vital signs, from the newest sample its node sent (telemetry.latest), by `machine`:
 # (the sample's field, the gauge, its unit, what it is)
@@ -264,10 +278,8 @@ def destination(signal: str) -> tuple[str, dict[str, str]] | None:
 
 
 def _client():
-    """forward()'s client for this event loop, kept open: every Claude Code session's events come through core
-    every few seconds (node/src/otlp.rs, thread 15619), and a new client for each was a TLS handshake each."""
-    import asyncio
-
+    """The queue's client for this event loop, kept open: every Claude Code session's events come through core
+    (node/src/otlp.rs, thread 15619), and a new client for each was a TLS handshake each."""
     import httpx
 
     key = (id(asyncio.get_running_loop()), id(_transport))
@@ -279,20 +291,101 @@ def _client():
 
 
 async def forward(signal: str, body: bytes, content_type: str | None, encoding: str | None) -> int:
-    """A node's export, passed on as it is to where core sends its own. Returns the status to give it."""
-    import httpx
-    from opentelemetry.instrumentation.utils import suppress_instrumentation
-
+    """A node's export, queued to go on as it is to where core sends its own. Returns the status to give
+    it: 200 at once, without waiting for Grafana, or 404 when core sends nowhere."""
     to = destination(signal)
     if to is None:
         return 404
     url, headers = to
     headers = {**headers, "Content-Type": content_type or "application/x-protobuf",
                **({"Content-Encoding": encoding} if encoding else {})}
+    _sender().put((signal, url, headers, body))
+    return 200
+
+
+class _Sender:
+    """Nodes' exports on their way to Grafana, for one event loop: a bounded queue and its workers."""
+
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.bytes = 0                  # of the exports waiting
+        self.workers = [asyncio.create_task(self.work()) for _ in range(WORKERS)]
+
+    def put(self, export: tuple) -> None:
+        """Never waits: a full queue drops its oldest to make room."""
+        global dropped
+        while self.queue.qsize() and (self.queue.qsize() >= QUEUE_MAX or self.bytes + len(export[3]) > QUEUE_BYTES):
+            old = self.queue.get_nowait()
+            self.queue.task_done()
+            self.bytes -= len(old[3])
+            dropped += 1
+            otlp_lost.add(1, {"signal": old[0], "reason": "full"})
+            if dropped == 1 or dropped % 100 == 0:
+                log.warning("otel: the queue to Grafana is full: %d of nodes' exports dropped so far", dropped)
+        self.bytes += len(export[3])
+        self.queue.put_nowait(export)
+
+    async def work(self) -> None:
+        while True:
+            export = await self.queue.get()
+            self.bytes -= len(export[3])
+            try:
+                await _send(*export)
+            except Exception:  # noqa: BLE001 - one bad export mustn't stop a worker
+                log.exception("otel: a node's %s couldn't be passed on", export[0])
+            finally:
+                self.queue.task_done()
+
+
+def _sender() -> _Sender:
+    loop = asyncio.get_running_loop()
+    if (s := _senders.get(id(loop))) is None or s.loop is not loop:
+        while len(_senders) >= 8:         # old tests' loops: never used again
+            _senders.pop(next(iter(_senders)))
+        s = _senders[id(loop)] = _Sender()
+    return s
+
+
+async def _send(signal: str, url: str, headers: dict[str, str], body: bytes) -> None:
+    """One export to Grafana, tried again after a network error, a 429 or a 5xx (RETRIES); given up after the
+    last try, and at once when Grafana refuses it with another 4xx, since sending it again won't change that."""
+    import httpx
+    from opentelemetry.instrumentation.utils import suppress_instrumentation
+
+    for wait in (*RETRIES, None):
+        after = 0.0
+        try:
+            with suppress_instrumentation():      # no span about passing spans on
+                r = await _client().post(url, content=body, headers=headers)
+        except httpx.HTTPError as e:
+            why = str(e) or type(e).__name__
+        else:
+            if r.status_code < 300:
+                return
+            if r.status_code != 429 and r.status_code < 500:
+                log.warning("otel: Grafana refused a node's %s: %d", signal, r.status_code)
+                otlp_lost.add(1, {"signal": signal, "reason": "refused"})
+                return
+            why = str(r.status_code)
+            if (ra := r.headers.get("retry-after", "")).isdigit():
+                after = min(float(ra), RETRY_AFTER_MAX)
+        if wait is None:
+            log.warning("otel: a node's %s weren't passed on after %d tries: %s", signal, len(RETRIES) + 1, why)
+            otlp_lost.add(1, {"signal": signal, "reason": "failed"})
+            return
+        await asyncio.sleep(max(wait, after))
+
+
+async def drain(seconds: float) -> None:
+    """Shutting down: the exports waiting go on, for at most `seconds`, then the workers stop."""
+    s = _senders.pop(id(asyncio.get_running_loop()), None)
+    if s is None:
+        return
     try:
-        with suppress_instrumentation():      # no span about passing spans on
-            r = await _client().post(url, content=body, headers=headers)
-    except httpx.HTTPError as e:
-        log.warning("otel: a node's %s weren't passed on: %s", signal, e)
-        return 502
-    return 200 if r.status_code < 300 else (r.status_code if r.status_code in (400, 413, 429) else 502)
+        await asyncio.wait_for(s.queue.join(), seconds)
+    except TimeoutError:
+        log.warning("otel: %d of nodes' exports weren't passed on before core stopped", s.queue.qsize())
+    for w in s.workers:
+        w.cancel()
+    await asyncio.gather(*s.workers, return_exceptions=True)

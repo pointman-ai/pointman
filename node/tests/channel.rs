@@ -2,6 +2,9 @@
 //! shell whose command line loads it as a channel, with an entry in a session registry under a HOME of
 //! the test's own), against a stand-in core. Nothing real is touched: ~/.claude is the test's folder.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

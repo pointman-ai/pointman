@@ -336,3 +336,35 @@ def test_an_answer_whose_one_field_is_a_map_shows_the_field():
     assert said.startswith("moved: ") and "\n" not in said, said         # (a map's entries come in any order)
     assert json.loads(said.removeprefix("moved: ")) == {"github_follows": 2, "items": 5}, said
     assert text.view(github_service_pb2.RenameGithubRepoResponse()) == "Done."
+
+
+def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monkeypatch, caplog):  # noqa: F811
+    """MB-765: an unexpected error in a tool's call reached the agent as a bare "Error executing tool <name>" (MB-763's
+    five tries at moving MB-727 had nothing to go on). It says it was core's failure, its kind, and a ref that core's
+    log line carries, and no traceback."""
+    import logging
+
+    from messageboard.server.v1 import conversations
+
+    def broken(**_):
+        raise ValueError("filter 'commit' should be key=value")
+
+    monkeypatch.setattr(conversations, "list_channels", broken)
+    with caplog.at_level(logging.ERROR, logger="messageboard.typed.mcp"):
+        said, failed = call(env["client"], env["scene"], "list_channels")
+    assert failed, said
+    ref = re.search(r"err_[0-9a-f]{10}", said)
+    assert ref and "Core failed on list_channels (ValueError)" in said, said
+    assert "Traceback" not in said and "key=value" not in said, said            # the details stay in core's log
+    assert any(ref.group(0) in r.getMessage() and r.exc_info for r in caplog.records), caplog.text
+    # a BoardError's words are for the caller, as they were (after the MCP library's prefix, on every tool error)
+    from messageboard.server import board
+
+    def refused(**_):
+        raise board.BoardError("this post's words are in 3 blocks: change them with UpdatePost or UpdateBlock")
+
+    monkeypatch.setattr(conversations, "list_channels", refused)
+    said, failed = call(env["client"], env["scene"], "list_channels")
+    assert failed and said == (
+        "Error executing tool list_channels: this post's words are in 3 blocks: change them with UpdatePost or UpdateBlock"
+    ), said

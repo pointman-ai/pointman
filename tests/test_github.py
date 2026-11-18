@@ -47,7 +47,8 @@ def thread(gh, title_start: str) -> dict:
     msgs = gh["threads"]()
     items = msgs["messages"] if isinstance(msgs, dict) else msgs
     root = next(m for m in items if (m.get("title") or "").startswith(title_start))
-    return c.get(f"/api/messages/{root['id']}/thread", headers=env["james"]).json()
+    posts = c.get(f"/api/threads/{root['id']}", headers=env["james"]).json()["posts"]
+    return {"root": posts[0], "replies": posts[1:]}
 
 
 def test_a_pr_gets_its_thread_and_its_life_goes_there(gh):

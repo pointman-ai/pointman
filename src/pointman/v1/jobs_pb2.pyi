@@ -10,9 +10,11 @@ from pointman.v1 import agents_pb2 as _agents_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import calls_pb2 as _calls_pb2
 from pointman.v1 import extensions_pb2 as _extensions_pb2
+from pointman.v1 import node_settings_pb2 as _node_settings_pb2
 from pointman.v1 import nodes_pb2 as _nodes_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
+from pointman.v1 import secrets_pb2 as _secrets_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from pointman.v1 import terminals_pb2 as _terminals_pb2
 from google.protobuf.internal import containers as _containers
@@ -87,7 +89,7 @@ class JobSummary(_message.Message):
     def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., state: _Optional[_Union[Job.State, str]] = ..., progress: _Optional[float] = ..., message: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class JobParams(_message.Message):
-    __slots__ = ("node_ping", "secret_read", "secret_save", "secret_reseal", "secret_reveal", "agent_wake", "agent_prompt", "agent_stop", "terminal_open", "terminal_drive", "session_answer", "permission_add", "permission_list", "spawn", "despawn", "rename_agent", "health_check", "health_fix", "extension_install", "extension_remove", "agents_register", "agents_move", "mcp_changed", "file_offer", "file_fetch", "file_upload", "pane_open", "oauth_start", "oauth_code", "credential_sign_in", "credential_code", "credential_wait", "publish", "rescan", "docs_publish", "render_join", "call_start", "call_invite", "call_show", "call_member", "call_end", "call_share", "call_unshare", "workflow_run", "extension")
+    __slots__ = ("node_ping", "secret_read", "secret_save", "secret_reseal", "secret_reveal", "agent_wake", "agent_prompt", "agent_stop", "terminal_open", "terminal_drive", "session_answer", "permission_add", "permission_list", "spawn", "despawn", "rename_agent", "health_check", "health_fix", "extension_install", "extension_remove", "agents_register", "agents_move", "mcp_changed", "file_offer", "file_fetch", "file_upload", "pane_open", "oauth_start", "oauth_code", "credential_sign_in", "credential_code", "credential_wait", "publish", "rescan", "docs_publish", "render_join", "call_start", "call_invite", "call_show", "call_member", "call_end", "call_share", "call_unshare", "workflow_run", "node_settings_update", "extension")
     NODE_PING_FIELD_NUMBER: _ClassVar[int]
     SECRET_READ_FIELD_NUMBER: _ClassVar[int]
     SECRET_SAVE_FIELD_NUMBER: _ClassVar[int]
@@ -132,6 +134,7 @@ class JobParams(_message.Message):
     CALL_SHARE_FIELD_NUMBER: _ClassVar[int]
     CALL_UNSHARE_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_RUN_FIELD_NUMBER: _ClassVar[int]
+    NODE_SETTINGS_UPDATE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     node_ping: NodePingParams
     secret_read: SecretReadParams
@@ -177,11 +180,12 @@ class JobParams(_message.Message):
     call_share: CallShareParams
     call_unshare: CallUnshareParams
     workflow_run: WorkflowRunParams
+    node_settings_update: NodeSettingsUpdateParams
     extension: _struct_pb2.Struct
-    def __init__(self, node_ping: _Optional[_Union[NodePingParams, _Mapping]] = ..., secret_read: _Optional[_Union[SecretReadParams, _Mapping]] = ..., secret_save: _Optional[_Union[SecretSaveParams, _Mapping]] = ..., secret_reseal: _Optional[_Union[SecretResealParams, _Mapping]] = ..., secret_reveal: _Optional[_Union[SecretRevealParams, _Mapping]] = ..., agent_wake: _Optional[_Union[AgentWakeParams, _Mapping]] = ..., agent_prompt: _Optional[_Union[AgentPromptParams, _Mapping]] = ..., agent_stop: _Optional[_Union[AgentStopParams, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpenParams, _Mapping]] = ..., terminal_drive: _Optional[_Union[TerminalDriveParams, _Mapping]] = ..., session_answer: _Optional[_Union[SessionAnswerParams, _Mapping]] = ..., permission_add: _Optional[_Union[PermissionAddParams, _Mapping]] = ..., permission_list: _Optional[_Union[PermissionListParams, _Mapping]] = ..., spawn: _Optional[_Union[SpawnParams, _Mapping]] = ..., despawn: _Optional[_Union[DespawnParams, _Mapping]] = ..., rename_agent: _Optional[_Union[RenameAgentParams, _Mapping]] = ..., health_check: _Optional[_Union[HealthCheckParams, _Mapping]] = ..., health_fix: _Optional[_Union[HealthFixParams, _Mapping]] = ..., extension_install: _Optional[_Union[ExtensionInstallParams, _Mapping]] = ..., extension_remove: _Optional[_Union[ExtensionRemoveParams, _Mapping]] = ..., agents_register: _Optional[_Union[AgentsRegisterParams, _Mapping]] = ..., agents_move: _Optional[_Union[AgentsMoveParams, _Mapping]] = ..., mcp_changed: _Optional[_Union[McpChangedParams, _Mapping]] = ..., file_offer: _Optional[_Union[FileOfferParams, _Mapping]] = ..., file_fetch: _Optional[_Union[FileFetchParams, _Mapping]] = ..., file_upload: _Optional[_Union[FileUploadParams, _Mapping]] = ..., pane_open: _Optional[_Union[PaneOpenParams, _Mapping]] = ..., oauth_start: _Optional[_Union[OauthStartParams, _Mapping]] = ..., oauth_code: _Optional[_Union[OauthCodeParams, _Mapping]] = ..., credential_sign_in: _Optional[_Union[CredentialSignInParams, _Mapping]] = ..., credential_code: _Optional[_Union[CredentialCodeParams, _Mapping]] = ..., credential_wait: _Optional[_Union[CredentialWaitParams, _Mapping]] = ..., publish: _Optional[_Union[PublishParams, _Mapping]] = ..., rescan: _Optional[_Union[RescanParams, _Mapping]] = ..., docs_publish: _Optional[_Union[DocsPublishParams, _Mapping]] = ..., render_join: _Optional[_Union[RenderJoinParams, _Mapping]] = ..., call_start: _Optional[_Union[CallStartParams, _Mapping]] = ..., call_invite: _Optional[_Union[CallInviteParams, _Mapping]] = ..., call_show: _Optional[_Union[CallShowParams, _Mapping]] = ..., call_member: _Optional[_Union[CallMemberParams, _Mapping]] = ..., call_end: _Optional[_Union[CallEndParams, _Mapping]] = ..., call_share: _Optional[_Union[CallShareParams, _Mapping]] = ..., call_unshare: _Optional[_Union[CallUnshareParams, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunParams, _Mapping]] = ..., extension: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, node_ping: _Optional[_Union[NodePingParams, _Mapping]] = ..., secret_read: _Optional[_Union[SecretReadParams, _Mapping]] = ..., secret_save: _Optional[_Union[SecretSaveParams, _Mapping]] = ..., secret_reseal: _Optional[_Union[SecretResealParams, _Mapping]] = ..., secret_reveal: _Optional[_Union[SecretRevealParams, _Mapping]] = ..., agent_wake: _Optional[_Union[AgentWakeParams, _Mapping]] = ..., agent_prompt: _Optional[_Union[AgentPromptParams, _Mapping]] = ..., agent_stop: _Optional[_Union[AgentStopParams, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpenParams, _Mapping]] = ..., terminal_drive: _Optional[_Union[TerminalDriveParams, _Mapping]] = ..., session_answer: _Optional[_Union[SessionAnswerParams, _Mapping]] = ..., permission_add: _Optional[_Union[PermissionAddParams, _Mapping]] = ..., permission_list: _Optional[_Union[PermissionListParams, _Mapping]] = ..., spawn: _Optional[_Union[SpawnParams, _Mapping]] = ..., despawn: _Optional[_Union[DespawnParams, _Mapping]] = ..., rename_agent: _Optional[_Union[RenameAgentParams, _Mapping]] = ..., health_check: _Optional[_Union[HealthCheckParams, _Mapping]] = ..., health_fix: _Optional[_Union[HealthFixParams, _Mapping]] = ..., extension_install: _Optional[_Union[ExtensionInstallParams, _Mapping]] = ..., extension_remove: _Optional[_Union[ExtensionRemoveParams, _Mapping]] = ..., agents_register: _Optional[_Union[AgentsRegisterParams, _Mapping]] = ..., agents_move: _Optional[_Union[AgentsMoveParams, _Mapping]] = ..., mcp_changed: _Optional[_Union[McpChangedParams, _Mapping]] = ..., file_offer: _Optional[_Union[FileOfferParams, _Mapping]] = ..., file_fetch: _Optional[_Union[FileFetchParams, _Mapping]] = ..., file_upload: _Optional[_Union[FileUploadParams, _Mapping]] = ..., pane_open: _Optional[_Union[PaneOpenParams, _Mapping]] = ..., oauth_start: _Optional[_Union[OauthStartParams, _Mapping]] = ..., oauth_code: _Optional[_Union[OauthCodeParams, _Mapping]] = ..., credential_sign_in: _Optional[_Union[CredentialSignInParams, _Mapping]] = ..., credential_code: _Optional[_Union[CredentialCodeParams, _Mapping]] = ..., credential_wait: _Optional[_Union[CredentialWaitParams, _Mapping]] = ..., publish: _Optional[_Union[PublishParams, _Mapping]] = ..., rescan: _Optional[_Union[RescanParams, _Mapping]] = ..., docs_publish: _Optional[_Union[DocsPublishParams, _Mapping]] = ..., render_join: _Optional[_Union[RenderJoinParams, _Mapping]] = ..., call_start: _Optional[_Union[CallStartParams, _Mapping]] = ..., call_invite: _Optional[_Union[CallInviteParams, _Mapping]] = ..., call_show: _Optional[_Union[CallShowParams, _Mapping]] = ..., call_member: _Optional[_Union[CallMemberParams, _Mapping]] = ..., call_end: _Optional[_Union[CallEndParams, _Mapping]] = ..., call_share: _Optional[_Union[CallShareParams, _Mapping]] = ..., call_unshare: _Optional[_Union[CallUnshareParams, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunParams, _Mapping]] = ..., node_settings_update: _Optional[_Union[NodeSettingsUpdateParams, _Mapping]] = ..., extension: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class JobResult(_message.Message):
-    __slots__ = ("node_ping", "secret_read", "secret_save", "secret_reseal", "secret_reveal", "agent_wake", "agent_prompt", "agent_stop", "terminal_open", "terminal_drive", "session_answer", "permission_add", "permission_list", "spawn", "health_check", "health_fix", "agents_register", "agents_move", "mcp_changed", "file_offer", "file_fetch", "file_upload", "pane_open", "oauth_start", "oauth_code", "credential_sign_in", "credential_code", "credential_wait", "publish", "rescan", "docs_publish", "render_join", "workflow_run", "extension")
+    __slots__ = ("node_ping", "secret_read", "secret_save", "secret_reseal", "secret_reveal", "agent_wake", "agent_prompt", "agent_stop", "terminal_open", "terminal_drive", "session_answer", "permission_add", "permission_list", "spawn", "health_check", "health_fix", "agents_register", "agents_move", "mcp_changed", "file_offer", "file_fetch", "file_upload", "pane_open", "oauth_start", "oauth_code", "credential_sign_in", "credential_code", "credential_wait", "publish", "rescan", "docs_publish", "render_join", "workflow_run", "node_settings_update", "extension")
     NODE_PING_FIELD_NUMBER: _ClassVar[int]
     SECRET_READ_FIELD_NUMBER: _ClassVar[int]
     SECRET_SAVE_FIELD_NUMBER: _ClassVar[int]
@@ -215,6 +219,7 @@ class JobResult(_message.Message):
     DOCS_PUBLISH_FIELD_NUMBER: _ClassVar[int]
     RENDER_JOIN_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_RUN_FIELD_NUMBER: _ClassVar[int]
+    NODE_SETTINGS_UPDATE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     node_ping: NodePingResult
     secret_read: SecretReadResult
@@ -249,8 +254,9 @@ class JobResult(_message.Message):
     docs_publish: DocsPublishResult
     render_join: RenderJoinResult
     workflow_run: WorkflowRunResult
+    node_settings_update: NodeSettingsUpdateResult
     extension: _struct_pb2.Struct
-    def __init__(self, node_ping: _Optional[_Union[NodePingResult, _Mapping]] = ..., secret_read: _Optional[_Union[SecretReadResult, _Mapping]] = ..., secret_save: _Optional[_Union[SecretSaveResult, _Mapping]] = ..., secret_reseal: _Optional[_Union[SecretResealResult, _Mapping]] = ..., secret_reveal: _Optional[_Union[SecretRevealResult, _Mapping]] = ..., agent_wake: _Optional[_Union[AgentWakeResult, _Mapping]] = ..., agent_prompt: _Optional[_Union[AgentPromptResult, _Mapping]] = ..., agent_stop: _Optional[_Union[AgentStopResult, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpenResult, _Mapping]] = ..., terminal_drive: _Optional[_Union[TerminalDriveResult, _Mapping]] = ..., session_answer: _Optional[_Union[SessionAnswerResult, _Mapping]] = ..., permission_add: _Optional[_Union[PermissionAddResult, _Mapping]] = ..., permission_list: _Optional[_Union[PermissionListResult, _Mapping]] = ..., spawn: _Optional[_Union[SpawnResult, _Mapping]] = ..., health_check: _Optional[_Union[HealthCheckResult, _Mapping]] = ..., health_fix: _Optional[_Union[HealthFixResult, _Mapping]] = ..., agents_register: _Optional[_Union[AgentsRegisterResult, _Mapping]] = ..., agents_move: _Optional[_Union[AgentsMoveResult, _Mapping]] = ..., mcp_changed: _Optional[_Union[McpChangedResult, _Mapping]] = ..., file_offer: _Optional[_Union[FileOfferResult, _Mapping]] = ..., file_fetch: _Optional[_Union[FileFetchResult, _Mapping]] = ..., file_upload: _Optional[_Union[FileUploadResult, _Mapping]] = ..., pane_open: _Optional[_Union[PaneOpenResult, _Mapping]] = ..., oauth_start: _Optional[_Union[OauthStartResult, _Mapping]] = ..., oauth_code: _Optional[_Union[OauthCodeResult, _Mapping]] = ..., credential_sign_in: _Optional[_Union[CredentialSignInResult, _Mapping]] = ..., credential_code: _Optional[_Union[CredentialCodeResult, _Mapping]] = ..., credential_wait: _Optional[_Union[CredentialWaitResult, _Mapping]] = ..., publish: _Optional[_Union[PublishResult, _Mapping]] = ..., rescan: _Optional[_Union[RescanResult, _Mapping]] = ..., docs_publish: _Optional[_Union[DocsPublishResult, _Mapping]] = ..., render_join: _Optional[_Union[RenderJoinResult, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunResult, _Mapping]] = ..., extension: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, node_ping: _Optional[_Union[NodePingResult, _Mapping]] = ..., secret_read: _Optional[_Union[SecretReadResult, _Mapping]] = ..., secret_save: _Optional[_Union[SecretSaveResult, _Mapping]] = ..., secret_reseal: _Optional[_Union[SecretResealResult, _Mapping]] = ..., secret_reveal: _Optional[_Union[SecretRevealResult, _Mapping]] = ..., agent_wake: _Optional[_Union[AgentWakeResult, _Mapping]] = ..., agent_prompt: _Optional[_Union[AgentPromptResult, _Mapping]] = ..., agent_stop: _Optional[_Union[AgentStopResult, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpenResult, _Mapping]] = ..., terminal_drive: _Optional[_Union[TerminalDriveResult, _Mapping]] = ..., session_answer: _Optional[_Union[SessionAnswerResult, _Mapping]] = ..., permission_add: _Optional[_Union[PermissionAddResult, _Mapping]] = ..., permission_list: _Optional[_Union[PermissionListResult, _Mapping]] = ..., spawn: _Optional[_Union[SpawnResult, _Mapping]] = ..., health_check: _Optional[_Union[HealthCheckResult, _Mapping]] = ..., health_fix: _Optional[_Union[HealthFixResult, _Mapping]] = ..., agents_register: _Optional[_Union[AgentsRegisterResult, _Mapping]] = ..., agents_move: _Optional[_Union[AgentsMoveResult, _Mapping]] = ..., mcp_changed: _Optional[_Union[McpChangedResult, _Mapping]] = ..., file_offer: _Optional[_Union[FileOfferResult, _Mapping]] = ..., file_fetch: _Optional[_Union[FileFetchResult, _Mapping]] = ..., file_upload: _Optional[_Union[FileUploadResult, _Mapping]] = ..., pane_open: _Optional[_Union[PaneOpenResult, _Mapping]] = ..., oauth_start: _Optional[_Union[OauthStartResult, _Mapping]] = ..., oauth_code: _Optional[_Union[OauthCodeResult, _Mapping]] = ..., credential_sign_in: _Optional[_Union[CredentialSignInResult, _Mapping]] = ..., credential_code: _Optional[_Union[CredentialCodeResult, _Mapping]] = ..., credential_wait: _Optional[_Union[CredentialWaitResult, _Mapping]] = ..., publish: _Optional[_Union[PublishResult, _Mapping]] = ..., rescan: _Optional[_Union[RescanResult, _Mapping]] = ..., docs_publish: _Optional[_Union[DocsPublishResult, _Mapping]] = ..., render_join: _Optional[_Union[RenderJoinResult, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunResult, _Mapping]] = ..., node_settings_update: _Optional[_Union[NodeSettingsUpdateResult, _Mapping]] = ..., extension: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class NodePingParams(_message.Message):
     __slots__ = ("delay_ms",)
@@ -952,6 +958,28 @@ class PermissionListResult(_message.Message):
     lists: _containers.MessageMap[str, _struct_pb2.ListValue]
     def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., file: _Optional[str] = ..., lists: _Optional[_Mapping[str, _struct_pb2.ListValue]] = ...) -> None: ...
 
+class NodeSettingsUpdateParams(_message.Message):
+    __slots__ = ("settings", "update_mask", "version")
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    settings: _node_settings_pb2.NodeSettings
+    update_mask: _containers.RepeatedScalarFieldContainer[str]
+    version: str
+    def __init__(self, settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., update_mask: _Optional[_Iterable[str]] = ..., version: _Optional[str] = ...) -> None: ...
+
+class NodeSettingsUpdateResult(_message.Message):
+    __slots__ = ("settings", "version", "awake", "conflict")
+    SETTINGS_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    AWAKE_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_FIELD_NUMBER: _ClassVar[int]
+    settings: _node_settings_pb2.NodeSettings
+    version: str
+    awake: _node_settings_pb2.KeepAwakeStatus
+    conflict: bool
+    def __init__(self, settings: _Optional[_Union[_node_settings_pb2.NodeSettings, _Mapping]] = ..., version: _Optional[str] = ..., awake: _Optional[_Union[_node_settings_pb2.KeepAwakeStatus, _Mapping]] = ..., conflict: _Optional[bool] = ...) -> None: ...
+
 class HealthCheckParams(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
@@ -1084,32 +1112,42 @@ class OauthCodeResult(_message.Message):
     def __init__(self, person: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., tools: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ...) -> None: ...
 
 class CredentialSignInParams(_message.Message):
-    __slots__ = ("extension", "form", "label", "person", "sign_in")
+    __slots__ = ("extension", "form", "label", "person", "sign_in", "start")
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SIGN_IN_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     extension: _refs_pb2.ExtensionRef
     form: str
     label: str
     person: _refs_pb2.MemberRef
     sign_in: _refs_pb2.SignInRef
-    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
+    start: str
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CredentialSignInResult(_message.Message):
-    __slots__ = ("url", "prompt", "secret", "code", "waits")
+    __slots__ = ("url", "prompt", "secret", "code", "waits", "redirects", "state", "provider_url", "pane")
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     WAITS_FIELD_NUMBER: _ClassVar[int]
+    REDIRECTS_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_URL_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     secret: _refs_pb2.SecretRef
     code: str
     waits: bool
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ...) -> None: ...
+    redirects: bool
+    state: str
+    provider_url: str
+    pane: _secrets_pb2.SignIn.Pane
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., code: _Optional[str] = ..., waits: _Optional[bool] = ..., redirects: _Optional[bool] = ..., state: _Optional[str] = ..., provider_url: _Optional[str] = ..., pane: _Optional[_Union[_secrets_pb2.SignIn.Pane, _Mapping]] = ...) -> None: ...
 
 class CredentialCodeParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")
@@ -1124,12 +1162,14 @@ class CredentialCodeParams(_message.Message):
     def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ..., sign_in: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ...) -> None: ...
 
 class CredentialCodeResult(_message.Message):
-    __slots__ = ("secret", "version")
+    __slots__ = ("secret", "version", "note")
     SECRET_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     secret: _refs_pb2.SecretRef
     version: int
-    def __init__(self, secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ...) -> None: ...
+    note: str
+    def __init__(self, secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., version: _Optional[int] = ..., note: _Optional[str] = ...) -> None: ...
 
 class CredentialWaitParams(_message.Message):
     __slots__ = ("extension", "form", "label", "sign_in")
@@ -1323,14 +1363,18 @@ class RenderJoinResult(_message.Message):
 class Delivery(_message.Message):
     __slots__ = ("to", "to_machine", "into", "post", "caption", "by", "path", "first_job", "file")
     class Post(_message.Message):
-        __slots__ = ("thread", "channel", "title")
+        __slots__ = ("thread", "channel", "title", "text", "link")
         THREAD_FIELD_NUMBER: _ClassVar[int]
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
         TITLE_FIELD_NUMBER: _ClassVar[int]
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        LINK_FIELD_NUMBER: _ClassVar[int]
         thread: _refs_pb2.ThreadRef
         channel: _refs_pb2.ChannelRef
         title: str
-        def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ...) -> None: ...
+        text: str
+        link: PublishParams.Link
+        def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., link: _Optional[_Union[PublishParams.Link, _Mapping]] = ...) -> None: ...
     TO_FIELD_NUMBER: _ClassVar[int]
     TO_MACHINE_FIELD_NUMBER: _ClassVar[int]
     INTO_FIELD_NUMBER: _ClassVar[int]
@@ -1491,26 +1535,30 @@ class FileFetchResult(_message.Message):
     def __init__(self, path: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., via: _Optional[_Union[FileFetchResult.Via, str]] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., mb_s: _Optional[float] = ..., fetched: _Optional[int] = ..., ranges: _Optional[int] = ..., drops: _Optional[int] = ..., way: _Optional[str] = ..., relay: _Optional[bool] = ..., delivered: _Optional[_Union[FileFetchResult.Delivered, _Mapping]] = ..., next: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ...) -> None: ...
 
 class FileUploadParams(_message.Message):
-    __slots__ = ("path", "sha256", "delivery")
+    __slots__ = ("path", "sha256", "delivery", "followed_until")
     PATH_FIELD_NUMBER: _ClassVar[int]
     SHA256_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_FIELD_NUMBER: _ClassVar[int]
+    FOLLOWED_UNTIL_FIELD_NUMBER: _ClassVar[int]
     path: str
     sha256: str
     delivery: Delivery
-    def __init__(self, path: _Optional[str] = ..., sha256: _Optional[str] = ..., delivery: _Optional[_Union[Delivery, _Mapping]] = ...) -> None: ...
+    followed_until: _timestamp_pb2.Timestamp
+    def __init__(self, path: _Optional[str] = ..., sha256: _Optional[str] = ..., delivery: _Optional[_Union[Delivery, _Mapping]] = ..., followed_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class FileUploadResult(_message.Message):
-    __slots__ = ("sha256", "size", "seconds", "relay")
+    __slots__ = ("sha256", "size", "seconds", "relay", "delivered")
     SHA256_FIELD_NUMBER: _ClassVar[int]
     SIZE_FIELD_NUMBER: _ClassVar[int]
     SECONDS_FIELD_NUMBER: _ClassVar[int]
     RELAY_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_FIELD_NUMBER: _ClassVar[int]
     sha256: str
     size: int
     seconds: _duration_pb2.Duration
     relay: bool
-    def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ...) -> None: ...
+    delivered: FileFetchResult.Delivered
+    def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ..., delivered: _Optional[_Union[FileFetchResult.Delivered, _Mapping]] = ...) -> None: ...
 
 class CallStartParams(_message.Message):
     __slots__ = ("call", "workspace", "thread", "agents", "started_by", "wait_for_people")

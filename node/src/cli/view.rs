@@ -8,6 +8,11 @@
 //! thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to show
 //! everything"). Each is asked only while a screen shows it.
 //!
+//! What's yours, your Needs you and what happened (your DMs too), the node reads as this machine's owner, with no card
+//! on your phone (James, [28663]: "Machine reads them, no card"): core answers those reads as you when the node's
+//! token asks with `Pointman-Reads-As: owner` (api::OWNER_READS), and refuses it anywhere else. Any agent on this
+//! machine could read them too, as it runs the same `pm`: James's call ([28200]).
+//!
 //! Chat (PT-12; James, thread 4555 [25669], [25677]) is for when the board can't be reached: this machine's agents'
 //! sessions, from the node's own socket, and Enter opens one live, its terminal drawn here and your keys typed into
 //! it, with no core in the path. Anyone with the view open may (James, [25674]: "TUI is a last resort and should
@@ -20,7 +25,6 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -37,6 +41,8 @@ use serde_json::{json, Value};
 
 use super::admin::{epoch, hhmm, local_hhmm};
 use super::api;
+
+use crate::ipc::blocking::UnixStream;
 
 /// Set in every agent's session and run (sessions.rs, runs.rs): an agent's plain `pm` prints help, even in a
 /// terminal of its own, as some clients' shell tools are (cairn, thread 2800 [16840]).
@@ -65,9 +71,10 @@ const REWIND: u64 = 5_000;
 /// The most lines Activity keeps.
 const KEEP: usize = 300;
 
-/// Kinds Activity leaves out (ListEvents' `skip`): who's reading or present, statuses and edits as they stream, and
-/// runs, which Runs shows.
-const NOISE: [&str; 12] = [
+/// Kinds Activity leaves out (ListEvents' `skip`): who's reading or present, statuses and edits as they stream, runs,
+/// which Runs shows, and what's only yours as it changes: what waits on you (the Needs feed's own signal, a bare
+/// "needs you changed" on Activity, PT-17), your layout, panes, settings, themes and devices, and live traces.
+const NOISE: [&str; 19] = [
     "work_updated",
     "run_updated",
     "thread_read",
@@ -80,6 +87,13 @@ const NOISE: [&str; 12] = [
     "job_updated",
     "reaction_changed",
     "post_edited",
+    "needs_you_changed",
+    "layout_updated",
+    "pane_controlled",
+    "config_updated",
+    "themes_updated",
+    "device_updated",
+    "run_events",
 ];
 
 /// How often this machine's sessions are asked of its node again (Chat).
@@ -146,17 +160,6 @@ impl Screen {
         SCREENS[(self.at() as isize + by).rem_euclid(SCREENS.len() as isize) as usize]
     }
 
-    /// What a screen that isn't drawn yet will show, and what it waits on.
-    fn later(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Screen::Needs => Some((
-                "Decisions, questions, approvals and failures waiting on you.",
-                "Yours alone, not an agent's: shown here once it's settled how this machine reads them (PT-6).",
-            )),
-            _ => None,
-        }
-    }
-
     /// Whether it shows the agents, so [`follow`] asks core what they're up to (shipwright's review, [28142]).
     fn shows_agents(self) -> bool {
         matches!(self, Screen::Overview | Screen::Agents | Screen::Chat)
@@ -167,27 +170,31 @@ impl Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Feed {
     Runs,
+    Needs,
     Activity,
     Projects,
 }
 
 impl Feed {
-    const ALL: [Feed; 3] = [Feed::Runs, Feed::Activity, Feed::Projects];
+    const ALL: [Feed; 4] = [Feed::Runs, Feed::Needs, Feed::Activity, Feed::Projects];
 
-    /// Whether `screen` shows it: Overview has a box of runs and one of what happened.
+    /// Whether `screen` shows it: Overview has a box of what needs you, one of runs and one of what happened; Agents
+    /// and Chat say when a running agent's run began (cairn, thread 4555 [28759]).
     fn on(self, screen: Screen) -> bool {
         match self {
-            Feed::Runs => matches!(screen, Screen::Overview | Screen::Runs),
+            Feed::Runs => matches!(screen, Screen::Overview | Screen::Agents | Screen::Chat | Screen::Runs),
+            Feed::Needs => matches!(screen, Screen::Overview | Screen::Needs),
             Feed::Activity => matches!(screen, Screen::Overview | Screen::Activity),
             Feed::Projects => screen == Screen::Projects,
         }
     }
 
-    /// How often it's asked again while it shows: runs as the agents are (30 s, [28142]); what happened from a cursor,
-    /// whose next page is cheap; the projects' open work seldom.
+    /// How often it's asked again while it shows: runs as the agents are (30 s, [28142]); what needs you a little
+    /// sooner; what happened from a cursor, whose next page is cheap; the projects' open work seldom.
     fn every(self) -> Duration {
         Duration::from_secs(match self {
             Feed::Runs => 30,
+            Feed::Needs => 15,
             Feed::Activity => 10,
             Feed::Projects => 60,
         })
@@ -259,6 +266,91 @@ impl Run {
     }
 }
 
+/// Something waiting on you, as Needs you lists it: a decision, question or request for you, a run your post woke
+/// that's stuck or lost its node, or a record an agent or a workflow raised for you (blocked, failed, or done and not
+/// seen yet).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Need {
+    pub id: String,
+    pub at: Option<String>,
+    /// decision, question, request, stuck, offline; blocked, failed, done, working
+    pub kind: String,
+    /// Who and where.
+    pub what: String,
+    /// Its words in a line, and whole.
+    pub words: String,
+    pub full: String,
+}
+
+impl Need {
+    /// One of ListNeedsYou's items: who asked and where, from the answer's `linked`.
+    pub fn from_item(i: &Value, linked: &Value) -> Need {
+        let post = &i["post"];
+        let kind = match i["kind"].as_str() {
+            Some("KIND_DECISION") => "decision",
+            Some("KIND_QUESTION") => "question",
+            Some("KIND_REQUEST") => "request",
+            Some("KIND_STUCK") => "stuck",
+            Some("KIND_OFFLINE") => "offline",
+            _ => "?",
+        };
+        let full: Vec<&str> = list(&post["blocks"]).iter().filter_map(|b| b["text"]["markdown"].as_str()).collect();
+        Need {
+            id: text(&post["id"]),
+            at: post["createdAt"].as_str().map(str::to_string),
+            kind: kind.into(),
+            what: format!("@{}{}", text(&post["author"]["name"]), where_in(&Value::Null, &post["thread"], linked)),
+            words: one_line(full.first().copied().unwrap_or("")),
+            full: full.join("\n\n"),
+        }
+    }
+
+    /// One of ListNeedRecords' records: the agent it's about (or the program that raised it) and its title.
+    pub fn from_record(r: &Value, linked: &Value) -> Need {
+        let kind = match r["state"].as_str() {
+            Some("STATE_BLOCKED") => "blocked",
+            Some("STATE_ERROR") => "failed",
+            Some("STATE_DONE") => "done",
+            Some("STATE_WORKING") => "working",
+            _ => "?",
+        };
+        let agent = r["agent"]["name"].as_str().map(str::to_string).or_else(|| {
+            list(&linked["members"]).iter().find(|m| m["id"] == r["agent"]["id"]).map(|m| text(&m["name"]))
+        });
+        let who = agent.filter(|a| !a.is_empty()).map(|a| format!("@{a}")).or(r["app"].as_str().map(str::to_string));
+        let what: Vec<String> = who.into_iter().chain([text(&r["title"])]).filter(|w| !w.is_empty()).collect();
+        Need {
+            id: format!("record {}", text(&r["id"])),
+            at: r["updatedAt"].as_str().map(str::to_string),
+            kind: kind.into(),
+            what: what.join(" "),
+            words: one_line(&text(&r["msg"])),
+            full: text(&r["msg"]),
+        }
+    }
+}
+
+/// Where a post is, as " in #channel › its thread's title", or " in a DM › …", from an answer's `linked`: the
+/// channel given, else its thread's. Core's refs carry only the channel's id: its name and kind are its summary's.
+fn where_in(channel: &Value, thread: &Value, linked: &Value) -> String {
+    let find = |kind: &str, id: &Value| list(&linked[kind]).iter().find(|x| !id.is_null() && x["id"] == *id);
+    let thread = find("threads", &thread["id"]);
+    let channel = match (&channel["id"], thread) {
+        (Value::Null, Some(t)) => &t["channel"],
+        _ => channel,
+    };
+    let channel = find("channels", &channel["id"]).unwrap_or(channel);
+    let place = match channel["name"].as_str() {
+        _ if channel["kind"] == "KIND_DM" => " in a DM".to_string(),
+        Some(c) if !c.is_empty() => format!(" in #{c}"),
+        _ => String::new(),
+    };
+    match thread.map(|t| text(&t["title"])).filter(|t| !t.is_empty()) {
+        Some(title) => format!("{place} › {title}"),
+        None => place,
+    }
+}
+
 /// Something that happened, as a line of Activity: when, who and where, and its words.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Happened {
@@ -271,12 +363,7 @@ pub struct Happened {
 impl Happened {
     /// One of ListEvents' events, its thread's title from the answer's `linked`.
     pub fn from(e: &Value, linked: &Value) -> Happened {
-        let channel = e["channel"]["name"].as_str().map(|c| format!(" in #{c}")).unwrap_or_default();
-        let title = list(&linked["threads"]).iter().find(|t| t["id"] == e["thread"]["id"]).map(|t| text(&t["title"]));
-        let place = match title.filter(|t| !t.is_empty()) {
-            Some(t) => format!("{channel} › {t}"),
-            None => channel,
-        };
+        let place = where_in(&e["channel"], &e["thread"], linked);
         let words = |post: &Value| {
             let first = list(&post["blocks"]).iter().find_map(|b| b["text"]["markdown"].as_str());
             one_line(first.or(post["preview"].as_str()).unwrap_or(""))
@@ -285,6 +372,14 @@ impl Happened {
             o.keys().find(|k| !matches!(k.as_str(), "id" | "time" | "workspace" | "channel" | "thread")).cloned()
         });
         let payload = kind.as_ref().map(|k| &e[k.as_str()]).unwrap_or(&Value::Null);
+        // who it's about: their handle as the workspace lists them now, else the ref's, else its summary's
+        let who = |r: &Value, now: &Value, how: &str| {
+            let listed = list(&linked["members"]).iter().find(|m| !r["id"].is_null() && m["id"] == r["id"]);
+            let listed = listed.map_or(&Value::Null, |m| &m["handle"]);
+            let handle =
+                [&now["handle"], &r["name"], listed].into_iter().filter_map(Value::as_str).find(|h| !h.is_empty());
+            handle.map(|h| format!("@{h}{how}")).unwrap_or_default()
+        };
         let (what, words) = match kind.as_deref() {
             Some("postCreated") => {
                 (format!("@{}{place}", text(&payload["post"]["author"]["name"])), words(&payload["post"]))
@@ -322,8 +417,22 @@ impl Happened {
                 }
                 None => (String::new(), String::new()),
             },
-            Some(k) => (format!("{}{place}", spaced(k)), String::new()),
-            None => (String::new(), String::new()),
+            // who joined or left, and whose profile or settings changed: a bare "member created" or "agent updated"
+            // named nobody (pt14nix's pass on nixos, PT-17)
+            Some("memberCreated") => (who(&payload["member"], &payload["now"], " joined"), String::new()),
+            Some("memberUpdated") => {
+                let how = if payload["now"].is_null() { " left" } else { "'s profile changed" };
+                (who(&payload["member"], &payload["now"], how), String::new())
+            }
+            Some("agentUpdated") => (who(&Value::Null, &payload["agent"], "'s settings changed"), String::new()),
+            Some(k @ ("projectArchived" | "projectRestored")) => {
+                let how = if k == "projectArchived" { "archived" } else { "restored" };
+                let p = &payload["project"];
+                (p["key"].as_str().map(|key| format!("{key} {how}")).unwrap_or_default(), text(&p["work"]["title"]))
+            }
+            // anything else, where it happened; with nowhere to say, it names nothing and is left out
+            Some(k) if !place.is_empty() => (format!("{}{place}", spaced(k)), String::new()),
+            _ => (String::new(), String::new()),
         };
         Happened { id: text(&e["id"]), at: e["time"].as_str().map(str::to_string), what, words }
     }
@@ -451,6 +560,8 @@ struct Row<'a> {
     doing: Doing,
     session: Option<&'a Session>,
     seen: Option<&'a Seen>,
+    /// The run it's in now, as the Runs feed last read it.
+    run: Option<&'a Run>,
     /// The memory its sessions and runs use on its machine.
     uses: Option<f64>,
 }
@@ -471,12 +582,18 @@ impl Row<'_> {
         self.session.is_none() && self.doing == Doing::Wakes && self.last().is_none_or(|t| now - t >= QUIET)
     }
 
-    /// When it was last active: its session's state's start, else core's word.
+    /// When it was last active: its session's state's start, else its run's start, else core's word (ListAvailable's
+    /// last active, which a run starting doesn't move: `running 01:32` for a run from 03:52, cairn [28759]).
     fn when(&self, now: i64) -> String {
         if let Some(s) = self.session {
             return local_hhmm(s.since.as_deref());
         }
-        self.last().map(|t| day_or_time(t, now)).unwrap_or_default()
+        self.started().or_else(|| self.last()).map(|t| day_or_time(t, now)).unwrap_or_default()
+    }
+
+    /// When the run it's at work in began.
+    fn started(&self) -> Option<i64> {
+        self.run.filter(|_| self.doing == Doing::Running).and_then(|r| r.started.as_deref()).and_then(epoch)
     }
 
     fn last(&self) -> Option<i64> {
@@ -496,7 +613,10 @@ impl Row<'_> {
             (Some(s), _) => {
                 out.push(format!("{} since {}, in its session{on}.", cap(&s.state), local_hhmm(s.since.as_deref())))
             }
-            (None, Doing::Running) => out.push(format!("Running{on}, in a run: it ends with its turn.")),
+            (None, Doing::Running) => {
+                let since = self.started().map(|t| format!(" since {}", day_or_time(t, now))).unwrap_or_default();
+                out.push(format!("Running{since}{on}, in a run: it ends with its turn."))
+            }
             (None, _) => out.push(format!("Wakes on a mention{on}: each run ends with its turn.")),
         }
         match activity {
@@ -637,6 +757,8 @@ pub struct View {
     /// What the board's screens show (PT-6): runs, at work first; what happened, newest first; the projects' names by
     /// key and their open work. And what went wrong asking for each.
     runs: Vec<Run>,
+    /// What waits on you, newest first (read as this machine's owner).
+    needs: Vec<Need>,
     happened: Vec<Happened>,
     projects: HashMap<String, String>,
     work: Vec<Work>,
@@ -661,6 +783,7 @@ impl View {
             all: false,
             clock: now,
             runs: vec![],
+            needs: vec![],
             happened: vec![],
             projects: HashMap::new(),
             work: vec![],
@@ -700,6 +823,13 @@ impl View {
                 // at work first, then the newest
                 runs.sort_by(|a, b| b.running().cmp(&a.running()).then(b.started.cmp(&a.started)));
                 self.runs = runs;
+            }
+            Feed::Needs => {
+                let posts = list(&answer["items"]).iter().map(|i| Need::from_item(i, &answer["linked"]));
+                let records = list(&answer["records"]).iter().map(|r| Need::from_record(r, &answer["linked"]));
+                let mut needs: Vec<Need> = posts.chain(records).collect();
+                needs.sort_by_key(|n| std::cmp::Reverse(n.at.as_deref().and_then(epoch)));
+                self.needs = needs;
             }
             Feed::Activity => {
                 if answer["fresh"] == true {
@@ -811,13 +941,13 @@ impl View {
                 let doing = match session {
                     Some(s) if s.state == "working" => Doing::Running,
                     Some(_) => Doing::Resident,
-                    None if seen.is_some_and(|s| s.working) => Doing::Running,
+                    None if self.at_work(&a.handle) => Doing::Running,
                     None if a.wakes => Doing::Wakes,
                     None => return None,
                 };
                 let machine = m.map_or_else(|| a.machine.clone(), |m| m.name.clone());
                 let uses = m.and_then(|m| m.memory_of(&a.handle));
-                Some(Row { handle: a.handle.clone(), machine, doing, session, seen, uses })
+                Some(Row { handle: a.handle.clone(), machine, doing, session, seen, run: self.run_of(&a.handle), uses })
             })
             .collect();
         for m in &self.machines {
@@ -828,12 +958,28 @@ impl View {
                     doing: if s.state == "working" { Doing::Running } else { Doing::Resident },
                     session: Some(s),
                     seen: self.seen.get(&s.handle),
+                    run: self.run_of(&s.handle),
                     uses: m.memory_of(&s.handle),
                 });
             }
         }
         all.sort_by(|a, b| (a.doing, &a.handle, &a.machine).cmp(&(b.doing, &b.handle, &b.machine)));
         all
+    }
+
+    /// The run an agent is in now, as the Runs feed last read it.
+    fn run_of(&self, handle: &str) -> Option<&Run> {
+        self.runs.iter().find(|r| r.running() && r.agent == handle)
+    }
+
+    /// Whether an agent with no session is at work: in a run, once the Runs feed has answered, else as core's presence
+    /// says. Presence stays a few minutes after a run ends and lags one starting, so Agents said 13 running while Runs
+    /// said 8 at work (pt14nix's pass on nixos, PT-17).
+    fn at_work(&self, handle: &str) -> bool {
+        match self.answered.contains(&Feed::Runs) {
+            true => self.run_of(handle).is_some(),
+            false => self.seen.get(handle).is_some_and(|s| s.working),
+        }
     }
 
     /// The agents the screens list: [`View::every_row`], the quiet ones left out unless `a` shows all.
@@ -902,6 +1048,7 @@ impl View {
             Screen::Agents => self.rows().len(),
             Screen::Chat => self.talks().len(),
             Screen::Runs => self.runs.len(),
+            Screen::Needs => self.needs.len(),
             Screen::Activity => self.happened.len(),
             Screen::Projects => self.open_projects().len(),
             _ => 0,
@@ -916,6 +1063,7 @@ impl View {
             Screen::Agents => self.rows().get(self.picked).map(|r| format!("@{}@{}", r.handle, r.machine)),
             Screen::Chat => self.talks().get(self.picked).map(talk_key),
             Screen::Runs => self.runs.get(self.picked).map(|r| r.id.clone()),
+            Screen::Needs => self.needs.get(self.picked).map(|n| n.id.clone()),
             Screen::Activity => self.happened.get(self.picked).map(|h| h.id.clone()),
             Screen::Projects => self.open_projects().get(self.picked).map(|p| p.0.to_string()),
             _ => None,
@@ -929,6 +1077,7 @@ impl View {
             Screen::Agents => self.rows().iter().position(|r| format!("@{}@{}", r.handle, r.machine) == k),
             Screen::Chat => self.talks().iter().position(|t| talk_key(t) == k),
             Screen::Runs => self.runs.iter().position(|r| r.id == k),
+            Screen::Needs => self.needs.iter().position(|n| n.id == k),
             Screen::Activity => self.happened.iter().position(|h| h.id == k),
             Screen::Projects => self.open_projects().iter().position(|p| p.0 == k),
             _ => None,
@@ -994,13 +1143,10 @@ impl View {
             Screen::Agents => self.agents(f, body),
             Screen::Chat => self.chat(f, body),
             Screen::Runs => self.runs(f, body),
+            Screen::Needs => self.needs(f, body),
             Screen::Activity => self.activity(f, body),
             Screen::Projects => self.projects(f, body),
             Screen::Machines => self.machines(f, body),
-            other => {
-                let (shows, waits) = other.later().unwrap_or(("", ""));
-                later_box(f, body, other.name(), shows, waits)
-            }
         }
         self.bottom(f, bottom);
         if self.keys {
@@ -1049,13 +1195,13 @@ impl View {
         let now = (self.clock)();
         let lines: Vec<Line> = rows.iter().map(|r| row_line(r, now)).chain(self.fold_line()).collect();
         f.render_widget(Paragraph::new(lines).block(boxed(&self.agents_title(&rows))), agents);
-        let (_, waits) = Screen::Needs.later().unwrap_or(("", ""));
-        let text = Paragraph::new(Line::from(waits).style(Style::new().fg(Color::DarkGray)))
-            .wrap(Wrap { trim: true })
-            .block(boxed(Screen::Needs.name()));
-        f.render_widget(text, needs);
-        // the runs at work, what each is doing; then what happened, newest first
+        // what waits on you, newest first; the runs at work, what each is doing; then what happened, newest first
         let dim = Style::new().fg(Color::DarkGray);
+        let mut lines: Vec<Line> = self.needs.iter().map(|n| need_line(n, now)).collect();
+        if lines.is_empty() {
+            lines.push(Line::from(self.feed_line(Feed::Needs, "Nothing waits on you.")).style(dim));
+        }
+        f.render_widget(Paragraph::new(lines).block(boxed(&self.needs_title())), needs);
         let at_work: Vec<&Run> = self.runs.iter().filter(|r| r.running()).collect();
         let mut lines: Vec<Line> = at_work
             .iter()
@@ -1144,7 +1290,43 @@ impl View {
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
     }
 
-    /// Everything that happened that the machine may see, newest first: posts, threads, tasks and the rest (PT-6).
+    /// "Needs you · 3", and why it couldn't be read again when it shows what it read before.
+    fn needs_title(&self) -> String {
+        let title = format!("{} · {}", Screen::Needs.name(), self.needs.len());
+        match self.feed_news.get(&Feed::Needs) {
+            Some(e) if !self.needs.is_empty() => format!("{title} · {}", one_line(e)),
+            _ => title,
+        }
+    }
+
+    /// What waits on you, newest first: decisions, questions and requests for you, runs your posts woke that are
+    /// stuck, and what agents and workflows raised for you; the picked one's words whole beside them (PT-6).
+    fn needs(&self, f: &mut Frame, area: Rect) {
+        let [left, right] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(area);
+        let now = (self.clock)();
+        let dim = Style::new().fg(Color::DarkGray);
+        let mut items: Vec<ListItem> = self.needs.iter().map(|n| ListItem::new(need_line(n, now))).collect();
+        if items.is_empty() {
+            items.push(ListItem::new(Line::from(self.feed_line(Feed::Needs, "Nothing waits on you.")).style(dim)));
+        }
+        picked_list(f, left, &self.needs_title(), items, (!self.needs.is_empty()).then_some(self.picked));
+        let mut lines = vec![];
+        if let Some(n) = self.needs.get(self.picked) {
+            lines.push(Line::from(vec![
+                Span::styled(cap(&n.kind), need_style(&n.kind).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("  {}", n.id), dim),
+            ]));
+            lines.push(Line::from(n.what.trim_start().to_string()));
+            let when = n.at.as_deref().and_then(epoch).map(|t| day_and_time(t, now));
+            lines.push(Line::from(format!("At {}.", when.unwrap_or_else(|| "?".into()))).style(dim));
+            lines.push(Line::from(""));
+            lines.extend(n.full.lines().take(16).map(|l| Line::from(l.to_string())));
+        }
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
+    }
+
+    /// Everything that happened that you may see, newest first, your DMs too: posts, threads, tasks and the rest
+    /// (PT-6), read as this machine's owner.
     fn activity(&self, f: &mut Frame, area: Rect) {
         let mut items: Vec<ListItem> = self.happened.iter().map(|h| ListItem::new(happened_line(h))).collect();
         if items.is_empty() {
@@ -1430,6 +1612,29 @@ fn happened_line(h: &Happened) -> Line<'static> {
     Line::from(spans)
 }
 
+/// A need's kind's colour: red for what failed or stopped, grey for what's done, else yellow.
+fn need_style(kind: &str) -> Style {
+    match kind {
+        "failed" | "stuck" | "offline" => Style::new().fg(Color::Red),
+        "done" | "working" => Style::new().fg(Color::DarkGray),
+        _ => Style::new().fg(Color::Yellow),
+    }
+}
+
+/// Its day or time, its kind, who and where: its words, something waiting on you.
+fn need_line(n: &Need, now: i64) -> Line<'static> {
+    let when = n.at.as_deref().and_then(epoch).map(|t| day_or_time(t, now)).unwrap_or_else(|| "?".into());
+    let mut spans = vec![
+        Span::styled(format!("{when:<6} "), Style::new().fg(Color::DarkGray)),
+        Span::styled(format!("{:<9}", n.kind), need_style(&n.kind)),
+        Span::styled(n.what.clone(), Style::new().fg(Color::Gray)),
+    ];
+    if !n.words.is_empty() {
+        spans.push(Span::raw(format!(": {}", n.words)));
+    }
+    Line::from(spans)
+}
+
 /// How long a run has gone on, or went on: "45 s", "12 min", "2 h 5 min".
 fn took(started: Option<&str>, finished: Option<&str>, now: i64) -> String {
     let (Some(from), to) = (started.and_then(epoch), finished.and_then(epoch).unwrap_or(now)) else {
@@ -1496,12 +1701,28 @@ fn day_or_time(t: i64, now: i64) -> String {
     }
 }
 
+/// A time as HH:MM when it's today here, else its day and time: "31 Oct, 18:27". Today's said its time twice, "At
+/// 18:19, 18:19." (pt14nix's pass on nixos, PT-17).
+fn day_and_time(t: i64, now: i64) -> String {
+    match day_or_time(t, now) {
+        day if day == hhmm(t) => day,
+        day => format!("{day}, {}", hhmm(t)),
+    }
+}
+
 /// A time's day here: its year, month (0 for January) and day of the month.
+#[cfg(unix)]
 fn local_day(t: i64) -> Option<(i32, i32, i32)> {
     let t = t as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which lives for the call
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some((tm.tm_year, tm.tm_mon, tm.tm_mday))
+}
+
+/// Windows: the local clock isn't read yet (MB-358), as when it can't be.
+#[cfg(windows)]
+fn local_day(_t: i64) -> Option<(i32, i32, i32)> {
+    None
 }
 
 /// A word with its first letter a capital, to start a sentence.
@@ -1528,15 +1749,6 @@ fn local_line(l: &Local) -> Line<'static> {
 /// When a session or its state began (unix seconds), as HH:MM here.
 fn since(t: Option<f64>) -> String {
     t.map(|t| hhmm(t as i64)).unwrap_or_else(|| "?".into())
-}
-
-fn later_box(f: &mut Frame, area: Rect, title: &str, shows: &str, waits: &str) {
-    let lines = vec![
-        Line::from(shows.to_string()),
-        Line::from(""),
-        Line::from(waits.to_string()).style(Style::new().fg(Color::DarkGray)),
-    ];
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed(title)), area);
 }
 
 /// The keys, over the screen.
@@ -1655,7 +1867,9 @@ fn follow_board(tx: mpsc::Sender<(Feed, Result<Value, String>)>, on: Arc<AtomicU
                 }});
                 match feed {
                     Feed::Runs => runs_now(&core, &ws),
-                    Feed::Activity => happened_since(&core, &ws, &mut cursor),
+                    // yours, read as this machine's owner with no card (James, thread 4555 [28663])
+                    Feed::Needs => needs_now(&core.reading_as_owner(), &ws),
+                    Feed::Activity => happened_since(&core.reading_as_owner(), &ws, &mut cursor),
                     Feed::Projects => open_work(&core, &ws),
                 }
             })();
@@ -1689,6 +1903,14 @@ fn runs_now(core: &api::Core, ws: &Value) -> Result<Value> {
     Ok(
         json!({"active": active["runs"], "recent": recent["runs"], "linked": merged(&active["linked"], &recent["linked"])}),
     )
+}
+
+/// What waits on this machine's owner, as `owner` reads it: their Needs you's posts, and the records raised for them.
+fn needs_now(owner: &api::Core, ws: &Value) -> Result<Value> {
+    let items = super::typed::call(owner, "NeedsYouService.ListNeedsYou", json!({"workspace": ws}))?;
+    let records = super::typed::call(owner, "NeedsYouService.ListNeedRecords", json!({"workspace": ws}))?;
+    Ok(json!({"items": items["items"], "records": records["needRecords"],
+              "linked": merged(&items["linked"], &records["linked"])}))
 }
 
 /// What happened since Activity's cursor, without the [`NOISE`]. With no cursor, or one left for a minute (its screen
@@ -1827,11 +2049,18 @@ fn for_session(keys: String, paste: bool) -> String {
 }
 
 /// Whether a key is waiting on this terminal, within `wait`.
+#[cfg(unix)]
 fn readable(wait: Duration) -> bool {
     let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
     // SAFETY: poll reads and writes only the one pollfd it's given, for at most `wait`
     let n = unsafe { libc::poll(&mut fd, 1, wait.as_millis().min(i32::MAX as u128) as libc::c_int) };
     n > 0 && fd.revents & (libc::POLLIN | libc::POLLHUP) != 0
+}
+
+/// Windows: keys aren't read this way yet (MB-358), so none is waiting.
+#[cfg(windows)]
+fn readable(_wait: Duration) -> bool {
+    false
 }
 
 /// The rows a terminal `height` high shows of a session's screen: all of it, or its bottom (where its prompt is).
@@ -1847,6 +2076,7 @@ fn window(rows: Vec<String>, height: u16) -> Vec<String> {
 /// A session on this machine open here, live, till Ctrl-] then . or its end: its screen drawn as the node keeps it,
 /// and every key typed into it as it is, as the apps' session terminals do (terminals.rs), with nothing going to
 /// core (PT-12). What to say back in the view: why it closed.
+#[cfg(unix)]
 fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
     use super::attach::{Escapes, Typed};
     use crate::terminals::{repaint, rows_of, take_utf8};
@@ -1942,6 +2172,12 @@ fn live(node: &Path, pane: &str, who: &str) -> Result<String, String> {
     why
 }
 
+/// Windows: a session's screen comes through its terminal, and terminals aren't there yet (MB-358).
+#[cfg(windows)]
+fn live(_node: &Path, _pane: &str, who: &str) -> Result<String, String> {
+    Err(format!("{who}: {}", crate::compat::not_yet("terminals")))
+}
+
 /// The line an open session's last row shows for a moment: how to get back, and that it's cut to fit when this
 /// terminal is smaller than the session's (`theirs`: its columns and rows; `size`: this one's).
 fn hint_for(who: &str, theirs: (u64, u64), size: (u16, u16)) -> String {
@@ -2000,6 +2236,7 @@ pub fn run() -> Result<()> {
     ran
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2121,15 +2358,106 @@ mod tests {
         assert!(has(&lines, "Uses 2.1 GB."), "the picked agent's memory");
     }
 
+    /// ListNeedsYou's and ListNeedRecords' answers, as [`needs_now`] gives them: a decision pm-cli put to you in
+    /// #pm-cli, loupe's question in a DM, and a record raised about shipwright, blocked on you.
+    fn needs() -> Value {
+        let post = |id: &str, thread: &str, author: &str, at: &str, blocks: &[&str]| {
+            let blocks: Vec<Value> = blocks.iter().map(|b| json!({"text": {"markdown": b}})).collect();
+            json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_1", "name": author}, "createdAt": at,
+                   "blocks": blocks})
+        };
+        json!({
+            "items": [
+                {"kind": "KIND_DECISION", "post": post("post_28200", "thr_4555", "pm-cli", "2026-10-30T12:01:51Z",
+                                                        &["Which do you want?", "My pick is the first."])},
+                {"kind": "KIND_QUESTION", "post": post("post_28700", "thr_9001", "loupe", "2026-10-31T02:10:00Z",
+                                                        &["Can I install the Mac build now?"])},
+            ],
+            "records": [{"id": "deploy/creds", "state": "STATE_BLOCKED", "title": "Deploy waits on your key",
+                         "msg": "Run /deploy add in the app.", "updatedAt": "2026-10-31T01:00:00Z",
+                         "agent": {"id": "mem_30"}, "version": 3}],
+            "linked": {
+                "threads": [{"id": "thr_4555", "title": "Feedback", "channel": {"id": "ch_7"}},
+                            {"id": "thr_9001", "title": "Mac build", "channel": {"id": "ch_99"}}],
+                "channels": [{"id": "ch_7", "kind": "KIND_CHANNEL", "name": "pm-cli"}, {"id": "ch_99", "kind": "KIND_DM"}],
+                "members": [{"id": "mem_30", "name": "shipwright"}],
+            },
+        })
+    }
+
+    /// James, thread 4555 [28663]: "Machine reads them, no card". Needs you lists what waits on you, newest first,
+    /// a DM's question as one, and the picked one's words whole; Overview has them in a box.
     #[test]
-    fn screens_that_need_more_say_what_they_wait_on() {
+    fn needs_you_lists_what_waits_on_you_newest_first() {
         let mut v = view();
         v.took(Ok(nodes()), "14:03");
+        assert!(has(&drawn(&v), "asking…"), "before core answers");
+        v.took_feed(Feed::Needs, Ok(needs()));
+        assert!(has(&drawn(&v), "Needs you · 3"), "Overview's box: {:#?}", drawn(&v));
         for _ in 0..4 {
             v.key(key(KeyCode::Tab));
         }
         assert_eq!(v.screen(), Screen::Needs);
-        assert!(has(&drawn(&v), "Yours alone"));
+        let lines = drawn_at(&v, 200, 30);
+        let at = |what: &str| lines.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("{what}: {lines:#?}"));
+        assert!(at("question @loupe in a DM › Mac build: Can I install") < at("blocked  @shipwright Deploy waits"));
+        assert!(at("blocked  @shipwright Deploy waits on your key: Run /deploy add") < at("decision @pm-cli in #pm-cli"));
+        assert!(has(&lines, "Question  post_28700"), "the picked one beside the list: {lines:#?}");
+        assert!(!has(&lines, "My pick is the first."), "a decision's later blocks only when it's picked");
+        v.key(key(KeyCode::Down));
+        v.key(key(KeyCode::Down));
+        let lines = drawn_at(&v, 200, 30);
+        assert!(has(&lines, "Decision  post_28200") && has(&lines, "My pick is the first."), "{lines:#?}");
+    }
+
+    #[test]
+    fn needs_you_says_when_nothing_waits_or_why_it_cant_be_read() {
+        let mut v = view();
+        v.took(Ok(nodes()), "14:03");
+        v.took_feed(Feed::Needs, Ok(json!({"items": [], "records": [], "linked": {}})));
+        assert!(has(&drawn(&v), "Nothing waits on you."));
+        v.took_feed(Feed::Needs, Ok(needs()));
+        v.took_feed(Feed::Needs, Err("server: a node reads as its owner only on Needs you and events".into()));
+        let lines = drawn_at(&v, 200, 30);
+        assert!(has(&lines, "Needs you · 3 · server: a node reads"), "what it read stays, and why: {lines:#?}");
+    }
+
+    /// pt14nix's pass on nixos (PT-17): today's item said its time twice, "At 18:19, 18:19."; an older one says its day
+    /// and time.
+    #[test]
+    fn needs_you_says_a_time_today_once_and_an_older_ones_day() {
+        let detail = |clock: fn() -> i64| {
+            let mut v = view();
+            v.clock = clock;
+            v.took(Ok(nodes()), "14:03");
+            v.took_feed(Feed::Needs, Ok(needs()));
+            for _ in 0..4 {
+                v.key(key(KeyCode::Tab));
+            }
+            // the decision, the oldest: last
+            v.key(key(KeyCode::Down));
+            v.key(key(KeyCode::Down));
+            let lines = drawn_at(&v, 200, 30);
+            assert!(has(&lines, "Decision  post_28200"), "{lines:#?}");
+            lines.into_iter().find(|l| l.contains("At ")).unwrap_or_default()
+        };
+        let t = epoch("2026-10-30T12:01:51Z").unwrap();
+        let today = detail(|| epoch("2026-10-30T12:02:51Z").unwrap_or(0));
+        assert!(today.contains(&format!("At {}.", hhmm(t))), "{today}");
+        let older = detail(|| epoch("2026-11-02T12:02:51Z").unwrap_or(0));
+        assert!(older.contains(&format!("At {}, {}.", day_or_time(t, t + 3 * 86_400), hhmm(t))), "{older}");
+    }
+
+    /// Your DMs come into Activity, read as this machine's owner: one says it's in a DM.
+    #[test]
+    fn activity_says_a_dm_is_one() {
+        let e = json!({"id": "evt_9", "time": "2026-10-31T02:00:00Z", "channel": {"id": "ch_99"},
+                       "thread": {"id": "thr_9001"},
+                       "postCreated": {"post": {"author": {"name": "loupe"}, "blocks": [{"text": {"markdown": "Installed."}}]}}});
+        let linked = json!({"threads": [{"id": "thr_9001", "title": "Mac build"}],
+                            "channels": [{"id": "ch_99", "kind": "KIND_DM", "name": "dm-2-290"}]});
+        let h = Happened::from(&e, &linked);
+        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe in a DM › Mac build", "Installed."));
     }
 
     /// James, thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to
@@ -2140,7 +2468,11 @@ mod tests {
         v.took(Ok(board()), "12:00");
         for _ in SCREENS {
             let lines = drawn(&v);
-            assert!(!has(&lines, "Comes once core") && !has(&lines, "PT-3"), "{:?}: {lines:#?}", v.screen());
+            assert!(
+                !has(&lines, "Comes once core") && !has(&lines, "PT-3") && !has(&lines, "Yours alone"),
+                "{:?}: {lines:#?}",
+                v.screen()
+            );
             v.key(key(KeyCode::Tab));
         }
     }
@@ -2206,7 +2538,7 @@ mod tests {
         let events: Vec<Value> = ids
             .iter()
             .map(|(n, what)| match *what {
-                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_19", "name": "pm-cli"},
+                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_19"},
                     "thread": {"id": "thr_4555"}, "postCreated": {"post": {"author": {"id": "mem_2", "name": "james"},
                     "blocks": [{"text": {"markdown": "the panels are all waiting\nsince 21 Oct"}}]}}}),
                 "task" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:40:00Z", "itemCreated": {"task": {"ref": "PT-14",
@@ -2218,10 +2550,12 @@ mod tests {
                     "extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}}),
                 "installed" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:44:00Z", "extensionUpdated": {
                     "extension": {"id": "tuis"}, "change": "CHANGE_INSTALLED", "by": {"id": "mem_2", "name": "james"}}}),
-                _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"handle": "x"}}}),
+                _ => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:41:00Z", "memberCreated": {"member": {"id": "mem_40"},
+                    "now": {"id": "mem_40", "kind": "KIND_AGENT", "handle": "pt14nix", "name": "pt14nix"}}}),
             })
             .collect();
-        json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}]}})
+        json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}],
+                                                              "channels": [{"id": "ch_19", "kind": "KIND_CHANNEL", "name": "pm-cli"}]}})
     }
 
     #[test]
@@ -2243,7 +2577,7 @@ mod tests {
         v.took_feed(Feed::Activity, Ok(events(false, &[(3, "member")])));
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
-        assert!(at("member created") < at("PT-14"), "{lines:#?}");
+        assert!(at("@pt14nix joined") < at("PT-14"), "{lines:#?}");
         assert_eq!(v.happened[v.picked].id, "evt_1");
         // started again (it wasn't showing for a while): what was shown goes
         v.took_feed(Feed::Activity, Ok(events(true, &[(9, "member")])));
@@ -2264,6 +2598,52 @@ mod tests {
         assert!(has(&lines, "tuis installed by @james"), "{lines:#?}");
         assert!(!has(&lines, "rota") && !has(&lines, "extension updated"), "{lines:#?}");
         assert_eq!(v.happened.len(), 2);
+    }
+
+    /// pt14nix's pass on nixos (PT-17): "agent updated", "member created", "member updated" and "needs you changed"
+    /// named nobody. Each names who or what it's about, or is left out.
+    #[test]
+    fn activity_names_who_or_what_each_line_is_about_or_leaves_it_out() {
+        let linked = json!({"threads": [{"id": "thr_4555", "title": "Feedback"}],
+                            "channels": [{"id": "ch_19", "kind": "KIND_CHANNEL", "name": "pm-cli"}],
+                            "members": [{"id": "mem_41", "kind": "KIND_AGENT", "handle": "ownerreads", "name": "Owner reads"}]});
+        let line = |kind: &str, payload: Value, place: bool| {
+            let mut e = json!({"id": "evt_1", "time": "2026-10-31T17:20:00Z"});
+            if place {
+                e["channel"] = json!({"id": "ch_19"});
+                e["thread"] = json!({"id": "thr_4555"});
+            }
+            e[kind] = payload;
+            let h = Happened::from(&e, &linked);
+            match h.words.as_str() {
+                "" => h.what,
+                words => format!("{}: {words}", h.what),
+            }
+        };
+        let joined = json!({"member": {"id": "mem_40"}, "now": {"id": "mem_40", "handle": "pt14nix"}});
+        assert_eq!(line("memberCreated", joined, false), "@pt14nix joined");
+        let cairn = json!({"member": {"id": "mem_9"}, "now": {"id": "mem_9", "handle": "cairn", "name": "Cairn"}});
+        assert_eq!(line("memberUpdated", cairn, false), "@cairn's profile changed");
+        // taken away: no longer listed, its handle from the answer's `linked`
+        assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_41"}}), false), "@ownerreads left");
+        let agent = json!({"agent": {"id": "mem_7", "handle": "loupe", "name": "Loupe", "resident": true}});
+        assert_eq!(line("agentUpdated", agent, false), "@loupe's settings changed");
+        let project = json!({"project": {"key": "SGTM", "work": {"title": "How-to shorts"}}, "projects": []});
+        assert_eq!(line("projectArchived", project, false), "SGTM archived: How-to shorts");
+        // where it happened names it
+        assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "post deleted in #pm-cli › Feedback");
+        // nobody and nowhere: left out
+        assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_99"}}), false), "");
+        assert_eq!(line("needsYouChanged", json!({"items": [{"kind": "KIND_DECISION"}], "records": []}), false), "");
+        assert_eq!(line("approvalCreated", json!({"approval": {"id": "appr_1"}}), false), "");
+        // and the Needs feed's own signal isn't asked for at all
+        assert!(NOISE.contains(&"needs_you_changed"));
+        let mut v = view();
+        let mut page = events(true, &[(1, "post"), (2, "member")]);
+        let needs = json!({"id": "evt_3", "time": "2026-10-30T10:45:00Z", "needsYouChanged": {"items": []}});
+        page["events"].as_array_mut().unwrap().push(needs);
+        v.took_feed(Feed::Activity, Ok(page));
+        assert_eq!(v.happened.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["evt_2", "evt_1"]);
     }
 
     #[test]
@@ -2303,7 +2683,8 @@ mod tests {
     #[test]
     fn each_feed_is_asked_only_on_its_screens() {
         let on = |feed: Feed| SCREENS.map(|s| feed.on(s));
-        assert_eq!(on(Feed::Runs), [true, false, false, true, false, false, false, false]);
+        assert_eq!(on(Feed::Runs), [true, true, true, true, false, false, false, false]);
+        assert_eq!(on(Feed::Needs), [true, false, false, false, true, false, false, false]);
         assert_eq!(on(Feed::Activity), [true, false, false, false, false, false, true, false]);
         assert_eq!(on(Feed::Projects), [false, false, false, false, false, true, false, false]);
         assert_eq!(took(Some("2026-10-30T10:00:00Z"), Some("2026-10-30T12:05:00Z"), 0), "2 h 5 min");
@@ -2507,6 +2888,73 @@ mod tests {
         assert!(has(&lines, "@loupe") && !has(&lines, "@agentgone") && has(&lines, "+1 quiet"), "{lines:#?}");
     }
 
+    /// Cairn, thread 4555 [28759]: a running agent with no session showed ListAvailable's last active (`running 01:32`
+    /// for a run from 03:52), which a run starting doesn't move. It says when its run began, once the runs are read.
+    #[test]
+    fn a_running_agent_says_when_its_run_began() {
+        let mut v = view();
+        let mut b = board();
+        b["available"][1]["lastActiveAt"] = json!("2026-10-29T17:32:00Z");
+        v.took(Ok(b), "10:38");
+        let now = (v.clock)();
+        let at = |t: &str| day_or_time(epoch(t).unwrap(), now);
+        let macnet = |v: &View| drawn(v).into_iter().find(|l| l.contains("@macnet")).unwrap_or_default();
+        assert!(macnet(&v).contains(&format!("running  {}", at("2026-10-29T17:32:00Z"))), "before the runs");
+        v.took_feed(Feed::Runs, Ok(runs()));
+        let line = macnet(&v);
+        assert!(line.contains(&format!("running  {}", at("2026-10-30T10:20:00Z"))), "{line}");
+        v.key(key(KeyCode::Tab));
+        for _ in 0..20 {
+            let i = v.rows().iter().position(|r| r.handle == "macnet").unwrap();
+            if v.picked == i {
+                break;
+            }
+            v.key(key(KeyCode::Char(if v.picked < i { 'j' } else { 'k' })));
+        }
+        let lines = drawn_at(&v, 200, 40);
+        assert!(has(&lines, &format!("Running since {} on mac-m4", at("2026-10-30T10:20:00Z"))), "{lines:#?}");
+    }
+
+    /// pt14nix's pass on nixos (PT-17): Agents said 13 running while Runs said 8 at work. Core's presence stays a few
+    /// minutes after a run ends and lags one starting: once the runs are read, an agent with no session is running
+    /// when it's in one, so the two agree.
+    #[test]
+    fn agents_run_as_the_runs_feed_says_once_its_read() {
+        let mut v = view();
+        let mut b = board();
+        // @editor's run ended at 10:34, and presence still says it's at work
+        b["available"][2]["status"] = json!("STATUS_WORKING");
+        v.took(Ok(b), "10:38");
+        let title = |v: &View| drawn(v).into_iter().find(|l| l.contains("Agents · ")).unwrap_or_default();
+        assert!(title(&v).contains("Agents · 3/6 running"), "before the runs, presence: {}", title(&v));
+        // @airsetup's run began, and presence hasn't caught up; @loupe's session is at work in its run
+        let mut runs = runs();
+        let run = |id: &str, agent: &str| {
+            json!({"id": id, "agent": {"id": "mem_1", "name": agent}, "state": "STATE_RUNNING",
+                   "channel": {"id": "ch_5", "name": "board-eng"}, "startedAt": "2026-10-30T10:39:00Z"})
+        };
+        for r in [run("run_4", "airsetup"), run("run_5", "loupe")] {
+            runs["active"].as_array_mut().unwrap().push(r.clone());
+            runs["recent"].as_array_mut().unwrap().insert(0, r);
+        }
+        v.took_feed(Feed::Runs, Ok(runs));
+        let lines = drawn(&v);
+        assert!(has(&lines, "Runs · 3 at work") && title(&v).contains("Agents · 3/6 running"), "{lines:#?}");
+        v.key(key(KeyCode::Tab));
+        // the list's half of the line: its handle, then the word
+        let word = |v: &View, h: &str| {
+            let lines = drawn(v);
+            let line = lines.iter().find(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
+            line.chars().take(45).collect::<String>().split_whitespace().nth(1).unwrap_or("").to_string()
+        };
+        let words = ["@loupe", "@macnet", "@airsetup", "@editor"].map(|h| word(&v, h));
+        assert_eq!(words, ["working", "running", "running", "wakes"]);
+        // a failed ask keeps what the runs said
+        v.took_feed(Feed::Runs, Err("server: too slow".into()));
+        assert_eq!(word(&v, "@editor"), "wakes");
+        assert!(title(&v).contains("Agents · 3/6 running"), "{}", title(&v));
+    }
+
     /// Shipwright's review ([28142]): ListAvailable takes core 4–5 s, so it's asked only while a screen shows the
     /// agents, and at most every 30 s, answered or not.
     #[test]
@@ -2642,6 +3090,9 @@ mod tests {
         assert_eq!(day_or_time(t, t + 60), hhmm(t));
         let then = day_or_time(t, t + 3 * 86_400);
         assert!(then.ends_with(" Oct") && !then.contains(':'), "{then}");
+        // with its time: once today (PT-17)
+        assert_eq!(day_and_time(t, t + 60), hhmm(t));
+        assert_eq!(day_and_time(t, t + 3 * 86_400), format!("{then}, {}", hhmm(t)));
     }
 
     /// A node slower than the read timeout to answer `session.keys` gets them once, never again (pm-cli's review,

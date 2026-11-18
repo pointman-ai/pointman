@@ -148,7 +148,7 @@ def _agents_with(c: sqlite3.Connection, w: Workspace) -> dict[str, list[str]]:
 
 
 def _github(request: Request, c: sqlite3.Connection, w: Workspace, m, half=None,
-            nodes: list | None = None, could_add: list | None = None) -> WorkspaceExtensionOut:
+            nodes: list | None = None, could_add: list | None = None, scope=None) -> WorkspaceExtensionOut:
     """GitHub: connected to core or not, which repos the workspace's channels follow, and the App. Its
     machine half (the `github` extension from its own repo: gh, sign-in, the viewer), where a node runs it,
     is the same entry: its nodes, and what it adds there."""
@@ -168,7 +168,7 @@ def _github(request: Request, c: sqlite3.Connection, w: Workspace, m, half=None,
         added = sorted(set(added) | set(adds(half)), key=ADDS_ORDER.index)
     return WorkspaceExtensionOut(
         **base, runs_in="core", adds=added, nodes=nodes or [], could_add=could_add or [],
-        scope=ext_scope.scope(c, w.id, "github") if half is not None else "all",
+        scope=(scope or functools.partial(ext_scope.scope, c, w.id))("github") if half is not None else "all",
         state="ready" if connected else "needs_sign_in",
         sign_in=ExtensionSignInStateOut(per="workspace", signed_in=connected),
         detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
@@ -191,6 +191,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
     agents = functools.cache(lambda: _agents_with(c, w))
     you = functools.cache(lambda: oauth.person_of(c, p.member_id))
     detected = functools.cache(lambda: {pn["info"].get("hostname"): pn["info"].get("detected") or [] for pn in pns()})
+    scopes = functools.cache(lambda: ext_scope.scopes(c, w.id))
     out = []
     halves = {}
     for i, (m, source) in extension_releases.manifests(registry, c, workspace_id=w.id).items():
@@ -226,7 +227,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         out.append(WorkspaceExtensionOut(
             **base, kind="behaviour" if m.guidance_only else "client" if m.client is not None
             else "profile" if m.agent is not None else "extension",
-            scope=ext_scope.scope(c, w.id, i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
+            scope=scopes()(i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
             could_add=sorted({h for h, ids in detected().items() if i in ids} - running - {None}),
             agents=agents().get(i, []) if m.guidance_only or m.agent is not None else [],
@@ -242,7 +243,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         nodes = on().get("github", []) if half else []
         running = {n.machine for n in nodes if n.state == "running"}
         could = sorted({h for h, ids in detected().items() if "github" in ids} - running - {None}) if half else []
-        out.append(_github(request, c, w, services.get("github"), half, nodes, could))
+        out.append(_github(request, c, w, services.get("github"), half, nodes, could, scope=lambda i: scopes()(i)))
     return out + [mcp_out(c, s, you()) for s in mcp_servers.listing(c, w.id) if wanted(s["name"])]
 
 
@@ -665,7 +666,8 @@ def _account_sign_in(c, w: Workspace, p, ext: str, body: ExtensionSignInStart) -
                                         "has somewhere to be sealed")
     try:
         with core_db.transaction(c):
-            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]))
+            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]),
+                                 body.start)
     except sign_ins.SignInError as e:
         raise sign_in_error(e) from None
     return sign_in_out(c, sign_ins.row(c, sid))

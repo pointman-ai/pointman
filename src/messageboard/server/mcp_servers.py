@@ -26,7 +26,7 @@ import re
 from urllib.parse import urlsplit
 
 from ..typed import jobparams
-from . import board, db, ext_scope, names, sessions, vault
+from . import agent_registry, db, ext_scope, names, sessions, vault
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")      # oauth.<name>.<handle> stays a vault item's name
 BOARD = ("pointman", "message-board")
@@ -192,11 +192,12 @@ def get(conn, workspace_id: int, name: str) -> dict:
 
 
 def agents_of(conn, workspace_id: int) -> dict[str, str | None]:
-    """The workspace's agents (not sessions' members, nor despawned ones), by handle: the machine each runs on."""
+    """The workspace's agents (the registry's, agent_registry.IN_REGISTRY; not despawned ones), by handle: the machine
+    each runs on."""
     return {r["handle"]: r["machine"] for r in conn.execute(
         f"""SELECT m.handle, {names.machine_named('s.machine_id')} FROM members m JOIN workspace_members w ON w.member_id = m.id
            LEFT JOIN agent_settings s ON s.member_id = m.id
-           WHERE w.workspace_id = ? AND m.kind = 'agent' AND m.session_id IS NULL AND m.despawned_at IS NULL
+           WHERE w.workspace_id = ? AND m.kind = 'agent' AND {agent_registry.IN_REGISTRY} AND m.despawned_at IS NULL
            ORDER BY m.handle""", (workspace_id,))}
 
 

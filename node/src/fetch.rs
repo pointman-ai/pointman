@@ -117,7 +117,6 @@ pub fn write_program(bytes: &[u8], dest: &Path) -> Result<(), String> {
 /// ((its url, the sha-256 it must have)) only when it has it. Nothing is left beside it either way.
 fn write_streamed(mut from: impl Read, dest: &Path, check: Option<(&str, &str)>) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     let dir = dest.parent().ok_or_else(|| format!("{} has no folder", dest.display()))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -142,7 +141,7 @@ fn write_streamed(mut from: impl Read, dest: &Path, check: Option<(&str, &str)>)
             }
         }
         f.sync_all().map_err(|e| format!("writing {}: {e}", new.display()))?;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        crate::compat::set_mode(&new, 0o755).map_err(|e| e.to_string())?;
         std::fs::rename(&new, dest).map_err(|e| format!("moving it to {}: {e}", dest.display()))
     })();
     if written.is_err() {
@@ -239,6 +238,7 @@ pub mod tests {
         assert!(!other.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn one_program_comes_out_of_a_release_s_tar_gz() {
         let d = scratch("one");
@@ -262,6 +262,7 @@ pub mod tests {
         assert!(unpack_file(b"not gzip", "uv", &dest).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_whole_tar_gz_unpacks_stripped_with_its_links_and_never_outside() {
         let d = scratch("all");

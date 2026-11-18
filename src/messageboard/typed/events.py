@@ -265,8 +265,9 @@ class Events:
         from .nodes import node_pb
 
         body.node.id = o.node.id if o.node is not None else encode("node", subject)
-        if o.node is not None:
-            body.now.CopyFrom(node_pb(self.c, o.node))
+        if o.node is not None:     # with its machine's node.toml as last reported (MB-782)
+            ws = decode("workspace", o.workspace) if o.workspace else None
+            body.now.CopyFrom(node_pb(self.c, o.node, workspace_id=ws))
 
     def extension_updated(self, o, body, subject):
         if o.extension is None:
@@ -305,10 +306,13 @@ class Events:
         from .attention import enum, record_pb
         from .posts import posts_pb
 
-        needs = o.needs_you or []
-        posts, _ = posts_pb(self.c, [i.post for i in needs]) if needs else ([], [])   # each its block rows
+        needs, asks = o.needs_you or [], o.asked or []
+        # each its block rows, Needs you's and Asked of you's in one read
+        posts, _ = posts_pb(self.c, [i.post for i in needs + asks]) if needs or asks else ([], [])
         for i, post in zip(needs, posts):
             body.items.add(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post)
+        for i, post in zip(asks, posts[len(needs):]):
+            body.asked.add(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post)
         records = o.needs_records or []
         handles = sorted({r.agent for r in records if r.agent})
         agents = {h: encode("member", n) for h, n in convert.members_by_handle(self.c, handles).items()}

@@ -19,45 +19,15 @@ struct Avatar: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill((member?.color ?? .gray).gradient)
-                .frame(width: size, height: size)
-                .overlay {
-                    if let picture = member?.avatar {
-                        RemoteImage(file: picture, maxPixel: size * 3)
-                            .frame(width: size, height: size)
-                            .clipShape(Circle())
-                    } else if member?.handle == "mac" {
-                        Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
-                            .foregroundStyle(.white)
-                    } else {
-                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-            // An agent's client logo in the star's place (MB-742): its circle while it loads, the star if it can't be had;
-            // the star for an agent with no client. Only a face with a client loads the catalogue (MB-716: a task on
-            // every row's face cost each post).
+            AvatarFace(member: member, size: size)          // brand v2: the shape says person or agent, no star
+            // An agent's client logo (MB-742): its circle while it loads, nothing if it can't be had. Only a face with a
+            // client loads the catalogue (MB-716: a task on every row's face cost each post).
             if let client = ClientAvatarBadge.client(member) {
-                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { star }
+                ClientAvatarBadge(client: client, size: max(9, size * 0.46)) { EmptyView() }
                     .offset(x: size * 0.08, y: size * 0.08)
-            } else if member?.isAgent == true && member?.handle != "mac" {
-                star.offset(x: size * 0.08, y: size * 0.08)
             }
         }
         .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")\(ClientAvatarBadge.client($0).map { ", \($0) client" } ?? "")" } ?? "unknown")
-    }
-
-    /// An agent's star, on a face big enough for it.
-    @ViewBuilder private var star: some View {
-        if size >= 24 {
-            Image(systemName: "sparkles")
-                .font(.system(size: size * 0.28, weight: .bold))
-                .foregroundStyle(Tone.ink)
-                .padding(size * 0.07)
-                .background(Tone.new, in: Circle())      // the theme's: in a sheet Color.accentColor is the system's (graphite)
-                .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-        }
     }
 }
 
@@ -76,33 +46,52 @@ struct MessageText: View {
     /// false while it's folded (PostBody): selecting text that's cut off misbehaved on the Mac
     var selectable = true
 
+    /// the link h/l have ringed in the selected post (MB-682), when it's in these words
+    @Environment(\.postItemRing) private var ring
+
     /// the projects' keys, for task refs: the loaded projects (so posts draw again when they load), else
     /// the ones kept from last time
-    private var taskKeys: Set<String> {
+    @MainActor private static func taskKeys(_ model: AppModel?) -> Set<String> {
         let loaded = model?.projects.projects.compactMap(\.ref) ?? []
         return loaded.isEmpty ? TaskRefs.keys : Set(loaded)
     }
 
     var body: some View {
-        let made = MacTextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                                         uniquingKeysWith: { a, _ in a }),
-                                                      me: model?.me?.handle, here: channel,
-                                                      links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys,
-                                                      posted: postedAt, zone: TimeZone.current.identifier),
-                                          thread: { model?.knownThread($0) })
+        let made = Self.made(text, attachments: attachments, channel: channel, model: model, posted: postedAt)
         let attributed = made.text
+        let ringed = ring.flatMap { r in attributed.runs[\.link].lazy.compactMap { url, _ in url }.first { PostItem.words($0) == r } }
         Group {
             if made.pills {       // GitHub links drawn as pills
-                LivePillText(attributed: attributed, selectable: selectable)
+                LivePillText(attributed: attributed, selectable: selectable, ring: ringed)
             } else if selectable {
-                LinkText.text(attributed).textSelection(.enabled)
+                LinkText.text(attributed, ring: ringed).textSelection(.enabled)
             } else {
-                LinkText.text(attributed)
+                LinkText.text(attributed, ring: ringed)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(LinkCursor(active: made.links))
+        .modifier(ItemRingOverlay(on: ringed != nil))
+    }
+
+    /// `text` as a post draws it (MacTextMemo): its files' names, the threads the app knows, the extensions' link rules and
+    /// the projects' keys from `model`. PostItems reads its links the same way (MB-682).
+    @MainActor static func made(_ text: String, attachments: [Attachment], channel: Int?, model: AppModel?,
+                                posted: Date? = nil) -> (text: AttributedString, pills: Bool, links: Bool) {
+        MacTextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                              uniquingKeysWith: { a, _ in a }),
+                                           me: model?.me?.handle, here: channel,
+                                           links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys(model),
+                                           posted: posted, zone: TimeZone.current.identifier),
+                               thread: { model?.knownThread($0) })
+    }
+
+    /// `text` as a post draws it, its words only (PostItems). `posted`: as PostBody gives the row its post's time, so its
+    /// UTC times are the same links, and the memo the row's entry (cairn, PR 85).
+    @MainActor static func attributed(_ text: String, attachments: [Attachment], channel: Int?, model: AppModel?,
+                                      posted: Date? = nil) -> AttributedString {
+        made(text, attachments: attachments, channel: channel, model: model, posted: posted).text
     }
 
     /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).
@@ -125,6 +114,7 @@ struct MessageText: View {
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
+        LinkColour.mark(&out)                                          // links blue, names not (MB-803)
         return out
     }
 
@@ -163,6 +153,9 @@ enum MacTextMemo {
         /// the post's time and the reader's zone, for its UTC times (MB-690)
         var posted: Date? = nil
         var zone: String = TimeZone.current.identifier
+        /// the theme it was made in (ActiveLook's revision): its links hold that theme's blue (LinkColour), so a switch of
+        /// theme makes it again, not a link left in the last one's (MB-803: Pulse's near-white by Day)
+        var look: Int = ActiveLook.shared.revision
     }
 
     private struct Made {
@@ -234,6 +227,8 @@ struct MessageRow: View {
     var threadTask: String? = nil
     /// the root on top of its own side thread: its menu offers Pin with Side Thread (MB-624)
     var sideRoot = false
+    /// the item h/l have ringed on it, as PostItem.id says it (MB-682): its face, a chip, a file or a link in its words
+    var ring: String? = nil
     @State private var hovering = false
     /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
     @Environment(\.threadArchived) private var archived
@@ -253,9 +248,9 @@ struct MessageRow: View {
     /// Name and time; the ✦ on the face says agent, BOT beside the name robot, and the machine is in the tooltip.
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
+            profileLink { Text(message.author?.name ?? "Someone").font(.headline).tracking(TypeStyle.headline.kern) }
             if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
-            Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+            Text(Fmt.time(message.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                 .help(hovering ? message.date.formatted(date: .complete, time: .shortened) : "")
             if message.editedAt != nil && !message.isDailies {
                 Text("edited").font(.caption2).foregroundStyle(.tertiary)
@@ -280,11 +275,12 @@ struct MessageRow: View {
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
                 profileLink { Avatar(member: message.author, size: 34) }
+                    .itemRing(ring == "author", Circle())
             } else {
                 // a ZStack, not a Group: an empty Group drops its frame, and the words then sat under the face at rest
                 // and jumped 44 pt on hover, moving every row below (MB-754)
                 ZStack {
-                    if hovering { Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary) }
+                    if hovering { Text(Fmt.time(message.date)).font(.mono(.caption2)).foregroundStyle(.tertiary) }
                 }
                 .frame(width: 34).padding(.top, 3)
             }
@@ -328,8 +324,7 @@ struct MessageRow: View {
                         }
                 } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
                     PostBody(message: message, expanded: highlighted)
-                        .font(message.isDailies ? .callout : .system(size: 15))
-                        .lineSpacing(message.isDailies ? 0 : 5)       // 15 pt on 1.55
+                        .typeStyle(message.isDailies ? .callout : .body)     // body: 14 pt on 1.55, tracked -0.01 em
                 }
                 if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
                     CallCard(message: message, call: call)
@@ -362,6 +357,7 @@ struct MessageRow: View {
                     QuietSideLine(side: side, onOpen: onSide)
                 }
             }
+            .environment(\.postItemRing, ring)          // its chips, files and words ring their own
         }
         .frame(maxWidth: Self.column, alignment: .leading)
         // inside what's hovered: on top of the post but outside it, the pointer reaching it "left" the
@@ -418,7 +414,7 @@ struct MessageRow: View {
 }
 
 /// A post's menu: right-click (`full`: with Show in Call and Needs You) and the ⋯ on its corner.
-private struct PostMenuItems: View {
+struct PostMenuItems: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let message: Message
@@ -439,6 +435,7 @@ private struct PostMenuItems: View {
         if !archived { Menu("React") { ForEach(MessageRow.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
         replyItems
         openTask
+        linkTask
         openRefs
         PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
         if full, let needs = model.needsItem(post: message.id) {    // it's in your Needs you (MB-616)
@@ -487,6 +484,17 @@ private struct PostMenuItems: View {
         if !message.deleted {
             ForEach(message.tasks, id: \.id) { task in
                 if let link = task.link { Button("Open \(task.ref ?? "Its Task")") { openURL(link) } }
+            }
+        }
+    }
+
+    /// Link to Task… (MB-536; post.link_task: ⇧T on the selected post), and Unlink for each task it was given: not one its
+    /// words name, which core won't take off (edit the post instead).
+    @ViewBuilder private var linkTask: some View {
+        if model.canLinkTask(message), !archived {
+            Button("Link to Task…") { model.askLinkTask(message) }
+            ForEach(model.unlinkable(message), id: \.id) { task in
+                Button("Unlink \(task.ref ?? "Task")") { Task { await model.unlink(message, from: task) } }
             }
         }
     }
@@ -611,7 +619,7 @@ struct AttachmentLink<Label: View>: View {
     @ViewBuilder var label: Label
 
     var body: some View {
-        NavigationLink(value: attachment.route(in: message)) { label }
+        RouteLink(route: attachment.route(in: message)) { label }
             .buttonStyle(.plain).clickable()
             .modifier(AttachmentMenu(attachment: attachment, message: message))
             .help(attachment.asset.title)
@@ -654,6 +662,8 @@ struct AttachmentMenu: ViewModifier {
 
 struct AttachmentsView: View {
     @Environment(AppModel.self) private var model: AppModel?
+    /// the file h/l have ringed on the selected post (MB-682): "file <its asset>"
+    @Environment(\.postItemRing) private var ring
     let message: Message
 
     var body: some View {
@@ -668,12 +678,15 @@ struct AttachmentsView: View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
             VStack(alignment: .leading, spacing: Space.s) {
-                if only.shows == "video" || only.fileCard != nil {   // plays in the card, or opens (InlineVideo.swift)
-                    AttachmentCard(attachment: only, playing: message)
-                        .modifier(AttachmentMenu(attachment: only, message: message, withOpen: true))
-                } else {
-                    AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                Group {
+                    if only.shows == "video" || only.fileCard != nil {   // plays in the card, or opens (InlineVideo.swift)
+                        AttachmentCard(attachment: only, playing: message)
+                            .modifier(AttachmentMenu(attachment: only, message: message, withOpen: true))
+                    } else {
+                        AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                    }
                 }
+                .itemRing(ring == "file \(only.asset.id)", RoundedRectangle(cornerRadius: 10, style: .continuous))
                 if let link = only.version?.link { WorkLink(url: link.url, label: link.label) }
             }
         } else {
@@ -697,12 +710,21 @@ struct AttachmentsView: View {
     private static let columns = 4
     private static let side: CGFloat = 118
 
-    /// One picture, the last a "+n" for those not shown when there are more than eight.
-    @ViewBuilder private func tile(_ i: Int, of shown: [Attachment]) -> some View {
+    /// One picture, the last a "+n" for those not shown when there are more than eight; ringed inside its edge (the grid's
+    /// corners clip what's outside), while h/l have it.
+    private func tile(_ i: Int, of shown: [Attachment]) -> some View {
+        tileContent(i, of: shown).overlay {
+            if ring == "file \(shown[i].asset.id)" {
+                Rectangle().strokeBorder(Tone.new, lineWidth: 3).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder private func tileContent(_ i: Int, of shown: [Attachment]) -> some View {
         let att = shown[i]
         let extra = message.attachmentCount - shown.count
         if i == shown.count - 1 && extra > 0 {
-            NavigationLink(value: Route.message(message.id)) {
+            RouteLink(route: .message(message.id)) {
                 AttachmentTile(attachment: att)
                     .overlay { Color.black.opacity(0.55) }
                     .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
@@ -758,7 +780,7 @@ struct AttachmentCard: View {
                 media(inline: inline)
             }
             if let playing {
-                NavigationLink(value: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain).clickable()
+                RouteLink(route: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain).clickable()
             } else {
                 titleBar(a, v)
             }
@@ -791,7 +813,7 @@ struct AttachmentCard: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let d = v?.duration, shows != "image", !started {
-                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                Text(Fmt.timecode(d)).font(.mono(.caption2).weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
             }
@@ -907,6 +929,9 @@ struct Composer: View {
     var side: Int? = nil
     /// ↑ in an empty box: edit your last post here (Slack)
     var onEditLast: (() -> Void)? = nil
+    /// Esc, once the @ list is closed: the posts above take the keys, the draft kept (MB-682, James, thread 5179 [23634]);
+    /// nil, the list beside does (a box with no posts above it)
+    var onEscape: (() -> Void)? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
     var sendsWhileUploading = false
     var onSend: () -> Void
@@ -945,7 +970,7 @@ struct Composer: View {
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                        ForEach(pending) { p in PendingChip(upload: p) { p.cancel(); pending.removeAll { $0.id == p.id } } }
                     }
                 }
                 if failed > 0 { FailedUploads(count: failed, pending: $pending) }
@@ -1002,12 +1027,13 @@ struct Composer: View {
                         nav.postsFocus = true
                         return .handled
                     }
-                    .onKeyPress(.escape) {             // the draft stays; the keys go back to the list
+                    .onKeyPress(.escape) {             // the draft stays; the keys go to the posts above, none picked
                         // SwiftUI asks the outer handler first, so the @ list's own Esc never came: it closes first
                         // (vimreply, thread 649 [7078])
                         if picker.cancel(text: &text, shown: picker.suggestions(for: text, members: model.members, me: model.me?.id)) {
                             return .handled
                         }
+                        if let onEscape { onEscape(); return .handled }   // its posts, none picked (MB-682)
                         guard let nav else { return .ignored }
                         focused = false
                         nav.listFocus = true
@@ -1023,7 +1049,7 @@ struct Composer: View {
                 Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
                     if sending || (uploading && !sendsWhileUploading) { MarkLoader().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
-                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                            .foregroundStyle(canSend ? Tone.highlight : Color.secondary.opacity(0.5))   // the primary action (brand v2)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1033,9 +1059,9 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(LookSurface(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))   // on the theme, not grey (MB-193)
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
+            .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))   // on the theme, not grey (MB-193)
+            .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
+                .stroke(focused ? Tone.highlight.opacity(0.5) : Color.secondary.opacity(0.25)))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .skyEdgeBackground(top: false)                    // the foot of the thread's sky (MB-178)
@@ -1102,7 +1128,8 @@ enum PostTextMenus {
         NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
             guard event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
             return MainActor.assumeIsolated {
-                guard let (menu, view) = menu(for: event) else { return event }
+                // zoomed, a copy at the moved place isn't on the post it was pressed on (MB-737)
+                guard !ZoomedClicks.isMoved(event), let (menu, view) = menu(for: event) else { return event }
                 NSMenu.popUpContextMenu(menu, with: event, for: view)
                 return nil
             }
@@ -1820,7 +1847,7 @@ struct WorkingRow: View {
                     if let status, warm {
                         Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
                     } else {
-                        Text(detail(pace)).font(.caption.monospacedDigit())
+                        Text(detail(pace)).font(.mono(.caption))
                             .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                     }
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }
@@ -1828,7 +1855,7 @@ struct WorkingRow: View {
                 Spacer()
                 OpenSessionButton(handle: run.handle)
                 if run.status == "running" {
-                    Button("Stop", role: .destructive, action: onStop).controlSize(.small)
+                    Button("Stop", action: onStop).controlSize(.small).font(.smallControl)     // plain: nothing has failed (brand v2: red is for needs you)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

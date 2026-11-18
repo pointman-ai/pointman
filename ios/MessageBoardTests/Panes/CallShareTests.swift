@@ -24,9 +24,11 @@ final class CallShareTests: XCTestCase {
         super.setUp()
         CallFeed.makeSound = { _, ends in FakeCallSound(ends) }          // never the microphone
         FakeCallSound.made = []
+        TermAttach.network = { true }                                   // fakes dial; a test build lists no LAN otherwise
     }
 
     override func tearDown() {
+        TermAttach.network = { DirectNetwork.reachesBeyondThisMac }
         CallFeed.shareResendEvery = .seconds(1)
         CallFeed.ownAddresses = LocalAddresses.mine
         CallFeed.makeSound = { _, ends in FakeCallSound(ends) }

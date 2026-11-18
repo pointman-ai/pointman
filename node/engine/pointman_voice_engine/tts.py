@@ -7,7 +7,6 @@ lock rather than contend for the GPU.
 
 from __future__ import annotations
 
-import asyncio
 import threading
 from pathlib import Path
 
@@ -38,10 +37,6 @@ def voices() -> list[str]:
     """Every voice id the model on this machine has, as Kokoro names them (af_heart, bm_george)."""
     suffix = ".safetensors" if models.ON_MAC else ".pt"
     return sorted(p.stem for p in (_folder() / "voices").glob(f"*{suffix}"))
-
-
-def loaded() -> bool:
-    return _model is not None
 
 
 def load() -> None:
@@ -127,8 +122,3 @@ def speak_now(text: str, voice: str, speed: float = 1.0) -> tuple[bytes, int]:
     return to_pcm16(gpu.run(_generate, check(text, voice, speed), voice, speed)), RATE
 
 
-async def speak(text: str, voice: str, speed: float = 1.0) -> tuple[bytes, int]:
-    """One-shot speech: (16-bit little-endian mono PCM, sample rate). Raises VoiceError for what a person can fix."""
-    text = check(text, voice, speed)
-    samples = await asyncio.to_thread(gpu.run, _generate, text, voice, speed)
-    return to_pcm16(samples), RATE

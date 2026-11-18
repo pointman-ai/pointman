@@ -40,6 +40,7 @@ keys.alert = { type = "color", default = "system.red", doc = "Errors and needs-y
 keys.warm = { type = "color", default = "system.orange", doc = "Waiting and warnings" }
 keys.done = { type = "color", default = "system.green", doc = "Done and healthy" }
 keys.pinned = { type = "color", doc = "A pinned post's tint and its pin (MB-624). Left out: the theme's warm" }
+keys.chrome = { type = "color", doc = "Toolbar icons, the selected tab, switches that are on and plain buttons (MB-803). Left out: the theme's accent" }
 keys.ink = { type = "color", default = "#FFFFFF", doc = "Text on a filled badge" }
 keys.alert_ink = { type = "color", default = "#FFFFFF", doc = "Text on an alert" }
 keys.series = { type = "colors", required = true, min = 3, max = 12, doc = "A chart's series, in order" }

@@ -88,6 +88,7 @@ pub(crate) fn local_hhmm(iso: Option<&str>) -> String {
 }
 
 /// A time (seconds since 1970) as HH:MM here.
+#[cfg(unix)]
 pub(crate) fn hhmm(t: i64) -> String {
     let t = t as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which lives for the call
@@ -96,6 +97,12 @@ pub(crate) fn hhmm(t: i64) -> String {
         return "?".into();
     }
     format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+}
+
+/// Windows: the local clock isn't read yet (MB-358), so "?", as when it can't be.
+#[cfg(windows)]
+pub(crate) fn hhmm(_t: i64) -> String {
+    "?".into()
 }
 
 #[cfg(test)]

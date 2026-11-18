@@ -437,11 +437,11 @@ struct SearchHitRow: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                     Spacer(minLength: 6)
                     if !typeSize.isAccessibilitySize, let post = hit.post {
-                        Text(Fmt.ago(post.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.ago(post.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
                 if typeSize.isAccessibilitySize, let post = hit.post {
-                    Text(Fmt.ago(post.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    Text(Fmt.ago(post.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                 }
                 if let post = hit.post {
                     (Text(who(post) + ": ") + Text(BoardSearch.snippet(post.body, words: words)))
@@ -455,7 +455,7 @@ struct SearchHitRow: View {
                         #if os(macOS)
                         .help("Open \(channel)")
                         #endif
-                    Text("#\(hit.thread)").monospacedDigit().fixedSize()
+                    Text("#\(hit.thread)").font(.mono(.caption)).fixedSize()
                     if hit.matches > 1 { Text("\(hit.matches) posts match").fixedSize() }
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -483,12 +483,12 @@ struct SearchHitRow: View {
 
     #if os(macOS)
     private static let face: CGFloat = 24
-    private static let titleFont = Font.callout.weight(.semibold)
-    private static let lineFont = Font.callout
+    private static var titleFont: Font { .callout.weight(.semibold) }
+    private static var lineFont: Font { .callout }
     #else
     private static let face: CGFloat = 34
-    private static let titleFont = Font.body.weight(.semibold)
-    private static let lineFont = Font.subheadline
+    private static var titleFont: Font { .body.weight(.semibold) }
+    private static var lineFont: Font { .subheadline }
     #endif
 }
 
@@ -520,8 +520,8 @@ struct SearchTaskRow: View {
     }
 
     #if os(macOS)
-    private static let titleFont = Font.callout.weight(.semibold)
+    private static var titleFont: Font { .callout.weight(.semibold) }
     #else
-    private static let titleFont = Font.body.weight(.semibold)
+    private static var titleFont: Font { .body.weight(.semibold) }
     #endif
 }

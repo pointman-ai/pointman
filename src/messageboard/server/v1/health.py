@@ -146,7 +146,8 @@ OTLP_MAX = 8 << 20
 @router.post("/node/otlp/v1/{signal}", include_in_schema=False)
 async def node_otlp_send(signal: str, request: Request, p=Depends(node)):
     """A node's traces, metrics or logs over OTLP/HTTP (MB-71), passed on as they are to where core
-    sends its own, with core's credentials: nodes never hold the Grafana key."""
+    sends its own, with core's credentials: nodes never hold the Grafana key. Answered at once: they wait
+    in otel.py's queue for Grafana."""
     if signal not in otel.SIGNALS:
         raise ApiError(404, "not_found", f"OTLP signals are {', '.join(otel.SIGNALS)}")
     body = await request.body()

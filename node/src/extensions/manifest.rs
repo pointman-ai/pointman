@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::proto::TodaySection;
@@ -97,6 +97,9 @@ pub struct Permissions {
     /// It may post text in a thread as this machine (`board.post`).
     #[serde(default)]
     pub post: bool,
+    /// It reads the board's posts, as its robot member sees them (`core.call` GET `/v1/node/ext/…`; EXT-151).
+    #[serde(default)]
+    pub read: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -207,6 +210,66 @@ pub struct Credential {
     pub needed: u32,
     #[serde(default)]
     pub sign_in: bool,
+    /// A sign-in form's provider whose shared OAuth client core may have (`google`, MB-841): the extension may ask
+    /// for it (`oauth.shared_client`) and exchange and refresh through core (`oauth.token`), and its sign-in comes
+    /// back to the shared client's redirect_uri when core has one.
+    #[serde(default)]
+    pub shared_client: Option<String>,
+    /// The values it asks for one by one, in place of one `value` (MB-912): the apps seal them together as the item's
+    /// record, `{"kind":"env","vars":{name: value}}`.
+    #[serde(default)]
+    pub fields: Vec<CredentialField>,
+    /// An open form (MB-926): the person names each value, shown or hidden; `fields` are only the rows it starts with.
+    /// The apps seal `{"kind":"env","vars":{name: value},"plain":[shown names]}`.
+    #[serde(default)]
+    pub open: bool,
+}
+
+/// One value of a form that asks for several (MB-912), as manifest.py's CredentialField.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct CredentialField {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "any_value")]
+    pub value: String,
+    #[serde(default)]
+    pub placeholder: String,
+    /// shown as it's typed (a URL, an email); hidden otherwise
+    #[serde(default)]
+    pub plain: bool,
+    /// may be left empty, and an empty one isn't stored
+    #[serde(default)]
+    pub optional: bool,
+}
+
+impl Credential {
+    /// The vault item for a label, as the apps name it: `rota.{label}` needs one; a fixed item takes one for another
+    /// beside it, `grok.key` + work = `grok.key.work`, the item `/secrets add grok.key.work` makes (EXT-115). A fixed
+    /// item's label is one a session hook can name (`valid_key_label`), so no key is sealed that a run can't use.
+    pub fn name(&self, label: &str) -> Result<String, String> {
+        let label = label.trim().to_lowercase();
+        let ok = (1..=32).contains(&label.len())
+            && label.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && label.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c));
+        match self.item.strip_suffix("{label}") {
+            Some(prefix) if ok => Ok(format!("{prefix}{label}")),
+            Some(_) => Err("a label: lowercase letters, digits, . _ -".into()),
+            None if label.is_empty() => Ok(self.item.clone()),
+            None if super::valid_key_label(&label) => Ok(format!("{}.{label}", self.item)),
+            None => Err("a label here: lowercase letters, digits and -".into()),
+        }
+    }
+
+    /// Whether a vault item is one of these: a fixed item's labelled ones count toward it, as `key_labels` lists them.
+    pub fn counts(&self, name: &str) -> bool {
+        match self.item.strip_suffix("{label}") {
+            Some(prefix) => name.starts_with(prefix) && name.len() > prefix.len(),
+            None => name
+                .strip_prefix(self.item.as_str())
+                .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(super::valid_key_label)),
+        }
+    }
 }
 
 /// A pane's id, as manifest.py's: `^[a-z0-9][a-z0-9_-]{0,63}$`.
@@ -405,13 +468,21 @@ impl Manifest {
         self.secret_prefixes().iter().any(|p| p == prefix)
     }
 
+    /// Whether one of its sign-in forms names `provider` as its `shared_client` (MB-841): only then may it ask the node
+    /// for that provider's shared client, or exchange and refresh through it.
+    pub fn shares_client(&self, provider: &str) -> bool {
+        let named = |c: &Credential| c.sign_in && c.shared_client.as_deref() == Some(provider);
+        !provider.is_empty() && self.credentials.iter().any(named)
+    }
+
     /// The credentials forms, as the heartbeat's `credentials` before counts are added.
     pub fn credential_forms(&self) -> Vec<Value> {
         self.credentials
             .iter()
             .map(|c| {
                 serde_json::json!({"id": c.id, "title": c.title, "help": c.help, "item": c.item, "value": c.value,
-                                   "placeholder": c.placeholder, "needed": c.needed, "sign_in": c.sign_in})
+                                   "placeholder": c.placeholder, "needed": c.needed, "sign_in": c.sign_in,
+                                   "fields": c.fields, "open": c.open})
             })
             .collect()
     }
@@ -439,6 +510,97 @@ mod tests {
         assert!(m.command("rota.status").is_some() && m.command("rota.swap").is_none());
         assert_eq!(m.command("rota.status").unwrap().params_schema(), Some(serde_json::json!({"type": "object"})));
         assert_eq!(m.sessions.unwrap().clients, ["claude"]);
+    }
+
+    #[test]
+    fn only_a_sign_in_form_that_names_a_provider_shares_its_client() {
+        let form = "[[credentials]]\nid = \"account\"\ntitle = \"x\"\nitem = \"rota.{label}\"\n";
+        let m = manifest(&format!("{form}sign_in = true\nshared_client = \"google\"\n"));
+        assert!(m.shares_client("google"));
+        assert!(!m.shares_client("github") && !m.shares_client(""));
+        // a form that doesn't sign in shares nothing (MB-841)
+        assert!(!manifest(&format!("{form}shared_client = \"google\"\n")).shares_client("google"));
+        assert!(!manifest(&format!("{form}sign_in = true\n")).shares_client("google"));
+    }
+
+    #[test]
+    fn a_forms_fields_go_to_the_heartbeat_with_every_key() {
+        let m = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Test login\"\nitem = \"browser.{label}\"\nneeded = 0\n\
+             [[credentials.fields]]\nname = \"URL\"\ntitle = \"Sign-in page\"\nvalue = \"https://\\\\S+\"\nplain = true\n\
+             [[credentials.fields]]\nname = \"PASSWORD\"\ntitle = \"Password\"\n\
+             [[credentials.fields]]\nname = \"ACCESS_CLIENT_ID\"\ntitle = \"Access client ID\"\nplain = true\n\
+             optional = true\n",
+        );
+        let forms = m.credential_forms();
+        // MB-912: each field with all its keys, so a missing `plain` is never read as shown
+        assert_eq!(
+            forms[0]["fields"],
+            serde_json::json!([
+                {"name": "URL", "title": "Sign-in page", "value": "https://\\S+", "placeholder": "", "plain": true,
+                 "optional": false},
+                {"name": "PASSWORD", "title": "Password", "value": ".+", "placeholder": "", "plain": false,
+                 "optional": false},
+                {"name": "ACCESS_CLIENT_ID", "title": "Access client ID", "value": ".+", "placeholder": "",
+                 "plain": true, "optional": true},
+            ])
+        );
+        // a form without fields sends an empty list, as before otherwise
+        let plain = manifest("[[credentials]]\nid = \"account\"\ntitle = \"x\"\nitem = \"rota.{label}\"\n");
+        assert_eq!(plain.credential_forms()[0]["fields"], serde_json::json!([]));
+        assert_eq!(plain.credential_forms()[0]["value"], ".+");
+        // MB-926: the heartbeat always says whether a form is open, false unless the manifest says so
+        assert_eq!(plain.credential_forms()[0]["open"], false);
+        assert_eq!(forms[0]["open"], false);
+    }
+
+    #[test]
+    fn an_open_form_says_so_in_the_heartbeat_with_its_first_rows() {
+        let m = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Test login\"\nitem = \"browser.{label}\"\nneeded = 0\n\
+             open = true\nsign_in = true\n",
+        );
+        let form = &m.credential_forms()[0];
+        assert_eq!(
+            (&form["open"], &form["sign_in"], &form["fields"]),
+            (&serde_json::json!(true), &serde_json::json!(true), &serde_json::json!([]))
+        );
+        let rows = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Login\"\nitem = \"browser.{label}\"\nopen = true\n\
+             [[credentials.fields]]\nname = \"URL\"\ntitle = \"Sign-in page\"\nplain = true\n",
+        );
+        let form = &rows.credential_forms()[0];
+        assert_eq!(form["open"], true);
+        assert_eq!(form["fields"][0]["name"], "URL");
+    }
+
+    #[test]
+    fn a_fixed_item_takes_a_label_for_another_one() {
+        let form = |item: &str| Credential {
+            id: "key".into(),
+            title: String::new(),
+            help: String::new(),
+            item: item.into(),
+            value: any_value(),
+            placeholder: String::new(),
+            needed: 1,
+            sign_in: false,
+            shared_client: None,
+            fields: vec![],
+            open: false,
+        };
+        let (grok, rota) = (form("grok.key"), form("rota.{label}"));
+        assert_eq!(grok.name(""), Ok("grok.key".into()));
+        assert_eq!(grok.name(" Work "), Ok("grok.key.work".into()));
+        assert_eq!(rota.name("work"), Ok("rota.work".into()));
+        assert!(rota.name("").is_err() && grok.name("../x").is_err() && grok.name(&"a".repeat(33)).is_err());
+        // a fixed item's label is one a session hook can name: no _ or . (rota's keep theirs)
+        assert!(grok.name("my_key").is_err() && grok.name("a.b").is_err());
+        assert_eq!(rota.name("my_key"), Ok("rota.my_key".into()));
+        let names =
+            ["grok.key", "grok.key.work", "grok.key.", "grok.keys", "grok.key.my_key", "grok.key.a.b", "rota.work"];
+        assert_eq!(names.map(|n| grok.counts(n)), [true, true, false, false, false, false, false]);
+        assert!(rota.counts("rota.work") && !rota.counts("rota."));
     }
 
     #[test]

@@ -10,7 +10,7 @@ import UIKit
 // are among the extensions (thread 10562 [10780]), with their form in place of the list on the Mac.
 
 enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
-    case account, general, appearance, keys, terminals, agents, security, advanced
+    case account, general, appearance, keys, terminals, agents, machines, security, advanced
 
     var id: String { rawValue }
 
@@ -22,6 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         case .keys: "Keys"
         case .terminals: "Terminals"
         case .agents: "Agents & Extensions"
+        case .machines: "Machines"
         case .security: "Privacy & Security"
         case .advanced: "Advanced"
         }
@@ -35,13 +36,14 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         case .keys: "keyboard"
         case .terminals: "apple.terminal"
         case .agents: "puzzlepiece.extension"
+        case .machines: "desktopcomputer"
         case .security: "lock"
         case .advanced: "slider.horizontal.3"
         }
     }
 
     /// The sidebar's and the list's groups, after the account card: what you change, what runs, the rest.
-    static let groups: [[SettingsPage]] = [[.general, .appearance, .keys], [.terminals, .agents, .security], [.advanced]]
+    static let groups: [[SettingsPage]] = [[.general, .appearance, .keys], [.terminals, .agents, .machines, .security], [.advanced]]
 
     /// Whether this device shows the page: Keys needs a keyboard's keys (the Mac, and the iPad's hardware one).
     var shown: Bool {
@@ -62,7 +64,8 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         if let page = SettingsPage(rawValue: p) { self = page; return }
         switch p {
         case "devices", "profile", "pair": self = .account
-        case "privacy", "machines", "vault": self = .security
+        case "machines", "keep-awake", "awake": self = .machines
+        case "privacy", "vault": self = .security
         case "extensions": self = .agents
         case "notifications": self = .general
         default: return nil
@@ -127,6 +130,7 @@ extension SettingsItem {
     static let addMcpServer = SettingsItem(id: "agents.mcp-add", title: "Add MCP Server", page: .agents, words: "mcp server new url command stdio http connect")
     static let browseExtensions = SettingsItem(id: "agents.browse-extensions", title: "Browse Extensions", page: .agents, words: "marketplace store find search install update new extensions plugins official verified community")
 
+    static let machines = SettingsItem(id: "machines.list", title: "Keep awake", page: .machines, words: "machines awake sleep session schedule battery display lid node.toml keep_awake caffeinate")
     static let machineKeys = SettingsItem(id: "security.machines", title: "Machine keys", page: .security, words: "machines approve fingerprint nodes keys secrets")
     static let vault = SettingsItem(id: "security.vault", title: "Vault", page: .security, words: "secrets passwords tokens api keys revoke")
     static let traces = SettingsItem(id: "security.traces", title: "Traces kept for", page: .security, words: "workspace agents runs records words logs retention delete days year forever privacy trace_days")
@@ -144,7 +148,7 @@ extension SettingsItem {
         vim, shortcuts,
         terminalApp, onExit, terminalTheme, terminalOpacity,
         thisMac, agentPanes, extensions, addMcpServer, browseExtensions,
-        machineKeys, vault, traces,
+        machines, machineKeys, vault, traces,
         connection, storage, files, about,
     ]
 

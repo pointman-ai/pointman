@@ -12,11 +12,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from . import charts as chart_specs
 from . import db, names, notes, prices
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
+GroupBy = Literal["agent", "model", "client", "machine", "total"]
+GROUPS = ("agent", "model", "client", "machine", "total")
 QUARTER = 900       # machines report usage per quarter hour, and Today is drawn in them
 
 
@@ -52,10 +55,12 @@ def _agents(conn) -> dict[str, str]:
     return out
 
 
-def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
+def summary(conn, *, days: int = 7, tz_minutes: int = 0, group_by: GroupBy | None = None) -> dict:
     """The last `days` days: tokens by agent, model, machine and day; time spent working by
     machine and agent (and woken runs); messages by who wrote to whom. Days are in the
     viewer's time zone (tz_minutes east of UTC)."""
+    if group_by is not None and group_by not in GROUPS:
+        raise ValueError(f"group_by must be one of {', '.join(GROUPS)}")
     now = db.now()
     tz = timezone(timedelta(minutes=tz_minutes))
     start = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
@@ -80,6 +85,7 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
         return {**dict.fromkeys(TOKENS, 0), "turns": 0, "active_seconds": 0.0, "api_usd": 0.0}
 
     by = {k: defaultdict(blank) for k in ("agent", "model", "machine", "day", "time", "tool")}
+    grouped = defaultdict(lambda: defaultdict(blank))
     total = blank()
     unpriced: set[str] = set()
     # a row is a quarter hour (an hour from agents before quarters, which reported on the hour)
@@ -91,7 +97,11 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
         usd = prices.api_usd(r["model"], r["input"], r["output"], r["cache_read"], r["cache_write"])
         if usd is None and any(r[k] for k in TOKENS):
             unpriced.add(r["model"])
-        for bucket in (total, *(by[k][v] for k, v in keys.items())):
+        buckets = [total, *(by[k][v] for k, v in keys.items())]
+        if group_by and group_by != "total":
+            dimension = "tool" if group_by == "client" else group_by
+            buckets.append(grouped[keys["time" if days == 1 else "day"]][keys[dimension]])
+        for bucket in buckets:
             for k in TOKENS + ("turns",):
                 bucket[k] += r[k]
             bucket["active_seconds"] += r["active_seconds"]
@@ -116,6 +126,10 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
     if days == 1:       # today: every quarter hour since midnight (a day is one bar)
         slots = [slot(since + i * QUARTER) for i in range(int((now - since) // QUARTER) + 1)]
         out["tokens"]["by_time"] = [{"time": h, **by["time"].get(h, blank())} for h in slots]
+    if group_by is not None:
+        # Only telemetry needs this cross-tab; the usage API keeps its existing summary shape.
+        out["group_by"] = group_by
+        out["tokens"]["grouped"] = {at: dict(groups) for at, groups in grouped.items()}
     out["charts"] = charts(out)
     return out
 
@@ -167,6 +181,40 @@ def panels(s: dict) -> dict[str, dict]:
                              "y": {"field": label, "type": "nominal"}},
                 "options": {"legend": False}}
 
+    def time_series(title: str, description: str, metric: str, label: str, fmt: dict,
+                    divisor: float = 1) -> dict:
+        group_by = s.get("group_by", "total")
+        grouped = t.get("grouped", {})
+        encoding = {"x": axis, "y": {"field": label, "type": "quantitative", "format": fmt}}
+        if group_by == "total":
+            rows = [[r[unit], r[metric] / divisor] for r in t[f"by_{unit}"]]
+            return {"type": "bar", "title": title, "description": description,
+                    "data": {"columns": [unit, label], "rows": rows}, "encoding": encoding,
+                    "options": {"legend": False}}
+        totals = defaultdict(float)
+        for groups in grouped.values():
+            for name, tally in groups.items():
+                totals[name] += tally[metric]
+        # Each metric ranks the whole period independently, with a stable tie break.
+        ranked = sorted((name for name in totals if totals[name]), key=lambda name: (-totals[name], name))
+        top = ranked[:5]
+        remaining = set(ranked[5:])
+        other = "Other"
+        while other in top:
+            other += " (remaining)"
+        names = top + ([other] if remaining else [])
+        rows = []
+        for r in t[f"by_{unit}"]:
+            groups = grouped.get(r[unit], {})
+            for name in names:
+                amount = (sum(groups.get(k, {}).get(metric, 0) for k in sorted(remaining))
+                          if remaining and name == other else groups.get(name, {}).get(metric, 0))
+                rows.append([r[unit], name, amount / divisor])
+        encoding["series"] = {"field": group_by, "type": "nominal"}
+        return {"type": "bar", "title": title, "description": description + f", by {group_by}",
+                "data": {"columns": [unit, group_by, label], "rows": rows}, "encoding": encoding,
+                "options": {"stacked": True, "legend": True}}
+
     specs = {
         "tokens": stat("Tokens", "output tokens", total["output"], COMPACT, [
             ("input", "Input", total["input"] + total["cache_write"], COMPACT),
@@ -179,11 +227,13 @@ def panels(s: dict) -> dict[str, dict]:
             ("p2a", "Person → agent", flows.get("person→agent", 0), None),
             ("a2p", "Agent → person", flows.get("agent→person", 0), None),
             ("a2a", "Agent → agent", flows.get("agent→agent", 0), None)]),
-        "tokens_by_day": {"type": "bar", "title": f"Output tokens {every}", "description": f"Output tokens {every}, {period}",
-         "data": {"columns": [unit, "output tokens"], "rows": [[r[unit], r["output"]] for r in t[f"by_{unit}"]]},
-         "encoding": {"x": axis,
-                      "y": {"field": "output tokens", "type": "quantitative", "format": COMPACT}},
-         "options": {"legend": False}},
+        "tokens_by_day": time_series(f"Output tokens {every}", f"Output tokens {every}, {period}",
+                                     "output", "output tokens", COMPACT),
+        "working_time_by_day": time_series(f"Working time {every}",
+                                           f"Reported working time {every}, {period}"
+                                           + ("; model time uses the reported per-model attribution, "
+                                              "not elapsed session time" if s.get("group_by") == "model" else ""),
+                                           "active_seconds", "hours", HOURS, 3600),
         "time_by_agent": ranking("Working time by agent", "agent",
                 [(r["agent"], r["active_seconds"] / 3600) for r in t["by_agent"]
                  if not r["agent"].endswith("(not on the board)")] or
@@ -197,14 +247,9 @@ def panels(s: dict) -> dict[str, dict]:
                             total["api_usd"], USD, [("calls", "Model calls", total["turns"], None)]),
                      "description": f"{NOT_PAID}, {period}. Prices as of {t['prices_as_of']}"
                                     + (f"; not priced: {', '.join(t['unpriced'])}" if t["unpriced"] else "")},
-        "api_cost_by_day": {"type": "bar", "title": f"API-price cost {every} (not what you pay)",
-                            "description": f"What each {'quarter hour' if unit == 'time' else 'day'}'s tokens would "
-                                           f"cost {NOT_PAID}, {period}",
-                            "data": {"columns": [unit, "USD at API prices"],
-                                     "rows": [[r[unit], round(r["api_usd"], 2)] for r in t[f"by_{unit}"]]},
-                            "encoding": {"x": axis, "y": {"field": "USD at API prices", "type": "quantitative",
-                                                          "format": USD}},
-                            "options": {"legend": False}},
+        "api_cost_by_day": time_series(f"API-price cost {every} (not what you pay)",
+                                       f"What each {'quarter hour' if unit == 'time' else 'day'}'s tokens would "
+                                       f"cost {NOT_PAID}, {period}", "api_usd", "USD at API prices", USD),
         "api_cost_by_agent": {**ranking("API-price cost by agent (not what you pay)", "agent",
                                         sorted(((r["agent"], r["api_usd"]) for r in t["by_agent"]), key=lambda x: -x[1]),
                                         "USD at API prices", USD),
@@ -276,33 +321,3 @@ def messages(conn, since: float, day=None, slot=None) -> dict:
     if slot:
         out["posts_by_time"] = [{"time": h, **v} for h, v in sorted(per_slot.items())]
     return out
-
-
-def text(s: dict) -> str:
-    """The summary for a model to read (the usage MCP tool)."""
-    def n(x: float) -> str:
-        return f"{x / 1e9:.1f}B" if x >= 1e9 else f"{x / 1e6:.1f}M" if x >= 1e6 else f"{x / 1e3:.0f}k" if x >= 1e3 \
-            else str(int(x))
-
-    def tok(b: dict) -> str:
-        return (f"{n(b['output'])} out, {n(b['input'] + b['cache_write'])} in, {n(b['cache_read'])} cache reads, "
-                f"{b['turns']} calls, {b['active_seconds'] / 3600:.1f} h working")
-    t = s["tokens"]
-    lines = [f"Usage, last {s['days']} days", f"Tokens: {tok(t['total'])}",
-             f"At API list prices these tokens would cost ${t['total']['api_usd']:,.0f} (not what's paid: the "
-             f"sessions run on the subscription; prices as of {t['prices_as_of']}"
-             + (f"; not priced: {', '.join(t['unpriced'])}" if t["unpriced"] else "") + ")", "By agent:"]
-    lines += [f"  {r['agent']}: {tok(r)}" for r in t["by_agent"][:12]]
-    lines += ["By model: " + "; ".join(f"{r['model']} {n(r['output'])} out" for r in t["by_model"]),
-              "By machine: " + "; ".join(f"{r['machine']} {r['active_seconds'] / 3600:.1f} h, {n(r['output'])} out"
-                                        for r in t["by_machine"]),
-              ("Every 15 minutes (output tokens): " + ", ".join(f"{r['time'][11:16]} {n(r['output'])}"
-                                                                 for r in t["by_time"] if r["output"]) if "by_time" in t else
-               "By day (output tokens): " + ", ".join(f"{r['day'][5:]} {n(r['output'])}" for r in t["by_day"]))]
-    if s["runs"]:
-        lines.append("Woken runs: " + "; ".join(f"@{r['agent']} {r['runs']} ({(r['seconds'] or 0) / 60:.0f} min"
-                                                + (f", {r['failed']} failed" if r["failed"] else "") + ")"
-                                                for r in s["runs"]))
-    flows = s["messages"]["flows"]
-    lines.append("Messages: " + ", ".join(f"{k} {v}" for k, v in flows.items()) if flows else "Messages: none")
-    return "\n".join(lines)

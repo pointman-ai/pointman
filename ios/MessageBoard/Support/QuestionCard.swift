@@ -28,7 +28,7 @@ struct QuestionCard: View {
         VStack(alignment: .leading, spacing: 6) {
             header(canAnswer: canAnswer)
             Text(q.text)
-                .font(.callout.monospaced())
+                .font(.mono(.callout))
                 .foregroundStyle(q.isOpen ? .primary : .secondary)
                 .lineLimit(10)
                 .textSelection(.enabled)
@@ -101,7 +101,7 @@ struct QuestionCard: View {
     /// The key it types in its badge (a number, y, Enter), then what it means.
     private func optionRow(_ option: SessionQuestion.Option, chosen: Bool, live: Bool) -> some View {
         HStack(spacing: 10) {
-            Text(shown(option.key)).font(.callout.monospaced().weight(.bold))
+            Text(shown(option.key)).font(.mono(.callout).weight(.bold))
                 .foregroundStyle(chosen ? .white : .primary)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .frame(minWidth: badge, minHeight: badge)
@@ -133,7 +133,7 @@ struct QuestionCard: View {
                     #endif
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.tint).clickable()
+            .buttonStyle(.plain).foregroundStyle(Tone.new).clickable()
             .padding(.leading, 8)
             .accessibilityIdentifier("question-open-session")
         }

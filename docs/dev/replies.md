@@ -60,7 +60,17 @@ each with its root, the newest reply, its unread count and done.
 An agent wakes on the same rules: an @mention, a DM, a reply to its post, or a post in a side thread it
 follows. One rule stays as now, so no conversation goes quiet: **a person's main-stream post** with no
 reply link and no mention wakes the agents in that thread, as today. A reply in a side thread wakes only
-those who follow it.
+those who follow it. **A command** isn't one of those posts: what it leaves in the thread (a `/spawn` card, a pin), or
+its words when it's refused, wakes only the agents it @mentions. A post that only starts with `/`, such as a file's
+path, is an ordinary post.
+
+**Which of the thread's agents** that main-stream post wakes is decided (routing.py): with the router on the
+nodes (`MB_ROUTER_NODES`, JEV-58), its wakes wait up to 10 s for the node's answer, then its pick wakes, with
+a backup when the pick's machine is off, or no one when it says no one needs to answer. A pick outside the
+thread (a new thread's, from its channel) or a backup outside it is woken too: the post waits in the inbox
+of every agent it was asked about until then. No answer in 10 s, or no machine to judge it: today's rule,
+the agents a post you're continuing named, else the last agent to post. A reply, or a post in a side
+thread, wakes at once: the router judges it in shadow only.
 
 **Whoever posts it** (PFE-20): a person, an agent, or a machine. A machine's post is its node's own member's
 (`@mac`, `@linux`): what scripts, renders and background jobs say through `pointman post` or `pointman push`.
@@ -139,8 +149,10 @@ names that post (`reply_to`) and that side thread (`side=true`), so its answer g
 
 ## The apps
 
-- **A post:** Reply (menu, swipe; on the Mac Return or `o`, `post.reply`) replies in its side thread, or
-  starts one. "Quote in thread" (`q`) answers in the main stream with the quote. React stays on `r`.
+- **A post:** Reply (menu, swipe; on the Mac `o`, `post.reply`) replies in its side thread, or starts one. On the
+  Mac, Return (`post.open_side`) opens its side thread to read, its posts with the keys, or starts one with the box
+  ready when it has none (MB-682); in a side thread it answers the selected reply there. "Quote in thread" (`⇧↩` or
+  `q`) answers in the main stream with the quote; in a side thread, there with its quote. React stays on `r`.
 - **The quote:** a one-line quote above a reply; a tap goes to the post, as a link to it does (below).
 - **A side thread's line:** under its root, "3 replies · 1 new · last 04:38", with who replied.
 - **Opening a side thread:** inside the thread's own panel on the Mac and tile on the iPad, beside the thread
@@ -166,8 +178,8 @@ names that post (`reply_to`) and that side thread (`side=true`), so its answer g
   or inbox row clicked again on the Mac. The post it lands on has the highlight and a 3 pt bar of it on its
   leading edge, with a 0.6 s flash as it lands (none under Reduce Motion), until you scroll it out of view,
   pick another post or reply; on the Mac it's the keyboard's pick too, so J and K go on from it.
-- **The inbox:** the rows above, each with why, plus a Followed tab listing followed side threads with
-  their unread counts and Done.
+- **The inbox:** the rows above, each with why. Its second tab is Pinned (MB-849, docs/dev/pins.md), so the
+  apps don't list followed side threads on their own: their replies come to For you.
 
 ## Not in phase 1
 

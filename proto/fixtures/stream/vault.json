@@ -1,0 +1,18 @@
+{
+ "kind": "vault",
+ "frames": [
+  {
+   "name": "vault",
+   "from": "core",
+   "today": {
+    "t": "vault",
+    "version": 4
+   },
+   "typed": {
+    "vault": {
+     "version": 4
+    }
+   }
+  }
+ ]
+}

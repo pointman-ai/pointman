@@ -3,7 +3,7 @@ import SwiftUI
 // The apps' themes, "looks" in the code (James, thread 649 [1987], [1988]; designed in Open Design,
 // [1971]-[1983], then through the board's Open Design integration). Each is one file since MB-380
 // (thread 5827 [6198]; docs/dev/themes.md, Themes.swift): the built-ins in the repo's themes/ folder,
-// which the apps bundle (Pointman's own Day and Night, brand v1; Dawn and Pulse; Dusk, Aurora and Loft that
+// which the apps bundle (Pointman's own Day and Night, brand v2; Dawn and Pulse; Dusk, Aurora and Loft that
 // you unlock; Hackerman; Catppuccin's four flavours), and yours from core.
 //
 // Automatic follows the system's light and dark (which can switch at sunset), with a day theme (any
@@ -62,7 +62,7 @@ struct Look: Hashable, Identifiable, RawRepresentable {
         }
         defaults.removeObject(forKey: "catppuccin")
         defaults.removeObject(forKey: "backgroundMigrated")
-        LookDefaults.pin(defaults)
+        LookDefaults.moveBrandV1Pin(defaults)
     }
 }
 
@@ -70,18 +70,24 @@ struct Look: Hashable, Identifiable, RawRepresentable {
 enum LookDefaults {
     static let dayKey = "lookDay"
     static let nightKey = "lookNight"
-    /// until you pick others: Pointman's own since brand v1 (thread 7991 [8914])
+    /// until you pick others: Pointman's own, black and white since brand v2 (thread 31330 [31542], MB-800)
     static let day = "day"
     static let night = "night"
+    /// set once the pin below has been moved, so a pair picked by hand later stays
+    static let brandV2Key = "lookBrandV2"
 
-    /// People keep the theme they have: a device set up before brand v1 that never picked Automatic's themes
-    /// keeps Dawn and Pulse, the defaults then, written down once. A new one writes Day and Night, so pairing
-    /// it later changes nothing. Set up: it was paired (`serverURL`, or the `deviceName` that outlives
-    /// signing out).
-    static func pin(_ defaults: UserDefaults) {
-        let before = defaults.object(forKey: "serverURL") != nil || defaults.object(forKey: "deviceName") != nil
-        if defaults.string(forKey: dayKey) == nil { defaults.set(before ? "dawn" : day, forKey: dayKey) }
-        if defaults.string(forKey: nightKey) == nil { defaults.set(before ? "pulse" : night, forKey: nightKey) }
+    /// Brand v1 kept Dawn and Pulse on a device set up before it, written into Automatic's themes. Brand v2's
+    /// Night and Day are everyone's who hasn't picked (thread 31330 [31542]): a device holding exactly that pair
+    /// under Automatic moves to them, once. The pin and a hand pick of that pair look the same; Settings › Theme
+    /// picks it again. Any other pair, and a theme picked for good, stay.
+    static func moveBrandV1Pin(_ defaults: UserDefaults) {
+        guard !defaults.bool(forKey: brandV2Key) else { return }
+        let automatic = (defaults.string(forKey: Look.key) ?? Look.automatic.rawValue) == Look.automatic.rawValue
+        if automatic, defaults.string(forKey: dayKey) == "dawn", defaults.string(forKey: nightKey) == "pulse" {
+            defaults.set(day, forKey: dayKey)
+            defaults.set(night, forKey: nightKey)
+        }
+        defaults.set(true, forKey: brandV2Key)
     }
 }
 
@@ -275,12 +281,18 @@ private struct LookScheme: ViewModifier {
 }
 
 extension View {
-    /// One theme's palette and sky, for what's inside: its accent as the tint (and as `Color.accentColor`,
-    /// so nothing shows the app's own), its sky, and its type (Hackerman's monospaced). `.lookScheme()` uses
+    /// One theme's palette and sky, for what's inside: its chrome as the tint (and as `Color.accentColor`, so nothing
+    /// shows the app's own), which is its accent unless it says (MB-803: Night and Day's is their highlight), its sky, and its type (Hackerman's monospaced). `.lookScheme()` uses
     /// it with the theme picked in Settings (Automatic's showing one); renders use it with each theme.
     func lookPalette(_ theme: Theme) -> some View {
-        tint(theme.hues.accent).accentColor(theme.hues.accent)
-            .fontDesign(theme.font)
+        tint(theme.hues.chrome ?? theme.hues.accent).accentColor(theme.hues.chrome ?? theme.hues.accent)   // MB-803
+            #if os(iOS)
+            .toggleStyle(ChromeSwitch(chrome: theme.hues.chrome))     // a white switch keeps a knob you can see
+            #else
+            .toggleStyle(AccentToggle(accent: theme.hues.accent))     // the system's, which keys reach, in the accent
+            #endif
+            .font(.body).fontDesign(theme.font)     // Geist (Type.swift) for text that names no style
+            .onChange(of: theme.font, initial: true) { _, font in TypeLook.shared.use(font) }   // every style in its type
             .environment(\.look, Look(theme.id))
     }
 }
@@ -308,6 +320,9 @@ struct Hues {
     /// and on the alert (an "@2" badge): white in every theme, as a red badge's number is everywhere
     /// (MB-194; James, 649 [2951]: the dark themes had it near black)
     var alertInk: Color = .white
+    /// the app-wide tint: toolbar icons, the selected tab, switches that are on, plain buttons (MB-803). Night and Day's
+    /// is their highlight (brand v2: chrome carries no colour); a theme that doesn't say keeps its accent there
+    var chrome: Color? = nil
     /// a chart's series, in order (valence aside: done for positive, alert for negative)
     var series: [Color]
 
@@ -317,6 +332,9 @@ struct Hues {
         return Hues(accent: a(light.accent, dark.accent), highlight: a(light.highlight, dark.highlight),
                     alert: a(light.alert, dark.alert), warm: a(light.warm, dark.warm), done: a(light.done, dark.done),
                     pinned: a(light.pinned, dark.pinned), ink: a(light.ink, dark.ink), alertInk: a(light.alertInk, dark.alertInk),
+                    // nil when neither says, so a nil chrome still means the theme has none of its own
+                    chrome: light.chrome == nil && dark.chrome == nil ? nil
+                        : a(light.chrome ?? light.accent, dark.chrome ?? dark.accent),
                     series: (0..<max(light.series.count, dark.series.count)).map {
                         a(light.series[$0 % light.series.count], dark.series[$0 % dark.series.count])
                     })
@@ -1223,12 +1241,13 @@ struct ThemePick: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if held && !centred {             // the strip's are small: the ring says it
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.ink)
-                                .frame(width: 16, height: 16).background(Tone.new, in: Circle()).padding(Space.xs)
+                            // a selection's mark is the chrome, not a link's blue (MB-803; loupe, thread 31543 [32515])
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.onChrome)
+                                .frame(width: 16, height: 16).background(.tint, in: Circle()).padding(Space.xs)
                         }
                     }
                     .overlay {
-                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(Tone.new, lineWidth: 2).padding(-2) }
+                        if held { RoundedRectangle(cornerRadius: Radius.control + 2).strokeBorder(.tint, lineWidth: 2).padding(-2) }
                     }
                 HStack(spacing: 0) {
                     Text(entry.title).fontWeight(held ? .semibold : .regular)
@@ -1274,7 +1293,7 @@ struct ThemeRow: View {
             }
             Spacer(minLength: Space.s)
             if picked {
-                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Tone.new)
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)   // the chrome (MB-803)
             } else if case .trouble = entry {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm).accessibilityHidden(true)
             } else if !open, let share = entry.unlockShare(progress) {
@@ -1321,8 +1340,8 @@ struct ThemeSwatch: View {
                     half.closeSubpath()
                     dark.clip(to: half)
                     if let n { Self.sky(n, in: dark, size) }
-                    Self.dot(Brand.lead(.light), at: CGPoint(x: size.width * 0.26, y: size.height * 0.3), in: ctx, glow: false)
-                    Self.dot(Brand.lead(.dark), at: CGPoint(x: size.width * 0.7, y: size.height * 0.66), in: ctx, glow: true)
+                    Self.dot(Brand.mark(.light), at: CGPoint(x: size.width * 0.26, y: size.height * 0.3), in: ctx, glow: false)
+                    Self.dot(Brand.mark(.dark), at: CGPoint(x: size.width * 0.7, y: size.height * 0.66), in: ctx, glow: false)
                 }
             case .theme(let theme):
                 Canvas { ctx, size in Self.draw(theme, lead: lead, in: ctx, size) }
@@ -1358,7 +1377,7 @@ struct ThemeSwatch: View {
             }
             y += step
         }
-        ctx.fill(dots, with: .color(Brand.follower(theme.scheme).opacity(theme.scheme == .dark ? 0.12 : 0.09)))
+        ctx.fill(dots, with: .color(Brand.mark(theme.scheme).opacity(theme.scheme == .dark ? 0.12 : 0.09)))
     }
 
     /// the lead dot: 5 points, with a soft glow by night

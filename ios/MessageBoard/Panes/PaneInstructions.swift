@@ -202,7 +202,7 @@ private struct PaneInstructionsTab: View {
 
     var body: some View {
         Button(action: show) { Label("Instructions", systemImage: "bolt.fill") }
-            .buttonStyle(.bordered).controlSize(.small)
+            .buttonStyle(.bordered).controlSize(.small).font(.smallControl)
             .help("Show the instructions again")
             .accessibilityIdentifier("pane-instructions-show")
     }

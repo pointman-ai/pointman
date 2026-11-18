@@ -3,6 +3,9 @@
 //! the shell reads no profile of the person's. This test isn't the node's program, so its keepers are
 //! `--any-peer`, but for the one that shows a stranger is refused.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};

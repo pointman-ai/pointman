@@ -106,6 +106,10 @@ struct API {
                 let linked = Linked(n.linked)
                 return (n.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
             },
+            asked: got.asked.map { a in
+                let linked = Linked(a.linked)
+                return (a.items ?? []).compactMap { V1Models.asked($0, linked: linked) }
+            },
             runs: got.runs.map { r in
                 let linked = Linked(r.linked)
                 return (r.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
@@ -137,6 +141,8 @@ struct API {
         /// what's arrived since `since`
         var inbox: InboxPage?
         var needsYou: [NeedsYouItem]?
+        /// Asked of you (MB-849), oldest first
+        var asked: [NeedsYouItem]?
         /// every run at work since `since`, the running ones too
         var runs: [AgentRun]?
         /// core and the machines' nodes (`status()`)
@@ -301,10 +307,6 @@ struct API {
         try await v1.follow("post_\(root)", in: try await ws(), on: on)
     }
 
-    func followDone(_ root: Int) async throws {
-        try await v1.followDone("post_\(root)", in: try await ws())
-    }
-
     func follows(unread: Bool = false) async throws -> [SideFollow] {
         try await v1.follows(in: try await ws(), unread: unread)
     }
@@ -374,7 +376,13 @@ struct API {
         try await v1.needsYou(in: try await ws())
     }
 
-    /// Take something off Needs you: dealt with (complete), or off without acting (dismissed). No reason: complete.
+    /// What's been asked of you (MB-849), oldest first: Needs you's shape, questions and requests only.
+    func asked() async throws -> [NeedsYouItem] {
+        try await v1.asked(in: try await ws())
+    }
+
+    /// Take something off Needs you or Asked of you: dealt with (complete), or off without acting (dismissed). No
+    /// reason: complete.
     func needsYouDone(_ message: Int, reason: NeedsAct? = nil) async throws {
         try await v1.done("post_\(message)", reason: reason, in: try await ws())
     }
@@ -483,6 +491,15 @@ struct API {
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
         try await v1.approve(machine, fingerprint: fingerprint, in: try await ws())
     }
+    /// A machine's settings changed (MB-782): only the paths in `mask`, with the version read
+    func updateNodeSettings(machine: String, settings: KeepAwakeSettings, mask: [String], version: String?) async throws -> AwakeWriteResult {
+        try await v1.updateNodeSettings(machine: machine, settings: settings, mask: mask, version: version, in: try await ws())
+    }
+    /// a queued settings change's job (MB-782)
+    func awakeJob(_ id: String) async -> AwakeJobState? {
+        guard let ws = try? await ws() else { return nil }
+        return await v1.awakeJob(id, in: ws)
+    }
     func rejectMachine(_ machine: String) async throws { try await v1.reject(machine, in: try await ws()) }
 
     // MARK: files and notes
@@ -567,7 +584,18 @@ struct API {
     /// in resumable 4 MB pieces beyond), or straight to the bucket in parts, twelve at a time. The bytes go as plain
     /// requests rather than the generated client's, so each can report the bytes it's sent.
     func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
-        let sha = sha256Hex(data)
+        try await upload(data, sha: sha256Hex(data), mime: mime, progress: progress)
+    }
+
+    /// Upload a file as it is on disk, a piece at a time: it's never read whole, so a clip of several GB goes up as
+    /// a photo does. Mapping one whole was more than iOS lets an app map, "The file … couldn't be opened" (MB-886).
+    func upload(file url: URL, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
+        let bytes = try FileBytes(url)
+        return try await upload(bytes, sha: try sha256Hex(file: url), mime: mime, progress: progress)
+    }
+
+    private func upload(_ data: some UploadBytes, sha: String, mime: String,
+                        progress: @escaping (Double) -> Void) async throws -> String {
         let ws = try await ws()
         let base = "/v1/workspaces/\(ws)/uploads"
         let ask = Components.Schemas.CreateUploadRequest(mime: mime, sha256: sha, size: String(data.count))
@@ -593,7 +621,7 @@ struct API {
                 req.timeoutInterval = 60
                 let sent = offset, total = Double(max(data.count, 1))
                 let (body, response) = try await API.session.upload(
-                    for: req, from: data.subdata(in: offset..<end),
+                    for: req, from: try data.read(offset..<end),
                     delegate: SentBytes { progress(min(Double(sent + Int($0)) / total, 1)) })
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
@@ -609,15 +637,23 @@ struct API {
     /// PUT the missing parts in parallel, then have core stitch and check them. False: try again.
     /// Progress counts the bytes each part has sent so far, not just finished parts: a screenshot is a
     /// single part, so counting parts left the ring at zero until the very end.
-    private func uploadParts(_ data: Data, _ up: Upload, ws: String, progress: @escaping (Double) -> Void) async throws -> Bool {
+    private func uploadParts(_ data: some UploadBytes, _ up: Upload, ws: String,
+                             progress: @escaping (Double) -> Void) async throws -> Bool {
         guard let partSize = up.partSize, let parts = up.parts else { return false }
         let meter = UploadMeter(done: up.received, total: data.count, report: progress)
+        var unreadable: Error?      // the file went from under it: no round would do better
         let ok = await withTaskGroup(of: Bool.self) { group -> Bool in
             var queue = parts[...]
             func next() {
-                guard let part = queue.popFirst(), let url = URL(string: part.url) else { return }
+                guard unreadable == nil, !Task.isCancelled, let part = queue.popFirst(), let url = URL(string: part.url)
+                else { return }
                 let lower = (part.number - 1) * partSize
-                let body = data.subdata(in: lower..<min(lower + partSize, data.count))
+                // only the parts in flight are in memory: twelve of core's parts (8 MiB each, as it chooses them)
+                let body: Data
+                do { body = try data.read(lower..<min(lower + partSize, data.count)) } catch {
+                    unreadable = error
+                    return
+                }
                 group.addTask {
                     var req = URLRequest(url: url)
                     req.httpMethod = "PUT"
@@ -642,6 +678,8 @@ struct API {
             }
             return allOK
         }
+        if let unreadable { throw unreadable }
+        try Task.checkCancellation()        // cancelled (MB-889): no more rounds
         guard ok, let uid = up.id else { return false }
         // CompleteUpload, as a plain request: core stitches and checks the parts, which can take minutes, longer than
         // the client's transport waits for a write
@@ -819,8 +857,9 @@ struct API {
 
     /// The telemetry board: its panels in order, each with a size and a chart spec (in this device's
     /// time zone), its typed Charts read as a posted chart is (TypedBlocks.spec).
-    func telemetry(days: Int) async throws -> TelemetryBoard {
-        let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60))
+    func telemetry(days: Int, groupBy: TelemetryBreakdown = .agent) async throws -> TelemetryBoard {
+        let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60),
+                                                        groupBy: groupBy.rawValue)
         switch try await v1.client.getTelemetry(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok): return TelemetryBoard(try ok.body.json.telemetry ?? .init())
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
@@ -1421,6 +1460,82 @@ struct WhoAmI: Codable {
 
 func sha256Hex(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+/// A file's sha256, read 8 MiB at a time, so a clip of several GB is never in memory whole (MB-886).
+func sha256Hex(file url: URL) throws -> String {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var hash = SHA256()
+    while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty {
+        try Task.checkCancellation()        // its upload was cancelled (MB-889): not minutes more of reading
+        hash.update(data: chunk)
+    }
+    return hash.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+/// Where the apps keep the copies they make to upload (a clip out of the photo library, its 1080p export): a folder of
+/// this app's own in the temp folder, emptied at launch. A copy's `defer` can't run when the app quits mid-upload, and
+/// such a copy, 5 GB of a camera clip, stayed in the temp folder (MB-888).
+enum UploadScratch {
+    static var folder: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "pointman").uploads", isDirectory: true)
+    }
+
+    /// A new file's place in the folder (made again if iOS or macOS cleared the temp folder meanwhile).
+    static func file(_ ext: String) -> URL {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("\(UUID().uuidString).\(ext)")
+    }
+
+    /// At launch, before anything uploads: whatever is here was left by an app that quit mid-upload.
+    static func sweep() {
+        let fm = FileManager.default
+        for url in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    /// The video to upload: the 1080p export, unless it came out no smaller than the original, which then goes as it is
+    /// and the export is removed. A compact clip can grow: James's 3.98 GB camera clip came out at 5.03 GB (MB-888).
+    static func smaller(export: URL, original: URL) -> URL {
+        guard let made = try? FileBytes(export).count, let was = try? FileBytes(original).count, made >= was else {
+            return export
+        }
+        try? FileManager.default.removeItem(at: export)
+        return original
+    }
+}
+
+/// What an upload sends, a range at a time: bytes in memory, or a file on disk (`FileBytes`).
+protocol UploadBytes: Sendable {
+    var count: Int { get }
+    func read(_ range: Range<Int>) throws -> Data
+}
+
+extension Data: UploadBytes {
+    func read(_ range: Range<Int>) throws -> Data { subdata(in: range) }
+}
+
+/// A file read a range at a time, as its piece or part goes (MB-886).
+struct FileBytes: UploadBytes {
+    let url: URL
+    let count: Int
+
+    init(_ url: URL) throws {
+        self.url = url
+        count = try (FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+    }
+
+    func read(_ range: Range<Int>) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(range.lowerBound))
+        let data = try handle.read(upToCount: range.count) ?? Data()
+        guard data.count == range.count else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url]) }
+        return data
+    }
 }
 
 extension Optional {

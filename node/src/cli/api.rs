@@ -3,7 +3,6 @@
 //! core's tests check against its routes (tests/test_rust_cli.py), so the two can't drift apart.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +10,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::ipc::blocking::UnixStream;
 use crate::socketwire;
 use crate::types::pointman::node::v1::{
     SocketPersonAskRequest, SocketPersonCallAnswer, SocketPersonCallRequest, SocketRoute,
@@ -70,6 +70,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/approvals/{id}/done"),
 ];
 
+/// The header a node's GET carries to read as its machine's owner, where core lets it: their Needs you and what
+/// happened, DMs included, for `pm`'s view (PT-6; James, thread 4555 [28663]: "Machine reads them, no card").
+pub const OWNER_READS: (&str, &str) = ("Pointman-Reads-As", "owner");
+
 /// How many times a call is tried, and the wait before the second try (doubled each time).
 const TRIES: u32 = 3;
 const FIRST_WAIT: Duration = Duration::from_secs(2);
@@ -82,6 +86,8 @@ pub struct Core {
     person: Option<std::sync::Mutex<Person>>,
     /// The workspace, when it's known without asking core.
     ws: Option<String>,
+    /// Sent with every call: [`OWNER_READS`], for a node reading as its machine's owner.
+    headers: Vec<(&'static str, &'static str)>,
 }
 
 impl Core {
@@ -102,7 +108,21 @@ impl Core {
         if server.starts_with("https://") {
             config = config.tls_config(tls()?);
         }
-        Ok(Core { server, token: token.to_string(), agent: config.build().new_agent(), person: None, ws: None })
+        Ok(Core {
+            server,
+            token: token.to_string(),
+            agent: config.build().new_agent(),
+            person: None,
+            ws: None,
+            headers: vec![],
+        })
+    }
+
+    /// This machine's node reading as its owner ([`OWNER_READS`]): core answers its Needs you and what happened as
+    /// theirs, and refuses the header anywhere else. Only a node's token may: an agent's or an app's is refused.
+    pub fn reading_as_owner(mut self) -> Core {
+        self.headers.push(OWNER_READS);
+        self
     }
 
     /// Core as this machine's person, once they approve `command` on their device (James, thread 10562 [11200];
@@ -213,7 +233,7 @@ impl Core {
             if body.is_some() {
                 req = req.header("Content-Type", "application/json");
             }
-            for (k, v) in headers {
+            for (k, v) in self.headers.iter().chain(headers) {
                 req = req.header(*k, *v);
             }
             let last = attempt == TRIES;
@@ -476,5 +496,30 @@ mod tests {
     fn only_http_servers() {
         assert!(Core::new("board.example", "t").is_err());
         assert!(Core::new("http://127.0.0.1:9/", "t").is_ok());
+    }
+
+    /// A node reading as its machine's owner asks core for it on every call, and only then (PT-6).
+    #[test]
+    fn reading_as_owner_sends_its_header() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let heard = std::thread::spawn(move || {
+            let mut got = vec![];
+            for _ in 0..2 {
+                let (mut c, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let n = c.read(&mut buf).unwrap();
+                got.push(String::from_utf8_lossy(&buf[..n]).to_lowercase());
+                let answer = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                c.write_all(answer.as_bytes()).unwrap();
+            }
+            got
+        });
+        Core::new(&server, "t").unwrap().get("/v1/workspaces/ws_1/events").unwrap();
+        Core::new(&server, "t").unwrap().reading_as_owner().get("/v1/workspaces/ws_1/events").unwrap();
+        let got = heard.join().unwrap();
+        assert!(!got[0].contains("pointman-reads-as"), "{}", got[0]);
+        assert!(got[1].contains("\r\npointman-reads-as: owner\r\n"), "{}", got[1]);
     }
 }

@@ -108,7 +108,7 @@ pub struct Options {
     pub disk: Option<Arc<super::disk::Watch>>,
     /// Folders that haven't answered a read (guarded.rs, MB-612): part `folders` while any is out.
     pub folders: Option<Arc<crate::guarded::Watch>>,
-    /// node.keep_awake, followed (awake.rs): part `node/awake` while it's on.
+    /// node.toml's [keep_awake], followed (awake/): part `node/awake` while its mode isn't off.
     pub awake: Option<Arc<crate::awake::Keeper>>,
     /// The iroh endpoint's home relay (irohpaths.rs, VOICE-22): part `node/relay` once core lists relays.
     pub relay: Option<Arc<crate::irohpaths::RelayWatch>>,
@@ -1009,8 +1009,7 @@ fn install(server: &str, token: &str, exe: &Path) -> Result<String, String> {
     let (dir, name) = (exe.parent().ok_or("no folder")?, exe.file_name().ok_or("no name")?.to_string_lossy());
     let new = dir.join(format!(".{name}.new"));
     std::fs::write(&new, &body).map_err(|e| format!("writing {}: {e}", new.display()))?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    crate::compat::set_mode(&new, 0o755).map_err(|e| e.to_string())?;
     std::fs::rename(&new, exe).map_err(|e| format!("moving it to {}: {e}", exe.display()))?;
     Ok(commit)
 }
@@ -1052,6 +1051,7 @@ mod tests {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let exe = d.join(exe);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
@@ -1426,10 +1426,13 @@ mod tests {
     async fn a_check_says_the_mac_is_kept_awake_while_it_is() {
         struct Fake;
         impl crate::awake::Power for Fake {
-            fn hold(&self) -> Result<u32, String> {
+            fn name(&self, _: crate::awake::Kind) -> Option<&'static str> {
+                Some("PreventUserIdleSystemSleep")
+            }
+            fn hold(&self, _: crate::awake::Kind) -> Result<u64, String> {
                 Ok(7)
             }
-            fn release(&self, _: u32) {}
+            fn release(&self, _: u64) {}
         }
         let d = scratch("awake");
         let file = d.join("node.toml");
@@ -1438,10 +1441,11 @@ mod tests {
         let ids = |parts: &[Value]| parts.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         k.look();
         assert_eq!(ids(&h.check(false).await), ["node", "node/sessions"], "off: no part");
-        crate::awake::write(&file, Some(true)).unwrap();
+        crate::awake::write(&file, "mode", Some("always")).unwrap();
         k.look();
         let parts = h.check(false).await;
         assert_eq!(ids(&parts), ["node", "node/sessions", "node/awake"]);
-        assert_eq!(parts[2]["why"], "keeps this Mac awake (node.keep_awake)");
+        let machine = if cfg!(target_os = "macos") { "this Mac" } else { "this machine" };
+        assert_eq!(parts[2]["why"], format!("keeps {machine} awake (always): always"));
     }
 }

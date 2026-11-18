@@ -265,6 +265,7 @@ fn updated(env: &Env, name: &str, before: Option<String>, renew: &dyn Fn() -> us
     Ok((said, Some(json!({"version": after}))))
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

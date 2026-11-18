@@ -11,7 +11,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import node_binding, person_config
-from .common import ApiError, caller, conn, iso, person
+from .common import ApiError, conn, iso, person
 from .health import node
 from .models import ConfigIn, ConfigOut
 

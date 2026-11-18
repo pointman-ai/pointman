@@ -197,9 +197,31 @@ final class Pulse: @unchecked Sendable {
 let pulse = Pulse()
 
 var results: [(String, Bool, String)] = []
+// a line at a time: written to a file, stdout went out in blocks, and AppKit's warnings (stderr, unbuffered) landed in the
+// middle of a check's line and cut it short
+setvbuf(stdout, nil, _IOLBF, 0)
+/// The main window starts off screen (x -9000). Bringing a panel forward or presenting a sheet makes macOS pull it partly onto the
+/// screen, and it stayed there for the rest of one run (tracefocus and refs then ran with it half on a small Mac's screen, and refs
+/// found its rows at y 62 instead of 200): so it goes home (x and y) between checks, unless a sheet is on it, and says when it had to.
+@MainActor var mainWindowHome: (window: NSWindow, origin: NSPoint)?
+@MainActor func keepMainWindowHome() {
+    guard let home = mainWindowHome, home.window.attachedSheet == nil, home.window.frame.origin != home.origin else { return }
+    print("PASS frame reset: the main window was at \(NSStringFromRect(home.window.frame)) after \(results.last?.0 ?? "no check")")
+    home.window.setFrameOrigin(home.origin)
+}
+
+/// Under each FAIL: whether the app was active and its main window key, and how many screens there were. A run where the posts
+/// never get the keys reads the same as one with no key window, and nothing else in the log tells them apart.
+@MainActor func printKeyState() {
+    let main = mainWindowHome?.window
+    print("INFO key state: NSApp.isActive \(NSApp.isActive), keyWindow is the main window \(main != nil && NSApp.keyWindow === main), main window isKeyWindow \(main?.isKeyWindow ?? false), screens \(NSScreen.screens.count)")
+}
+
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
+    MainActor.assumeIsolated { keepMainWindowHome() }
     results.append((what, ok, detail))
     print(ok ? "PASS" : "FAIL", what, detail)
+    if !ok { MainActor.assumeIsolated { printKeyState() } }
 }
 
 let codes: [String: UInt16] = [
@@ -246,6 +268,11 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
 
 /// a long thread opens at its newest post (`KEYS_SMOKE_ONLY=newest` runs just this)
 @MainActor func newestChecks(model: AppModel, nav: Navigator, window: SmokeWindow, size: CGSize) async {
+    // a full run gets here with the panels its earlier checks left: the thread was a column 102 pt wide (68 narrower), and
+    // its far-from-end steps measured that. Start from one panel at the window's size, as KEYS_SMOKE_ONLY=newest does
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+    window.setContentSize(size)
+    await settle(0.5)
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")
     // a long thread of mixed posts opens at its newest post, and stays there when the window is resized or a post comes (James,
@@ -277,10 +304,16 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
                               "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
     }
     model.threadCache[300] = ThreadDetail(thread: long, posts: longPosts)
+    @MainActor func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+    // the thread's scroll view: the widest of those at least half the window's height, the tallest content of equals. The
+    // tallest content alone measured the sidebar's list (184 pt wide, 712 tall) whenever the thread fit its view
+    @MainActor func threadScroll() -> NSScrollView? {
+        let height = window.contentView!.frame.height
+        return scrolls(window.contentView!).filter { $0.frame.height >= height / 2 }
+            .max(by: { ($0.frame.width, $0.documentView?.frame.height ?? 0) < ($1.frame.width, $1.documentView?.frame.height ?? 0) })
+    }
     @MainActor func endNow() -> CGFloat {                       // how far the newest post's end is below the view
-        func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
-        guard let sv = scrolls(window.contentView!).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
-              let doc = sv.documentView else { return .infinity }
+        guard let sv = threadScroll(), let doc = sv.documentView else { return .infinity }
         return doc.frame.height - sv.contentView.bounds.maxY + sv.contentInsets.bottom
     }
     @MainActor func endBelow() async -> CGFloat {              // once it's still for a second (a busy Mac lays a long thread out slowly), 10 s at most
@@ -293,28 +326,142 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
         }
         return last
     }
-    var ends: [(String, CGFloat)] = []
+    var ends: [(name: String, end: CGFloat, fits: Bool)] = []
+    var started = DrawnRows.restarts, short = FollowStops.short, stopped = FollowStops.stops
+    // where a step ends once it's still, named with what it measured (the scroll view's width and content height, and how
+    // many in the window overflow), and with the stack's restarts and followsNewest's short settles and stops since the
+    // last step where there were any: full runs have ended thousands of points above the end after a resize, both with
+    // the anchor and without it, and with no restart. A thread that fits its view is at its end whatever happens, so
+    // such a step tests nothing and fails
+    func step(_ name: String) async -> (name: String, end: CGFloat, fits: Bool) {
+        let end = await endBelow()
+        defer { started = DrawnRows.restarts; short = FollowStops.short; stopped = FollowStops.stops }
+        let sv = threadScroll()
+        let doc = sv?.documentView?.frame.height ?? 0
+        let fits = doc <= (sv?.frame.height ?? 0) + 1
+        let overflowing = scrolls(window.contentView!).filter { ($0.documentView?.frame.height ?? 0) > $0.frame.height + 1 }.count
+        var notes = ["w \(Int(sv?.frame.width ?? 0)), doc \(Int(doc)), \(overflowing) scrolls"]
+        if fits { notes.append("fits its \(Int(sv?.frame.height ?? 0)) pt") }
+        if nav.panels.count > 1 { notes.append("\(nav.panels.count) panels") }
+        if DrawnRows.restarts != started { notes.append("\(DrawnRows.restarts - started) restarts") }
+        if FollowStops.short != short { notes.append("\(FollowStops.short - short) short settles") }
+        if FollowStops.stops != stopped { notes.append("stopped following") }
+        return ("\(name) (\(notes.joined(separator: ", ")))", end, fits)
+    }
     for open in ["opened", "again"] {
         nav.show(thread: 100)
         await settle(0.5)
         nav.show(thread: 300)
         await settle(2)
-        ends.append((open, await endBelow()))
+        ends.append(await step(open))
     }
     window.setContentSize(NSSize(width: size.width - 300, height: size.height))
     await settle(1.5)
-    ends.append(("narrower", await endBelow()))
+    ends.append(await step("narrower"))
     window.setContentSize(size)
     await settle(1.5)
-    ends.append(("wider", await endBelow()))
-    model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
-                                                "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
-                                                "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
-                                                "mentions": []])]
+    ends.append(await step("wider"))
+    // a new post from someone else lands below and the view stays where it was (MB-854, James, thread 649 [34401]: "my
+    // current scroll position should never change"): before, it followed it down. Your own goes to it.
+    func arrives(_ id: Int, from author: [String: Any], _ body: String) {
+        model.arrived[300] = [decode(Message.self, ["id": id, "channel_id": 3, "thread_id": 300, "author": author, "body": body,
+                                                    "kind": "message", "meta": [:], "created_at": now - 30, "deleted": false,
+                                                    "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                                    "mentions": []])]
+    }
+    let top = threadScroll()?.contentView.bounds.minY ?? 0
+    arrives(460, from: member(5, "configurate", "Configurate"), mixed(160) + "\n\n" + mixed(161))
     await settle(1.5)
-    ends.append(("a new post", await endBelow()))
-    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
-          ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
+    let other = await step("someone else's post")
+    let moved = (threadScroll()?.contentView.bounds.minY ?? 0) - top
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-new-post-below.png"))    // the ↓ 1 new post button
+    }
+    check("a new post from someone else lands below, the view where it was (MB-854)", abs(moved) <= 2 && other.end > 40,
+          "moved \(Int(moved)) pt; \(other.name): its end \(Int(other.end)) pt below the view")
+    arrives(461, from: james, "**Mine** " + sentence(12))
+    await settle(1.5)
+    ends.append(await step("your own post"))
+    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and your own new post comes into view",
+          ends.allSatisfy { abs($0.end) <= 4 && !$0.fits }, "points above the end: " + ends.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
+
+    // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread
+    // reopened from the cache after a change of width with no rows (9175 [9280]), and a thread of a few long posts opened at its
+    // top lost its rows as it went to the end: either way checkDrawn starts the stack over, 250 ms later.
+    var reopens: [(name: String, end: CGFloat, fits: Bool)] = []
+    let restarts = DrawnRows.restarts
+    started = restarts
+    (short, stopped) = (FollowStops.short, FollowStops.stops)
+    for (name, width) in [("reopened narrower", size.width - 300), ("reopened wider", size.width)] {
+        nav.show(thread: 100)
+        await settle(0.5)
+        window.setContentSize(NSSize(width: width, height: size.height))
+        await settle(1)
+        nav.show(thread: 300)
+        await settle(2)
+        reopens.append(await step(name))
+    }
+    // a few posts that overflow the view, opened from the cache: in the Air's render-bench the five newest of a real thread
+    // opened at their top every time, went to the end with no row drawn, and waited 250 ms for checkDrawn to start over.
+    // How they're drawn depends on how tall the first posts are against the rest (the stack estimates those it hasn't drawn
+    // from those it has), so four shapes: five alike, two tall ones before three short, one tall one among short ones, and the
+    // bench's own (two posts with a picture, then three lines). A long post folds to 8 lines, and folded the tall ones fit the
+    // view with the posts after them and tested nothing: they're opened, as Show more opens them (OpenPosts).
+    func paragraphs(_ n: Int) -> String { (0..<n).map { _ in (0..<5).map { _ in sentence(14) }.joined(separator: " ") }.joined(separator: "\n\n") }
+    func picture(_ i: Int, _ w: Int, _ h: Int) -> [String: Any] {     // nothing to load (no core): drawn as a placeholder its size
+        let sha = String(format: "%064x", 0x17e1700 + i)
+        let file: [String: Any] = ["role": "image", "name": "shot-\(i).png", "mime": "image/png", "size": 1000, "width": w, "height": h,
+                                   "sha256": sha, "url": "/media/\(sha)/shot-\(i).png"]
+        let asset: [String: Any] = ["id": 1700 + i, "path": "smoke/vel17-\(i).png", "title": "shot \(i)", "kind": "image",
+                                    "project": ["slug": "smoke", "name": "Smoke"], "created_at": now, "updated_at": now,
+                                    "version_count": 1, "open_notes": 0]
+        let version: [String: Any] = ["id": 1800 + i, "asset_id": 1700 + i, "number": 1, "created_at": now, "meta": [String: Any](),
+                                      "note_count": 0, "files": [file]]
+        return ["asset": asset, "version": version]
+    }
+    // the bench's: a line and a wide picture, a line and a tall one (718 x 1038), then three lines
+    let pictures: [Int: [String: Any]] = [0: picture(0, 511, 221), 1: picture(1, 718, 1038)]
+    let shapes: [(id: Int, name: String, bodies: [String], open: [Int])] = [
+        (302, "five long posts", (0..<5).map { _ in paragraphs(5) }, []),
+        (303, "two tall posts then three short", [paragraphs(24), paragraphs(24), sentence(8), sentence(6), sentence(10)], [0, 1]),
+        (304, "one tall post among short ones", [sentence(8), paragraphs(40), sentence(6), sentence(10), sentence(7)], [1]),
+        (305, "two pictures then three lines", [sentence(12), sentence(12), sentence(28), sentence(8), sentence(30)], []),
+        // more posts than ThreadView draws at once, so drawn lazily, as main draws every thread: named, not checked, to
+        // show whether a longer thread of that shape still starts over
+        (306, "lazy: two pictures then ten lines", [sentence(12), sentence(12)] + (0..<10).map { sentence(6 + $0 * 2) }, []),
+    ]
+    var probed: [(name: String, end: CGFloat, fits: Bool)] = []
+    var checkedRestarts = 0
+    for shape in shapes {
+        if shape.id == 306 { checkedRestarts = DrawnRows.restarts - restarts }
+        let thread = decode(ForumThread.self, ["id": shape.id, "channel_id": 3, "title": shape.name, "author": james, "created_at": now - 3600,
+                                               "kind": "thread", "last_post_at": now - 120, "reply_count": shape.bodies.count - 1, "unread": 0,
+                                               "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+        let posts: [Message] = shape.bodies.enumerated().map { (i: Int, body: String) -> Message in
+            let author: [String: Any] = i % 2 == 0 ? james : member(5, "configurate", "Configurate")
+            let at: Double = now - 3600 + Double(i * 600)
+            var attached: [Any] = []
+            if shape.id >= 305, let p = pictures[i] { attached = [p] }
+            return decode(Message.self, ["id": shape.id * 100 + 7000 + i, "channel_id": 3, "thread_id": shape.id, "author": author,
+                                         "body": "**Post \(i)** " + body, "kind": "message", "meta": [:], "created_at": at, "deleted": false,
+                                         "reply_count": 0, "attachments": attached, "attachment_count": attached.count, "reactions": [],
+                                         "mentions": []])
+        }
+        model.threadCache[shape.id] = ThreadDetail(thread: thread, posts: posts)
+        for i in shape.open where !OpenPosts.shared.isOpen(posts[i].id) { OpenPosts.shared.toggle(posts[i].id) }
+        for open in [shape.name, "again"] {
+            nav.show(thread: 100)
+            await settle(0.5)
+            nav.show(thread: shape.id)
+            await settle(2)
+            if shape.id == 306 { probed.append(await step(open)) } else { reopens.append(await step(open)) }
+        }
+    }
+    check("a thread opens at its newest post with its rows drawn: reopened at another width, and a few posts that overflow, the stack never started over",
+          reopens.allSatisfy { abs($0.end) <= 4 && !$0.fits } && checkedRestarts == 0,
+          "restarts \(checkedRestarts); points above the end: " + reopens.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", ")
+            + "; not checked: " + probed.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 }
 
 @MainActor func settle(_ seconds: Double) async {
@@ -536,7 +683,7 @@ final class SidebarCore: @unchecked Sendable {
     func hits(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
 
     private init(names: [Int: String], values: [String: Any], device: String?) throws {
-        listener = try NWListener(using: .tcp, on: .any)
+        listener = try NWListener(using: .loopbackTCP)
         self.names = names
         self.values = values
         self.device = device
@@ -595,7 +742,7 @@ final class SidebarCore: @unchecked Sendable {
     /// GetConfig's and UpdateConfig's answer: the settings, and who changed them last (james, in `linked`)
     private func config() -> [String: Any] {
         var c: [String: Any] = ["version": version, "values": values, "updatedBy": ["id": "mem_9"]]
-        if let device { c["device"] = device }
+        if let device { c["device"] = ["name": device] }          // a DeviceRef (TYPES-20)
         return ["config": c, "linked": ["members": [["id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON"]]]]
     }
 
@@ -1107,6 +1254,55 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
     }
     @MainActor func imageViewer() -> MediaCatcher.CatcherView? { views(window.contentView!).lazy.compactMap { $0 as? MediaCatcher.CatcherView }.first }
 
+    func hasPicture(_ layer: CALayer?) -> Bool {
+        guard let layer else { return false }
+        if layer is AVPlayerLayer { return true }
+        for sub in layer.sublayers ?? [] where hasPicture(sub) { return true }
+        return false
+    }
+    @MainActor func kindName(_ id: UUID?) -> String {
+        guard let id, let panel = nav.panels.tree.panel(id) else { return "none" }
+        guard let content = panel.content else { return "empty" }
+        return String(describing: content.kind)
+    }
+    @MainActor func typeName(_ view: NSView?) -> String { view.map { String(describing: type(of: $0)) } ?? "nil" }
+    /// What a scroll or a press at `p` meets, for a failure to say: the panels (the focused and zoomed ones too), the
+    /// viewer's place and how much of it shows (a video's page scroll and picture layer: without either it passes a scroll
+    /// on), the media views there, where a click goes as the app has it, AppKit's own hit test there, and the panel the
+    /// press focuses.
+    @MainActor func metAt(_ viewer: NSView, _ p: NSPoint) -> String {
+        func fmt(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))×\(Int(r.height))" }
+        let room: CGSize = nav.panels.room
+        let frames: [UUID: CGRect] = nav.panels.tree.frames(in: CGRect(origin: .zero, size: room), gap: PanelsView.gap)
+        var laid: [String] = []
+        for leaf in nav.panels.tree.leaves {
+            let place: String = frames[leaf.id].map(fmt) ?? "?"
+            laid.append("\(kindName(leaf.id)) \(place)")
+        }
+        var at: [String] = []
+        for v in views(window.contentView!) where v is ZoomingPlayerView || v is MediaCatcher.CatcherView {
+            if !v.isHiddenOrHasHiddenAncestor && v.convert(v.bounds, to: nil).contains(p) {
+                let showing: Bool = v.visibleRect.contains(v.convert(p, from: nil))
+                at.append("\(typeName(v)) \(showing ? "showing" : "hidden") there")
+            }
+        }
+        let pressed: UUID? = PanelKeys.panel(at: p, in: window)
+        var under = ""
+        if let id = pressed, let f = PanelKeys.frames[id], let inPanels = PanelKeys.point(p, in: window) {
+            under = ", \(Int(inPanels.y - f.minY)) points under its top"
+        }
+        var parts: [String] = [
+            "window \(Int(window.frame.width))×\(Int(window.frame.height)), panels in \(Int(room.width))×\(Int(room.height)): \(laid.joined(separator: ", ")); focused \(kindName(nav.panels.focused)), zoomed \(kindName(nav.panels.zoomed))",
+            "viewer \(fmt(viewer.convert(viewer.bounds, to: nil))) in the window, \(fmt(viewer.visibleRect)) of it showing",
+        ]
+        if let video = viewer as? ZoomingPlayerView {
+            parts.append("page scrolled \(video.pageScrolled), picture layer \(hasPicture(video.layer)), keys here \(video.keysHere)")
+        }
+        parts.append("at the pointer \(at.isEmpty ? "no media view" : at.joined(separator: ", ")), a click goes to \(typeName(ZoomedClicks.target(at: p, in: window))), AppKit's hit test \(typeName(window.contentView?.superview?.hitTest(p)))")
+        parts.append("a press there focuses \(kindName(pressed))\(under)")
+        return parts.joined(separator: "; ")
+    }
+
     // the image: a wheel's clicks zoom in at the pointer, 30% across and halfway down, where the image runs edge to edge
     // across the viewer, so no edge holds it; a spot 15% further across moves away
     await openFile(90)
@@ -1119,9 +1315,20 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         let p = NSPoint(x: r.minX + r.width * 0.3, y: r.midY), q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
         let fitted = await steady(window, [p, q]), pageScroll = viewer.enclosingScrollView.map(ObjectIdentifier.init)
         let handed = pageScroll.map { scrollsTo[$0, default: 0] } ?? 0
+        let met = metAt(viewer, p)
         await wheel(window, p, 4)
         let zoomed = capture(window), leaked = (pageScroll.map { scrollsTo[$0, default: 0] } ?? 0) - handed
+        let zoomedAt = "zoomed in, a click there goes to \(typeName(ZoomedClicks.target(at: p, in: window)))"
+        // the double-click's presses and releases as the app's event monitors get them: AppKit sends a held-back press
+        // again at the place ZoomedClicks moved it to (`moved`), which can lie over another panel
+        var presses: [String] = []
+        let watcher = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in
+            let at = e.locationInWindow
+            presses.append("\(e.type == .leftMouseDown ? "down" : "up") \(e.clickCount) at \(Int(at.x)),\(Int(at.y))\(ZoomedClicks.isMoved(e) ? " moved" : "") over \(kindName(PanelKeys.panel(at: at, in: window))), keys in \(kindName(nav.panels.focused))")
+            return e
+        }
         await click(window, p, 2)
+        if let watcher { NSEvent.removeMonitor(watcher) }
         let refitted = await steady(window, [p, q])
         keep(fitted, "image-\(Int(z * 100))-1-fit")
         keep(zoomed, "image-\(Int(z * 100))-2-scrolled-in")
@@ -1132,7 +1339,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         if !(held <= 6 && grew >= 15 && back <= 6 && leaked == 0 && pageScroll != nil) {
             let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
                                         colour(zoomed, window, q), colour(refitted, window, q))
-            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls")
+            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls; \(met); \(zoomedAt); the double-click: \(presses.joined(separator: ", ")); after it the focused panel is \(kindName(nav.panels.focused))")
         }
     }
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
@@ -1202,8 +1409,11 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
         let r = video.convert(video.videoBounds, to: nil)
         let p = NSPoint(x: r.minX + r.width * 0.3, y: r.midY), q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
         let fitted = await steady(window, [p, q])
+        let met = metAt(video, p)
         await wheel(window, p, 4)
         let zoomed = capture(window), scale = video.zoom.scale
+        let inside = video.superview.map { typeName(video.hitTest($0.convert(p, from: nil))) } ?? "no superview"
+        let zoomedAt = "zoomed in, a click there goes to \(typeName(ZoomedClicks.target(at: p, in: window))), the player's own hit test \(inside)"
         await click(window, p, 2)
         let refitted = await steady(window, [p, q])
         keep(fitted, "video-\(Int(z * 100))-1-fit")
@@ -1216,7 +1426,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
             let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
                                         colour(zoomed, window, q), colour(refitted, window, q))
             let (was, now) = (String(format: "%.2f", scale), String(format: "%.2f", video.zoom.scale))
-            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×")
+            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×; \(met); \(zoomedAt)")
         }
     }
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
@@ -1271,7 +1481,7 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
     pdfWindow.orderOut(nil)
 
     // in a thread, a scroll over an inline image scrolls the thread (no zoom there): the image found by its colour
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.show(thread: 107)
     await settle(1.5)
     MacActions(model: model, nav: nav).run("thread.jump_latest")             // it may open where it was last read
@@ -1507,129 +1717,6 @@ final class VideoStandIn: @unchecked Sendable {
         let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
         c.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
     }
-}
-
-/// A file's page open over several panels takes its own clicks (James, 1018 [15386]): Play on an audio file's page played
-/// nothing and the page went, back to the thread, as the click focused the panel the page covers there, another thread's,
-/// and a thread put in the Navigator clears what's open over the panels. Its file is silent: no sound on the Mac it runs on.
-@MainActor func fileOverPanelsChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
-    let now = Date().timeIntervalSince1970
-    let sha = "keys-smoke-audio-\(getpid())"
-    let fileJSON: [String: Any] = ["role": "audio", "name": "tone.m4a", "mime": "audio/mp4", "size": 4096, "duration": 4,
-                                   "sha256": sha, "url": "/media/\(sha)/tone.m4a"]
-    let version: [String: Any] = ["id": 9401, "asset_id": 940, "number": 1, "created_at": now - 60, "meta": [String: Any](),
-                                  "note_count": 0, "files": [fileJSON]]
-    let asset = decode(Asset.self, ["id": 940, "path": "board/tone.m4a", "title": "Tone", "kind": "audio",
-                                    "project": ["slug": "board", "name": "Board"], "created_at": now - 60, "updated_at": now - 60,
-                                    "version_count": 1, "open_notes": 0, "latest": version, "versions": [version], "notes": [Any]()])
-    // 4 s of silence as AAC in an .m4a (ab-test-1.m4a's kind), where the page plays a file kept offline from
-    let audio = MediaCache.shared.offlineURL(for: decode(FileRef.self, fileJSON))
-    defer { try? FileManager.default.removeItem(at: audio) }
-    var made = false
-    if let pcm = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
-       let silence = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 44_100 * 4), let samples = silence.floatChannelData {
-        silence.frameLength = silence.frameCapacity
-        samples[0].update(repeating: 0, count: Int(silence.frameLength))
-        try? FileManager.default.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: audio)
-        do {
-            let file = try AVAudioFile(forWriting: audio, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
-                                                                     AVNumberOfChannelsKey: 1])
-            try file.write(from: silence)
-            made = true
-        } catch { print("· no audio file:", error) }
-    }
-    check("the file checks' audio: 4 s of silence in the smoke's own offline folder", made, audio.path)
-
-    @MainActor func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
-    @MainActor func scrollViews() -> [NSScrollView] { window.contentView.map { views($0).compactMap { $0 as? NSScrollView } } ?? [] }
-    /// This app is playing sound: CoreAudio's process object for it has its output running (a silent file's too).
-    func playingSound() -> Bool? {
-        var pid = getpid(), process = AudioObjectID(kAudioObjectUnknown), running: UInt32 = 0
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
-                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &pid,
-                                         &size, &process) == noErr else { return nil }
-        guard process != kAudioObjectUnknown else { return false }         // no sound yet: CoreAudio has no object for it
-        size = UInt32(MemoryLayout<UInt32>.size)
-        address.mSelector = kAudioProcessPropertyIsRunningOutput
-        guard AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == noErr else { return nil }
-        return running != 0
-    }
-    /// `KEYS_SMOKE_SHOTS=<folder>` keeps the window there as files-<name>.png, for a person to see.
-    @MainActor func keep(_ name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("files-\(name).png"))
-    }
-    @MainActor func click(_ p: NSPoint) async {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                                             pressure: type == .leftMouseUp ? 0 : 1) else { stop("no mouse event") }
-            NSApp.postEvent(e, atStart: false)
-            await settle(0.05)
-        }
-        await settle(1.5)
-    }
-
-    // two panels, whatever the run left (its layout's put back at the end): the file's thread on the left and another thread
-    // on the right, wider, under the page's middle, where Play is
-    let layout = nav.panels.tree, wasFocused = nav.panels.focused
-    nav.detailPath = []
-    nav.panels.adopt(.leaf(Panel(content: .thread(100))))
-    await settle(0.5)
-    nav.panels.split(.h, content: .thread(101))
-    nav.panels.setRatio(at: [], 0.3, done: true)
-    await settle(0.8)
-    guard let left = nav.panels.tree.leaves.first(where: { $0.content == .thread(100) })?.id,
-          let right = nav.panels.tree.leaves.first(where: { $0.content == .thread(101) })?.id else {
-        check("Play on an audio file's page over two thread panels plays it, and the page stays", false, "no two thread panels")
-        return
-    }
-    func name(_ id: UUID?) -> String { id == left ? "left" : id == right ? "right" : "no" }
-    nav.show(thread: 100)                                   // its post's thread focused, as when its file was clicked
-    model.threadMedia[100] = [ThreadMedia(messageId: 1000, asset: asset, version: asset.latest, timecode: nil)]
-    window.makeFirstResponder(nil)
-    await settle(0.8)
-    let route = Route.asset(940, seek: nil, version: 9401, thread: 100)
-    let earlier = Set(scrollViews().map(ObjectIdentifier.init))
-    nav.open(route)
-    await settle(2.5)
-    // Play, from the page's layout (SwiftUI's buttons have no accessibility elements in this never-activated app): the
-    // middle of the page, under the scrubber's waveform: the page's 20 pt padding, the scrubber's 16, its 120 pt waveform,
-    // 10 apart, then half its row of buttons (Play is 36 pt)
-    let page = scrollViews().filter { !earlier.contains(ObjectIdentifier($0)) && !$0.isHiddenOrHasHiddenAncestor }
-        .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
-    let play: NSPoint? = page?.documentView.map { doc in
-        let r = doc.convert(doc.bounds, to: nil)
-        return NSPoint(x: r.midX, y: r.maxY - 20 - 16 - 120 - 10 - 21)
-    }
-    let under = play.flatMap { PanelKeys.panel(at: $0, in: window) }
-    let quiet = playingSound()
-    keep("1-audio-page")
-    if let play { await click(play) }
-    keep("2-play-clicked")
-    let stayed = nav.detailPath.last == route, kept = nav.panels.focused == left && nav.thread == 100
-    let playing = playingSound()
-    var detail = "Play \(play.map { "at \(Int($0.x)),\(Int($0.y))" } ?? "not found"), over the \(name(under)) panel; "
-    detail += "after the click: path \(nav.detailPath), thread \(String(describing: nav.thread)), focused \(name(nav.panels.focused)), "
-    detail += "sound \(String(describing: quiet)) → \(String(describing: playing))"
-    check("Play on an audio file's page over two thread panels plays it, and the page stays (the panel under it isn't focused)",
-          play != nil && under == right && stayed && kept && quiet == false && playing == true, detail)
-
-    // back on the panels, a click in the other one focuses it, as it did
-    nav.detailPath = []
-    await settle(1)
-    if let play { await click(play) }
-    check("with nothing open over them, a click in the other thread panel still focuses it",
-          nav.panels.focused == right && nav.thread == 101, "focused \(name(nav.panels.focused)), thread \(String(describing: nav.thread))")
-
-    nav.panels.adopt(layout)
-    nav.panels.focus(wasFocused)
-    model.threadMedia[100] = nil
-    await settle(0.8)
 }
 
 /// 15. a video pane (docs/dev/video.md; #extensions "Cam", thread 11576) against a stand-in for this Mac's node: the pane's
@@ -2540,7 +2627,7 @@ final class SilentCore: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
     init?() {
-        guard let l = try? NWListener(using: .tcp, on: .any) else { return nil }
+        guard let l = try? NWListener(using: .loopbackTCP) else { return nil }
         listener = l
         listener.newConnectionHandler = { [self] c in
             c.start(queue: .global())
@@ -2921,8 +3008,8 @@ struct ReplySmokeStub: ClientTransport {
 }
 
 /// Replies and side threads by keys (docs/dev/replies.md; keyboard-only, 5179 [5994]): Return on a post opens its side
-/// thread beside the thread, typing into its reply box, and a reply there goes in that side thread; Q quotes a post in
-/// the thread itself; F follows a post's side thread.
+/// thread beside the thread (to read, as it has a reply: MB-682), I types into its reply box, and a reply there goes in
+/// that side thread; Q quotes a post in the thread itself; F follows a post's side thread.
 /// /spawn's suggestions take Tab in the reply box (MB-403, AP5; the Mac is keyboard-first): the first suggestion for the
 /// word being typed goes in, the `--profile` flag once there's a name (James, thread 7431 [13557]), then an agent profile.
 @MainActor func spawnTabChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
@@ -3227,7 +3314,7 @@ struct TaskSmokeStub: ClientTransport {
     await settle(0.5)
     await press("k", "k", window: window)                                    // from the newest (1203) up to 1201, about PFE-12
     await press("t", window: window)
-    @MainActor func cardOpen() -> Bool { nav.detailPath.last == .item("PFE-12") }
+    @MainActor func cardOpen() -> Bool { nav.lastRoute == .item("PFE-12") }
     for _ in 0..<20 where !cardOpen() { await settle(0.25) }
     @Sendable func postsAsked(_ r: String) -> Bool {
         r.hasPrefix("GET \(TypedJSON.path("/posts"))?") && r.contains("task=task_12") && r.contains("elsewhere=true")
@@ -3236,14 +3323,14 @@ struct TaskSmokeStub: ClientTransport {
     for _ in 0..<12 where !sent.withLock({ $0 }).contains(where: postsAsked) { await settle(0.25) }
     check("T on a post about a task opens its card over the thread, which asks core for its posts elsewhere",
           cardOpen() && (asked || sent.withLock { $0 }.contains(where: postsAsked)),
-          "path \(nav.detailPath), asked \(sent.withLock { $0 }.filter { $0.contains("/tasks/") || $0.contains("/posts?") })")
+          "path \(nav.routes), asked \(sent.withLock { $0 }.filter { $0.contains("/tasks/") || $0.contains("/posts?") })")
     await settle(1.2)
     await shoot("task-card", window)
     await press("enter", window: window)
     for _ in 0..<20 where nav.thread != 130 { await settle(0.25) }
     check("the card's Posts have the keys after T: Return opens the newest at its place in its thread",
-          nav.thread == 130 && nav.focus == 1301 && nav.detailPath.isEmpty,
-          "thread \(String(describing: nav.thread)), focus \(String(describing: nav.focus)), path \(nav.detailPath), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+          nav.thread == 130 && nav.focus == 1301 && nav.routes.isEmpty,
+          "thread \(String(describing: nav.thread)), focus \(String(describing: nav.focus)), path \(nav.routes), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
 
     // T on a post about no task says so, and opens nothing
     nav.show(thread: 120)
@@ -3255,8 +3342,8 @@ struct TaskSmokeStub: ClientTransport {
     await press("shift+g", "t", window: window)                              // the newest: James's, about no task
     await settle(0.6)
     check("T on a post about no task says so, and opens nothing",
-          model.notice == "That post isn't about a task" && nav.detailPath.isEmpty,
-          "notice \(model.notice ?? "none"), path \(nav.detailPath)")
+          model.notice == "That post isn't about a task" && nav.routes.isEmpty,
+          "notice \(model.notice ?? "none"), path \(nav.routes)")
 
     // ⌘I on a project's board, in its panel (2141 [15646]): its settings; Space turns Auto mode on in core; Esc closes them
     nav.show(project: "PFE")
@@ -3359,17 +3446,21 @@ struct TaskSmokeStub: ClientTransport {
         for c in text { await press(c == " " ? "space" : String(c), window: window, gap: 0.05) }
     }
 
-    // Return on the root: its side thread opens beside the thread inside its panel, asks core for it, and takes the typing
+    // Return on the root: its side thread opens beside the thread inside its panel, asks core for it, and has the keys to
+    // read (MB-682: it has a reply); i then types in its reply box
     nav.postsFocus = true
     await settle(0.5)
     await press("k", window: window)                                         // from the newest post up to the root
     await press("enter", window: window)
     for _ in 0..<20 where !sideOpen() { await settle(0.25) }
-    for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
+    await settle(0.8)
     let asked = sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("side_of=post_1070") }
-    check("Return on a post opens its side thread beside the thread, its reply box typing",
-          sideOpen() && asked && replyBox() != nil,
-          "focused \(String(describing: nav.panels.focusedPanel?.content)), panels \(nav.panels.count), asked \(asked), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+    let toRead = replyBox() == nil
+    await press("i", window: window)
+    for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
+    check("Return on a post with a side thread opens it beside the thread to read; i then types in its reply box",
+          sideOpen() && asked && toRead && replyBox() != nil,
+          "focused \(String(describing: nav.panels.focusedPanel?.content)), panels \(nav.panels.count), asked \(asked), read first \(toRead), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
 
     // a reply typed there goes in that side thread, answering its root
     await typeText("on it")
@@ -3620,6 +3711,7 @@ struct TaskSmokeStub: ClientTransport {
     guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
     let look = UserDefaults.standard.string(forKey: Look.key)
     UserDefaults.standard.removeObject(forKey: Look.key)
+    let keptApp = NSApp.appearance
     for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         NSApp.appearance = NSAppearance(named: appearance)
         window.appearance = NSAppearance(named: appearance)
@@ -3629,7 +3721,7 @@ struct TaskSmokeStub: ClientTransport {
             try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(name)-\(scheme).png"))
         }
     }
-    NSApp.appearance = nil
+    NSApp.appearance = keptApp                                                 // what it found: the smoke's pin (above)
     window.appearance = nil
     if let look { UserDefaults.standard.set(look, forKey: Look.key) }
     ActiveLook.shared.reload()
@@ -3641,6 +3733,9 @@ Task { @MainActor in
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
     if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
     UserDefaults.standard.set("pulse", forKey: Look.key)
+    // Pulse is dark: the app's own windows are WindowGroups, whose `preferredColorScheme` makes them so (`.lookScheme()`); the
+    // smoke builds its windows itself, which keep the Mac's own appearance (the Air runs Light: a light sidebar, near-black row text)
+    NSApp.appearance = NSAppearance(named: .darkAqua)
     UserDefaults.standard.removeObject(forKey: Panels.key)
     LocalFiles.shared.reveal = { _ in }                         // never Finder on the screen (Finder.swift records its own)
     ActiveLook.shared.reload()
@@ -3694,6 +3789,7 @@ Task { @MainActor in
     box.addSubview(NSHostingView(rootView: InFrontProbe()), positioned: .below, relativeTo: terminal)
     window.contentView = box
     window.setFrame(rect, display: true)
+    mainWindowHome = (window, rect.origin)
     window.orderFrontRegardless()
     window.makeKey()
     await settle(1.5)
@@ -3713,7 +3809,7 @@ Task { @MainActor in
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "files" {         // just these: KEYS_SMOKE_ONLY=files
-        await fileOverPanelsChecks(model: model, nav: nav, window: window)
+        await profilePanelChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "market" {        // just these: KEYS_SMOKE_ONLY=market
@@ -3762,6 +3858,14 @@ Task { @MainActor in
         await traceKeepChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "awake" {         // just these: KEYS_SMOKE_ONLY=awake
+        await awakeChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "settings" {      // just these: KEYS_SMOKE_ONLY=settings (the Settings window and its Esc back, its MCP servers)
+        await settingsChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sideheader" {    // just these: KEYS_SMOKE_ONLY=sideheader
         await sideHeaderChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3799,6 +3903,10 @@ Task { @MainActor in
         await refPostsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "navkeys" {       // just these: KEYS_SMOKE_ONLY=navkeys (MB-682)
+        await navKeysChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refs" {          // just these: KEYS_SMOKE_ONLY=refs (MB-660)
         await refsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3831,6 +3939,10 @@ Task { @MainActor in
         await needsMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "chrome" {        // just these: KEYS_SMOKE_ONLY=chrome
+        await chromeChecks(model: model, main: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "threadmenu" {    // just these: KEYS_SMOKE_ONLY=threadmenu
         await threadMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3847,12 +3959,24 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "termcopy" {      // just these: KEYS_SMOKE_ONLY=termcopy
+        await termCopyChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "linktask" {      // just these: KEYS_SMOKE_ONLY=linktask
+        await linkTaskChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "movetask" {      // just these: KEYS_SMOKE_ONLY=movetask
         await moveTaskChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refcards" {      // just these: KEYS_SMOKE_ONLY=refcards
         await refCardsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "panelfocus" {    // just these: KEYS_SMOKE_ONLY=panelfocus
+        await panelFocusChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracefocus" {    // just these: KEYS_SMOKE_ONLY=tracefocus
@@ -3951,7 +4075,7 @@ Task { @MainActor in
     /// The thread with these posts, opened afresh (a card's field, once open, stays open in its own view).
     @MainActor func openAngles(_ posts: [Message]) async {
         model.threadCache[400] = ThreadDetail(thread: anglesThread, posts: posts)
-        nav.detailPath = []
+        nav.closeRoutes()
         nav.show(thread: 100)
         await settle(0.3)
         nav.show(thread: 400)
@@ -3973,7 +4097,7 @@ Task { @MainActor in
     }
     /// What the click did: opened a file or a profile beside the thread, opened a card's field, or nothing.
     @MainActor func clicked() -> String {
-        switch nav.detailPath.first {
+        switch nav.routes.first {
         case .asset(let id, _, _, _)?: return "opened shot \(id - 700)"
         case .profile(let handle)?: return "opened @\(handle)"
         case let route?: return "opened \(route)"
@@ -4022,8 +4146,8 @@ Task { @MainActor in
               "typed \(typedAB.debugDescription), after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), editor \(String(describing: textView(window).map { type(of: $0) }))")
         textView(window)?.string = before
 
-        // 1b. vim keys in the reply box (James, thread 649 [6925]): off, Esc leaves the box as it always did; on, Esc
-        // goes to normal mode and its keys edit; Return sends; Esc in normal mode leaves
+        // 1b. vim keys in the reply box (James, thread 649 [6925]): off, Esc leaves the box as it always did (for the posts
+        // above since MB-682); on, Esc goes to normal mode and its keys edit; Return sends; Esc in normal mode leaves
         @MainActor func replyBox() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
         @MainActor func refill(_ text: String) {               // as typing would, so the box's binding has it
             guard let tv = replyBox() else { return }
@@ -4034,9 +4158,9 @@ Task { @MainActor in
             for c in text { await press(c == " " ? "space" : c == "@" ? "shift+2" : String(c), window: window, gap: 0.05) }
         }
         await press("escape", window: window)
-        await settle(1)                                       // the list takes the keys a moment later
-        check("vim off: Esc leaves the reply box", replyBox() == nil,
-              "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        await settle(1)                                       // the posts take the keys a moment later
+        check("vim off: Esc leaves the reply box for the posts", replyBox() == nil && nav.keysIn == nil,
+              "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), keys in \(String(describing: nav.keysIn))")
         model.adoptConfig(AppConfig(version: 50, values: [AppConfig.vimKey: .bool(true)]))
         nav.replyFocus = true
         await settle(0.6)
@@ -4079,8 +4203,8 @@ Task { @MainActor in
         let editor = replyBox(), hadBlock = blocked(editor)            // the window's one field editor, the box's for now
         await press("escape", window: window)
         await settle(1)
-        check("then Esc in normal mode leaves it", replyBox() == nil,
-              "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        check("then Esc in normal mode leaves it for the posts", replyBox() == nil && nav.keysIn == nil,
+              "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), keys in \(String(describing: nav.keysIn))")
         let caret = editor?.insertionPointColor.usingColorSpace(.sRGB)?.alphaComponent ?? 0
         check("…and the window's field editor is as it was, for the next field it edits: no block, its caret's colour back",
               hadBlock && !blocked(editor) && caret > 0, "block before \(hadBlock), after \(blocked(editor)), caret alpha \(caret)")
@@ -4092,8 +4216,8 @@ Task { @MainActor in
         await settle(0.2)
         await press("escape", window: window)
         await settle(1)
-        check("vim off again: Esc leaves the box at once", replyBox() == nil,
-              "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        check("vim off again: Esc leaves the box for the posts at once", replyBox() == nil && nav.keysIn == nil,
+              "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), keys in \(String(describing: nav.keysIn))")
         nav.replyFocus = true
         await settle(0.6)
 
@@ -4137,6 +4261,8 @@ Task { @MainActor in
         withAnimation { OpenPosts.shared.toggle(plan.id) }
         await settle(0.8)
         let opened = threadHeight(), openShows = open()
+        await settle(1.2)                                        // where it settles: VEL-17's anchor left it 196 pt taller at 0.8 s
+        let openedLater = threadHeight()
         var answered = plan
         answered.decision = Decision(options: plan.decision!.options, pick: 1, for: [9], asker: "configurate", status: "answered",
                                      answer: DecisionAnswer(memberId: 9, handle: "james", choice: 1, text: nil, at: now, messageId: nil))
@@ -4161,7 +4287,7 @@ Task { @MainActor in
               [foldedShows, openShows, editShows, postShows, reopenShows] == [false, true, true, true, true]
               && steps > 150 && afterEdit >= opened - 1 && afterPost >= afterEdit - 1 && abs(afterReopen - closed - steps) < 40,
               "past the fold shows \([foldedShows, openShows, editShows, postShows, reopenShows, closedShows]); thread \(Int(folded)) pt → open "
-              + "\(Int(opened)) → edited \(Int(afterEdit)) → posted \(Int(afterPost)) → opened again \(Int(afterReopen)) → Show less \(Int(closed))")
+              + "\(Int(opened)) (2 s on \(Int(openedLater))) → edited \(Int(afterEdit)) → posted \(Int(afterPost)) → opened again \(Int(afterReopen)) → Show less \(Int(closed))")
         model.threadStatus[200] = nil
         nav.show(thread: 100)
         await settle(0.6)
@@ -4176,6 +4302,33 @@ Task { @MainActor in
         let shortThread = await clickOther(after: [])
         check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
               shortThread == "its field", shortThread)
+        // 1f. your own words on a decision card take new lines, as the reply box does (MB-853: ↩ sent the answer before
+        // its second line): ⇧↩ and ⌥↩ break the line at the caret in the open field, and the words are still there to send
+        if shortThread == "its field" {
+            @MainActor func field() -> String { textView(window).flatMap { $0.isFieldEditor ? $0.string : nil } ?? "-" }
+            @MainActor func caret(_ at: Int) {
+                if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: at, length: 0)) }
+            }
+            await settle(0.3)
+            await press("a", "b", window: window)
+            caret(1)
+            await press("shift+enter", window: window)
+            let afterShift = field()
+            caret(0)
+            await press("opt+enter", window: window)
+            let broken = field()
+            check("⇧↩ and ⌥↩ in a decision card's own words start a new line at the caret and don't send", broken == "\na\nb",
+                  "after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), "
+                  + "editor \(String(describing: textView(window).map { type(of: $0) }))")
+            if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-decision-words.png"))
+            }
+            // emptied by keys, as you'd do it, so the field's binding and its kept draft are empty too (a string set on the
+            // editor doesn't reach the binding, and the draft would open this card's field on the next run)
+            if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: 0, length: (box.string as NSString).length)) }
+            await press("delete", window: window)
+        }
         // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
         var faces: [String] = []
         for (i, who) in [(0, "james"), (1, "configurate")] {
@@ -4187,7 +4340,7 @@ Task { @MainActor in
         }
         check("in a 2-post thread, a click on each post's face opens that poster's profile",
               faces == ["top face: opened @james", "lower face: opened @configurate"], faces.joined(separator: "; "))
-        nav.detailPath = []
+        nav.closeRoutes()
         nav.show(thread: 100)
         await settle(0.6)
         nav.replyFocus = true
@@ -5060,165 +5213,10 @@ Task { @MainActor in
     }
     await zoomChecks()
 
-    /// Settings and its MCP servers by keys (12, 12b)
-    @MainActor func settingsChecks() async {
-        // 12. Settings by keys (thread 649 [9176]): ↓ j k ↑ through the sidebar's pages, ⌃Tab to the next, → into a page and
-        // ↓ through its rows, → changing one and Space flipping another, Esc back to the sidebar; / searches every setting
-        // and Return lands on the page of the one found; Esc then closes the window
-        UserDefaults.standard.removeObject(forKey: AppZoom.key)
-        let notify = Notifier.enabled
-        let settingsNav = SettingsNav.shared
-        settingsNav.page = .general
-        let settingsWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 100, width: 880, height: 720),
-                                         styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        settingsWindow.identifier = NSUserInterfaceItemIdentifier("settings-smoke")   // not "main": PanelKeys leaves it alone
-        settingsWindow.isReleasedWhenClosed = false
-        settingsWindow.contentView = NSHostingView(rootView: SettingsView().environment(model).lookScheme())
-        settingsWindow.orderFrontRegardless()
-        settingsWindow.makeKey()
-        await settle(1.5)
-        var visited: [SettingsPage] = []
-        for key in ["down", "j", "k", "up", "up"] {
-            await press(key, window: settingsWindow)
-            await settle(0.2)
-            visited.append(settingsNav.page)
-        }
-        check("Settings: ↓ j k ↑ ↑ go Appearance, Keys, Appearance, General, Account & devices, showing each",
-              visited == [.appearance, .keys, .appearance, .general, .account],
-              "\(visited.map(\.rawValue)), first responder \(String(describing: settingsWindow.firstResponder.map { type(of: $0) }))")
-        await press("ctrl+tab", window: settingsWindow)
-        await settle(0.2)
-        let afterTab = settingsNav.page
-        await press("ctrl+shift+tab", window: settingsWindow)
-        await settle(0.2)
-        check("⌃Tab is the next page and ⌃⇧Tab the one before", afterTab == .general && settingsNav.page == .account,
-              "\(afterTab.rawValue), then \(settingsNav.page.rawValue)")
-        settingsNav.page = .general
-        await settle(0.8)
-        // General's rows: Open web links in, Today's sections, Zoom; then Notifications. One key at a time, each let land.
-        var at: [String] = []
-        for key in ["right", "down", "down"] {
-            await press(key, window: settingsWindow, gap: 0.6)
-            at.append(settingsNav.keysAt ?? "nowhere")
-        }
-        let zoomedFrom = AppZoom.current                                 // what the checks before left it at
-        await press("right", window: settingsWindow, gap: 0.6)
-        let zoomedTo = AppZoom.current
-        await press("left", window: settingsWindow, gap: 0.6)
-        let zoomedBack = AppZoom.current
-        await press("down", window: settingsWindow, gap: 0.6)
-        at.append(settingsNav.keysAt ?? "nowhere")
-        await press("space", window: settingsWindow, gap: 0.6)
-        check("→ into General, ↓ ↓ to Zoom, → a step up and ← back, ↓ to Notifications and Space turns the banners off",
-              zoomedTo == AppZoom.step(1, from: zoomedFrom) && zoomedBack == zoomedFrom && Notifier.enabled == !notify
-              && at == [SettingsItem.links.id, SettingsItem.today.id, SettingsItem.zoom.id, SettingsItem.notifications.id],
-              "keys at \(at), zoom \(zoomedFrom) → \(zoomedTo) → \(zoomedBack), banners \(notify) → \(Notifier.enabled)")
-        Notifier.enabled = notify
-        await press("escape", window: settingsWindow, gap: 0.6)
-        let escapedTo = settingsNav.keysAt ?? "nowhere"
-        await press("down", window: settingsWindow, gap: 0.6)
-        check("Esc goes back to the sidebar: ↓ is the next page again", settingsNav.page == .appearance,
-              "\(settingsNav.page.rawValue), keys at \(escapedTo)")
-        await press("/", window: settingsWindow, gap: 0.6)
-        await press("v", "i", "g", window: settingsWindow, gap: 0.3)
-        await settle(0.5)
-        let typedIn = textView(settingsWindow)?.string ?? "nothing"
-        settingsNav.page = .advanced
-        await settle(0.3)
-        await press("enter", window: settingsWindow)
-        await settle(1)
-        check("/ searches: \"vig\" and Return land on Appearance, where Vignette is", typedIn == "vig" && settingsNav.page == .appearance,
-              "typed \(typedIn.debugDescription), page \(settingsNav.page.rawValue)")
-        await press("escape", window: settingsWindow, gap: 0.6)
-        await press("escape", window: settingsWindow, gap: 0.6)
-        check("Esc from the row found, then Esc again, closes Settings", !settingsWindow.isVisible, "visible \(settingsWindow.isVisible)")
-        // 12b. MCP servers among Settings › Extensions by keys (thread 10562 [10787]): the list loads once (a Section's
-        // modifier ran once per row on the Mac), → into Agents & Extensions is GitHub, whose Return opens its sheet and
-        // the sheet's Return closes it; ↓ ↓ through the servers and to Add MCP Server…, Return opens the form on its Name,
-        // Return types in it and Return again goes on to Connects by, → makes it a command, ↓ is then the Command; Esc
-        // cancels back to Add, and Return on a server opens its form, Esc back to it. An owner's own model, its core a
-        // stub: GitHub and two servers.
-        let mcpAPI = API(baseURL: URL(string: "http://127.0.0.1:9")!, token: "keys-smoke-mcp")
-        let mcpLoaded = Locked(0)
-        let mcpList = Data("""
-            {"extensions": [
-              {"id": "github", "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
-              {"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
-              {"id": "notion", "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"name": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "scope": {"machines": [{"name": "mac-m4"}]}, "signedIn": [{"name": "mac-m4"}]}}]}
-            """.utf8)                                                    // as ListExtensions answers it
-        BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
-            if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
-            }
-            if path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {
-                mcpLoaded.withLock { $0 += 1 }
-                return (200, mcpList)
-            }
-            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
-        })
-        let mcpModel = AppModel(api: mcpAPI)
-        mcpModel.me = model.me
-        mcpModel.members = model.members
-        settingsWindow.contentView = NSHostingView(rootView: SettingsView().environment(mcpModel).lookScheme())
-        settingsNav.page = .agents
-        settingsWindow.orderFrontRegardless()
-        settingsWindow.makeKey()
-        await settle(1.5)
-        let mcpLoads = mcpModel.mcpServers.map(\.name)
-        let loadedOnce = mcpLoaded.withLock { $0 }
-        await press("right", window: settingsWindow, gap: 0.6)
-        let gitHubAt = settingsNav.keysAt ?? "nowhere"
-        await press("enter", window: settingsWindow, gap: 1.0)
-        let gitHubSheet = settingsWindow.attachedSheet
-        if let gitHubSheet { await press("enter", window: gitHubSheet, gap: 1.0) }
-        let gitHubClosed = settingsWindow.attachedSheet == nil
-        if let left = settingsWindow.attachedSheet { settingsWindow.endSheet(left) }
-        check("Extensions on the Mac: the list loads once, → is GitHub, Return opens its sheet and the sheet's Return closes it",
-              loadedOnce == 1 && gitHubAt == SettingsItem.extensions.id && gitHubSheet != nil && gitHubClosed,
-              "loaded \(loadedOnce) times, keys at \(gitHubAt), sheet \(gitHubSheet != nil), closed \(gitHubClosed)")
-        settingsWindow.makeKey()
-        await settle(0.4)
-        var mcpAt: [String] = []
-        for key in ["down", "down", "down"] {
-            await press(key, window: settingsWindow, gap: 0.6)
-            mcpAt.append(settingsNav.keysAt ?? "nowhere")
-        }
-        await press("enter", window: settingsWindow, gap: 0.8)
-        let formAt = settingsNav.keysAt ?? "nowhere"
-        await press("enter", window: settingsWindow, gap: 0.6)
-        let mcpTyping = settingsNav.typing
-        await press("g", "i", "t", window: settingsWindow, gap: 0.3)
-        let typedName = textView(settingsWindow)?.string ?? "nothing"
-        await press("enter", window: settingsWindow, gap: 0.6)
-        let afterName = settingsNav.keysAt ?? "nowhere"
-        let afterNameAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
-        await press("right", window: settingsWindow, gap: 0.6)
-        await press("down", window: settingsWindow, gap: 0.6)
-        let afterCommand = settingsNav.keysAt ?? "nowhere"
-        check("MCP servers among Extensions: ↓ ↓ ↓ through the servers to Add MCP Server…, Return opens the form on Name, Return types \"git\" there, Return goes on, → ↓ is Command",
-              mcpLoads == ["linear", "notion"]
-              && mcpAt == ["agents.extension.linear", "agents.extension.notion", SettingsItem.addMcpServer.id] && formAt == "mcp.edit.name" && mcpTyping
-              && typedName == "git" && afterName == "mcp.edit.transport" && afterCommand == "mcp.edit.command",
-              "servers \(mcpLoads), keys at \(mcpAt), form at \(formAt), typing \(mcpTyping), typed \(typedName.debugDescription), then \(afterName) (\(afterNameAt)), \(afterCommand)")
-        let beforeEscAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
-        await press("escape", window: settingsWindow, gap: 0.8)
-        let cancelledTo = settingsNav.keysAt ?? "nowhere"
-        await press("up", window: settingsWindow, gap: 0.6)
-        await press("enter", window: settingsWindow, gap: 0.8)
-        let editAt = settingsNav.keysAt ?? "nowhere"
-        await press("escape", window: settingsWindow, gap: 0.8)
-        let backTo = settingsNav.keysAt ?? "nowhere"
-        check("MCP servers among Extensions: Esc cancels the form back to Add MCP Server…; Return on a server opens its form, Esc back to the server",
-              cancelledTo == SettingsItem.addMcpServer.id && editAt == "mcp.edit.transport" && backTo == "agents.extension.notion",
-              "cancelled to \(cancelledTo) (from \(beforeEscAt)), edit at \(editAt), back to \(backTo)")
-        settingsWindow.contentView = NSHostingView(rootView: SettingsView().environment(model).lookScheme())
-        settingsWindow.orderOut(nil)
-        UserDefaults.standard.removeObject(forKey: AppZoom.key)
-        UserDefaults.standard.removeObject(forKey: SettingsNav.pageKey)
-        await newestChecks(model: model, nav: nav, window: window, size: size)
-    }
-    await settingsChecks()
-    await traceKeepChecks(model: model)                          // Traces kept for, an owner's and a member's (MB-680)
+    await settingsChecks(model: model)                           // Settings and its MCP servers (the lone set: KEYS_SMOKE_ONLY=settings)
+    await newestChecks(model: model, nav: nav, window: window, size: size)
+    await traceKeepChecks(model: model)                         // Traces kept for, an owner's and a member's (MB-680)
+    await awakeChecks(model: model)                              // Settings › Machines › Keep awake (MB-782)
 
     /// selecting a post's text, Needs you by keys (12, 13)
     @MainActor func selectionChecks() async {
@@ -5358,6 +5356,11 @@ Task { @MainActor in
         // and records alike (a post opens its thread, a record leaves it), ↩ on a record presses its button (a terminal
         // this app didn't open says why it can't show it), and e dismisses a done record only, its seen going to core
         // (unreachable here, so it comes back and says so)
+        // core answers ListCalls here, with none (opening thread 101 asks for its call, and an unreachable core's no would be
+        // the first notice, ahead of the one this section waits for)
+        let keptCallsAPI = model.calls.api
+        model.calls.api = CallStartCore()
+        defer { model.calls.api = keptCallsAPI }
         let asked = decode(Message.self, ["id": 9001, "channel_id": 3, "thread_id": 101, "author": member(5, "configurate", "Configurate"),
                                           "body": "@james which one?", "kind": "message", "meta": [:], "created_at": now - 60,
                                           "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
@@ -5477,7 +5480,7 @@ Task { @MainActor in
         await sidebarChecks(model)
         await todayBadgeChecks(model: model)                                // Today's badge (TodayBadge.swift)
         await mediaZoomChecks(model: model, nav: nav, window: window)
-        await fileOverPanelsChecks(model: model, nav: nav, window: window)
+        await profilePanelChecks(model: model, nav: nav, window: window)
         await videoChecks()
         await videoSoundChecks()
         await videoLeavesChecks(model: model, nav: nav, window: window)
@@ -5631,6 +5634,7 @@ Task { @MainActor in
         await taskCloseChecks(model: model, nav: nav, window: window)       // closing and deleting a task (TaskClose.swift)
         await refCardsChecks(model: model, nav: nav, window: window)        // a task's references by keys (RefCards.swift, MB-610)
         await moveTaskChecks(model: model, nav: nav, window: window)        // moving a task to another project (MoveTaskKeys.swift, MB-627)
+        await linkTaskChecks(model: model, nav: nav, window: window)        // Link to Task… on a post (LinkTaskKeys.swift, MB-536)
         await sideLongChecks(model: model, nav: nav, window: window)        // a long reply in a side thread (SideLong.swift)
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
@@ -5642,17 +5646,21 @@ Task { @MainActor in
         await callChecks(model: model)                                      // a call pane's mute, hand and leave (CallKeys.swift, VOICE-10)
         await callStartChecks(model: model, nav: nav, window: window)       // ⇧⌘H's picker, start, join, leave, ⌥⌘3 (CallStartKeys.swift, VOICE-16)
         await shareChecks(model: model)                                     // the stage, S, C, ⇧S and ] in a call (ShareKeys.swift, VOICE-35)
+        await panelFocusChecks(model: model, nav: nav, window: window)      // one mark where the keys are (PanelFocus.swift, MB-736)
         await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
+        await chromeChecks(model: model, main: nil)                         // Night and Day's chrome, Dusk's accent (Chrome.swift, MB-803)
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
         await refsChecks(model: model, nav: nav, window: window)            // ⌥⌘L on what has the keys (Refs.swift, MB-660)
+        await navKeysChecks(model: model, nav: nav, window: window)         // James's way through the posts by keys (NavKeys.swift, MB-682)
         await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
         await pinnedChecks(model: model, nav: nav, window: window)          // pinned posts and Pinned (PinnedKeys.swift, MB-624)
         await statusPillChecks(model: model, nav: nav, window: window)      // a thread's status lines as one pill, ⌥⌘S (StatusPill.swift, MB-629)
         await threadArchiveChecks(model: model, nav: nav, window: window)   // archived threads: the fold, the bar, ⌃⌘E (ArchivedThreads.swift, MB-638)
+        await termCopyChecks(model: model, nav: nav, window: window)        // copy on select in a terminal panel (TermCopy.swift, MB-861)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

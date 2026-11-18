@@ -96,7 +96,7 @@ def test_a_run_as_a_robot_queues_its_job_posts_wakes_and_asks_as_the_robot(cve):
     d = json.loads(card["meta"])["decision"]
     assert card["author_id"] == bot and card["body"].startswith("@james Release it?")
     assert (d["asker"], d["for"]) == ("cve", [james])
-    r = cve["c"].post(f"/api/messages/{w['ask']}/answer", json={"choice": 1}, headers=cve["james"])
+    r = cve["c"].post(f"/v1/workspaces/ws_1/decisions/post_{w['ask']}:answer", json={"choice": 1}, headers=cve["james"])
     assert r.status_code == 200, r.text
     workflow_runs.run_ready(conn)
     run = run_of(cve, rid)
@@ -206,7 +206,7 @@ def test_an_agents_draft_with_a_new_run_as_goes_live_only_by_an_owners_tap(cve):
         r = c.post(f"{URL}/release:propose", headers=scene, json={"person": {"name": person}})
         assert r.status_code == 200, r.text
         card = int(r.json()["post"]["id"].split("_")[1])
-        r = c.post(f"/api/messages/{card}/answer", json={"choice": 1}, headers=headers)
+        r = c.post(f"/v1/workspaces/ws_1/decisions/post_{card}:answer", json={"choice": 1}, headers=headers)
         assert r.status_code == 200, r.text
         return card
 

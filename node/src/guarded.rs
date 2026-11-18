@@ -345,6 +345,7 @@ mod tests {
         assert!(!waiting(Duration::ZERO).contains(&at.to_path_buf()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_is_shown_where_its_link_points_without_looking_behind_it() {
         let d = std::env::temp_dir().join(format!("mb-guarded-{}", std::process::id()));

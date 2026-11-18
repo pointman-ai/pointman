@@ -27,7 +27,8 @@ extension Array where Element == NodeInfo {
             guard n.machine == local.machine, n.onStream else { return n }
             return NodeInfo(node: n.node, machine: n.machine, version: local.version.isEmpty ? n.version : local.version,
                             via: n.via, protocol: n.protocol, kinds: n.kinds, online: local.coreUp, since: n.since,
-                            lastSeen: n.lastSeen, extensions: n.extensions, usage: n.usage)
+                            lastSeen: n.lastSeen, extensions: n.extensions, usage: n.usage,
+                            settings: n.settings, settingsVersion: n.settingsVersion, awake: n.awake, platform: n.platform)
         }
     }
 }
@@ -49,6 +50,13 @@ struct NodeInfo: Codable, Identifiable, Hashable {
     var extensions: [NodeExtension]? = nil
     /// what each Claude Code session on it uses, the most memory first (docs/dev/resources.md §1)
     var usage: [SessionUsage]? = nil
+    /// node.toml as the node last reported it, its version (a hash of the file) and what it does about keeping awake
+    /// now (MB-782); nil from a node that doesn't report them
+    var settings: NodeSettingsValue? = nil
+    var settingsVersion: String? = nil
+    var awake: AwakeStatus? = nil
+    /// the machine's OS as the node reports it (Node.platform): "darwin", "linux"…; nil from a node that doesn't say
+    var platform: String? = nil
 
     var id: String { node }
     var onStream: Bool { via == "stream" }
@@ -143,7 +151,12 @@ enum Nodes {
             let forms = e.credentials?.compactMap { c -> CredentialForm? in
                 guard let form = c.id, let title = c.title, let item = c.secret.flatMap({ $0.id ?? $0.name }) else { return nil }   // its secret, by id (TYPES-20)
                 return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
-                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
+                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn,
+                                      fields: c.fields?.compactMap { f in      // core leaves a false bool out: no plain is hidden, no optional is required
+                                          guard let name = f.name else { return nil }
+                                          return CredentialField(name: name, title: f.title ?? name, value: f.value, placeholder: f.placeholder,
+                                                                 plain: f.plain ?? false, optional: f.optional ?? false)
+                                      }, open: c.open)
             }
             return NodeExtension(id: id, version: e.version, state: e.state, credentials: forms)
         }
@@ -154,7 +167,8 @@ enum Nodes {
         }
         return NodeInfo(node: name, machine: MachineNames.shared.key(n.machine) ?? name, version: n.version, via: via,
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online ?? false, lastSeen: BoardV1.seconds(n.lastSeenAt),
-                        extensions: extensions, usage: usage)
+                        extensions: extensions, usage: usage, settings: V1Models.nodeSettings(n.settings),
+                        settingsVersion: n.settingsVersion, awake: V1Models.awakeStatus(n.awake), platform: n.platform)
     }
 
     /// The Python node, from its heartbeat.
@@ -203,11 +217,14 @@ struct MachineNodesRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             if let agent = machine.agent {
-                MachineRow(agent: agent)
+                MachineRow(agent: agent, awakeNode: machine.settingsNode)
             } else {
                 HStack(spacing: Space.m) {
                     MachineDot(online: machine.online)
                     Text(MachineNames.shared.name(machine.machine)).fontWeight(.semibold)
+                    if machine.online {
+                        AwakeMark(status: machine.settingsNode?.awake, settings: machine.settingsNode?.settings?.keepAwake, size: 12)
+                    }
                 }
             }
             if machine.nodes.count > 1 || machine.nodes.contains(where: \.onStream) {

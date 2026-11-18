@@ -41,6 +41,8 @@ it, rides on it.
 | `panes_held` | app → core | The panes it shows now, once per connection: core closes the others its token opened. |
 | `config` | core → node | A person's settings changed (their new `version`): the node reads them again and writes its files. |
 | `themes` | core → node | The same for their themes. |
+| `notes` | core → node | Notes on files in its workspaces were added, changed, resolved or deleted: the node tells its running extensions (`notes.changed`), which read them again. A note marked synced isn't a change (VEL-9). |
+| `syncs` | core → node | The syncs were added, changed, paused or removed (`syncs.changed`). A sync backfilled or published into isn't a change. |
 
 Every frame on the stream is a `Frame` of [proto/pointman/v1/stream.proto](../../proto/pointman/v1/stream.proto), in
 protobuf's standard JSON (protocol 2, TYPES-12): its one key is its kind (`nodeHello`, `termCtl`), an op is its own
@@ -127,7 +129,8 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
 - `id` is the request's id in core's log. Core marks it running and this node's before sending it,
   exactly as `POST /v1/node/requests/claim` does.
 - The node does it and reports with calls to `PATCH /v1/node/requests/{id}` (`progress`, then `done` or
-  `failed`), the endpoint the Python node already uses.
+  `failed`), the endpoint the Python node already uses. A report that lands after the end changes nothing
+  (server.md), so a late progress can't leave the job running to be sent again at the next reconnect.
 - **Nothing is lost on a reconnect:** after `hello`, core sends again every command still running
   under this node's name. A node treats an `id` it has seen as the same job, not a new one. A run step
   (`workflow.run`) is the exception: never sent twice, failed unless the hello's `runSteps` names it.
@@ -181,9 +184,9 @@ jittered delay, so a core restart isn't met by every node at the same instant.
   CLOCK_BOOTTIME on Linux), not only tokio's, which stops with a Mac. So the first ping after it wakes finds a
   stream silent through the sleep dead, and reconnects at once, rather than after another 60 s of awake time,
   which a Mac in short dark wakes may never add up.
-- **A Mac that should not sleep** (a lane for agents' jobs) turns on `node.keep_awake`
+- **A Mac that should not sleep** (a lane for agents' jobs) sets `node.keep_awake.mode always`
   ([config.md](config.md#this-machines-node-settings-nodetoml)): its node holds a power assertion against idle
-  sleep while it runs.
+  sleep while it runs (`working` holds only while there's work, and a while after).
 
 ## Sessions reach core through the node: the local socket
 

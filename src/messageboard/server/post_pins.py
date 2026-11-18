@@ -8,7 +8,7 @@ post, and only one you can see. `side` pins it with its side thread. Not a threa
 
 from __future__ import annotations
 
-from . import db, refs as refs_
+from . import db, refs as refs_, replies
 
 EXCERPT = 200        # characters, on one line
 TODAY = 10           # Pinned in Today: the newest this many
@@ -35,7 +35,8 @@ def unpin(conn, member_id: int, post_id: int, workspace_id: int) -> bool:
 
 
 SEEN = """SELECT p.id, p.post_id, p.side, p.pinned_at, m.author_id, m.body, m.deleted, m.channel_id,
-                 COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted
+                 COALESCE(m.thread_id, m.id) AS thread_id, ch.deleted_at AS channel_deleted, m.created_at,
+                 m.side_count, m.side_last_at, m.side_last_id
           FROM post_pins p JOIN messages m ON m.id = p.post_id JOIN channels ch ON ch.id = m.channel_id
           WHERE p.member_id = ? AND p.workspace_id = ? AND ch.workspace_id = p.workspace_id
             AND (ch.kind = 'channel'
@@ -72,7 +73,11 @@ def gone(row) -> bool:
 
 
 def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
-    """Each pin as PostPinOut has it, its Refs resolved for the reader in one batch."""
+    """Each pin as PostPinOut has it, its Refs resolved for the reader in one batch. `active_at` and `unread` are its
+    side thread's (replies.sides): what the Inbox's Pinned sorts by, and its "N new" (MB-849)."""
+    sides = replies.sides(conn, reader, [{"id": row["post_id"], "side_count": row["side_count"],
+                                          "side_last_at": row["side_last_at"], "side_last_id": row["side_last_id"]}
+                                         for row in rows if not gone(row)])
     r = refs_.Refs(conn, workspace_id, reader)
     for row in rows:
         r.want_post(row["post_id"])
@@ -89,5 +94,7 @@ def out(conn, workspace_id: int, reader: int, rows: list) -> list[dict]:
                 thread = refs_.ref("thread", f"thr_{row['thread_id']}", f"thread {row['thread_id']}", "", "missing")
         found.append({"post": post, "thread": thread, "channel": r.channel(row["channel_id"]),
                       "side": bool(row["side"]), "pinned_at": row["pinned_at"], "author": r.member(row["author_id"]),
-                      "excerpt": "" if gone(row) else excerpt(row["body"])})
+                      "excerpt": "" if gone(row) else excerpt(row["body"]),
+                      "active_at": (sides.get(row["post_id"]) or {}).get("last_at") or row["created_at"],
+                      "unread": (sides.get(row["post_id"]) or {}).get("unread", 0)})
     return found

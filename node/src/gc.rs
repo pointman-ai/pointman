@@ -345,7 +345,7 @@ fn run_within(cmd: &mut Command, wait: Duration) -> Result<std::process::Output,
     match rx.recv_timeout(wait) {
         Ok(o) => o.map_err(|e| e.to_string()),
         Err(_) => {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = crate::compat::end(pid as u32, true);
             Err(format!("still running after {} s, so it was stopped", wait.as_secs()))
         }
     }
@@ -605,11 +605,18 @@ fn why(c: &Collect) -> &str {
     }
 }
 
+#[cfg(unix)]
 fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+#[cfg(windows)]
+fn alive(pid: i32) -> bool {
+    crate::compat::alive(pid as u32)
+}
+
 /// TERM, and KILL if it's still there after [`STOP_GRACE`].
+#[cfg(unix)]
 fn stop(pid: i32) -> Result<(), String> {
     if pid <= 1 {
         return Err("not a process to stop".into());
@@ -627,6 +634,12 @@ fn stop(pid: i32) -> Result<(), String> {
         }
     }
     Err("still running after KILL".into())
+}
+
+/// Windows: asking a process to stop isn't there yet (MB-358's Job Objects), so nothing is stopped.
+#[cfg(windows)]
+fn stop(_pid: i32) -> Result<(), String> {
+    Err(crate::compat::not_yet("stopping a process").to_string())
 }
 
 /// A real folder of its own (never a link), canonical, and not apps' own ([`apps_own`]).
@@ -730,6 +743,7 @@ fn looks_like_session(id: &str) -> bool {
     id.len() == 36 && id.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

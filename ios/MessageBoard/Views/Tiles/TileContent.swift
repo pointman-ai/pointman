@@ -84,6 +84,14 @@ struct TileContent: View {
             }
         case .pane?:
             PaneTile(panel: panel)
+        case .profile?:
+            // no stack of its own: the tiles are in one (the iPad's right-hand column, the iPhone's pane), as a thread's are;
+            // its List's own background hidden, so it's on the sky as the Task and Files panels are, in Dark too
+            if let handle = panel.content?.handle { ProfileView(handle: handle).id(handle).lookSky() }
+        case .item?:
+            if let id = panel.content?.item { ProjectItemView(id: id).id(id).background { SkyBackground() } }
+        case .attachments?:
+            if let message = panel.content?.message { MessageAttachmentsView(messageId: message).id(message).background { SkyBackground() } }
         case .project?:
             // a connected project's board: core's own, or an extension's board pane (MB-377)
             ProjectPane(slot: panel.id, key: panel.content?.project, roadmap: panel.content?.roadmap == true,
@@ -110,6 +118,9 @@ enum TileTitles {
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
+        case .profile: return content.handle.map { h in model.members.first { $0.handle == h }?.name ?? "@\(h)" } ?? content.kind.title
+        case .item: return content.item ?? content.kind.title
+        case .attachments: return content.kind.title
         case .terminal:
             guard case .object(let t)? = content.pane?.raw["terminal"] else { return content.kind.title }
             if let a = PanelLayoutBridge.agent(of: t) { return "@\(a.handle)'s session" + (a.gone ? " (gone)" : "") }   // TYPES-20
@@ -448,7 +459,7 @@ struct TerminalTile: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .frame(minHeight: 36)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .accessibilityIdentifier("terminal-reopen")
                 }
                 TerminalMachines { take($0) }

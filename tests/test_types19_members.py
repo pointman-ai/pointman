@@ -166,7 +166,7 @@ def test_a_rename_touches_the_member_alone(conn):
     conn.execute("INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES (900, 'dailies', 'Dailies', 0, 0)")
     conn.execute("INSERT INTO assets (id, project_id, path, title, kind, created_at, updated_at) "
                  "VALUES (900, 900, 'a.mov', 'A', 'video', 0, 0)")
-    board.add_note(conn, 900, scene, "scene", "a note")
+    board.add_note(conn, 900, scene, "a note")
     assert board.rename(conn, scene, "loft") == ("scene", "loft")
     assert waking.session_of(conn, "loft") == "S-1" and waking.session_of(conn, "scene") is None
     assert conn.execute("""SELECT m.handle FROM resident_sessions r JOIN members m ON m.id = r.member_id""").fetchone()[0] \

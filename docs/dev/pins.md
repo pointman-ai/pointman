@@ -21,6 +21,8 @@ workspace). `side` pins it with its side thread, so it opens there.
 | `pinned_at` | when you pinned it. Pinning it again doesn't move it |
 | `author` | who wrote the post, a Ref |
 | `excerpt` | the post's text on one line, at most 200 characters (`…` where it's cut) |
+| `active_at` | its side thread's newest reply, else the post's own time: the Inbox's Pinned sorts by it (MB-849) |
+| `unread` | replies by others in its side thread past where you've read it to: Pinned's "N new" |
 
 - **A post deleted since** stays pinned and listed: `post` is a missing Ref (no `url`), `excerpt` is empty, and the
   apps draw it as "Deleted post". A deleted channel's pins read the same way. Unpinning it still works; pinning it
@@ -77,3 +79,10 @@ or, with none: empty, id "pinned", "Nothing pinned yet."
 
 The apps' own: an inbox pane with `list: "pinned"` (panes.py's `LISTS`), listing `GET …/pins`. It's in the default
 sidebar, before Board (`app.sidebar.items`; loupe, [19421]), so a tab on the iPhone, and `pointman://pinned` opens it.
+
+## The Inbox's Pinned tab
+
+The Inbox's second tab, beside For you (MB-849, in place of Followed): the same pins, by newest activity first
+(`active_at`: its side thread's newest reply, else the post's time), each with "N new" for `unread`, the replies by
+others in its side thread past where you've read it. Its keys on the Mac are the panel's (↩ or L opens, ⌫ or ⇧P
+unpins); P switches between the tabs. On the iPhone and iPad a tap opens it, a swipe or the long press unpins it.

@@ -4,6 +4,9 @@
 //! (James, thread 649 [12181]). Each test has its own home, state folder, allowlist and agent.toml: never this
 //! machine's.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::collections::HashMap;

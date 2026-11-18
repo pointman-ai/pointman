@@ -373,6 +373,9 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
         "error" => pb::ErrorFrame { message: text(d.get("error")?)?, ..Default::default() }.into(),
         "config" => config(v)?.into(),
         "themes" => themes(v)?.into(),
+        "vault" => vault(v)?.into(),
+        "notes" => pb::NotesFrame::default().into(),
+        "syncs" => pb::SyncsFrame::default().into(),
         "gap" => pb::GapFrame { cursor: id!(EventRef, text(d.get("cursor")?)?).into(), ..Default::default() }.into(),
         "term" => term(v)?.into(),
         "term_ctl" => term_ctl(v)?.into(),
@@ -553,6 +556,11 @@ pub fn config(v: &Value) -> Option<pb::ConfigFrame> {
 /// A themes frame (stream.rs matches it as JSON).
 pub fn themes(v: &Value) -> Option<pb::ThemesFrame> {
     Some(pb::ThemesFrame { version: int(v.get("version")?)?, ..Default::default() })
+}
+
+/// A vault frame (MB-730): the workspace's vault changed, so what the node keeps of it is checked again.
+pub fn vault(v: &Value) -> Option<pb::VaultFrame> {
+    Some(pb::VaultFrame { version: int(v.get("version")?)?, ..Default::default() })
 }
 
 /// A terminal's bytes (terminals.rs reads and writes them as JSON).
@@ -773,6 +781,10 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
             }
             if let Some(v) = given(d, "direct") {
                 o.direct = direct(v)?.into();
+            }
+            // a video pane people may control (EXT-156)
+            if let Some(v) = given(d, "control") {
+                o.control = Some(boolean(v)?);
             }
             o.into()
         }
@@ -1084,6 +1096,9 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::Error(e) => json!({"t": "error", "error": e.message}),
         K::Config(c) => json!({"t": "config", "version": c.version}),
         K::Themes(c) => json!({"t": "themes", "version": c.version}),
+        K::Vault(c) => json!({"t": "vault", "version": c.version}),
+        K::Notes(_) => json!({"t": "notes"}),
+        K::Syncs(_) => json!({"t": "syncs"}),
         K::Gap(g) => json!({"t": "gap", "cursor": g.cursor.id}),
         K::Term(t) => json!({"t": "term", "id": t.terminal.id, "seq": t.seq, "data": B64.encode(&t.data)}),
         K::TermCtl(x) => term_ctl_out(x)?,
@@ -1358,6 +1373,7 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
                 o.insert("call".into(), json!({"down": audio_out(&c.down), "up": audio_out(&c.up)}));
             }
             insert_some(&mut o, "direct", x.direct.as_option().map(direct_out));
+            insert_some(&mut o, "control", x.control);
             o.insert("title".into(), x.title.as_str().into());
             "opened"
         }
@@ -1467,8 +1483,17 @@ pub fn convert(to_typed: bool) -> anyhow::Result<()> {
 
 // ---------------------------------------------------------------- the node's own frames, typed
 
-fn offer_pb(kinds: &[String], extensions: &[Extension], clients: &[crate::clients::Installed]) -> pb::NodeOffer {
+fn offer_pb(
+    kinds: &[String],
+    extensions: &[Extension],
+    clients: &[crate::clients::Installed],
+    report: Option<&crate::proto::SettingsReport>,
+) -> pb::NodeOffer {
     pb::NodeOffer {
+        // its node.toml and keeping its machine awake (nodesettings.rs, MB-782)
+        settings: report.and_then(|r| r.settings.clone()).into(),
+        settings_version: report.map(|r| r.version.clone()),
+        awake: report.and_then(|r| r.awake.clone()).into(),
         kinds: kinds.to_vec(),
         extensions: extensions
             .iter()
@@ -1516,7 +1541,7 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
             node: h.node.into(),
             machine: named!(MachineRef, h.machine.into()).into(),
             version: h.version.into(),
-            offer: offer_pb(h.kinds, h.extensions, h.clients).into(),
+            offer: offer_pb(h.kinds, h.extensions, h.clients, h.report).into(),
             calls: h.calls.iter().take(64).map(|c| id!(CallRef, c.clone())).collect(),
             run_steps: h.run_steps.iter().take(1024).map(|j| id!(JobRef, format!("job_{j}"))).collect(),
             ..Default::default()
@@ -1526,7 +1551,7 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
 
 impl From<&Update<'_>> for pb::UpdateFrame {
     fn from(u: &Update<'_>) -> Self {
-        pb::UpdateFrame { offer: offer_pb(u.kinds, u.extensions, u.clients).into(), ..Default::default() }
+        pb::UpdateFrame { offer: offer_pb(u.kinds, u.extensions, u.clients, u.report).into(), ..Default::default() }
     }
 }
 
@@ -1651,7 +1676,12 @@ mod tests {
                 how: c["how"].as_str().unwrap().into(),
             })
             .collect();
-        crate::proto::Offer { kinds: serde_json::from_value(today["kinds"].clone()).unwrap(), extensions, clients }
+        crate::proto::Offer {
+            kinds: serde_json::from_value(today["kinds"].clone()).unwrap(),
+            extensions,
+            clients,
+            report: None,
+        }
     }
 
     #[test]

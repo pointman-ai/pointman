@@ -1289,6 +1289,7 @@ mod tests {
     }
 
     /// MB-382's review, 3: a file or folder the node can't read is never taken as deleted.
+    #[cfg(unix)]
     #[test]
     fn what_cant_be_read_is_left_be_never_deleted() {
         use std::os::unix::fs::PermissionsExt;
@@ -1318,6 +1319,7 @@ mod tests {
     }
 
     /// MB-382's review, 2: an id from core is never a path, and a symlinked file is never written through.
+    #[cfg(unix)]
     #[test]
     fn ids_from_core_are_ids_and_symlinks_are_never_written_through() {
         let list = json!({"person": "james", "version": 3, "themes": [

@@ -187,7 +187,7 @@ struct AssetDetailView: View {
                         Text(asset.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         if here {                                   // on this Mac too (LocalFiles): files.show_in_finder, ⇧F
                             Button { Task { await showInFinder() } } label: { Label("Show in Finder", systemImage: "folder") }
-                                .buttonStyle(.borderless).controlSize(.small).clickable()
+                                .buttonStyle(.borderless).controlSize(.small).font(.smallControl).clickable()
                                 .help(Self.help("Show in Finder", "files.show_in_finder"))
                         }
                     }
@@ -277,7 +277,7 @@ struct AssetDetailView: View {
             HStack(spacing: 8) {
                 if isTimed {
                     Toggle(isOn: $stampTime) {
-                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.caption.monospacedDigit())
+                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.mono(.caption))
                     }
                     .toggleStyle(.button).controlSize(.small)
                     .help("Stamp the note with the playhead's time")
@@ -297,7 +297,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader().controlSize(.small) } else { Text("Add Note") }
                 }
-                .inkButton().controlSize(.small)
+                .inkButton().controlSize(.small).font(.smallControl)
                 .disabled(!canSendNote)
             }
         }
@@ -312,7 +312,7 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On the board").font(.headline)
             ForEach(discussions) { m in
-                NavigationLink(value: Route.thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
+                RouteLink(route: .thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
                         Avatar(member: m.author, size: 26)
                         VStack(alignment: .leading, spacing: 3) {
@@ -320,7 +320,7 @@ struct AssetDetailView: View {
                                 Text(m.author?.name ?? "Someone").fontWeight(.semibold)
                                 Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
                                 Spacer()
-                                Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                                Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                             }
                             Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
                                 .lineLimit(3).multilineTextAlignment(.leading)
@@ -580,16 +580,16 @@ struct NoteRow: View {
                 HStack(spacing: 6) {
                     if let t = note.timecode {
                         Button { onSeek(t) } label: {
-                            Text(Fmt.timecode(t)).font(.caption.monospacedDigit().weight(.semibold))
+                            Text(Fmt.timecode(t)).font(.mono(.caption).weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }
-                        .buttonStyle(.plain).clickable().foregroundStyle(.tint)
+                        .buttonStyle(.plain).clickable().foregroundStyle(Tone.new)
                         .help("Play from here")
                     }
                     if let pinIndex {
                         Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
-                            .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
+                            .frame(width: 18, height: 18).background(Tone.new, in: Circle())   // ink's own fill (MB-868)
                     }
                     if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }
                     Spacer()
@@ -612,7 +612,7 @@ struct NoteRow: View {
                         RefLink(Ref.post(mid, thread: mid)) {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption.weight(.medium))
                         }
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Tone.new)
                     }
                 }
             }
@@ -793,11 +793,7 @@ struct FileWindowView: View {
             }
             // a thread link in a file's window opens the thread in the main window
             .navigationDestination(for: Route.self) { route in
-                if case .thread(let id, let focus) = route {
-                    ThreadView(threadId: id, focus: focus)
-                } else {
-                    RouteView(route: route)
-                }
+                if case .thread(let id, let focus) = route { ThreadView(threadId: id, focus: focus) }
             }
         }
         .frame(minWidth: 640, minHeight: 480)

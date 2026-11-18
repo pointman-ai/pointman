@@ -80,6 +80,7 @@ enum ArchivedThreadsCore {
 @MainActor func threadArchiveChecks(model main: AppModel, nav mainNav: Navigator, window mainWindow: SmokeWindow) async {
     await archivedListChecks(main: main)
     await archivedThreadChecks(model: main, nav: mainNav, window: mainWindow)
+    await threadMoreChecks(model: main, nav: mainNav, window: mainWindow)   // the toolbar's More menu (ThreadMore.swift, VEL-2)
 }
 
 /// A channel's list in its own window: the fold, Archive and Unarchive on its rows, and the events.
@@ -210,7 +211,7 @@ enum ArchivedThreadsCore {
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
     nav.show(thread: 100)
-    nav.detailPath = []
+    nav.closeRoutes()
     model.notice = nil
     window.makeFirstResponder(nil)
     await settle(1.5)

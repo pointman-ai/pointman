@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 
-from google.protobuf import any_pb2, json_format, struct_pb2, timestamp_pb2
+from google.protobuf import json_format, struct_pb2, timestamp_pb2
 
 from pointman.v1 import blocks_pb2, refs_pb2, traces_pb2, waterfall_pb2
 

@@ -11,7 +11,7 @@ import time
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import (agent_registry, answer, audit, avatars, board, db as core_db, devices, ext_scope, extension_releases,
-                grants, machines, names, node_binding, pairing, sessions, vault)
+                grants, machines, names, node_binding, node_settings, pairing, sessions, vault)
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -323,8 +323,8 @@ def list_my_nodes(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 @router.delete("/me/nodes/{machine}", status_code=204, tags=["you"])
 def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Take a machine you added away, as you would a device: its node's token stops working at once, and core
-    forgets what that token made the machine's (its binding, its key for secrets, its own device key with every
-    join that hangs from it, and the devices it pinned). Its name stays yours, to add it again. 404 for one that
+    forgets what that token made the machine's (its binding, its key for secrets, its own device key, and the
+    devices it pinned). Its name stays yours, to add it again. 404 for one that
     isn't yours. A device's app; audited as `node.token.revoke`."""
     if not pairing.is_device(c, p.token_id):
         raise ApiError(403, "forbidden", "only an app paired as a device adds or removes machines")
@@ -332,8 +332,7 @@ def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends
         m = machines.remove(c, p.member_id, machine)
         if m is None:
             raise not_found("machine")
-        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name,
-                                                       **({"left": m["left"]} if m["left"] else {})},
+        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name},
                  m["workspace_id"])
     return Response(status_code=204)
 
@@ -376,9 +375,10 @@ def members_by_id(c: sqlite3.Connection, x, workspace_id: int, ids: list[int]) -
     """These members as GET …/members lists them (the ones it leaves out, missing)."""
     if not ids:
         return {}
-    hidden = board.unlisted(c)
-    rows = c.execute(MEMBER_SELECT + f" AND m.id IN ({','.join('?' * len(ids))})", (workspace_id, *ids)).fetchall()
-    return {r["id"]: m for r, m in zip(rows, members_out(c, x, None, rows)) if r["id"] not in hidden}
+    hidden, args = board.unlisted_sql()
+    rows = c.execute(MEMBER_SELECT + f" AND m.id IN ({','.join('?' * len(ids))}) AND m.id NOT IN ({hidden})",
+                     (workspace_id, *ids, *args)).fetchall()
+    return {r["id"]: m for r, m in zip(rows, members_out(c, x, None, rows))}
 
 
 def member_row(c: sqlite3.Connection, x, w: Workspace, handle: str) -> MemberOut:
@@ -408,9 +408,11 @@ def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3
     """People, agents and robots in the workspace, in that order, each with their role, picture, description
     and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
     posted and that nothing would answer for now (board.unlisted)."""
-    hidden = board.unlisted(c)
-    rows = c.execute(MEMBER_SELECT + " ORDER BY m.kind = 'robot', m.kind = 'agent', m.handle", (w.id,)).fetchall()
-    return members_out(c, request.app.state.ctx, w, [r for r in rows if r["id"] not in hidden])
+    # (those left out, in the read: most members are benches' and tests' sessions; VEL-9)
+    hidden, args = board.unlisted_sql()
+    rows = c.execute(MEMBER_SELECT + f" AND m.id NOT IN ({hidden}) ORDER BY m.kind = 'robot', m.kind = 'agent', m.handle",
+                     (w.id, *args)).fetchall()
+    return members_out(c, request.app.state.ctx, w, rows)
 
 
 @router.get("/workspaces/{ws}/api-calls", response_model=list[ApiCallOut], tags=["workspaces"])
@@ -512,13 +514,15 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 
-def node_fingerprint(n: NodeOut) -> str:
+def node_fingerprint(n: NodeOut, settings: list | None = None) -> str:
     """What a node.updated is for (ionet, thread 7376 [7455]): online or not, its version, its disk to the GB
-    and its extensions' states. Not when it was last seen, nor what its sessions are doing."""
+    and its extensions' states, and its node.toml's version and keep-awake status once it has reported them
+    (`settings`: node_settings.fingerprint, MB-782). Not when it was last seen, nor what its sessions are doing. Its
+    extensions stay last (versions_moved)."""
     exts = [(e.get("id"), e.get("version"), e.get("state"),
              [(f.get("id"), f.get("needed"), f.get("have")) for f in e.get("credentials") or []]) for e in n.extensions]
     return json.dumps([n.name, n.machine, n.platform, n.version, n.online, round(n.disk_free_gb or 0), n.opens, n.via,
-                       n.kinds, exts], default=str)
+                       n.kinds, *([settings] if settings else []), exts], default=str)
 
 
 def versions_moved(was: str | None, now: str) -> list[str]:
@@ -546,8 +550,9 @@ def refresh_nodes(c: sqlite3.Connection, x, workspace_ids: list[int] | None = No
     for ws in spaces:
         kept = {r["node_id"]: r["fingerprint"] for r in c.execute(
             "SELECT node_id, fingerprint FROM node_status WHERE workspace_id = ?", (ws,))}
+        reported = node_settings.kept(c, ws)
         for n in nodes_out(c, x, ws):
-            nid, fp = decode("node", n.id), node_fingerprint(n)
+            nid, fp = decode("node", n.id), node_fingerprint(n, node_settings.fingerprint(reported.get(n.machine)))
             if kept.get(nid) != fp:
                 c.execute("""INSERT INTO node_status (node_id, workspace_id, fingerprint, updated_at) VALUES (?, ?, ?, ?)
                              ON CONFLICT (node_id, workspace_id) DO UPDATE SET fingerprint = excluded.fingerprint,
@@ -571,13 +576,30 @@ def refresh_nodes_at(db_path, x, workspace_ids: list[int] | None = None) -> int:
 
 
 CREDENTIAL_KEYS = {"id": 64, "title": 120, "help": 500, "item": 128, "value": 300, "placeholder": 120}
+FIELD_KEYS = {"name": 64, "title": 120, "value": 300, "placeholder": 120}
+
+
+def _fields(raw) -> list[dict]:
+    """A form's fields (MB-912): {name, title, value, placeholder, plain, optional}, every key there. `plain` is true
+    only when the node said so, so a field nobody marked plain stays hidden."""
+    out = []
+    for f in raw[:12] if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not f["name"]:
+            continue
+        field = {k: str(f[k])[:n] if isinstance(f.get(k), str) else "" for k, n in FIELD_KEYS.items()}
+        field["plain"] = f.get("plain") is True
+        field["optional"] = f.get("optional") is True
+        out.append(field)
+    return out
 
 
 def _credentials(raw) -> list[dict]:
     """An extension's credential forms as its node reported them (MB-154; patchbay, thread 2255 [2807]):
-    {id, title, help, item, value, placeholder, needed, have, sign_in}, only those keys, sizes capped. The
-    apps draw the sheet from them; `have` counts the items this machine holds a seal of, and `sign_in` says
-    the extension signs the person in itself, so the sheet offers Sign in (MB-216)."""
+    {id, title, help, item, value, placeholder, needed, have, sign_in, open, fields}, only those keys, sizes capped.
+    The apps draw the sheet from them; `have` counts the items this machine holds a seal of, `sign_in` says the
+    extension signs the person in itself, so the sheet offers Sign in (MB-216), `fields` are the values a form
+    asks for one by one (MB-912), each with its own pattern, and `open` says the person names the values, `fields`
+    being only the rows it starts with (MB-926): true only when the node said so."""
     out = []
     for c in raw[:10] if isinstance(raw, list) else []:
         if not isinstance(c, dict) or not isinstance(c.get("id"), str):
@@ -586,6 +608,9 @@ def _credentials(raw) -> list[dict]:
         for k in ("needed", "have"):
             form[k] = c[k] if isinstance(c.get(k), int) and 0 <= c[k] <= 1000 else 0
         form["sign_in"] = c.get("sign_in") is True
+        form["open"] = c.get("open") is True
+        if fields := _fields(c.get("fields")):
+            form["fields"] = fields
         out.append(form)
     return out
 

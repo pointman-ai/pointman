@@ -317,8 +317,8 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
         # live: someone posts, the app hears it with the post
         t = new_thread(c, scene, "Loft", "Too blue?")
-        e = events(ws, 1)[0]
-        assert e["t"] == "event" and e["type"] == "thread.created" and said(e) == "Too blue?"
+        e = first(ws, "thread.created")       # core's node check can send a node.updated first
+        assert said(e) == "Too blue?"
         assert e["event"]["thread"] == {"id": t} and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
@@ -494,3 +494,104 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
         got = replies(ws, 2)
         assert got[1]["status"] == 400 and got[1]["body"] == {"detail": "call.query.n: Infinity isn't a finite number"}
         assert got[2]["status"] == 200 and got[2]["body"]["me"]["handle"] == "james"
+
+
+def frames_up_to_a_reply(ws, cid: int) -> list[dict]:
+    """After the change feed has had its say (a burst ends within 0.1 s), a call: the frames core sent before its
+    reply, so a test sees what a change pushed, and that nothing came for one that isn't."""
+    time.sleep(0.5)
+    ws.send_json({"t": "call", "id": cid, "method": "GET", "path": "/api/status"})
+    out = []
+    while not ((m := ws.receive_json())["t"] == "reply" and m["id"] == cid):
+        out.append(m)
+    return out
+
+
+def test_notes_and_syncs_are_pushed_when_they_change_and_only_then(core):
+    """VEL-9: a node's extensions read the notes and syncs when core says they changed, so nothing polls them. A note
+    added, changed or deleted is a `notes` frame; a sync added, paused or removed a `syncs` frame. What an extension
+    writes back (a note marked synced, a sync backfilled or published into) is neither, so it never wakes itself."""
+    from messageboard.server import db
+    from tests.test_api_notes import a_file
+
+    c, james, mac = core["c"], core["james"], core["mac"]
+    fid = a_file(c, james)
+    general = next(ch["id"] for ch in c.get("/api/channels", headers=james).json() if ch.get("name") == "general")
+    with connect(c, mac) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        assert frames_up_to_a_reply(ws, 1) == []                           # nothing changed since it came
+        note = c.post(f"/api/assets/{int(fid.removeprefix('file_'))}/notes", json={"body": "too dark"}, headers=james)
+        assert note.status_code == 200, note.text
+        nid = note.json()["id"]
+        assert frames_up_to_a_reply(ws, 2) == [{"t": "notes"}]
+        assert c.post(f"/api/notes/{nid}/synced", json={"info": {"marker": "placed"}}, headers=mac).status_code == 200
+        assert frames_up_to_a_reply(ws, 3) == []
+        assert c.patch(f"/api/notes/{nid}", json={"resolved": True}, headers=james).status_code == 200
+        assert frames_up_to_a_reply(ws, 4) == [{"t": "notes"}]
+        conn = db.connect(core["data"] / "board.db")
+        try:                                                               # another workspace's note: not its own
+            conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+            pid = conn.execute("INSERT INTO projects (slug, name, created_at, updated_at, workspace_id) "
+                               "VALUES ('acme-cut', 'Cut', 0, 0, 2) RETURNING id").fetchone()[0]
+            aid = conn.execute("INSERT INTO assets (project_id, path, title, kind, created_at, updated_at) "
+                               "VALUES (?, 'cut.mov', 'Cut', 'video', 0, 0) RETURNING id", (pid,)).fetchone()[0]
+            conn.execute("INSERT INTO notes (asset_id, body, created_at, updated_at) VALUES (?, 'acme only', 0, 0)",
+                         (aid,))
+        finally:
+            conn.close()
+        assert frames_up_to_a_reply(ws, 41) == []
+
+        sync = c.post("/v1/workspaces/ws_1/syncs", headers=james,
+                      json={"path": "renders/loft", "channel": {"id": f"ch_{general}"}, "includeExisting": True})
+        assert sync.status_code == 201, sync.text
+        sid = int(sync.json()["sync"]["id"].removeprefix("sync_"))
+        assert frames_up_to_a_reply(ws, 5) == [{"t": "syncs"}]
+        assert c.patch(f"/api/syncs/{sid}", json={"backfilled": True}, headers=mac).status_code == 200
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            conn.execute("UPDATE syncs SET last_synced_at = ? WHERE id = ?", (time.time(), sid))
+        finally:
+            conn.close()
+        assert frames_up_to_a_reply(ws, 6) == []
+        assert c.patch(f"/api/syncs/{sid}", json={"paused": True}, headers=james).status_code == 200
+        assert frames_up_to_a_reply(ws, 7) == [{"t": "syncs"}]
+        assert c.delete(f"/api/notes/{nid}", headers=james).status_code == 200
+        assert c.delete(f"/api/syncs/{sid}", headers=james).status_code == 200
+        assert frames_up_to_a_reply(ws, 8) == [{"t": "notes"}, {"t": "syncs"}]
+
+
+def test_a_workspace_a_node_joins_while_connected_is_a_notes_frame_and_then_its_own(core, monkeypatch):
+    """VEL-9: a node's workspaces are read again at each wake, at least every WORKSPACES_RECHECK, so one it joins
+    while its stream is up is a `notes` frame (its notes are new to the node), and its notes' changes are frames after,
+    with no reconnect."""
+    from messageboard.server import db, stream
+
+    monkeypatch.setattr(stream, "WORKSPACES_RECHECK", 0.2)
+    c, mac = core["c"], core["mac"]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        pid = conn.execute("INSERT INTO projects (slug, name, created_at, updated_at, workspace_id) "
+                           "VALUES ('acme-cut', 'Cut', 0, 0, 2) RETURNING id").fetchone()[0]
+        aid = conn.execute("INSERT INTO assets (project_id, path, title, kind, created_at, updated_at) "
+                           "VALUES (?, 'cut.mov', 'Cut', 'video', 0, 0) RETURNING id", (pid,)).fetchone()[0]
+        mid = conn.execute("SELECT id FROM members WHERE handle = 'mac'").fetchone()[0]
+    finally:
+        conn.close()
+
+    def write(sql: str, *args) -> None:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            conn.execute(sql, args)
+        finally:
+            conn.close()
+
+    with connect(c, mac) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        write("INSERT INTO notes (asset_id, body, created_at, updated_at) VALUES (?, 'before', 0, 0)", aid)
+        assert frames_up_to_a_reply(ws, 1) == []                           # not one of its workspaces yet
+        write("INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (2, ?, 'member', 0)", mid)
+        assert frames_up_to_a_reply(ws, 2) == [{"t": "notes"}]             # joined: its notes are new to the node
+        assert frames_up_to_a_reply(ws, 3) == []                           # once, not at every recheck
+        write("INSERT INTO notes (asset_id, body, created_at, updated_at) VALUES (?, 'after', 0, 0)", aid)
+        assert frames_up_to_a_reply(ws, 4) == [{"t": "notes"}]

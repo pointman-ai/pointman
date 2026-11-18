@@ -95,10 +95,12 @@ def permission(core, perm, who=None) -> dict:
     return ok(core["c"].get(f"{NEXT}/permissions/{perm['id']}", headers=who or core["james"]))["permission"]
 
 
-def posts(core) -> list[dict]:
+def posts(core, side_of: str | None = None) -> list[dict]:
     """The thread's posts (ListPosts), oldest first, as the checks read them: the author's handle, the words and
-    whom they mention, and its card's permission or choice (its ask block)."""
-    got = ok(core["c"].get(f"{NEXT}/posts", headers=core["james"], params={"thread": core["thread"], "limit": 100}))
+    whom they mention, and its card's permission or choice (its ask block). `side_of`: a main-stream post's side
+    thread instead (the post first, then its replies), where answers to a card go (MB-866)."""
+    params = {"thread": core["thread"], "limit": 100, **({"side_of": side_of} if side_of else {})}
+    got = ok(core["c"].get(f"{NEXT}/posts", headers=core["james"], params=params))
     out = []
     for p in got["posts"]:
         text = "\n\n".join(b["text"]["markdown"] for b in p.get("blocks", []) if "text" in b)
@@ -156,8 +158,9 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
         finish(node, cmd, "done", f"added `{RULE}` to permissions.allow in {FILE} on studio, approved on iPhone")
         e = event(app, "permission.updated")["event"]["permissionUpdated"]
         assert e["permission"]["state"] == "STATE_ADDED" and "approved on iPhone" in e["permission"]["result"]
-    reply = posts(core)[-1]
+    reply = posts(core, side_of=card["id"])[-1]                     # under the card, not in the main stream (MB-866)
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
+    assert reply["id"] not in [p["id"] for p in posts(core)]
     assert permission(core, perm)["state"] == "STATE_ADDED"
     approved = rows(core, "SELECT action, target, detail FROM audit WHERE action LIKE 'permission.%'")
     assert [(a["action"], a["target"]) for a in approved] == [("permission.approved", perm["id"])]
@@ -217,7 +220,8 @@ def test_an_approval_for_a_machine_whose_node_is_away_goes_to_it_when_it_is_back
     does)."""
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
-    perm = ok(ask(core), 201)["permission"]
+    made = ok(ask(core), 201)
+    perm, card = made["permission"], made["post"]                   # its card, where the answer goes (MB-866)
     url = f"{NEXT}/permissions/{perm['id']}:approve"
     signed = sign(k, fp, **payload(signs(perm)))
     r = c.post(url, headers=james, json={"signed": signed})
@@ -234,14 +238,16 @@ def test_an_approval_for_a_machine_whose_node_is_away_goes_to_it_when_it_is_back
         assert cmd["kind"] == "permission.add" and cmd["machine"] == "studio" and cmd["params"]["signed"] == signed
         finish(node, cmd, "done", f"added `{RULE}` to permissions.allow in {FILE} on studio, approved on iPhone")
     assert permission(core, perm)["state"] == "STATE_ADDED"
-    reply = posts(core)[-1]
+    reply = posts(core, side_of=card["id"])[-1]                     # under the card, not in the main stream (MB-866)
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
+    assert reply["id"] not in [p["id"] for p in posts(core)]
 
 
 def test_not_now_declines_it_and_tells_whoever_asked(core):
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
-    perm = ok(ask(core), 201)["permission"]
+    made = ok(ask(core), 201)
+    perm, card = made["permission"], made["post"]["id"]
     url = f"{NEXT}/permissions/{perm['id']}:decline"
     for who in (core["scene"], core["editor"], core["mac"]):
         assert c.post(url, headers=who, json={}).status_code in (403, 404)
@@ -252,8 +258,9 @@ def test_not_now_declines_it_and_tells_whoever_asked(core):
         assert declined["state"] == "STATE_DECLINED" and handle(r.json(), declined["decidedBy"]) == "james"
         assert "device" not in declined
         assert event(app, "permission.updated")["event"]["permissionUpdated"]["permission"]["state"] == "STATE_DECLINED"
-    reply = posts(core)[-1]
+    reply = posts(core, side_of=card)[-1]                           # under the card, not in the main stream (MB-866)
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "not now" in reply["text"]
+    assert reply["id"] not in [p["id"] for p in posts(core)]
     assert c.post(url, headers=james, json={}).status_code == 409
     with stream(c, core["mac"], NODE):
         r = c.post(f"{NEXT}/permissions/{perm['id']}:approve", headers=james,
@@ -273,7 +280,8 @@ def test_a_failed_add_says_why_and_tells_whoever_asked(core):
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
     with stream(c, core["mac"], NODE) as node:
-        perm = ok(ask(core), 201)["permission"]
+        made = ok(ask(core), 201)
+        perm, card = made["permission"], made["post"]["id"]
         c.post(f"{NEXT}/permissions/{perm['id']}:approve", headers=james,
                json={"signed": sign(k, fp, **payload(signs(perm)))})
         cmd = next_of(node, "command")
@@ -281,7 +289,7 @@ def test_a_failed_add_says_why_and_tells_whoever_asked(core):
         got = permission(core, perm)
         assert got["state"] == "STATE_FAILED" and got["result"] == "~/.claude/settings.json isn't JSON: not written over"
         finish(node, cmd, "failed", "again")                                    # once
-    replies = [p for p in posts(core) if p["author"] == "james" and "couldn't add" in p["text"]]
+    replies = [p for p in posts(core, side_of=card) if p["author"] == "james" and "couldn't add" in p["text"]]
     assert len(replies) == 1 and replies[0]["mentions"] == ["scene"] and "isn't JSON" in replies[0]["text"]
 
 

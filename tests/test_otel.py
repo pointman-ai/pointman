@@ -148,6 +148,7 @@ def test_nodes_send_their_telemetry_through_core(traced, monkeypatch):
     r = c.post("/v1/node/otlp/v1/traces", content=b"\x0a\x01spans", headers={
         **mac, "Content-Type": "application/x-protobuf", "Content-Encoding": "gzip"})
     assert r.status_code == 200
+    eventually(lambda: len(got) == 1)
     sent_on = got[-1]
     assert str(sent_on.url) == "https://otlp.example/otlp/v1/traces" and sent_on.content == b"\x0a\x01spans"
     assert sent_on.headers["authorization"] == "Basic c2VjcmV0"           # core's, not the node's token
@@ -158,7 +159,144 @@ def test_nodes_send_their_telemetry_through_core(traced, monkeypatch):
     # the next export goes on the same client, kept open (thread 15619: one TLS handshake, not one each)
     clients = list(otel._clients.values())
     assert c.post("/v1/node/otlp/v1/traces", content=b"y", headers=mac).status_code == 200
-    assert len(got) == 2 and list(otel._clients.values()) == clients and not clients[-1].is_closed
+    eventually(lambda: len(got) == 2)
+    assert list(otel._clients.values()) == clients and not clients[-1].is_closed
+
+
+def eventually(check, within: float = 5.0) -> None:
+    """Waits for `check()`: nodes' exports go on to Grafana after the node has its answer."""
+    import time
+
+    end = time.monotonic() + within
+    while not check():
+        assert time.monotonic() < end, "not in time"
+        time.sleep(0.01)
+
+
+def grafana_at(monkeypatch, handler) -> None:
+    """Core sends to a Grafana of the test's, `handler` answering each export."""
+    import httpx
+
+    monkeypatch.setattr(otel, "_transport", httpx.MockTransport(handler))
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://otlp.example/otlp")
+    for k in ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def test_a_node_is_answered_before_grafana_answers(traced, monkeypatch):
+    """VEL-9: a node's export used to wait for Grafana inside its call (~550 ms each). Now the node is
+    answered at once and the export goes on from a queue."""
+    import asyncio
+    import threading
+
+    import httpx
+
+    c, mac = traced["client"], traced["mac"]
+    release, got, answered = threading.Event(), [], []
+
+    async def grafana(request):
+        got.append(request.content)
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        answered.append(request.content)
+        return httpx.Response(200)
+    grafana_at(monkeypatch, grafana)
+    assert c.post("/v1/node/otlp/v1/logs", content=b"{}", headers=mac).status_code == 200
+    eventually(lambda: got == [b"{}"])
+    assert answered == [], "the node had its answer while Grafana was still taking it"
+    release.set()
+    eventually(lambda: answered == [b"{}"])
+
+
+def test_a_failed_export_is_tried_again(traced, monkeypatch):
+    """A network error, a 429 or a 5xx is tried again (after RETRIES, or Grafana's Retry-After); another 4xx
+    isn't, since it would be refused again; and after the last try it's given up."""
+    import time
+
+    import httpx
+
+    c, mac = traced["client"], traced["mac"]
+    monkeypatch.setattr(otel, "RETRIES", (0, 0, 0))
+    answers = [httpx.ConnectError("down"), httpx.Response(503), httpx.Response(429, headers={"Retry-After": "0"}),
+               httpx.Response(200)]
+    got = []
+
+    def grafana(request):
+        got.append(request.content)
+        a = answers.pop(0) if answers else httpx.Response(502)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    grafana_at(monkeypatch, grafana)
+    assert c.post("/v1/node/otlp/v1/logs", content=b"once", headers=mac).status_code == 200
+    eventually(lambda: got == [b"once"] * 4 and not answers)
+    answers.append(httpx.Response(400))
+    assert c.post("/v1/node/otlp/v1/logs", content=b"bad", headers=mac).status_code == 200
+    eventually(lambda: got[4:] == [b"bad"])
+    assert c.post("/v1/node/otlp/v1/logs", content=b"down", headers=mac).status_code == 200
+    eventually(lambda: got[5:] == [b"down"] * 4)        # 502 each time: tried 4 times, then given up
+    time.sleep(0.1)
+    assert got[4:] == [b"bad"] + [b"down"] * 4, "a 4xx isn't tried again, nor the given-up one a fifth time"
+
+
+def test_a_full_queue_drops_the_oldest(traced, monkeypatch):
+    """Grafana slow or down: the queue holds QUEUE_MAX exports, and a new one makes room by dropping the oldest,
+    counted, so the node's call never waits."""
+    import asyncio
+    import threading
+
+    import httpx
+
+    c, mac = traced["client"], traced["mac"]
+    monkeypatch.setattr(otel, "WORKERS", 1)
+    monkeypatch.setattr(otel, "QUEUE_MAX", 2)
+    release, got = threading.Event(), []
+
+    async def grafana(request):
+        got.append(request.content)
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        return httpx.Response(200)
+    grafana_at(monkeypatch, grafana)
+    before = otel.dropped
+    assert c.post("/v1/node/otlp/v1/logs", content=b"1", headers=mac).status_code == 200
+    eventually(lambda: got == [b"1"])                    # the one worker has it, waiting on Grafana
+    for body in (b"2", b"3", b"4", b"5"):
+        assert c.post("/v1/node/otlp/v1/logs", content=body, headers=mac).status_code == 200
+    assert otel.dropped - before == 2                    # 2 and 3 made room for 4 and 5
+    release.set()
+    eventually(lambda: got == [b"1", b"4", b"5"])
+
+
+def test_waiting_exports_go_on_when_core_stops(sent, tmp_path, monkeypatch):
+    """Shutting down (a deploy), the exports still waiting for Grafana go on before core stops."""
+    import asyncio
+    import threading
+
+    import httpx
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_AGENT_REST", "1")
+    monkeypatch.setattr(otel, "WORKERS", 1)
+    release, got, answered = threading.Event(), [], []
+
+    async def grafana(request):
+        got.append(request.content)
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        answered.append(request.content)
+        return httpx.Response(200)
+    grafana_at(monkeypatch, grafana)
+    pg.close_pools()
+    with TestClient(create_app(tmp_path)) as c:
+        mac = make_token(tmp_path, "mac", "daemon", "agent")
+        for body in (b"1", b"2", b"3", b"4"):
+            assert c.post("/v1/node/otlp/v1/logs", content=body, headers=mac).status_code == 200
+        eventually(lambda: got == [b"1"])
+        assert answered == []                            # the rest wait in the queue as core stops
+        release.set()
+    assert answered == [b"1", b"2", b"3", b"4"]
 
 
 def test_long_polls_and_heartbeats_leave_no_trace(traced):

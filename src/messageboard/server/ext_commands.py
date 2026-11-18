@@ -15,8 +15,9 @@ community extensions plug into the apps, all of it in the extension; the shape a
   tap runs it as the person on the same machine, and its answer replaces the post's blocks (`tap`). A block
   that doesn't check is left out, and the post says why, so an extension's author sees it.
 - **Forms:** a command with `form` (rota's `/rota add`) opens that [[credentials]] form in the apps, which
-  seal what's typed there into the vault; its verb in the menu says which (`form`). Posted anyway (an
-  agent, an older app), it runs as any other, and the extension says how to add one.
+  seal what's typed there into the vault; its verb in the menu says which (`form`), and takes a `name`, the
+  label (`/grok add work` seals grok.key.work, EXT-115). Posted anyway (an agent, an older app), it runs as
+  any other, and the extension says how to add one.
 - **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
   are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
 - **An answer can open a pane** (EXT-16; docs/dev/review.md, "Opening one"): `pane: {open, target}` names one of
@@ -101,6 +102,24 @@ def machines_running(conn, ext_id: str) -> list[str]:
     return [m for m, state in states(conn, ext_id).items() if state == "running"]
 
 
+def version_on(conn, machine: str, ext_id: str) -> str | None:
+    """The version of an extension a machine's node says it has: its heartbeat's in the last two minutes (as `states`
+    reads it), else its last health report's; None when neither says."""
+    for r in conn.execute("SELECT info FROM agents WHERE last_seen > ? ORDER BY last_seen DESC", (db.now() - 120,)):
+        info = db.loads(r["info"], {}) or {}
+        if (info.get("hostname") or "?") != machine:
+            continue
+        said = next((str(e.get("version") or "") for e in info.get("extensions") or []
+                     if isinstance(e, dict) and e.get("id") == ext_id), "")
+        if said:
+            return said
+    row = conn.execute("""SELECT h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                          WHERE mc.name = ?""", (machine,)).fetchone()
+    part = next((x for x in (db.loads(row["parts"], []) or [] if row else [])
+                 if isinstance(x, dict) and x.get("id") == f"extension/{ext_id}"), None)
+    return str(part.get("version") or "") or None if part else None
+
+
 def first_online(conn, machines: list[str]) -> str:
     """The first of these machines (by name) whose node is there now, as needs.online_machines says; the first of
     them when none is. The first by name is often a laptop asleep (shipwright, thread 17979 [18836])."""
@@ -139,6 +158,11 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
                     a["choices"] = [str(x) for x in prop["enum"]]
                 if prop.get("description"):
                     a.setdefault("hint", str(prop["description"])[:120])
+            if c.form and "name" not in (c.params.get("properties") or {}):
+                # every form takes a label, for another one beside the first (EXT-115): the apps read the word
+                a = params.setdefault("name", {"name": "name", "optional": True, "verbs": []})
+                a["verbs"].append(c.slash)
+                a.setdefault("hint", "a label for another one (work), sealed as <item>.work")
         args += params.values()
         if len(machines) > 1:
             args.append({"name": "machine", "optional": True, "choices": machines,

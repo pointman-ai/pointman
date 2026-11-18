@@ -74,7 +74,6 @@ enum Docs {
 /// A page above the open thread: its bar, then the page. Right-click anything on it › Add to Chat
 /// puts that element in the reply below (PageRefs).
 struct PagePane: View {
-    @Environment(Navigator.self) private var nav
     @Environment(\.panelBar) private var panelBar
     let thread: Int
     let open: OpenPage
@@ -108,19 +107,6 @@ struct PagePane: View {
                     .help(page.held ? "Load" : "Reload")
                 Button { NSWorkspace.shared.open(page.web?.url ?? open.url) } label: { Image(systemName: "safari").hoverTarget() }
                     .help("Open in Browser")
-                if !inPanel {
-                    Button { withAnimation(.snappy(duration: 0.25)) { nav.pageFull.toggle() } } label: {
-                        Image(systemName: nav.pageFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .hoverTarget()
-                    }
-                    .help(nav.pageFull ? "Show the thread again" : "Fill the window with the page")
-                    .accessibilityLabel(nav.pageFull ? "Show the thread" : "Full window")
-                    Button { withAnimation(.snappy(duration: 0.25)) { nav.closePage(thread) } } label: {
-                        Image(systemName: "xmark").hoverTarget()
-                    }
-                    .help("Close the page")
-                    .accessibilityLabel("Close the page")
-                }
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
             .padding(.horizontal, 12).padding(.vertical, 5)
@@ -131,92 +117,6 @@ struct PagePane: View {
             }
             .overlay { if page.held { HeldPage(name: open.url.host() ?? open.url.absoluteString) { page.loadNow() } } }
         }
-    }
-}
-
-/// The open thread with its page above it: the page on top, the thread below, split where you drag
-/// the line between them; or the page alone, filling the window. The thread stays the same view
-/// throughout, so its draft and its place survive the page coming and going.
-struct PageSplit<Thread: View>: View {
-    let thread: Int
-    let open: OpenPage?
-    let full: Bool
-    @ViewBuilder var content: Thread
-    @AppStorage("pageSplit") private var split = 0.55
-    @State private var dragFrom: Double?
-
-    var body: some View {
-        GeometryReader { geo in
-            let height = geo.size.height
-            let filled = full && open != nil
-            VStack(spacing: 0) {
-                if let open {
-                    PagePane(thread: thread, open: open)
-                        .id(ObjectIdentifier(open))             // its own web view and delegate, per page
-                        .frame(height: filled ? height : pageHeight(height))
-                    if !filled { divider(height) }
-                }
-                content
-                    .frame(maxHeight: filled ? 0 : .infinity)
-                    .clipped()
-                    .allowsHitTesting(!filled)
-                    .accessibilityHidden(filled)
-            }
-        }
-    }
-
-    /// the page's share, keeping room for both it and the thread's title, posts and reply box
-    private func pageHeight(_ height: CGFloat) -> CGFloat {
-        max(120, min(height * split, height - 220))
-    }
-
-    private func divider(_ height: CGFloat) -> some View {
-        Color(nsColor: .separatorColor).frame(height: 1)
-            .frame(maxWidth: .infinity).frame(height: 7)
-            .contentShape(Rectangle())
-            .pointerStyle(.rowResize)
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { drag in
-                    let from = dragFrom ?? split
-                    dragFrom = from
-                    split = min(0.85, max(0.15, from + drag.translation.height / max(height, 1)))
-                }
-                .onEnded { _ in dragFrom = nil })
-            .accessibilityHidden(true)
-    }
-}
-
-/// A doc page in the Mac's detail column on its own, where there's no thread to put it above
-/// (Today, a card): the page, with Close, Back, Reload and Open in Browser.
-struct DocPageView: View {
-    @Environment(Navigator.self) private var nav: Navigator?
-    let url: URL
-    @State private var page = WebPageModel()
-
-    var body: some View {
-        DocWebView(page: page, url: url)
-            .overlay { if page.held { HeldPage(name: url.host() ?? url.absoluteString) { page.loadNow() } } }
-            .navigationTitle(SignInPages.title(for: url.absoluteString) ?? (page.title.isEmpty ? (url.host ?? "Doc") : page.title))
-            .toolbar {
-                ToolbarItemGroup {
-                    Button { close() } label: { Image(systemName: "xmark") }
-                        .help("Close the page").accessibilityLabel("Close the page")
-                    Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward") }
-                        .disabled(!page.canGoBack).help("The page before this one")
-                    Button { page.web?.reload() } label: { Image(systemName: "arrow.clockwise") }.help("Reload")
-                    Button { NSWorkspace.shared.open(page.web?.url ?? url) } label: { Image(systemName: "safari") }
-                        .help("Open in Browser")
-                }
-            }
-            .overlay(alignment: .top) {
-                if page.loading { MarkLoader().controlSize(.small).padding(Space.s) }
-            }
-    }
-
-    /// back to what was under it (a thread, a file), however it was reached
-    private func close() {
-        guard let nav, let at = nav.detailPath.lastIndex(of: .doc(url)) else { return }
-        nav.detailPath.removeSubrange(at...)
     }
 }
 

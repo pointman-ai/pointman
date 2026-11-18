@@ -12,6 +12,7 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
 import "pointman/v1/jobs.proto";
+import "pointman/v1/node_settings.proto";
 import "pointman/v1/panes.proto";
 import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
@@ -62,10 +63,16 @@ message Frame {
     CallRelayFrame call_relay = 20;
     // app → core: the traces it shows now, which Event.run_events then follows.
     TracesHeldFrame traces_held = 21;
+    // core → node: its workspace's vault changed; it checks the items it keeps (MB-730).
+    VaultFrame vault = 22;
+    // core → node: notes on files in its workspaces changed; its extensions read them again.
+    NotesFrame notes = 23;
+    // core → node: the syncs changed; its extensions read them again.
+    SyncsFrame syncs = 24;
   }
 }
 
-// What a node takes: in its hello, and again whenever it changes.
+// What a node takes and says of itself: in its hello, and again whenever it changes.
 message NodeOffer {
   // The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most
   // 64 characters.
@@ -74,6 +81,11 @@ message NodeOffer {
   repeated Extension extensions = 2;
   // The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
   repeated Client clients = 3;
+  // Its node.toml, its version (a hash of the file) and what it does about keeping the machine awake (MB-782): core's
+  // Node.settings, settings_version and awake. Sent again whenever one changes, a hand edit of the file included.
+  optional NodeSettings settings = 4;
+  optional string settings_version = 5 [(buf.validate.field).string.max_len = 200];
+  optional KeepAwakeStatus awake = 6;
 
   message Extension {
     string id = 1 [
@@ -233,6 +245,23 @@ message ConfigFrame {
 message ThemesFrame {
   int32 version = 1;
 }
+
+// An item in the node's workspace was revoked, given a new version, or had a grant or seal taken away (MB-730). The
+// node stops using what it keeps of the vault until core has checked it (POST /v1/node/vault/sync), and drops what
+// core says is stale.
+message VaultFrame {
+  // How many such changes core has seen in the workspace since it started: only ever larger.
+  int32 version = 1;
+}
+
+// Notes on files in the node's workspaces were added, changed, resolved or deleted (GET /v1/node/notes): sent when they
+// change, so no extension polls them (VEL-9). Nothing comes at the welcome: the node tells its extensions itself each
+// time its stream comes up, for what changed while it was away. A note marked synced isn't a change.
+message NotesFrame {}
+
+// The syncs were added, changed, paused or removed (GET /v1/node/syncs): sent when they change, as NotesFrame. A sync
+// backfilled or published into isn't a change.
+message SyncsFrame {}
 
 // An event, as GET /v1/workspaces/{ws}/events gives them, as its person may see it.
 message EventFrame {
@@ -433,6 +462,8 @@ message PaneCtlFrame {
     optional Call call = 5;
     // A video or call pane's: where the app reaches the node for them.
     optional DirectPath direct = 6;
+    // A video pane its extension lets people control (EXT-156): the apps offer Control from this.
+    optional bool control = 7;
 
     message Video {
       // mjpeg, h264…

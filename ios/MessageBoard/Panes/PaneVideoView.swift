@@ -136,7 +136,7 @@ extension EnvironmentValues {
 #if os(macOS)
 /// Whether the view's window is on screen and not covered (minimised, behind others, on another Space),
 /// told when it changes.
-private struct WindowShows: NSViewRepresentable {
+struct WindowShows: NSViewRepresentable {
     let changed: (Bool) -> Void
 
     func makeNSView(context: Context) -> Watcher { Watcher(changed) }

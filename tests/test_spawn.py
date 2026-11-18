@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import names, spawning
+from messageboard.server import board, db, names, spawning
 from messageboard.server.app import create_app
 from tests.fake_waker import FakeNode, open_run
 from tests.test_board import call, channel_id, mcp
@@ -17,6 +17,11 @@ from tests.test_server import make_token
 from tests.test_typed_mcp import line
 
 BASE = "/v1/workspaces/ws_1"
+
+
+def members(c, who) -> list[dict]:
+    """ListMembers: the workspace's people and agents, despawned ones left out."""
+    return c.get(f"{BASE}/members", headers=who).json()["members"]
 
 
 def run(c, who, text):
@@ -110,8 +115,8 @@ def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
     c, james, mac, tid, node = world["c"], world["james"], world["mac"], world["tid"], world["node"]
     post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james).json()
     assert post["body"] == "⏳ Spawning **thumbs**: Codex CLI on studio, working in `~/agents/thumbs`."
-    member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "thumbs")
-    assert member["kind"] == "agent"
+    member = next(m for m in members(c, james) if m["handle"] == "thumbs")
+    assert member["kind"] == "KIND_AGENT"
     # mistakes are errors, not posts
     for bad, why in (("/spawn thumbs codex", "already exists"),
                      ("/spawn other vim", "client 'vim' isn't a client extension in the workspace's catalogue"),
@@ -184,7 +189,7 @@ def test_a_catalogue_client_still_needs_its_node(world):
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
     assert r.status_code == 400 and r.json()["detail"] == (
         "client 'gemini-cli' isn't a client extension in the workspace's catalogue (pm add gemini-cli)")
-    assert not any(m["handle"] == "gem" for m in c.get("/api/members", headers=james).json()), "no member"
+    assert not any(m["handle"] == "gem" for m in members(c, james)), "no member"
     node.quiet(0.3)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
     assert cmds["spawn"]["usage"] == "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]"
@@ -232,10 +237,29 @@ def test_agents_spawn_help_and_despawn_it(world):
     card = _post(c, james, tid, post_id(text))
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["status"] == "despawned"
     assert node.take("despawn")["params"]["handle"] == "helper"          # its node takes its token file away
-    assert "helper" not in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "helper" not in [m["handle"] for m in members(c, james)]
     assert _post(c, james, tid, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
     assert not err and "already been despawned" in didnt_run(c, james, tid), text
+
+
+def test_a_persons_spawn_and_despawn_wake_no_one_else_in_the_thread(world):
+    """A /spawn that ran, its card once it's ready, and a /despawn (MB-903): the new agent's hello names it and wakes it
+    alone, and an agent already in the thread isn't woken by any of them."""
+    c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
+    scene = make_token(data, "scene", "member", "agent")
+    conn = db.connect(data / "board.db")
+    conn.execute("UPDATE members SET wake = 1 WHERE handle = 'scene'")
+    text, err = call(c, scene, "create_post", thread=tid, blocks=["Relit the loft."])
+    assert not err, text
+    card = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio"}, headers=james).json()["id"]
+    node.take("spawn")
+    hello = next(p["id"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["posts"]
+                 if p["body"].startswith("@helper you've just been spawned"))
+    gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
+    items = {i["id"]: i for i in board.pending_wakes(conn)["scene"]}
+    conn.close()
+    assert items[card].get("skip") and items[gone].get("skip") and items.get(hello, {"skip": True}).get("skip"), items
 
 
 def didnt_run(c, who, tid) -> str:
@@ -409,7 +433,7 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     card = _post(c, james, tid, post_id(text))
     assert card["body"].startswith("⏳ Bringing **thumbs** back")
     assert node.take("spawn")["params"]["dir"] == "~/Documents/youtube"
-    assert "thumbs" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "thumbs" in [m["handle"] for m in members(c, james)]
     assert _post(c, james, tid, first)["meta"]["spawn"]["handle"] == "thumbs"          # its history stays
     # one that's still on isn't spawned twice; a person can bring back anyone's
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/spawn thumbs codex"])
@@ -625,7 +649,7 @@ def test_an_agent_that_cant_start_on_its_model_is_dropped_and_its_spawner_told(w
     assert alert["body"] == (f"⚠️ @james **configurator** couldn't start: {MODEL_ERROR}\n\n"
                              "It's despawned, so it's off the lists. `/spawn configurator claude:sonnet` brings it "
                              "back on another model.")
-    assert "configurator" not in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "configurator" not in [m["handle"] for m in members(c, james)]
     assert "configurator" not in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
                                   ["commands"]}["despawn"]["args"][0]["choices"]
     # its machine is told, which drops its token file and closes its session
@@ -659,11 +683,11 @@ def test_an_agent_that_has_spoken_stays_when_a_run_fails(world):
     assert not err, text
     _run_fails(world, run, "its session closed before it started work")
     assert _post(c, james, tid, card)["meta"]["spawn"]["status"] == "ready"
-    assert "helper" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "helper" in [m["handle"] for m in members(c, james)]
     assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "helper"
     make_token(world["tmp"] / "server", "scene", "member", "agent")
     _run_fails(world, open_run(world["data"], "scene", card), MODEL_ERROR)
-    assert "scene" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "scene" in [m["handle"] for m in members(c, james)]
     assert not [r for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"]
 
 
@@ -680,7 +704,7 @@ def test_a_failed_call_doesnt_drop_an_agent_that_hasnt_posted(world):
     assert r.status_code == 201, r.text
     _run_fails(world, r.json()["run_id"], "the session ended with an error")
     assert _post(c, james, tid, card)["meta"]["spawn"]["status"] == "ready"
-    assert "caller" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert "caller" in [m["handle"] for m in members(c, james)]
     assert not [r for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"]
 
 

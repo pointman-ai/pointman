@@ -4,7 +4,9 @@
 //! `key` is its signing key, root's alone (thread 8284 [8608]).
 
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -110,6 +112,7 @@ pub fn sign_key_path() -> PathBuf {
 
 /// Run as root, by sudo: the machine's key is root's. The node's config and token are still the person's, so
 /// HOME is theirs again (sudo may give root's).
+#[cfg(unix)]
 pub fn as_root(what: &str) -> Result<()> {
     // SAFETY: geteuid has no preconditions
     if unsafe { libc::geteuid() } != 0 {
@@ -122,7 +125,14 @@ pub fn as_root(what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Windows: the machine's own key isn't there yet (MB-358).
+#[cfg(windows)]
+pub fn as_root(what: &str) -> Result<()> {
+    bail!("{what}: {}", crate::compat::not_yet("this machine's own key"))
+}
+
 /// A user's home folder, from the password database.
+#[cfg(unix)]
 pub(crate) fn home_of(user: &str) -> Option<PathBuf> {
     let name = std::ffi::CString::new(user).ok()?;
     // SAFETY: getpwnam_r writes only into `pw` and `buf`, which outlive the call; pw_dir points into `buf`
@@ -137,9 +147,16 @@ pub(crate) fn home_of(user: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes())))
 }
 
+/// Windows: no password database to read yet (MB-358).
+#[cfg(windows)]
+pub(crate) fn home_of(_user: &str) -> Option<PathBuf> {
+    None
+}
+
 /// The machine's signing key, a P-256 key kept as base64 of its 32 secret bytes: the one at `path`, or with
 /// `make`, a new one written there (0600; its folder made if need be). Never replaced: the joins it signed
 /// would go with it. True when it was made now.
+#[cfg(unix)]
 pub fn sign_key(path: &Path, make: bool) -> Result<(SigningKey, bool)> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
@@ -170,6 +187,12 @@ pub fn sign_key(path: &Path, make: bool) -> Result<(SigningKey, bool)> {
     }
 }
 
+/// Windows: the machine's key is root's and 0600, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub fn sign_key(path: &Path, _make: bool) -> Result<(SigningKey, bool)> {
+    bail!("{}", crate::compat::not_yet(&format!("this machine's key ({})", path.display())))
+}
+
 /// A signing key's public half, as devices' keys are written: base64 of the uncompressed point.
 pub fn public_key(sk: &SigningKey) -> String {
     B64.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
@@ -196,6 +219,7 @@ pub fn key(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

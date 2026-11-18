@@ -216,7 +216,8 @@ message CreateThreadRequest {
   optional TaskRef task = 6;
   // The same id on a retry answers with the thread it made the first time, never a second one.
   optional string request_id = 7 [(buf.validate.field).string.max_len = 200];
-  // People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
+  // People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in
+  // the thread.
   repeated MemberRef needs = 8;
   // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
   // @mentions you once to ask where it stands.

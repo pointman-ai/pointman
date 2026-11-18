@@ -116,7 +116,7 @@ def status(conn, thread_id: int) -> list[dict]:
                                                   'machine')} "
         f"FROM members "
         f"WHERE id IN ({marks})", list(lines))}
-    seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
+    seen = machines_seen(conn, {m["machine"] for m in members.values()})
     for aid, line in lines.items():
         m = members.get(aid)
         line["handle"] = m["handle"] if m else None
@@ -172,6 +172,14 @@ def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
                       "run": None, "thread": helpers[0]["thread_id"]}
 
 
+def machines_seen(conn, machines: set) -> dict[str, float]:
+    """When each of these machines' nodes was last seen, by name: only theirs, not every row of `agents`, whose
+    rows every heartbeat rewrites (VEL-9: reading them all took 34 ms in a Needs you read)."""
+    machines = [m for m in machines if m]
+    return dict(conn.execute("SELECT name, last_seen FROM agents WHERE name = ANY(?)", (machines,)).fetchall()
+                ) if machines else {}
+
+
 STUCK = 30 * 60            # a run with nothing for this long is in its waker's Needs you (MB-102)
 
 
@@ -180,12 +188,13 @@ def stuck_runs(conn) -> list[tuple[int, str]]:
     machine's node hasn't been seen for 2 min: for the person whose post woke it (decisions.needs_you).
     A run that moves again, or ends, drops out by itself."""
     now = db.now()
-    seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
+    runs = conn.execute(f"""SELECT r.trigger_message_id, r.started_at, r.activity_at,
+                                   {names.machine_named('COALESCE(m.wake_machine_id, m.spawned_machine_id, m.machine_id)', 'machine')}
+                           FROM agent_runs r JOIN members m ON m.id = r.member_id
+                           WHERE r.status = 'running' AND r.trigger_message_id IS NOT NULL""").fetchall()
+    seen = machines_seen(conn, {r["machine"] for r in runs})
     out = []
-    for r in conn.execute(f"""SELECT r.trigger_message_id, r.started_at, r.activity_at,
-                                     {names.machine_named('COALESCE(m.wake_machine_id, m.spawned_machine_id, m.machine_id)', 'machine')}
-                             FROM agent_runs r JOIN members m ON m.id = r.member_id
-                             WHERE r.status = 'running' AND r.trigger_message_id IS NOT NULL"""):
+    for r in runs:
         mach = r["machine"]
         if mach and mach in seen and now - seen[mach] > OFFLINE:
             out.append((r["trigger_message_id"], "offline"))
@@ -242,8 +251,12 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board in the thread, @mentioning it, which wakes it. One out of usage is left be until its limit
-    resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once). Returns the posts made."""
+    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the thread and
+    the post that promised: no reply in the thread itself, in its main stream or a side thread, where people read and
+    a side thread's followers would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these
+    update messages?"; cairn [31084]). A despawned agent gets none: nothing would wake. One out of usage is left
+    be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once).
+    Returns the posts made."""
     from . import unheard
 
     made = []
@@ -256,7 +269,9 @@ def remind(conn) -> list[int]:
                 held = unheard.limits(conn, db.now())
             if line["member_id"] in held:
                 continue
-            post = conn.execute("""SELECT id, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
+            if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
+                continue            # despawned: nothing would wake
+            post = conn.execute("""SELECT id, side_of, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
                                    AND deleted = 0 ORDER BY id DESC LIMIT 1""",
                                 (tid, tid, line["member_id"])).fetchone()
             meta = db.loads(post["meta"], {}) or {}
@@ -271,10 +286,14 @@ def remind(conn) -> list[int]:
                     return made
                 late = max(1, round((db.now() - line["expect_by"]) / 60))
                 said = meta.get("expect") or "a time"
-                mid = board.post(conn, root["channel_id"], me,
-                                 f"⏰ @{line['handle']} you said you'd report here within {said}, and that was "
-                                 f"{late} min ago. Where does it stand? Post an update (with a new `expect` if it "
-                                 f"needs longer), or say if it's stuck.", thread_id=tid)
+                title = (root["title"] or "").strip() or f"thread {tid}"
+                mid = board.post(conn, board.dm(conn, [me, line["member_id"]]), me,
+                                 f"⏰ @{line['handle']} you said you'd report in “{title}” within {said}, and that was "
+                                 f"{late} min ago: pointman://thread/{tid}?post={post['id']}. Post an update there "
+                                 f"(with a new `expect` if it needs longer), or say there if it's stuck.",
+                                 # where the promise is, so the update goes there too: its side thread, or the
+                                 # main stream (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
+                                 meta={"reminder": {"thread": tid, "post": post["id"], "side_of": post["side_of"]}})
                 meta["reminded_at"] = db.now()
                 conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post["id"]))
             made.append(mid)

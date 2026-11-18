@@ -39,11 +39,16 @@ struct PostEntry: Identifiable {
                 message: m,
                 newDay: prev.map { !Calendar.current.isDate($0.date, inSameDayAs: m.date) } ?? false,
                 firstUnread: m.id == firstUnread,
-                // a spawn card is its own line, with no header; the post after one has its header back
-                showHeader: m.spawn == nil && (prev.map {
-                    m.id == firstUnread || $0.author?.id != m.author?.id || m.createdAt - $0.createdAt > 300 || $0.spawn != nil
-                } ?? true))
+                showHeader: showsHeader(m, after: prev, firstUnread: firstUnread))
         }
+    }
+
+    /// Whether a post shows its header (its face, name and time) after `prev`: a spawn card is its own line, with no header;
+    /// the post after one has its header back, and so does one by someone else, or 5 minutes on.
+    static func showsHeader(_ m: Message, after prev: Message?, firstUnread: Int?) -> Bool {
+        m.spawn == nil && (prev.map {
+            m.id == firstUnread || $0.author?.id != m.author?.id || m.createdAt - $0.createdAt > 300 || $0.spawn != nil
+        } ?? true)
     }
 }
 

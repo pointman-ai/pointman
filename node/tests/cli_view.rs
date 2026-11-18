@@ -1,6 +1,9 @@
 //! PT-4: plain `pm` opens the view only on a terminal and outside agents' sessions; anywhere else it prints
 //! help, as before (cairn, thread 2800 [16840]). The real binary, on a PTY of the test's own.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 use std::io::{Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;

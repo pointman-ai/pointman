@@ -148,7 +148,7 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings-search")
             if query.isEmpty {
-                Text("/").font(.caption.monospaced().weight(.semibold)).foregroundStyle(.secondary)
+                Text("/").font(.mono(.caption).weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: Radius.chip).fill(.secondary.opacity(0.14)))
             }
@@ -205,13 +205,13 @@ struct SettingsView: View {
                 .font(.system(size: 12, weight: .medium))
                 .frame(width: 22, height: 22)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
-                .foregroundStyle(nav.page == page ? Brand.lead(scheme) : .primary)
+                .foregroundStyle(nav.page == page ? Brand.mark(scheme) : .primary)
             Text(page.title).lineLimit(1)
         }
     }
 
     /// A page in the sidebar: picked when you click it or the keys land on it; the page showing is marked by the
-    /// lead dot, First Light, and while the keys are in the list, by their highlight.
+    /// mark's dot (the highlight: white by night, black by day), and while the keys are in the list, by their highlight.
     private func sideRow<Label: View>(_ page: SettingsPage, @ViewBuilder label: () -> Label) -> some View {
         let picked = nav.page == page
         let keyed = picked && side == .pages
@@ -232,8 +232,7 @@ struct SettingsView: View {
         }
         .overlay(alignment: .leading) {
             if picked {
-                Circle().fill(Brand.lead(scheme)).frame(width: 6, height: 6)
-                    .shadow(color: Brand.lead(scheme).opacity(0.8), radius: 3)
+                Circle().fill(Brand.mark(scheme)).frame(width: 6, height: 6)
                     .offset(x: -6)
             }
         }
@@ -296,7 +295,7 @@ struct SettingsView: View {
         return HStack(spacing: Space.l) {
             ForEach(keys, id: \.0) { key, what in
                 (Text(key).fontWeight(.semibold).foregroundStyle(.primary) + Text(" " + what).foregroundStyle(.secondary))
-                    .font(.caption.monospaced())
+                    .font(.mono(.caption))
             }
             Spacer()
         }
@@ -418,6 +417,8 @@ struct SettingsView: View {
             return .handled
         }
         if press.key == .escape {
+            // a row with keys of its own (Keep awake's date row) takes Esc before the page's back
+            if side == .page, order.press(press, current: $stop, back: back) == .handled { return .handled }
             if side == .page { back() } else { (window ?? NSApp.keyWindow)?.performClose(nil) }
             return .handled
         }

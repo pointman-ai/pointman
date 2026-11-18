@@ -295,11 +295,9 @@ struct JumpSheet: View {
             nav.replyFocus = focus == nil            // a thread you jumped to: you're there to reply
         case .task(let task):                        // its card over the thread, as a tapped ref (pointman://item/AGC-16)
             model.engagements.note(task.route, .search, query: query)
-            DispatchQueue.main.async {                // once this sheet has gone, as the actions are
-                if nav.detailPath.last != task.route { nav.open(task.route) }
-            }
+            DispatchQueue.main.async { nav.open(task.route) }     // once this sheet has gone, as the actions are
         case .profile(let handle):
-            nav.detailPath.append(.profile(handle))
+            nav.open(.profile(handle))
         case .search(let query):
             nav.search = query
         case .link(let url):                         // once this sheet has gone, as a link to it opens (MB-660)
@@ -381,7 +379,7 @@ struct KeyMapSheet: View {
         Keys.Line(id: "send", keys: ["↩"], what: "Send"), Keys.Line(id: "newline", keys: ["⌥↩", "⇧↩"], what: "New line"),
         Keys.Line(id: "mention", keys: ["@"], what: "Mention someone: ↑↓ to pick, ⇥ or ↩ to take"),
         Keys.Line(id: "edit", keys: ["↑"], what: "In an empty box: edit your last post"),
-        Keys.Line(id: "back", keys: ["⎋"], what: "Back to the list; the draft stays"),
+        Keys.Line(id: "back", keys: ["⎋"], what: "To the posts, none picked yet (k or ↑: the newest); the draft stays"),
     ]
 
     /// Each group's lines, in keys.toml's order, with Writing after the posts' keys.
@@ -467,7 +465,7 @@ struct KeyMapSheet: View {
 
     private func caps(_ keys: [String]) -> some View {
         ForEach(keys, id: \.self) { key in
-            Text(key).font(.callout.monospaced().weight(.semibold))
+            Text(key).font(.mono(.callout).weight(.semibold))
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
                 .fixedSize()

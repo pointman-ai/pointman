@@ -211,6 +211,7 @@ fn suspended(pid: i64) -> bool {
 /// longer has its conversation, within EXIT_WAIT. Suspended with ^Z, it's a background job of its shell once
 /// it goes on, so the terminal stops it again (SIGTTOU) as its SIGTERM handler puts the screen back: stopped
 /// again, it gets SIGKILL. Stopped, it was doing nothing, and its transcript is written as it goes.
+#[cfg(unix)]
 async fn end_stopped(pid: i64, open: impl Fn() -> bool, said: impl Fn(String)) -> bool {
     let Ok(p) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: plain signals to one process of this user's, which it handles as any other
@@ -235,12 +236,25 @@ async fn end_stopped(pid: i64, open: impl Fn() -> bool, said: impl Fn(String)) -
     false
 }
 
+/// Windows: a stopped process (^Z) is a Unix thing, and asking one to stop isn't there yet (MB-358).
+#[cfg(windows)]
+async fn end_stopped(_pid: i64, _open: impl Fn() -> bool, said: impl Fn(String)) -> bool {
+    said(crate::compat::not_yet("ending a stopped session").to_string());
+    false
+}
+
 /// Whether a process is there (one of another user's still is).
+#[cfg(unix)]
 fn alive(pid: i64) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: signal 0 only checks the process exists; nothing is sent
     pid > 0
         && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+#[cfg(windows)]
+fn alive(pid: i64) -> bool {
+    u32::try_from(pid).is_ok_and(crate::compat::alive)
 }
 
 /// A rule across the screen, as Claude Code draws above and below its prompt box: the one above carries the
@@ -1206,6 +1220,7 @@ fn moved_cwd(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
 }
 
 /// Written so only this user reads it, its folder made if need be.
+#[cfg(unix)]
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -1220,6 +1235,12 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .open(path)
         .map_err(|e| format!("writing {}: {e}", path.display()))?;
     f.write_all(bytes).map_err(|e| format!("writing {}: {e}", path.display()))
+}
+
+/// Windows: owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+fn write_private(path: &Path, _bytes: &[u8]) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).to_string())
 }
 
 fn done(message: String, result: &AgentsMoveResult) -> Outcome {
@@ -1245,6 +1266,7 @@ impl Drop for CancelOnDrop {
     }
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

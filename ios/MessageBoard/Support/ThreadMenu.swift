@@ -6,7 +6,7 @@ import UIKit
 #endif
 
 // A thread row's menu, everywhere one shows (MB-623; James, thread 649 [19295]: right-clicking "Bug reports" with its @2
-// gave only Copy Link): a channel's threads, the Inbox (what's for you, the side threads you follow) and search results,
+// gave only Copy Link): a channel's threads, the Inbox's For you and search results,
 // on the Mac (right-click, and ⇧⌘U, ⌘↩ and ⌘⌫ on the selected row) and the iPhone and iPad (a long press).
 // - Mark as Read, while it has something unread: its unread and @N go at once, and its channel's badge with them, with
 //   MB-616's Undo for 5 s; then the call (AppModel.markRead).
@@ -82,12 +82,12 @@ struct ThreadMenuRow: Hashable {
         scope = .post(item.message.id)
     }
 
-    /// a side thread you follow, as its row shows it
-    init(_ f: SideFollow) {
-        thread = f.thread.id
-        read = .side(root: f.root.id, thread: f.thread.id, through: (f.latest ?? f.root).id)
-        unread = f.unread > 0
-        scope = .side(f.root.id)
+    /// an Asked of you row (MB-849): its post, in its thread
+    init(_ item: NeedsYouItem) {
+        thread = item.thread.id
+        read = .thread(item.thread.id, channel: item.channel.id)
+        unread = false
+        scope = .post(item.id)
     }
 
     /// a search result: unread and archived as its channel's list last had it
@@ -106,7 +106,7 @@ extension AppModel {
     /// thread, or the inbox row's own post.
     func needsItems(_ row: ThreadMenuRow) -> [NeedsTarget] {
         _ = needsYouRev                                          // redrawn when the list moves (the cache isn't watched)
-        let posts: [NeedsTarget] = (needsYouCache ?? []).filter { item in
+        let posts: [NeedsTarget] = ((needsYouCache ?? []) + (asked ?? [])).filter { item in   // Asked of you's too (MB-849)
             switch row.scope {
             case .thread: item.thread.id == row.thread
             case .side(let root): item.message.sideOf == root || item.message.id == root

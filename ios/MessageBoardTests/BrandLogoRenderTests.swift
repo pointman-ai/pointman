@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Brand v1 (thread 7991): where the app shows its name, the pairing screen and Settings' header, light,
+/// Brand v2 (thread 31330, MB-800): where the app shows its name, the pairing screen and Settings' header, light,
 /// dark and at AX3, as PNGs in BRAND_PROOF_DIR (TEST_RUNNER_BRAND_PROOF_DIR). Skipped without it.
 @MainActor
 final class BrandLogoRenderTests: XCTestCase {
@@ -10,9 +10,9 @@ final class BrandLogoRenderTests: XCTestCase {
 
     func testRenderSettingsHeader() async throws { try await shoot("settings") { SettingsView() } }
 
-    /// The three logos, day and night, from the catalog (the art itself is checked by eye in the renders)
+    /// The two lockups, day and night, from the catalog (the art itself is checked by eye in the renders)
     func testLogosAreInTheCatalog() {
-        for kind in [BrandLogo.Kind.wordmark, .lockup, .stacked] {
+        for kind in [BrandLogo.Kind.lockup, .stacked] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let image = UIImage(named: kind.rawValue, in: nil, compatibleWith: UITraitCollection(userInterfaceStyle: style))
                 XCTAssertNotNil(image, "\(kind.rawValue) (\(style == .dark ? "night" : "day")) missing")

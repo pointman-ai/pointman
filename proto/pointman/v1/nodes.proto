@@ -8,6 +8,7 @@ import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
+import "pointman/v1/node_settings.proto";
 import "pointman/v1/refs.proto";
 
 // A node: the program on a machine that runs its agents and extensions.
@@ -41,6 +42,14 @@ message Node {
   repeated ResidentSession sessions = 14;
   // What each Claude Code session open on it uses, the most memory first.
   repeated SessionUsage usage = 15;
+  // Its node.toml as the node last reported it (MB-782): core keeps a copy, and the file on the machine stays the
+  // truth. A hand edit there shows here within seconds. Change it with UpdateNodeSettings.
+  optional NodeSettings settings = 16;
+  // node.toml's version as the node last reported it: a hash of the file. UpdateNodeSettings takes it back, so a change
+  // made from an older copy is refused.
+  optional string settings_version = 17;
+  // What the node does about keeping its machine awake, as it last reported: whether it holds, why, until when.
+  optional KeepAwakeStatus awake = 18;
 
   enum Via {
     VIA_UNSPECIFIED = 0;
@@ -73,6 +82,24 @@ message Node {
     int32 have = 8;
     // The extension signs the person in itself: the sheet offers Sign in.
     bool sign_in = 9;
+    // The values it asks for one by one, in place of one value (MB-912): sealed together as the item's
+    // record, {"kind":"env","vars":{name: value}}.
+    repeated Field fields = 10;
+    message Field {
+      // The variable it's kept as in the record: URL.
+      string name = 1;
+      optional string title = 2;
+      // The pattern the whole entry must match.
+      optional string value = 3;
+      optional string placeholder = 4;
+      // Shown as it's typed (a URL, an email); hidden otherwise.
+      bool plain = 5;
+      // May be left empty, and an empty one isn't stored.
+      bool optional = 6;
+    }
+    // An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it
+    // starts with (the required ones stay). Sealed as {"kind":"env","vars":{name: value},"plain":[shown names]}.
+    bool open = 11;
   }
   message Publishing {
     // The folder it watches.
@@ -162,6 +189,18 @@ message Machine {
     STATE_CHANGED = 3;   // a new key to approve
     STATE_REJECTED = 4;
   }
+}
+
+// A machine's keep-awake session (node.toml's `[keep_awake.session]`, MB-782), keyed by its machine as Health is: what
+// an agent starts with KeepAwakeSession.
+message AwakeSession {
+  option (google.api.resource) = {
+    type: "pointman.ai/AwakeSession"
+    pattern: "workspaces/{workspace}/awake-sessions/{machine}"
+    plural: "awakeSessions"
+  };
+  MachineRef machine = 1;
+  KeepAwake.Session session = 2;
 }
 
 // What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't

@@ -137,8 +137,10 @@ fn env_payload(name: &str, value: &str) -> Result<Zeroizing<Vec<u8>>> {
 }
 
 /// The terminal's settings while echo is off, put back if Ctrl-C (or a kill) comes first.
+#[cfg(unix)]
 static TYPING: OnceLock<(libc::c_int, libc::termios)> = OnceLock::new();
 
+#[cfg(unix)]
 extern "C" fn put_back(sig: libc::c_int) {
     if let Some((fd, was)) = TYPING.get() {
         unsafe { libc::tcsetattr(*fd, libc::TCSANOW, was) };
@@ -150,6 +152,7 @@ extern "C" fn put_back(sig: libc::c_int) {
 }
 
 /// A line typed in the terminal without echo, as Python's getpass reads it.
+#[cfg(unix)]
 fn ask_hidden(prompt: &str) -> Result<Zeroizing<String>> {
     use std::io::{BufRead, Write};
     use std::os::fd::AsRawFd;
@@ -182,6 +185,12 @@ fn ask_hidden(prompt: &str) -> Result<Zeroizing<String>> {
         line.pop();
     }
     Ok(line)
+}
+
+/// Windows: typing a value unseen isn't there yet (MB-358): pass it on stdin instead.
+#[cfg(windows)]
+fn ask_hidden(_prompt: &str) -> Result<Zeroizing<String>> {
+    bail!("{}", crate::compat::not_yet("asking for a value unseen in the terminal"))
 }
 
 #[cfg(test)]

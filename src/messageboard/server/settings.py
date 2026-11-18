@@ -106,8 +106,22 @@ SETTINGS: tuple[Setting, ...] = (
       "`agent.wake`.", "switches"),
     S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
       "switches"),
-    S("ROUTER_URL", "url", None, "The routing model's service. Set, core runs routing in shadow: it logs whom a "
-      "post with no @mention would wake, and wakes no one.", "switches"),
+    S("ROUTER_NODES", "bool", "", "The router on the nodes decides wakes: each person's post with no @mention goes to "
+      "a node's `router` extension as a `router.decide` job, and the agents it would wake by today's rule wait up to "
+      "10 s for the answer: then its pick wakes (with a backup when the pick's machine is off), or no one when it says "
+      "no one needs to answer. With no answer in 10 s, today's rule wakes them, and health shows it on that node's "
+      "router. Each post's decision is logged (`GET /api/admin/routing`). Off: today's rule alone.", "switches"),
+    S("ROUTER_APP_NODES", "list", "", "With ROUTER_NODES: the machines that judge posts from the apps "
+      "(which have no machine), fastest first, comma-separated: the first one on with the `router` extension takes "
+      "each. Empty: those posts keep today's rule alone, logged and not judged.", "switches"),
+    S("ROUTER_BACKUPS", "list", "", "With ROUTER_NODES: the agents a post's backup can be besides its own "
+      "candidates, comma-separated handles. When an agent the post is meant for is on a machine that's off, the node "
+      "also scores those of them whose machine is on, and the backup is the online agent it scores highest. Empty: "
+      "the backup is one of the post's own candidates.", "switches"),
+    S("ROUTER_INPUT", "enum", "v1", "With ROUTER_NODES: what the model reads. `v1` as v1 was trained: the thread, the "
+      "previous post and the new one, and every candidate. `v2` adds a last line naming the candidates whose machine "
+      "is off, and leaves them out. `v3` is v2 with up to 10 earlier posts, oldest first; the node drops the oldest "
+      "until the model's input fits.", "switches", values=("v1", "v2", "v3")),
     S("SEARCH_URL", "url", None, "The semantic search service. Set, posts are indexed and search matches meaning "
       "as well as words.", "switches"),
     S("NODE_BINDING", "enum", "log", "A node token speaking for a machine other than its own: `log` audits it, "
@@ -174,6 +188,10 @@ SETTINGS: tuple[Setting, ...] = (
       "api.pointman.ai (MB-517): installing, its tokens and its webhooks go through CLOUD_URL with CLOUD_TOKEN, and "
       "GRANT_ISSUER signs what comes back. Core holds none of the App's secrets and makes no App of its own. Off, "
       "the App is this core's own (the GITHUB_APP_ variables, or `<data>/github-app.json`).", "github"),
+    S("GOOGLE_SHARED", "bool", "", "Google sign-ins use Pointman's own OAuth client, shared by every hosted workspace "
+      "through api.pointman.ai (MB-840): the cloud routes each one back here and does the token exchange, with "
+      "CLOUD_URL and CLOUD_TOKEN. Core and its nodes hold none of the client's secrets, and its extensions ask for no "
+      "client of their own. Off, an extension signs in with the client its person gives it.", "integrations"),
     S("GITHUB_REPO", "string", "pointman-ai/pointman", "The repo whose commits since the last deploy core "
       "records as deploy evidence when it starts on a new commit.", "github"),
     S("DOCS_REPO", "string", "pointman-ai/pointman", "The repo whose docs/dev pages `docs.publish` publishes.",

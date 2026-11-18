@@ -17,6 +17,7 @@
 //! hung on 8 Oct) holds up only this job, never the runtime's other tasks.
 
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -312,6 +313,7 @@ fn detail(body: &Value) -> String {
 }
 
 /// `<agents_dir>/<handle>.token`, owner-only, written whole: to a file beside it, then renamed over it.
+#[cfg(unix)]
 pub(crate) fn write_token(agents_dir: &Path, handle: &str, token: &str) -> Result<(), String> {
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -338,6 +340,13 @@ pub(crate) fn write_token(agents_dir: &Path, handle: &str, token: &str) -> Resul
     Ok(())
 }
 
+/// Windows: an agent's token is owner-only, which isn't there yet (MB-361).
+#[cfg(windows)]
+pub(crate) fn write_token(agents_dir: &Path, handle: &str, _token: &str) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", agents_dir.join(format!("{handle}.token")).display()))
+        .to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +360,7 @@ mod tests {
 
     /// James, thread 649 [12181]: no list of folders. Any absolute folder, made if it isn't there, and through a
     /// symlink as it resolves; never a relative one.
+    #[cfg(unix)]
     #[test]
     fn a_spawn_goes_in_any_absolute_folder_made_if_need_be() {
         let d = scratch("new");
@@ -377,6 +387,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_token_file_is_owner_only_and_written_whole() {
         use std::os::unix::fs::PermissionsExt;

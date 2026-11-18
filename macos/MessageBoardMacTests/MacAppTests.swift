@@ -35,6 +35,61 @@ final class GitHubLinkTests: XCTestCase {
     }
 }
 
+/// The agents present at a thread's top (PresenceRow, shared with iOS): as many faces as fit, then "+N" (MB-863, James,
+/// 1018 [34871]: a dozen agents ran past the thread's edge).
+final class PresenceRowTests: XCTestCase {
+    private func agent(_ i: Int, active: Bool = true, until: Double = 2_000) -> Presence {
+        Presence(handle: "agent\(i)", name: "agent\(i)", state: active ? "active" : "watching", doing: active ? "reading" : nil,
+                 working: false, seenAt: 900, until: until)
+    }
+
+    func testTheActiveComeFirstAndTheGoneAreLeftOut() {
+        let present = [agent(1, active: false), agent(2), agent(3, until: 500), agent(4)]
+        XCTAssertEqual(PresenceRow.ordered(present, now: 1_000).map(\.handle), ["agent2", "agent4", "agent1"])
+    }
+
+    func testFacesUpToSixThenFewerAsTheRoomGoes() {
+        XCTAssertEqual(PresenceRow.faceCounts(1), [1])
+        XCTAssertEqual(PresenceRow.faceCounts(3), [3, 2, 1])
+        XCTAssertEqual(PresenceRow.faceCounts(6), [6, 4, 2, 1])
+        XCTAssertEqual(PresenceRow.faceCounts(12), [6, 4, 2, 1])
+    }
+
+    func testTheSummaryNamesTwoAndCountsTheRest() {
+        XCTAssertEqual(PresenceRow.summary([agent(1)]), "agent1: reading")
+        XCTAssertEqual(PresenceRow.summary((1...3).map { agent($0) }), "agent1, agent2, agent3 are here")
+        XCTAssertEqual(PresenceRow.summary((1...11).map { agent($0) }), "agent1, agent2 and 9 more are here")
+        XCTAssertEqual(PresenceRow.summary([agent(1, active: false), agent(2, active: false)]), "2 watching")
+    }
+
+    /// Twelve agents at a narrow panel's width and a wide one's, light and dark: the row stays inside the width (the
+    /// PNGs' paths are printed, for the task's renders).
+    @MainActor func testTwelveAgentsStayInsideTheThread() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://presence.test")!, token: "mb_renders"))
+        let now = Date().timeIntervalSince1970
+        let present = (1...12).map { i in
+            Presence(handle: "agent\(i)", name: "agent\(i)", state: i <= 9 ? "active" : "watching", doing: "reading",
+                     working: false, seenAt: now, until: now + 600)
+        }
+        for width in [320.0, 700.0] {
+            for scheme in [ColorScheme.light, .dark] {
+                let row = PresenceRow(present: present).environment(model)
+                    .background(scheme == .dark ? Color(white: 0.1) : .white).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: row)
+                renderer.proposedSize = ProposedViewSize(width: width, height: nil)   // as the thread's header offers it
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.nsImage)
+                // faces that didn't fit made the row wider than it was offered (James's screenshot)
+                XCTAssertLessThanOrEqual(image.size.width, width + 0.5, "the row at \(Int(width)) pt")
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("presence-12-\(Int(width))-\(scheme).png")
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+                print("presence render:", url.path)
+            }
+        }
+    }
+}
+
 /// Renders a post with GitHub pills offscreen, to look at (the PNG's path is in the test log).
 @MainActor
 /// Jump to latest: what counts as new while you're scrolled up (LatestState, shared with iOS).
@@ -62,8 +117,17 @@ final class JumpToLatestTests: XCTestCase {
     }
 
     /// Draws the button, plain and with a count, in light and dark (the PNG path is printed).
+    /// In each look James uses, Night, Day and Pulse (MB-868: in Night the counted button was white words on a white
+    /// pill, the chrome under the accent's ink), the look put back after.
     @MainActor func testRenderButton() throws {
-        for scheme in [ColorScheme.light, .dark] {
+        let kept = UserDefaults.standard.string(forKey: Look.key)
+        defer {
+            if let kept { UserDefaults.standard.set(kept, forKey: Look.key) } else { UserDefaults.standard.removeObject(forKey: Look.key) }
+            ActiveLook.shared.reload()
+        }
+        for (look, scheme) in [("night", ColorScheme.dark), ("day", .light), ("pulse", .dark)] {
+            UserDefaults.standard.set(look, forKey: Look.key)
+            ActiveLook.shared.reload()
             let view = HStack(spacing: 16) {
                 JumpToLatestButton(unseen: 0) {}
                 JumpToLatestButton(unseen: 3) {}
@@ -73,17 +137,49 @@ final class JumpToLatestTests: XCTestCase {
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.nsImage)
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(scheme).png")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(look).png")
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
             print("jump to latest render:", url.path)
         }
     }
 
-    func testPostsArrivingAtTheBottomAreSeen() {
+    /// MB-854 (James, thread 649 [34401]): a post arriving while you're at the end lands below without moving the view,
+    /// so it's new, and the button shows with its count, until the end is in view.
+    func testPostsArrivingAtTheBottomCountUntilTheEndIsInView() {
         var s = LatestState()
         s.loaded(newest: 5)
-        s.loaded(newest: 6)                           // you're at the bottom, so you saw it
+        s.scrolled(fromEnd: 0, newest: 5)
+        s.loaded(newest: 6)                           // lands below where you're reading
+        XCTAssertEqual(s.unseen([5, 6]), 1)
+        XCTAssertTrue(s.shows([5, 6]))
+        s.scrolled(fromEnd: 60, newest: 6)            // it's below the view: near the end, but not seen
+        XCTAssertTrue(s.atBottom)
+        XCTAssertEqual(s.unseen([5, 6]), 1)
+        s.scrolled(fromEnd: 0, newest: 6)             // scrolled down to it
         XCTAssertEqual(s.unseen([5, 6]), 0)
+        XCTAssertFalse(s.shows([5, 6]))
+    }
+
+    /// Only a change of spot wakes the view (velocity, PR 83): scrolling far from the end is one spot, and posts that come
+    /// while you stay at the end change it, so they're seen.
+    func testSpotsChangeOnlyAtTheirEdges() {
+        XCTAssertEqual(LatestState.Spot(fromEnd: 400, height: 9000), LatestState.Spot(fromEnd: 2000, height: 9100))
+        XCTAssertEqual(LatestState.Spot(fromEnd: 20, height: 9000), .near)
+        XCTAssertNotEqual(LatestState.Spot(fromEnd: 0, height: 9000), LatestState.Spot(fromEnd: 0, height: 9140))
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.scrolled(to: LatestState.Spot(fromEnd: 0, height: 9000), newest: 5)
+        s.scrolled(to: LatestState.Spot(fromEnd: 0, height: 9140), newest: 6)    // yours, the end held
+        XCTAssertEqual(s.unseen([5, 6]), 0)
+    }
+
+    func testFarFromTheEndShowsThePlainButton() {
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.scrolled(fromEnd: 400, newest: 5)
+        XCTAssertFalse(s.atBottom)
+        XCTAssertEqual(s.unseen([5]), 0)
+        XCTAssertTrue(s.shows([5]))
     }
 }
 
@@ -169,7 +265,7 @@ final class PinnedLinksTests: XCTestCase {
                 PinChips(pins: pins) { _ in }      // PinnedLinks scrolls them, which ImageRenderer can't draw
             }
             .padding(16).frame(width: 520, alignment: .leading)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -191,7 +287,7 @@ final class PillRenderTests: XCTestCase {
         for scheme in [ColorScheme.dark, .light] {
             let view = PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
                 .font(.body).frame(width: 640, alignment: .leading).padding(16)
-                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.nsImage)
@@ -234,16 +330,19 @@ final class MacAppTests: XCTestCase {
         XCTAssertTrue(nav.handle(URL(string: "messageboard://thread/40")!))
         XCTAssertEqual(nav.thread, 40)
         XCTAssertTrue(nav.handle(URL(string: "messageboard://asset/12?v=3&t=81.5&thread=40")!))
-        XCTAssertEqual(nav.detailPath.last, .asset(12, seek: 81.5, version: 3, thread: 40))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .file)     // a panel beside the thread (MB-737)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.asset, 12)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.seek, 81.5)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.version, 3)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.thread, 40)
         XCTAssertTrue(nav.handle(URL(string: "messageboard://channel/3")!))
         XCTAssertEqual(nav.sidebar, .channel(3))
         XCTAssertNil(nav.thread)
-        XCTAssertTrue(nav.detailPath.isEmpty)
         // a web page is ours too unless links open in the browser (app.links.open, 20e54575): then it isn't, nor is a mail link
         XCTAssertFalse(nav.handle(URL(string: "https://example.com")!, links: .browser))
         XCTAssertFalse(nav.handle(URL(string: "mailto:someone@example.com")!))
         XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
-        XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .profile("shipwright"))
         // pointman:// as core will write them (MB-119); the old schemes keep working
         XCTAssertTrue(nav.handle(URL(string: "pointman://thread/41")!))
         XCTAssertEqual(nav.thread, 41)
@@ -397,7 +496,7 @@ final class MacAppTests: XCTestCase {
             }
             .frame(width: 560)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -408,7 +507,7 @@ final class MacAppTests: XCTestCase {
             RunStep(at: now - 80 * 60, activity: "Writing GanttChart.swift", steps: 18),
             RunStep(at: now - 40 * 60, activity: "Building for the simulator", steps: 33),
             RunStep(at: now - 24 * 60, activity: "Running UI tests", steps: 41)])
-            .environment(model).background(Color(white: 0.12)).environment(\.colorScheme, .dark)
+            .environment(model).background(Color.black).environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: history)
         renderer.scale = 2
         let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -440,7 +539,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(set.summary, "2 late · 1 stuck · 2 waiting · 2 working")
         func shoot(_ name: String, _ view: some View, _ scheme: ColorScheme) throws {
             let framed = view.padding(.vertical, 8).frame(width: 340).environment(model)
-                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: framed)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -494,6 +593,62 @@ final class MacAppTests: XCTestCase {
         // Machines: a credential part's id names its form
         XCTAssertEqual(ExtensionForms.form(part: "extension/rota/account", machine: "M4 Max", in: forms)?.id, "rota/account")
         XCTAssertNil(ExtensionForms.form(part: "extension/rota", machine: "M4 Max", in: forms))
+    }
+
+    /// An open form (MB-926) and Sign in yourself (EXT-156) on the Mac: `/browser add` opens rows the person names, shown or
+    /// hidden, sealed as one record with `plain`; an ask's fields start the rows; a sign-in's pane opens on the form's machine.
+    func testOpenExtensionForms() throws {
+        defer { MachineNames.shared.forget() }      // machine_1 is mac-m4 only here
+        let json = #"""
+        {"nodes": [{"id": "node_2", "name": "mac", "machine": {"id": "machine_1", "name": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": "browser", "version": "0.2.0", "state": "running", "credentials": [{"id": "login", "title": "Test login", "secret": {"name": "browser.{label}"}, "signIn": true, "open": true}]}]}]}
+        """#
+        let nodes = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
+        let f = try XCTUnwrap(ExtensionForms.all(nodes).first)
+        XCTAssertTrue(f.form.isOpen)
+        XCTAssertNil(f.form.rows)
+        // the same form from an older node listed first (the Air on 0.4.17 sent it without `open`, EXT-164): the newest node's
+        let older = #"{"nodes": [{"id": "node_3", "name": "air", "machine": {"id": "machine_2", "name": "air"}, "version": "0.4.17+1228443", "online": true, "via": "VIA_STREAM", "extensions": [{"id": "browser", "credentials": [{"id": "login", "title": "Test login", "secret": {"name": "browser.{label}"}, "signIn": true}]}]}]}"#
+        let air = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(older.utf8)).nodes ?? []).compactMap(Nodes.node)
+        let m4 = nodes.map { var n = $0; n.version = "0.4.18"; return n }
+        XCTAssertFalse(try XCTUnwrap(ExtensionForms.all(air).first).form.isOpen)
+        XCTAssertEqual(ExtensionForms.all(air + m4).map { [$0.machine, "\($0.form.isOpen)"] }, [[f.machine, "true"]])
+        XCTAssertEqual(ExtensionForms.parse("/browser add", forms: [f])?.id, "browser/login")
+        var draft = SecretDraft(form: f)
+        draft.label = "spark"
+        var rows = try XCTUnwrap(draft.rows)
+        let first = try XCTUnwrap(rows.rows.first).id
+        rows.rename(first, "sign-in url")
+        XCTAssertEqual(rows.row(first)?.name, "SIGN_IN_URL")
+        rows.toggle(first)
+        rows.set(first, value: "https://a.b/ ")
+        let pw = try XCTUnwrap(rows.add())
+        rows.rename(pw, "Password")
+        rows.set(pw, value: "pw")
+        XCTAssertTrue(rows.ready)
+        XCTAssertEqual(String(decoding: try VaultSeal.payload(vars: rows.vars, plain: Set(rows.plain)), as: UTF8.self),
+                       #"{"kind":"env","plain":["SIGN_IN_URL"],"vars":{"PASSWORD":"pw","SIGN_IN_URL":"https:\/\/a.b\/"}}"#)
+        XCTAssertEqual(f.form.name(label: draft.label), "browser.spark")
+        // the values' keys are keys.toml's form.*, as they're bound now
+        XCTAssertEqual(SecretSheet.rowKeys, "⌥⌘A adds a value · ⇧⌘. shows or hides one · ⇧⌘⌫ removes it")
+
+        // an ask's fields: the rows it starts with
+        let ask = SecretRequest(name: "browser.spark-prod-demo", why: "w", by: "scene", status: "open",
+                                fields: [CredentialField(name: "EMAIL", title: "Email", plain: true), CredentialField(name: "PASSWORD", title: "PASSWORD")])
+        XCTAssertEqual(SecretRequestCard.draft(for: ask, post: 1, thread: 2).rows?.rows.map(\.name), ["EMAIL", "PASSWORD"])
+
+        // Sign in yourself: the pane answer, on the form's machine
+        let got = try BoardV1.decode(Components.Schemas.GetSignInResponse.self,
+                                     from: Data(#"{"signIn":{"id":"sgn_9","state":"STATE_CODE","pane":{"open":"signin","target":{"session":"s1"}}}}"#.utf8))
+        let s = try XCTUnwrap(ExtensionSignIn.State(got.signIn))
+        let request = try XCTUnwrap(ExtensionSignIn.paneRequest(s, form: f))
+        XCTAssertEqual(request, PaneRequest(ext: "browser", open: "signin", target: .object(["session": .string("s1")]), machine: "machine_1"))
+        let panels = Panels()
+        panels.adopt(.leaf(Panel(content: .thread(40337))))          // whatever an earlier test left
+        panels.openPane(request, from: 40337)
+        let shown = try XCTUnwrap(panels.tree.leaves.first { $0.content?.kind == .pane })
+        XCTAssertEqual(shown.content?.pane?.request()?.machine, "machine_1", "the pane opens on the sign-in's machine")
+        panels.closePanes(showing: request)
+        XCTAssertNil(panels.tree.leaves.first { $0.content?.kind == .pane }, "Save or Cancel closes it")
     }
 
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
@@ -597,6 +752,107 @@ final class MacAppTests: XCTestCase {
         XCTAssertNotNil(v.file("poster"))
         XCTAssertNotNil(v.file("thumb"))
         XCTAssertEqual(v.file("video")?.duration ?? 0, 2, accuracy: 0.2)
+    }
+
+    /// MB-889: a big file's chip removed once it's on its way up: the upload ends within seconds, with nothing more sent.
+    @MainActor func testRemovingABigFilesChipStopsItsUpload() async throws {
+        let api = try api()
+        // 300 MiB, sparse past a random start: new bytes every run, or core would say it has them and send nothing
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("big-\(UUID().uuidString).zip")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.write(contentsOf: Data((0..<(1 << 20)).map { _ in UInt8.random(in: 0...255) }))
+        try handle.truncate(atOffset: 300 << 20)
+        try handle.close()
+
+        var pending: [PendingUpload] = []
+        Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
+        let upload = try XCTUnwrap(pending.first)
+        let deadline = Date().addingTimeInterval(60)
+        while upload.progress == 0, upload.result == nil, upload.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertGreaterThan(upload.progress, 0, "on its way up")
+        let work = try XCTUnwrap(upload.task)
+        upload.cancel()
+        let removed = Date()
+        await work.value
+        XCTAssertLessThan(Date().timeIntervalSince(removed), 5, "stopped within seconds")
+        XCTAssertNil(upload.result, "it never finished")
+        try await Task.sleep(for: .milliseconds(300))      // reports already on their way land
+        let stopped = upload.progress
+        XCTAssertLessThan(stopped, 0.95)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(upload.progress, stopped, "nothing more sent")
+    }
+
+    /// What's in the uploads' scratch folder.
+    private func scratchCopies() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: UploadScratch.folder.path)) ?? [])
+    }
+
+    /// A clip that a free atom makes bigger than any export of it, so UploadScratch.smaller keeps the export.
+    private func makePaddedMovie() async throws -> URL {
+        let url = try await makeMovie()
+        let padding = try FileHandle(forWritingTo: url)
+        try padding.seekToEnd()
+        let free = 1 << 20
+        try padding.write(contentsOf: withUnsafeBytes(of: UInt32(free).bigEndian) { Data($0) } + Data("free".utf8) + Data(count: free - 8))
+        try padding.close()
+        return url
+    }
+
+    /// `upload.cancel()` and the scratch folder back as it was within 5 s, with no result and the person's file untouched.
+    @MainActor private func assertRemovingLeavesNothing(_ upload: PendingUpload, source: URL, before: Set<String>) async throws {
+        let work = try XCTUnwrap(upload.task)
+        upload.cancel()
+        let removed = Date()
+        await work.value
+        while scratchCopies() != before, Date().timeIntervalSince(removed) < 5 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(removed), 5, "stopped and cleaned up within seconds")
+        XCTAssertNil(upload.result)
+        XCTAssertEqual(scratchCopies(), before, "nothing of its export is left")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "the person's own file is never touched")
+    }
+
+    /// MB-889: a video's chip removed part-way through its export, once AVFoundation's first file is on disk. A cancelled
+    /// export leaves a side file (`<name>.sb-…-otherTracks.mp4`) that isn't the export itself.
+    @MainActor func testRemovingAVideoMidExportLeavesNothing() async throws {
+        let api = try api()
+        let url = try await makePaddedMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let before = scratchCopies()
+        var pending: [PendingUpload] = []
+        Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
+        let upload = try XCTUnwrap(pending.first)
+        let deadline = Date().addingTimeInterval(30)
+        while scratchCopies() == before, upload.result == nil, upload.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertNotEqual(scratchCopies(), before, "its export has started")
+        try await assertRemovingLeavesNothing(upload, source: url, before: before)
+    }
+
+    /// MB-889: a video's chip removed with its export made and its upload under way: the export, 5 GB on a long clip, goes.
+    @MainActor func testRemovingAVideoMidUploadLeavesNoExport() async throws {
+        let api = try api()
+        let url = try await makePaddedMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let before = scratchCopies()
+        var pending: [PendingUpload] = []
+        Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
+        let upload = try XCTUnwrap(pending.first)
+        let deadline = Date().addingTimeInterval(30)
+        while upload.progress < 0.15, upload.result == nil, upload.error == nil, Date() < deadline {   // 0.15: exported
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertNil(upload.result, "caught before it finished")
+        let made = scratchCopies().subtracting(before)
+        XCTAssertTrue(made.contains { $0.hasSuffix(".mp4") && !$0.contains(".sb-") }, "the export itself is on disk: \(made)")
+        try await assertRemovingLeavesNothing(upload, source: url, before: before)
     }
 
     /// Images come back at the size asked for (the server's WebP renditions), then from memory.
@@ -730,7 +986,7 @@ final class ReadPlaceTests: XCTestCase {
             }
             .frame(width: 560, alignment: .leading).padding(.vertical, 8)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -777,7 +1033,7 @@ final class PostShapeTests: XCTestCase {
             }
             .frame(width: 640, alignment: .leading).padding(.vertical, 8)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -877,7 +1133,7 @@ final class PostTableTests: XCTestCase {
             }
             .frame(width: width, alignment: .leading).padding(.vertical, 8)
             .environment(model)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -1201,6 +1457,8 @@ final class SidebarFoldTests: XCTestCase {
         for (name, id) in themes {
             let theme = try XCTUnwrap(ThemeRegistry.shared.theme(id), id)
             let accent = theme.hues.accent
+            TypeLook.shared.use(theme.font)                       // its type in every style (Type.swift), as lookPalette sets it
+            defer { TypeLook.shared.use(nil) }
             for style in PaneStyle.allCases {
                 let rows = VStack(alignment: .leading, spacing: 0) {
                     Text(name == "hackerman" ? "board-eng" : "UI/UX").font(.title3.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 10)
@@ -1450,15 +1708,17 @@ final class DecisionTests: XCTestCase {
         answered["answer"] = ["member_id": 9, "handle": "james", "choice": 1, "text": "FLUX on this Mac",
                               "at": 1_790_000_100, "message_id": 1201]
         let cards = try [open, others, answered].map { try message($0) }
-        let view = VStack(alignment: .leading, spacing: 12) {
-            ForEach(cards, id: \.decision) { m in DecisionCard(message: m, decision: m.decision!) }
+        for scheme in [ColorScheme.light, .dark] {     // on Day's and Night's skies (brand v2), for render-from-log.py
+            let view = VStack(alignment: .leading, spacing: 12) {
+                ForEach(cards, id: \.decision) { m in DecisionCard(message: m, decision: m.decision!) }
+            }
+            .padding(16).frame(width: 560).environment(model)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("decision-cards-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
         }
-        .padding(16).frame(width: 560).environment(model).background(Color.white).environment(\.colorScheme, .light)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        print("render-png-base64 decision-cards:", png.base64EncodedString())
     }
 }
 
@@ -1621,6 +1881,165 @@ final class PostKeysTests: XCTestCase {
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
             logPNG(name, try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
+
+/// h/l through a selected post's items (MB-682; James, thread 5179 [23634]: "starting with poster profile icon (enter to
+/// open), any links/tasks, then mentions or other pills in the text itself"): its face, its chips, its files, then what its
+/// words name, each once; round from the last to the first; what VoiceOver says; the ringed link marked alone; and renders.
+final class PostItemsTests: XCTestCase {
+    private let body = "@james its numbers are in: PFE-13 for @loupe, see [the notes](https://example.com/notes) and ask @shipwright"
+
+    private func post(_ extra: [String: Any] = [:]) throws -> Message {
+        var json: [String: Any] = ["id": 1603, "channel_id": 3, "thread_id": 160,
+                                   "author": ["id": 6, "handle": "loupe", "name": "Loupe", "kind": "agent"],
+                                   "body": body, "kind": "message", "meta": [:], "created_at": 1, "deleted": false, "reply_count": 0,
+                                   "attachments": [], "attachment_count": 0, "reactions": [], "mentions": [],
+                                   "items": [["id": "task_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"],
+                                             ["id": "task_13", "ref": "PFE-13", "title": "Relay numbers", "state": "Done", "category": "done"]],
+                                   "links": ["https://example.org/docs/setup"]]
+        json.merge(extra) { _, new in new }
+        return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func file(_ id: Int) -> [String: Any] {
+        ["asset": ["id": id, "path": "renders/shot-\(id).png", "title": "shot-\(id).png", "kind": "image", "project": ["slug": "p", "name": "P"],
+                   "created_at": 1, "updated_at": 1, "version_count": 1, "open_notes": 0]]
+    }
+
+    /// its words as a row links them, the people and the project known. The Directory is shared by every test after this
+    /// one, and V1Models.member takes its copy of a handle: so James and Loupe as the typed fixtures have them (Typed.james
+    /// is 1, a person). James as 20 made ThreadArchiveTests' "Archived by you" read "Archived by James" (nov04-i, 34705 [36519]).
+    @MainActor private func words(_ m: Message) -> [AttributedString] {
+        Directory.shared.learn(members: [
+            Member(id: 1, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil),
+            Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: nil, wake: nil),
+            Member(id: 30, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil),
+        ])
+        return [MessageText.attributed(m.body, tasks: ["PFE"])]
+    }
+
+    @MainActor func testItsFaceThenChipsThenWhatItsWordsNameEachOnce() throws {
+        let m = try post()
+        let items = PostItems.of(m, threadTask: nil, words: words(m))
+        XCTAssertEqual(items.map(\.id), ["author", "task task_12", "task task_13", "link https://example.org/docs/setup",
+                                         "words pointman://member/james", "words https://example.com/notes",
+                                         "words pointman://member/shipwright"])       // PFE-13 has its chip, @loupe their face
+        XCTAssertEqual(items.map(\.label), ["Loupe's profile", "Task PFE-12, In progress: Ship the relay", "Task PFE-13, Done: Relay numbers",
+                                            "Link: example.org/docs/setup", "@james", "the notes", "@shipwright"])
+        XCTAssertEqual(items[0].url, Ref.member("loupe"))
+        XCTAssertEqual(items[1].url, Ref.item("PFE-12"))
+        XCTAssertEqual(items.map(\.kind), [.author, .chip, .chip, .chip, .words, .words, .words])
+
+        // a reply about its thread's task leaves that chip off, so it isn't ringed either; nor is anything on a deleted post
+        XCTAssertEqual(PostItems.of(m, threadTask: "task_12", words: words(m)).map(\.id).filter { $0.hasPrefix("task") }, ["task task_13"])
+        XCTAssertEqual(PostItems.of(try post(["deleted": true]), threadTask: nil, words: words(m)), [])
+    }
+
+    /// Under the post before it by the same person its row draws no face: the ring starts at its chips, and @ its author in
+    /// its words is ringed then.
+    @MainActor func testNoFaceWhereTheRowDrawsNone() throws {
+        let m = try post()
+        let items = PostItems.of(m, threadTask: nil, face: false, words: words(m))
+        XCTAssertEqual(items.first?.id, "task task_12")
+        XCTAssertTrue(items.contains { $0.id == "words pointman://member/loupe" })
+        XCTAssertFalse(items.contains { $0.kind == .author })
+    }
+
+    /// Its files as the row draws them: one each, at most eight, the eighth "+n" opening them all.
+    @MainActor func testItsFilesAsDrawn() throws {
+        let one = try post(["attachments": [file(700)], "attachment_count": 1, "items": [], "links": []])
+        let single = PostItems.of(one, threadTask: nil, words: [])
+        XCTAssertEqual(single.map(\.id), ["author", "file 700"])
+        XCTAssertEqual(single[1].route, .asset(700, thread: 160))
+        XCTAssertEqual(single[1].label, "File: shot-700.png")
+
+        let many = try post(["attachments": (700..<710).map(file), "attachment_count": 10, "items": [], "links": []])
+        let files = PostItems.of(many, threadTask: nil, words: []).filter { $0.kind == .file }
+        XCTAssertEqual(files.count, 8)
+        XCTAssertEqual(files[6].route, .asset(706, thread: 160))
+        XCTAssertEqual(files[7].route, .message(1603))
+        XCTAssertEqual(files[7].label, "3 more files")
+    }
+
+    /// A UTC time in its words is a link as the row draws it (MB-690), so h/l ring it too: its words are read with the
+    /// post's time, as PostBody gives the row (cairn, PR 85).
+    @MainActor func testItsUTCTimesAreRingedAsTheRowLinksThem() throws {
+        let m = try post(["body": "the apps release ships at 03:51 UTC, then the checks", "items": [], "links": []])
+        let items = PostItems.of(m, threadTask: nil, words: PostItems.words(of: m, model: nil))
+        XCTAssertTrue(items.contains { $0.kind == .words && $0.url?.scheme == "pointman" && $0.url?.host() == "time" },
+                      "\(items.map(\.id))")
+    }
+
+    @MainActor func testLAndHGoRoundAndSayWhereTheyAre() throws {
+        let m = try post()
+        let items = PostItems.of(m, threadTask: nil, words: words(m))
+        XCTAssertEqual(PostItems.step(items, from: nil, by: 1)?.id, "author")             // l from the post: its face
+        XCTAssertEqual(PostItems.step(items, from: nil, by: -1)?.id, items.last?.id)      // h from the post: its last
+        XCTAssertEqual(PostItems.step(items, from: "author", by: 1)?.id, "task task_12")
+        XCTAssertEqual(PostItems.step(items, from: items.last?.id, by: 1)?.id, "author")  // round
+        XCTAssertEqual(PostItems.step(items, from: "author", by: -1)?.id, items.last?.id)
+        XCTAssertEqual(PostItems.step(items, from: "gone", by: 1)?.id, "author")          // edited away: from the start
+        XCTAssertNil(PostItems.step([], from: nil, by: 1))
+        XCTAssertEqual(PostItems.said(items[1], in: items), "Task PFE-12, In progress: Ship the relay, 2 of 7")
+    }
+
+    /// The ringed link alone is marked, in plain text and as a pill (its icon, label and end): its runs are some of the
+    /// links' runs (a link can be laid out as several), never another link's.
+    @MainActor func testOnlyTheRingedLinkIsMarked() {
+        final class Found { var ringed: [CGRect] = []; var links: [CGRect] = [] }
+        struct Recorder: TextRenderer {
+            let found: Found
+            func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+                for line in layout {
+                    for run in line where run.typographicBounds.rect.width > 0.5 {
+                        if run[LinkRun.self] != nil || run[PillText.Pill.self] != nil { found.links.append(run.typographicBounds.rect) }
+                        if run[ItemRing.self] != nil { found.ringed.append(run.typographicBounds.rect) }
+                        ctx.draw(run)
+                    }
+                }
+            }
+        }
+        func runs(_ text: Text) -> Found {
+            let found = Found()
+            _ = ImageRenderer(content: text.textRenderer(Recorder(found: found)).frame(width: 420)).nsImage
+            return found
+        }
+        /// the ringed runs: some, all of them a link's, and fewer than every link's
+        func onlySome(_ f: Found) -> Bool { !f.ringed.isEmpty && f.ringed.allSatisfy(f.links.contains) && f.ringed.count < f.links.count }
+        let notes = URL(string: "https://example.com/notes")!
+        let plain = MessageText.attributed("see [the notes](https://example.com/notes) and [more](https://example.com/more)")
+        let ringedNotes = runs(LinkText.text(plain, ring: notes))
+        XCTAssertTrue(onlySome(ringedNotes), "ringed \(ringedNotes.ringed), links \(ringedNotes.links)")
+        XCTAssertLessThan(ringedNotes.ringed.map(\.maxX).max() ?? .infinity, ringedNotes.links.map(\.maxX).max() ?? 0)   // not "more"
+        XCTAssertTrue(runs(LinkText.text(plain)).ringed.isEmpty)
+        XCTAssertTrue(runs(LinkText.text(plain, ring: URL(string: "https://example.com/gone")!)).ringed.isEmpty)
+        let pills = MessageText.attributed("fixed in https://github.com/jamescalam/message-board/commit/6ec5d8d, see [notes](https://example.com/notes)")
+        let commit = pills.runs[\.link].compactMap { url, _ in url }.first { $0.host() == "github.com" }!
+        let ringedPill = runs(PillText.text(pills, ring: commit)), ringedLink = runs(PillText.text(pills, ring: notes))
+        XCTAssertTrue(onlySome(ringedPill) && ringedPill.ringed.count >= 3, "\(ringedPill.ringed)")   // the pill's icon, label and end
+        XCTAssertTrue(onlySome(ringedLink) && ringedLink.ringed.count <= ringedLink.links.count - 3, "\(ringedLink.ringed)")
+        XCTAssertGreaterThan(ringedLink.ringed.map(\.minX).min() ?? 0, ringedPill.ringed.map(\.maxX).max() ?? .infinity)   // after the pill
+        XCTAssertTrue(runs(PillText.text(pills)).ringed.isEmpty)
+    }
+
+    /// The ring on its face, a chip, a file and a link in its words, by day and night: post-ring-*-day/-night.png.
+    @MainActor func testRenderTheRing() throws {
+        let model = AppModel()
+        model.me = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        let m = try post(["attachments": [file(700), file(701)], "attachment_count": 2])
+        _ = words(m)
+        for (name, ring) in [("face", "author"), ("chip", "task task_13"), ("file", "file 701"), ("words", "words https://example.com/notes")] {
+            for (look, scheme) in [("day", ColorScheme.light), ("night", .dark)] {
+                let view = MessageRow(message: m, selected: true, ring: ring)
+                    .padding(.vertical, 8).frame(width: 620).environment(model)
+                    .background(scheme == .dark ? Color.black : Color.white).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+                logPNG("post-ring-\(name)-\(look)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            }
         }
     }
 }
@@ -2359,7 +2778,7 @@ final class SearchTests: XCTestCase {
             }.padding(.vertical, 8).frame(width: 360)
             for (name, view) in [("search-jump", AnyView(jump)), ("search-list", AnyView(list))] {
                 let content = view.environment(model).environment(Navigator())
-                    .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                    .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
                 let renderer = ImageRenderer(content: content)
                 renderer.scale = 2
                 let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -2498,7 +2917,7 @@ final class NodesTests: XCTestCase {
                 ForEach(machines) { MachineNodesRow(machine: $0); Divider() }
             }
             .padding(16).frame(width: 380, alignment: .leading)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -2612,7 +3031,7 @@ final class BoardV1Tests: XCTestCase {
                 ForEach(apps, id: \.id) { SignedInAppRow(app: $0) {}; Divider() }
             }
             .padding(16).frame(width: 440, alignment: .leading)
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -2693,7 +3112,7 @@ final class ExtensionsSettingsTests: XCTestCase {
                 ForEach(rows, id: \.id) { ExtensionRow(ext: $0, canEdit: true, machines: ["studio", "nixos"]); Divider() }
             }
             .padding(16).frame(width: 460, alignment: .leading).environment(AppModel())
-            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            .background(scheme == .dark ? Color.black : .white).environment(\.colorScheme, scheme)   // Night's and Day's skies
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
@@ -3060,8 +3479,6 @@ final class PageAboveThreadTests: XCTestCase {
         XCTAssertEqual(page?.content?.thread, 40)                 // Add to Chat writes in this thread
         XCTAssertEqual(nav.panels.count, 2)
         XCTAssertEqual(nav.panels.focusedPanel?.id, page?.id)            // the page takes the focus (649 [6610])
-        XCTAssertTrue(nav.detailPath.isEmpty)
-        XCTAssertNil(nav.pages[40])                               // nothing above the thread
         let other = URL(string: "https://spacesheep.dev/@james/other")!
         XCTAssertTrue(nav.handle(other))                          // the next link: the same panel, the new page
         XCTAssertEqual(nav.panels.count, 2)
@@ -3070,11 +3487,13 @@ final class PageAboveThreadTests: XCTestCase {
         XCTAssertTrue(nav.panels.isSingle)
     }
 
-    func testWithNoThreadUnderItAPageOpensOnItsOwn() {
+    func testWithNoThreadUnderItAPageOpensInAPanelToo() {
         let nav = Navigator()
         nav.sidebar = .today
         XCTAssertTrue(nav.handle(plans))
-        XCTAssertEqual(nav.detailPath, [.doc(plans)])
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.url, plans.absoluteString)
+        XCTAssertNil(nav.panels.focusedPanel?.content?.thread)
     }
 
     func testAddToChatNamesThePageOnceThenAnElementALine() {
@@ -3115,12 +3534,13 @@ final class GitHubPageTests: XCTestCase {
     }
 
     /// With no thread to put it beside, the page opens on its own.
-    func testWithNoThreadItsPageOpensOnItsOwn() {
+    func testWithNoThreadItsPageOpensInAPanelToo() {
         let nav = Navigator()
         nav.sidebar = .today
         XCTAssertFalse(nav.handle(pr, links: .browser))
         XCTAssertTrue(nav.handle(pr))
-        XCTAssertEqual(nav.detailPath.last, .doc(pr))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .page)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.url, pr.absoluteString)
     }
 
     /// The window and a saved layout kept from before, each with a GitHub panel: both load, the panel a
@@ -3268,8 +3688,8 @@ final class PostTextMenuTests: XCTestCase {
         XCTAssertEqual(texts.count, 3, "the posts' text, and the second's code")
         for text in texts {
             let (menu, _) = try XCTUnwrap(PostTextMenus.menu(for: rightClick(text)), "\(text.stringValue)")
-            // Pin is the post's own (MB-624), after React and before the copies; its author opens (MB-660)
-            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Open @patchbay", "Pin", "Copy Text", "Copy Link"])
+            // Link to Task… is the post's own (MB-536), after React; Pin (MB-624) before the copies; its author opens (MB-660)
+            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Link to Task…", "Open @patchbay", "Pin", "Copy Text", "Copy Link"])
         }
         let reply = try XCTUnwrap(fields.first { $0.isEditable })
         XCTAssertNil(PostTextMenus.menu(for: rightClick(reply)), "the reply box keeps its text menu")
@@ -3396,40 +3816,6 @@ final class TaskRefTests: XCTestCase {
         let s = MessageText.attributed("see MB-241", tasks: keys)
         XCTAssertEqual(String(s.characters), "see MB-241")
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "pointman://item/MB-241")!])
-    }
-}
-
-/// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
-/// A page pushed in the detail column (a file, a profile) is on the sky like the thread under it,
-/// not the window's grey (James, thread 1018 [3722]).
-@MainActor
-final class PushedPageSkyTests: XCTestCase {
-    private struct Window: View {
-        // RouteView with nothing on the page but its backdrop: the snapshot leaves out a scroll view's
-        // page altogether, so a real page can't be checked this way
-        @State var path: [Route] = [.channel(1)]
-        var body: some View {
-            NavigationSplitView { Text("Sidebar") } detail: {
-                NavigationStack(path: $path) {
-                    Text("The thread").navigationDestination(for: Route.self) { RouteView(route: $0) }
-                }
-                .paneBackdrop(.sky)
-            }
-        }
-    }
-
-    func testAPushedPageIsOnTheSky() async throws {
-        let host = NSHostingView(rootView: Window().environment(AppModel()).environment(Navigator()))
-        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 900, height: 500), styleMask: [.titled, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.contentView = host
-        window.orderFrontRegardless()
-        addTeardownBlock { window.orderOut(nil) }
-        try await Task.sleep(for: .seconds(1))
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let pixel = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide - 60, y: rep.pixelsHigh / 2))
-        XCTAssertGreaterThan(pixel.alphaComponent, 0.99, "the page draws the sky, not nothing over the window's grey")
     }
 }
 
@@ -4186,5 +4572,384 @@ final class SettingRefsTests: XCTestCase {
         XCTAssertFalse(SettingsView.landsHere(Ref.machine("studio")))
         XCTAssertFalse(SettingsView.landsHere(Ref.member("loupe")))
         XCTAssertFalse(SettingsView.landsHere(URL(string: "https://github.com/pointman-ai")!))
+    }
+}
+
+/// MB-697: refreshes drain cancelled requests, including transports that ignore cancellation.
+@MainActor
+final class TelemetryRefreshTests: XCTestCase {
+    func testNewSelectionWaitsForOldRequestAndDiscardsItsResult() async {
+        let state = TelemetryRequestState()
+        var release: CheckedContinuation<Void, Never>?
+        var firstStarted = false
+        var secondStarted = false
+        var secondEntered = false
+        let first = Task {
+            await state.load {
+                firstStarted = true
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "old", size: "full")])
+            }
+        }
+        while !firstStarted { await Task.yield() }
+        let second = Task {
+            secondEntered = true
+            await state.load {
+                secondStarted = true
+                return TelemetryBoard(panels: [], layout: [.init(panel: "new", size: "full")])
+            }
+        }
+        while !secondEntered { await Task.yield() }
+        XCTAssertFalse(secondStarted)
+        release?.resume()
+        await first.value
+        await second.value
+        XCTAssertTrue(secondStarted)
+        XCTAssertEqual(state.board?.layout?.first?.panel, "new")
+        XCTAssertFalse(state.loading)
+    }
+
+    func testOffscreenCancellationDiscardsLateResponseAndKeepsExistingBoard() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: [], layout: [.init(panel: "cached", size: "full")]))
+        var release: CheckedContinuation<Void, Never>?
+        let load = Task {
+            await state.load {
+                await withCheckedContinuation { release = $0 }
+                return TelemetryBoard(panels: [], layout: [.init(panel: "late", size: "full")])
+            }
+        }
+        while release == nil { await Task.yield() }
+        state.cancel()
+        XCTAssertFalse(state.loading)
+        release?.resume()
+        await load.value
+        XCTAssertEqual(state.board?.layout?.first?.panel, "cached")
+        XCTAssertNil(state.error)
+    }
+
+    func testParentCancellationDoesNotShowError() async {
+        let state = TelemetryRequestState()
+        var started = false
+        let load = Task {
+            await state.load {
+                started = true
+                try await Task.sleep(for: .seconds(60))
+                return TelemetryBoard(panels: [])
+            }
+        }
+        while !started { await Task.yield() }
+        load.cancel()
+        await load.value
+        XCTAssertNil(state.board)
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+
+    func testFailedRefreshRetainsBoardAndRetryClearsError() async {
+        let state = TelemetryRequestState(board: TelemetryBoard(panels: []))
+        await state.load { throw URLError(.notConnectedToInternet) }
+        XCTAssertNotNil(state.board)
+        XCTAssertNotNil(state.error)
+        await state.load { TelemetryBoard(panels: []) }
+        XCTAssertNil(state.error)
+        XCTAssertFalse(state.loading)
+    }
+}
+
+/// Render the production panel grid with six stacked series (top five plus Other).
+@MainActor
+final class TelemetryRenderTests: XCTestCase {
+    func testRenderTelemetryBreakdown() throws {
+        // Use the built-in palette so a person's monochrome/custom theme cannot mask missing bars.
+        let defaults = UserDefaults.standard
+        let previousLook = defaults.object(forKey: Look.key)
+        defer {
+            if let previousLook { defaults.set(previousLook, forKey: Look.key) }
+            else { defaults.removeObject(forKey: Look.key) }
+            ActiveLook.shared.reload()
+        }
+        let names = ["loupe", "shipwright", "boardsmith", "telemetry", "scene", "Other"]
+        let rows: [[Any]] = (0..<3).flatMap { day in
+            names.enumerated().map { index, name in
+                ["2026-10-\(25 + day)", name, (index + 1) * (day + 1) * 12500] as [Any]
+            }
+        }
+        let json: [String: Any] = [
+            "type": "bar", "title": "Output tokens", "palette": "categorical", "annotations": [],
+            "data": ["columns": ["day", "agent", "tokens"], "rows": rows],
+            "encoding": ["x": ["field": "day", "type": "temporal"],
+                         "y": ["field": "tokens", "type": "quantitative"],
+                         "series": ["field": "agent", "type": "nominal"]],
+            "options": ["stacked": true, "normalized": false, "grouped": false, "legend": true, "sort_direction": "asc"]
+        ]
+        let spec = try JSONDecoder().decode(ChartSpec.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertTrue(spec.options.stacked)
+        XCTAssertEqual(ChartTheme.unique(rows.compactMap { $0[1] as? String }).count, 6)
+        let board = TelemetryBoard(panels: [.init(panel: "output_tokens", size: "full", spec: spec, drill: nil)])
+        for width in [CGFloat(390), 800] {
+            for scheme in [ColorScheme.light, .dark] {
+                let theme = try XCTUnwrap(ThemeRegistry.shared.theme(scheme == .dark ? "night" : "day"))
+                defaults.set(theme.id, forKey: Look.key)
+                ActiveLook.shared.reload()
+                XCTAssertEqual(ActiveLook.shared.shown(scheme).id, theme.id)
+                // Resolve the same six colours as the chart, including dynamic system colours.
+                let expectedColors = try ChartTheme.scale(spec, names: names).range.map { color in
+                    let swatch = ImageRenderer(content: Rectangle().fill(color).frame(width: 8, height: 8)
+                        .environment(\.colorScheme, scheme))
+                    let image = try XCTUnwrap(swatch.cgImage)
+                    let pixels = try XCTUnwrap(Self.rgbaPixels(image))
+                    let center = (image.height / 2 * image.width + image.width / 2) * 4
+                    return Array(pixels[center..<(center + 3)])
+                }
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    let content = TelemetryPanels(panels: board.panels, width: width - 32)
+                        .padding(16)
+                        .dynamicTypeSize(size)
+                        .frame(width: width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background { SkyBackground() }
+                        .lookPalette(theme)
+                        .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: content)
+                    renderer.scale = 2
+                    let cgImage = try XCTUnwrap(renderer.cgImage)
+                    let counts = Self.seriesPixelCounts(cgImage, colors: expectedColors)
+                    XCTAssertEqual(counts.count, 6)
+                    XCTAssertTrue(counts.allSatisfy { $0 >= 4 },
+                                  "All six series must be visible (bar or legend): \(counts); \(width), \(scheme), \(size)")
+                    #if os(macOS)
+                    let image = try XCTUnwrap(renderer.nsImage)
+                    let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    #else
+                    let png = try XCTUnwrap(renderer.uiImage?.pngData())
+                    #endif
+                    let name = "telemetry-\(Int(width))-\(scheme)-\(size.isAccessibilitySize ? "ax5" : "default").png"
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                    try png.write(to: url)
+                    print("telemetry render:", url.path)
+                }
+            }
+        }
+    }
+
+    /// Read every pixel at native resolution: thin bars and small legend swatches must survive.
+    private static func rgbaPixels(_ image: CGImage) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                                              | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// Match the chart's expected colours, not how much of the image the bars fill.
+    /// Four interior pixels per series tolerate antialiasing but still reject blank/placeholder images.
+    private static func seriesPixelCounts(_ image: CGImage, colors: [[UInt8]]) -> [Int] {
+        guard let pixels = rgbaPixels(image) else { return [] }
+        var counts = [Int](repeating: 0, count: colors.count)
+        var remaining = colors.count
+        for pixel in stride(from: 0, to: pixels.count, by: 4) where pixels[pixel + 3] >= 250 {
+            for (index, color) in colors.enumerated() where counts[index] < 4 {
+                if abs(Int(pixels[pixel]) - Int(color[0])) <= 8,
+                   abs(Int(pixels[pixel + 1]) - Int(color[1])) <= 8,
+                   abs(Int(pixels[pixel + 2]) - Int(color[2])) <= 8 {
+                    counts[index] += 1
+                    if counts[index] == 4 { remaining -= 1 }
+                    if remaining == 0 { return counts }
+                }
+            }
+        }
+        return counts
+    }
+
+    private static let testColors: [[UInt8]] = [
+        [0, 112, 143], [238, 92, 42], [10, 13, 20], [154, 82, 0], [85, 93, 112], [0, 199, 190]
+    ]
+
+    private static func containsSeriesPixels(_ image: CGImage) -> Bool {
+        let counts = seriesPixelCounts(image, colors: testColors)
+        return counts.count == 6 && counts.allSatisfy { $0 >= 4 }
+    }
+
+    func testImageCheckRejectsBackgroundOnlyRenders() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8,
+                                              bytesPerRow: 640, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for white in [CGFloat(0), 1] {
+            context.setFillColor(CGColor(gray: white, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
+            XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+        }
+        let gradient = try XCTUnwrap(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                                colors: [CGColor(red: 0.02, green: 0.04, blue: 0.2, alpha: 1),
+                                                         CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)] as CFArray,
+                                                locations: [0, 1]))
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 160, y: 120), options: [])
+        XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+        // An unsupported-view warning adds one hue, which must not count as a chart.
+        context.setFillColor(CGColor(red: 1, green: 0.3, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 70, y: 45, width: 20, height: 30))
+        XCTAssertFalse(Self.containsSeriesPixels(try XCTUnwrap(context.makeImage())))
+    }
+
+    func testImageCheckAcceptsThinSeriesAndRejectsMissingSeries() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1600, height: 600, bitsPerComponent: 8,
+                                              bytesPerRow: 6400, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1600, height: 600))
+        for (index, color) in Self.testColors.enumerated() {
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                      components: color.map { CGFloat($0) / 255 } + [1])))
+            context.fill(CGRect(x: index * 10, y: 20, width: 1, height: 8))
+            let image = try XCTUnwrap(context.makeImage())
+            if index < 5 { XCTAssertFalse(Self.containsSeriesPixels(image)) }
+            else { XCTAssertTrue(Self.containsSeriesPixels(image)) }
+        }
+    }
+
+}
+
+/// No page fills the window (MB-737; James, thread 649 [27860]): a profile, a file, a post's files and a task's card each
+/// open as a panel beside the others, the one already showing it takes the focus, and a saved layout brings them back.
+@MainActor
+final class RoutesOpenPanelsTests: XCTestCase {
+    override func setUp() { UserDefaults.standard.removeObject(forKey: Panels.key) }
+    override func tearDown() { UserDefaults.standard.removeObject(forKey: Panels.key) }
+
+    private func threadOpen() -> Navigator {
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        return nav
+    }
+
+    func testAProfileOpensAPanelBesideTheThread() {
+        let nav = threadOpen()
+        nav.open(.profile("Loupe"))
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .profile("Loupe"))
+        XCTAssertTrue(nav.panels.tree.leaves.contains { $0.content?.isThread(40) == true }, "the thread is still there")
+        nav.open(.profile("loupe"))                                  // already open: it takes the focus, no second panel
+        XCTAssertEqual(nav.panels.count, 2)
+        nav.open(.profile("shipwright"))
+        XCTAssertEqual(nav.panels.count, 3)
+    }
+
+    func testAProfileClosesLikeAnyPanel() throws {
+        let nav = threadOpen()
+        nav.open(.profile("loupe"))
+        nav.panels.close(try XCTUnwrap(nav.panels.focusedPanel).id)
+        XCTAssertTrue(nav.panels.isSingle)
+    }
+
+    func testAPostsFilesAndATasksCardOpenPanelsToo() {
+        let nav = threadOpen()
+        nav.open(.message(77))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .attachments(of: 77))
+        nav.open(.item("MB-737"))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .item("MB-737"))
+        nav.open(.asset(12))
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.kind, .file)
+        nav.open(.asset(12, seek: 5))                                // the same file: its panel, at the new place
+        XCTAssertEqual(nav.panels.count, 4)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.seek, 5)
+    }
+
+    func testTheyOpenWithNoThreadOpenToo() {
+        let nav = Navigator()
+        nav.sidebar = .today
+        nav.open(.profile("james"))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .profile("james"))
+    }
+
+    func testTheyAreKeptInALayout() {
+        let kept = [PanelContent.profile("loupe"), .item("MB-737"), .attachments(of: 77),
+                    PanelContent(kind: .file, thread: 40, asset: 12, version: 3, seek: 81.5)]
+        for content in kept {
+            XCTAssertEqual(PanelLayoutBridge.content(PanelLayoutBridge.spec(content)), content)
+        }
+    }
+}
+
+/// The Inbox's two tabs on the Mac (MB-849), by day and by night, off screen: For you with Asked of you's orange group on
+/// top (never red), the second one picked; and Pinned by newest activity, one with "2 new". PNGs go to the log
+/// (macos/Tools/render-from-log.py): inbox-mac-asked-light, …-pinned-dark.
+@MainActor
+final class InboxAskedPinnedRenderTests: XCTestCase {
+    private func model() throws -> AppModel {
+        let model = AppModel()
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+            try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        // James is id 1, as the typed fixtures have him: the Directory outlives this class, and later tests (ThreadArchiveTests'
+        // "Archived by you") find him there by handle
+        let people: [[String: Any]] = [["id": 1, "handle": "james", "name": "James", "kind": "human"],
+                                       ["id": 4, "handle": "shipwright", "name": "Shipwright", "kind": "agent"],
+                                       ["id": 5, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
+        model.members = try people.map { try decode(Member.self, $0) }
+        model.me = model.members.first
+        Directory.shared.learn(members: model.members)        // the test host's app may have taught it the real board's
+        let now = Date().timeIntervalSince1970
+        model.channels = try [(3, "board-eng"), (7, "pm-wake")].map { id, name in
+            try decode(Channel.self, ["id": id, "name": name, "kind": "channel", "created_at": now - 86400, "unread": 0,
+                                      "last_read": 0, "mentions": 0, "title": "#\(name)"])
+        }
+        Directory.shared.learn(channels: model.channels)
+        func ask(_ id: Int, _ kind: String, by: Int, in channel: Int, _ title: String, _ text: String, ago: Double) throws -> NeedsYouItem {
+            let who = people.first { $0["id"] as? Int == by }!
+            return try decode(NeedsYouItem.self, [
+                "kind": kind, "thread": ["id": 700 + id, "title": title],
+                "channel": ["id": channel, "name": channel == 3 ? "board-eng" : "pm-wake", "kind": "channel"],
+                "message": ["id": id, "channel_id": channel, "thread_id": 700 + id, "author": who, "body": text, "kind": "message",
+                            "meta": [:], "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [],
+                            "attachment_count": 0, "reactions": [], "mentions": ["james"]]])
+        }
+        model.keepAsked([try ask(1, "request", by: 4, in: 7, "Google sign-in", "Run /gcal add work when you're at the Mac.", ago: 7200),
+                         try ask(2, "question", by: 5, in: 3, "mac-m4's charger", "@james is a 140 W charger on mac-m4 today?", ago: 5400)])
+        func pin(_ post: Int, side: Bool, title: String, channel: Int, text: String, active: Double, unread: Int) -> PostPin {
+            var p = PostPin(post: post, thread: 800 + post, channel: channel, side: side, pinnedAt: now - 86400, author: "shipwright",
+                            authorLabel: "@shipwright", excerpt: text, threadTitle: title,
+                            channelName: channel == 3 ? "#board-eng" : "#pm-wake", missing: false)
+            p.activeAt = now - active
+            p.unread = unread
+            return p
+        }
+        model.pins.took([pin(10, side: false, title: "nov04-b release", channel: 7, text: "Release nov04-b: three PRs", active: 3600, unread: 0),
+                         pin(11, side: true, title: "MB-854 · new posts never move the view", channel: 3,
+                             text: "New posts never move the view", active: 240, unread: 2)], whole: true)
+        return model
+    }
+
+    func testTheInboxsTabs() async throws {
+        for pinned in [false, true] {
+            for dark in [false, true] {
+                let model = try model()
+                let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 440, height: 420), styleMask: [.borderless],
+                                      backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let host = NSHostingView(rootView: InboxListView(pinned: pinned)
+                    .environment(model).environment(Navigator())
+                    .paneBackdrop(.sky)
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                window.contentView = host
+                window.orderFront(nil)
+                try await Task.sleep(for: .seconds(2))
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                window.orderOut(nil)
+                window.contentView = nil
+                logPNG("inbox-mac-\(pinned ? "pinned" : "asked")-\(dark ? "dark" : "light")",
+                       try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            }
+        }
     }
 }

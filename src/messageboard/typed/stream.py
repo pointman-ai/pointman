@@ -110,13 +110,6 @@ def _json_text(v) -> str:
     return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 
 
-def _value(v) -> struct_pb2.Value:
-    out = struct_pb2.Value()
-    json_format.ParseDict(v, out)
-    return out
-
-
-
 
 
 
@@ -248,6 +241,12 @@ def _offer(d: dict) -> S.NodeOffer:
     for c in _list(d.get("clients"), "clients"):
         out.clients.add(id=_str(c["id"], "clients.id"), version=_str(c.get("version") or "", "clients.version"),
                         how=_str(c.get("how") or "", "clients.how"))
+    # its node.toml, its version and its keep-awake status (MB-782): the messages' standard JSON in the dict
+    for k in ("settings", "awake"):
+        if d.get(k) is not None:
+            json_format.ParseDict(d[k], getattr(out, k))
+    if d.get("settings_version") is not None:
+        out.settings_version = _str(d["settings_version"], "settings_version")
     return out
 
 
@@ -457,6 +456,8 @@ def _pane_ctl(d: dict) -> Frame | None:
             o.call.up.CopyFrom(_audio(d["call"]["up"]))
         if d.get("direct") is not None:
             o.direct.CopyFrom(_direct(d["direct"]))
+        if d.get("control") is not None:      # a pane people may control (EXT-156)
+            o.control = _bool(d["control"], "control")
     elif op == "title":
         out.title.title = _str(d.get("title") or "", "title")
     elif op == "context":
@@ -624,6 +625,9 @@ _IN = {
     "error": lambda d: Frame(error=S.ErrorFrame(message=_str(d["error"], "error"))),
     "config": lambda d: Frame(config=S.ConfigFrame(version=_int(d["version"], "version"))),
     "themes": lambda d: Frame(themes=S.ThemesFrame(version=_int(d["version"], "version"))),
+    "vault": lambda d: Frame(vault=S.VaultFrame(version=_int(d["version"], "version"))),
+    "notes": lambda d: Frame(notes=S.NotesFrame()),
+    "syncs": lambda d: Frame(syncs=S.SyncsFrame()),
     "gap": lambda d: Frame(gap=S.GapFrame(cursor=refs_pb2.EventRef(id=_str(d["cursor"], "cursor")))),
     "term": lambda d: Frame(term=S.TermFrame(terminal=refs_pb2.TerminalRef(id=_str(d["id"], "id")),
                                              seq=_int(d["seq"], "seq"), data=_bytes(d["data"], "data"))),
@@ -672,8 +676,15 @@ def _offer_out(o: S.NodeOffer) -> dict:
         if e.today:
             x["today"] = [{"id": t.id, "title": t.title, "pane": t.pane, "target": as_json(t.target)} for t in e.today]
         exts.append(x)
-    return {"kinds": list(o.kinds), "extensions": exts,
-            "clients": [{"id": c.id, "version": c.version, "how": c.how} for c in o.clients]}
+    out = {"kinds": list(o.kinds), "extensions": exts,
+           "clients": [{"id": c.id, "version": c.version, "how": c.how} for c in o.clients]}
+    # only those it sent: an update without them (a node from before MB-782) leaves core's as they were
+    for k in ("settings", "awake"):
+        if o.HasField(k):
+            out[k] = json_format.MessageToDict(getattr(o, k))
+    if o.HasField("settings_version"):
+        out["settings_version"] = o.settings_version
+    return out
 
 
 def _node_hello(h: S.NodeHelloFrame) -> dict:
@@ -814,6 +825,8 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             out["call"] = {"down": _audio_out(x.call.down), "up": _audio_out(x.call.up)}
         if x.HasField("direct"):
             out["direct"] = _direct_out(x.direct)
+        if x.HasField("control"):
+            out["control"] = x.control
         out["title"] = x.title
     elif op == "title":
         out["title"] = x.title
@@ -925,6 +938,9 @@ _OUT = {
     "error": lambda e: {"t": "error", "error": e.message},
     "config": lambda c: {"t": "config", "version": c.version},
     "themes": lambda c: {"t": "themes", "version": c.version},
+    "vault": lambda c: {"t": "vault", "version": c.version},
+    "notes": lambda n: {"t": "notes"},
+    "syncs": lambda s: {"t": "syncs"},
     "gap": lambda g: {"t": "gap", "cursor": g.cursor.id},
     "term": lambda t: {"t": "term", "id": t.terminal.id, "seq": t.seq, "data": _b64(t.data)},
     "term_ctl": _term_ctl_out,

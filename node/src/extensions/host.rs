@@ -76,7 +76,7 @@ impl std::fmt::Display for HostError {
 }
 
 /// A `failed`'s `code` the node passes on: a short word, lowercase letters, digits and `_`, at most 32 characters.
-fn is_code(c: &str) -> bool {
+pub(super) fn is_code(c: &str) -> bool {
     (1..=32).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
@@ -87,7 +87,38 @@ pub trait NodeMethods: Send + Sync {
         &'a self,
         manifest: &'a Manifest,
         call: Call,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Reply, String>> + Send + 'a>>;
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Reply, Refusal>> + Send + 'a>>;
+}
+
+/// Why the node turned down an extension's request, and core's short word for it when core gave one (`invalid_grant`,
+/// `upstream`: MB-841), which goes to the extension as the JSON-RPC error's `data.code`, so it can branch on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub message: String,
+    pub code: Option<String>,
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Refusal { message, code: None }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl Refusal {
+    /// The JSON-RPC error an extension reads: `data.code` only when there's a code.
+    pub fn error(&self) -> Value {
+        let mut e = json!({"code": -32000, "message": self.message});
+        if let Some(code) = &self.code {
+            e["data"] = json!({"code": code});
+        }
+        e
+    }
 }
 
 /// A file a command made: published by the node when it's the main one (host.py's Output).
@@ -766,7 +797,7 @@ impl Host {
                     let reply = match wire::call(&method, params) {
                         Ok(Some(call)) => match me.methods.answer(&me.manifest, call).await {
                             Ok(reply) => json!({"jsonrpc": "2.0", "id": id, "result": reply.to_json()}),
-                            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": e}}),
+                            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e.error()}),
                         },
                         Ok(None) => {
                             json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("no method {method}")}})

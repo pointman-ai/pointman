@@ -26,6 +26,8 @@ struct KeyPick: Identifiable, Hashable {
     var action = false
     /// the thing it names (a task, a project): its menu opens it without picking it, or copies its link (MB-660)
     var link: URL? = nil
+    /// the title gives way last: its detail shortens first (a task's reason or state)
+    var titleFirst = false
 }
 
 enum KeyPicks {
@@ -108,12 +110,17 @@ struct KeyPicker: View {
     var numbersIn: UUID? = nil
     /// opens a row's link from its menu (its sheet put away first: KeyPicks.open); nil: its menu only copies the link
     var open: ((URL) -> Void)? = nil
+    /// told what's typed as it changes, for a picker that searches elsewhere (`typed` shows what it found)
+    var onQuery: ((String) -> Void)? = nil
+    /// what's typed when it shows (the renders'), as if it were typed
+    var startWith = ""
 
     @State private var query = ""
     @State private var highlighted: String?
     @FocusState private var focused: Bool
     /// this picker, in KeyPickerNumbers
     @State private var token = UUID()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     #if os(macOS)
     private static let rowHeight: CGFloat = 30
@@ -158,9 +165,13 @@ struct KeyPicker: View {
                     }
                 }
             } }
-            .frame(maxWidth: 320)
+            // wider at accessibility sizes, where 320 pt left a title ~170 pt beside the number and icon and broke "Terminal" (GTM-27)
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 640 : 320)
         }
-        .onAppear { if focusWhen { focused = true } }
+        .onAppear {
+            if focusWhen { focused = true }
+            if !startWith.isEmpty, query.isEmpty { query = startWith }
+        }
         // and again once it's in the window: shown in place of another picker in its panel (What goes here? →
         // Terminal), it appeared while the old one's field still had the keys, and with the panel focused all along
         // nothing else asked again, so ↑/↓ and Return went nowhere (James, thread 1018 [16781])
@@ -169,7 +180,7 @@ struct KeyPicker: View {
             if focusWhen, !focused { focused = true }
         }
         .onChange(of: focusWhen) { _, now in if now { focused = true } }
-        .onChange(of: query) { _, _ in highlighted = nil }
+        .onChange(of: query) { _, now in highlighted = nil; onQuery?(now) }
         // again as its rows change (a terminal's machines come in later): what's kept is this picker as it was then
         .onChange(of: rows.map { "\($0.id) \($0.unavailable ?? "")" }, initial: true) { _, _ in
             if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = (token, pickNumber) }
@@ -228,21 +239,63 @@ struct KeyPicker: View {
     private func row(_ r: KeyPick, number: Int?) -> some View {
         let on = r.id == current?.id
         return Button { if r.unavailable == nil { pick(r, query) } } label: {
+            let big = typeSize.isAccessibilitySize
             HStack(spacing: Space.s) {
-                if let number {
-                    Text("\(number)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
+                // the number and the mark: side by side, and at accessibility sizes one above the other, since a
+                // scaled number is wider than the 18 pt it had and sat on top of the icon (GTM-27)
+                let badge = number.map { n in
+                    Text("\(n)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, big ? 4 : 0)
+                        .frame(width: big ? nil : 18, height: big ? nil : 18)       // as it was, and at accessibility sizes as wide as its digits
+                        .frame(minWidth: big ? 18 : nil, minHeight: big ? 18 : nil)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
                 }
-                switch r.mark {
-                case .symbol(let s)?: Image(systemName: s).frame(width: 18)
-                case .key(let k)?: ProjectKey(key: k, size: 22)
-                case nil: EmptyView()
+                let mark = Group {
+                    switch r.mark {
+                    case .symbol(let s)?:
+                        if big { Image(systemName: s).frame(minWidth: 18) } else { Image(systemName: s).frame(width: 18) }
+                    case .key(let k)?: ProjectKey(key: k, size: 22)
+                    case nil: EmptyView()
+                    }
                 }
-                Text(r.title).lineLimit(1)
-                Spacer(minLength: Space.s)
-                if let why = r.unavailable ?? r.detail {
-                    Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                if big && number != nil && r.mark != nil {
+                    VStack(spacing: Space.xs) { badge; mark }
+                } else {
+                    badge
+                    mark
+                }
+                if r.titleFirst, !big, let why = r.unavailable ?? r.detail {
+                    // the detail whole beside the title, else whole under it: never cut mid-word
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.s) {
+                            Text(r.title).lineLimit(1).fixedSize()
+                            Spacer(minLength: Space.s)
+                            Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.title).lineLimit(1)
+                            Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        }
+                        .padding(.vertical, 6)                      // two lines need room above and below: ~44 pt
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    if big {
+                        // the largest sizes: the title, then its detail under it, each whole words on as many lines as it needs
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.title).fixedSize(horizontal: false, vertical: true)
+                            if let why = r.unavailable ?? r.detail {
+                                Text(why).font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(r.title).lineLimit(1)
+                        Spacer(minLength: Space.s)
+                        if let why = r.unavailable ?? r.detail {
+                            Text(why).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        }
+                    }
                 }
             }
             .foregroundStyle(r.action ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.primary))

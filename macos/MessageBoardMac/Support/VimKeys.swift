@@ -1039,7 +1039,7 @@ struct VimModeLabel: View {
             Text(vim.mode.rawValue)
                 .foregroundStyle(vim.mode == .insert ? Color.secondary : Color.accentColor)
         }
-        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+        .font(.mono(.caption2))
         .padding(.bottom, 8)
         .accessibilityLabel("Vim mode: \(vim.mode.rawValue.lowercased())")
         .accessibilityIdentifier("vim-mode")

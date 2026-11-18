@@ -334,6 +334,7 @@ struct ClickStub: ClientTransport {
     for (n, row) in rows.enumerated() {
         guard let s = spots(rowFrame(table, row), px, skip: skip, line: line) else {
             check("clicks: \(place) row \(row) has words to click", false, "frame \(rowFrame(table, row))")
+            keepMarked(px, [], "\(place) row \(row), no words")            // with KEYS_SMOKE_SHOTS: the window as the check saw it
             continue
         }
         let onText = n % 2 == 0, p = onText ? s.text : s.padding
@@ -597,10 +598,10 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     check("clicks: search's task row is measured before it's clicked", height >= 30,
           "row 1 \(Int(height)) pt tall after \(String(format: "%.1f", waited)) s (an unmeasured row is 24)")
     guard height >= 30 else { return threads }
-    let tasks = await clickRows("a search task", list, rows: [1, 1], window: window, skip: 0, line: 0, reset: { nav.detailPath = [] }) { _ in
-        (nav.detailPath == [.item("PFE-12")], "path \(nav.detailPath)")
+    let tasks = await clickRows("a search task", list, rows: [1, 1], window: window, skip: 0, line: 0, reset: { nav.closeRoutes() }) { _ in
+        (nav.routes == [.item("PFE-12")], "path \(nav.routes)")
     }
-    nav.detailPath = []
+    nav.closeRoutes()
     return threads + tasks
 }
 

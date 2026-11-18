@@ -14,9 +14,11 @@ import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/calls.proto";
 import "pointman/v1/extensions.proto";
+import "pointman/v1/node_settings.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
+import "pointman/v1/secrets.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -124,6 +126,7 @@ message JobParams {
     CallShareParams call_share = 42;
     CallUnshareParams call_unshare = 43;
     WorkflowRunParams workflow_run = 44;
+    NodeSettingsUpdateParams node_settings_update = 45;
     // An extension's own command's (rota.status): what its manifest says it takes, free-form here.
     google.protobuf.Struct extension = 100;
   }
@@ -165,6 +168,7 @@ message JobResult {
     DocsPublishResult docs_publish = 35;
     RenderJoinResult render_join = 36;
     WorkflowRunResult workflow_run = 44;
+    NodeSettingsUpdateResult node_settings_update = 45;
     // An extension's own command's answer.
     google.protobuf.Struct extension = 100;
   }
@@ -360,8 +364,9 @@ message AgentPromptParams {
   optional RunRef run = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "run_id"];
   MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   string text = 3 [(buf.validate.field).string.max_len = 20000];
-  // After it ends (as agent.wake's).
+  // The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
   optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // After it ends (as agent.wake's).
   optional PostRef eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the
   // session's environment can't change after it starts. Unset when no person's did.
@@ -677,6 +682,33 @@ message PermissionListResult {
   map<string, google.protobuf.ListValue> lists = 3;
 }
 
+// ---------------------------------------------------------------- node.toml
+
+// node.settings.update (MB-782): the node changes its node.toml, the fields `update_mask` names, if the file is still
+// at `version`. It checks the result against NodeSettings, writes the file whole, and reports its settings again.
+message NodeSettingsUpdateParams {
+  // The new values of the fields `update_mask` names.
+  NodeSettings settings = 1;
+  // NodeSettings' paths, as UpdateNodeSettings' update_mask has them (keep_awake.mode, keep_awake.session): a
+  // message's path replaces it whole, and one unset in `settings` takes it off the file.
+  repeated string update_mask = 2 [
+    (buf.validate.field).repeated = {min_items: 1, max_items: 50, items: {string: {pattern: "^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)*$"}}}
+  ];
+  // The version it was made from (Node.settings_version); unset: over whatever the file holds (an agent's session).
+  optional string version = 3;
+}
+// What the file holds after it, as written. A conflict (the file wasn't at `version`) fails the job with nothing
+// written, and gives the file as it is.
+message NodeSettingsUpdateResult {
+  NodeSettings settings = 1;
+  // The file's version now.
+  string version = 2;
+  // What the node does about keeping its machine awake, after the change.
+  KeepAwakeStatus awake = 3;
+  // The file was at another version: nothing was written.
+  bool conflict = 4;
+}
+
 // ---------------------------------------------------------------- health
 
 // health.check: the node checks its parts again now.
@@ -776,6 +808,8 @@ message CredentialSignInParams {
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
   MemberRef person = 4;
   SignInRef sign_in = 5 [(buf.validate.field).required = true];
+  // The https page it starts at, as the person typed it (EXT-156).
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 message CredentialSignInResult {
   string url = 1;
@@ -785,6 +819,14 @@ message CredentialSignInResult {
   // A code to show while it waits.
   optional string code = 4;
   optional bool waits = 5;
+  // It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
+  optional bool redirects = 6;
+  // The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
+  optional string state = 7;
+  // The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
+  optional string provider_url = 8;
+  // Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
+  optional SignIn.Pane pane = 9;
 }
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
@@ -797,6 +839,8 @@ message CredentialCodeParams {
 message CredentialCodeResult {
   SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
+  // The extension's line for the person about what it kept (EXT-156).
+  optional string note = 3 [(buf.validate.field).string.max_len = 300];
 }
 
 // credential.wait: wait for the extension's page to say yes, then finish the sign-in.
@@ -951,6 +995,10 @@ message Delivery {
     optional ThreadRef thread = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
     optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
     optional string title = 3;
+    // A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and
+    // what the card's button opens.
+    optional string text = 4;
+    optional PublishParams.Link link = 5;
   }
 }
 // A file a node offered: what it is and where it was.
@@ -1042,17 +1090,22 @@ message FileFetchResult {
   }
 }
 
-// file.upload: the sending machine uploads it to core, for a receiver that can't reach it.
+// file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into
+// a thread from that machine (then it's the first job, and no fetch follows).
 message FileUploadParams {
   string path = 1 [(buf.validate.field).string.min_len = 1];
   optional string sha256 = 2;
   Delivery delivery = 3;
+  // A share's: its sender follows it until then (share_file waits); 0: not followed.
+  optional google.protobuf.Timestamp followed_until = 4 [(pointman.v1.v1_form) = V1_FORM_UNIX_SECONDS];
 }
 message FileUploadResult {
   optional string sha256 = 1;
   optional uint64 size = 2;
   optional google.protobuf.Duration seconds = 3;
   optional bool relay = 4;
+  // Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
+  optional FileFetchResult.Delivered delivered = 5;
 }
 
 // ---------------------------------------------------------------- calls (VOICE-16, docs/dev/calls.md)

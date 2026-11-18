@@ -239,7 +239,7 @@ struct WorkflowSheet: View {
             Button(action: save) {
                 Text(accepting ? editor.acceptWords : editor.saveWords)
             }
-            .buttonStyle(.borderedProminent)
+            .inkButton()
             .disabled(editor.busy || !accepting && !editor.changed && !editor.savesOn)
             .help(keyHelp(accepting ? editor.acceptWords : editor.saveWords, "workflows.save"))
             .accessibilityIdentifier("workflow-save")
@@ -374,7 +374,7 @@ struct WorkflowNames: View {
                 LabeledField("Its id") {
                     TextField("pr-review", text: Binding(get: { editor.name }, set: { editor.name = $0; editor.slugFollows = false }))
                         .textFieldStyle(.roundedBorder)
-                        .font(.body.monospaced())
+                        .font(.mono(.body))
                         .accessibilityIdentifier("workflow-id")
                 }
             }
@@ -382,7 +382,10 @@ struct WorkflowNames: View {
                 if !editor.asText {
                     // whether it runs now, not what the file says: an agent's `on = true` switches nothing until a
                     // person saves it, and the words under it say what saving does
-                    Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) })).toggleStyle(.switch)
+                    Toggle("On", isOn: Binding(get: { editor.onShown }, set: { editor.setOn($0) }))
+                        #if os(macOS)
+                        .toggleStyle(.switch).inAccent(Tone.new)     // the system's, in the accent (AccentToggle)
+                        #endif                  // iOS: the chrome switch, from lookPalette (MB-803)
                         .fixedSize()
                         .accessibilityIdentifier("workflow-on")
                 }
@@ -451,7 +454,7 @@ struct WorkflowTextEditor: View {
                       systemImage: "doc.text").font(.callout).foregroundStyle(.secondary)
             }
             TextEditor(text: $editor.text)
-                .font(.body.monospaced())
+                .font(.mono(.body))
                 .frame(minHeight: 320)
                 .scrollContentBackground(.hidden)
                 .padding(Space.s)
@@ -471,7 +474,7 @@ struct WorkflowProblems: View {
                 ForEach(Array(editor.problems.enumerated()), id: \.offset) { _, p in
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                         Image(systemName: "exclamationmark.circle").foregroundStyle(Tone.needsYou)
-                        if let at = p.at { Text(at).font(.callout.monospaced()).foregroundStyle(.secondary) }
+                        if let at = p.at { Text(at).font(.mono(.callout)).foregroundStyle(.secondary) }
                         Text(p.message).font(.callout)
                     }
                 }
@@ -528,7 +531,7 @@ struct WorkflowTriggerSection: View {
                 Text("Canarytokens posts its alert here: \(fieldsGiven).").font(.callout).foregroundStyle(.secondary)
             case "schedule":
                 LabeledField("When") {
-                    TextField("0 9 * * 1-5", text: field("cron", default: "")).textFieldStyle(.roundedBorder).font(.body.monospaced())
+                    TextField("0 9 * * 1-5", text: field("cron", default: "")).textFieldStyle(.roundedBorder).font(.mono(.body))
                         .accessibilityIdentifier("workflow-cron")
                 }
                 Text("Five fields: minute, hour, day, month, weekday. 0 9 * * 1-5 is 09:00 on weekdays.")
@@ -725,7 +728,7 @@ struct WorkflowFilterSection: View {
                 if on { Image(systemName: "checkmark").foregroundStyle(Tone.working).fontWeight(.bold) }
                 Spacer(minLength: 0)
             }
-            .font(.callout.monospaced())
+            .font(.mono(.callout))
             .padding(.leading, CGFloat(f.depth) * 16 + 6).padding(.vertical, 3).padding(.trailing, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(on ? Tone.working.opacity(Fill.chip) : .clear, in: RoundedRectangle(cornerRadius: Radius.chip))
@@ -831,7 +834,7 @@ struct WorkflowConditionRow: View {
                 Image(systemName: matches ? "checkmark" : "xmark").foregroundStyle(matches ? Tone.done : Tone.needsYou)
                     .accessibilityLabel(matches ? "matches the event" : "doesn't match the event")
             }
-            Text(condition.shownField).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+            Text(condition.shownField).font(.mono(.callout)).lineLimit(1).truncationMode(.middle)
             Picker("Test", selection: Binding(get: { condition.test }, set: { test in
                 condition.test = test
                 if test == .exists { condition.value = .bool(true) }
@@ -850,7 +853,7 @@ struct WorkflowConditionRow: View {
             } else {
                 TextField("value", text: Binding(get: { TOMLWrite.plain(condition.value) },
                                                  set: { condition.value = TOMLWrite.typed($0, for: condition.test) }))
-                    .textFieldStyle(.roundedBorder).font(.callout.monospaced())
+                    .textFieldStyle(.roundedBorder).font(.mono(.callout))
             }
             Button(action: remove) { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Take it out")
         }
@@ -907,7 +910,7 @@ struct WorkflowStepCard: View {
                 Image(systemName: Workflows.stepSymbol(step.kind)).foregroundStyle(Tone.working)
                 Text(Workflows.stepName(step.kind)).font(.headline)
                 TextField("id", text: Binding(get: { editor.file.step(tag)?.id ?? "" }, set: { v in editor.file.update(tag) { $0.id = v } }))
-                    .textFieldStyle(.roundedBorder).font(.callout.monospaced()).frame(width: 120)
+                    .textFieldStyle(.roundedBorder).font(.mono(.callout)).frame(width: 120)
                     .help("Its name in later steps: steps.\(step.id).…")
                 Spacer()
                 Button { editor.file.move(tag, by: -1) } label: { Image(systemName: "arrow.up") }.disabled(at == 0).accessibilityLabel("Move it up")
@@ -932,7 +935,7 @@ struct WorkflowStepCard: View {
         let long = ["text", "instructions", "why"].contains(f.name)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: Space.s) {
-                Text(f.name + (f.required ? " *" : "")).font(.callout.monospaced()).foregroundStyle(.secondary)
+                Text(f.name + (f.required ? " *" : "")).font(.mono(.callout)).foregroundStyle(.secondary)
                 if !f.help.isEmpty { Text(f.help).font(.caption).foregroundStyle(.tertiary).lineLimit(1) }
                 Spacer()
                 if long || f.name == "title" || f.name == "page" { picker(f.name, step) }
@@ -1003,7 +1006,7 @@ struct WorkflowStepCard: View {
                 }
             }
         } label: {
-            Text("{{ }}").font(.callout.monospaced().weight(.semibold))
+            Text("{{ }}").font(.mono(.callout).weight(.semibold))
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
@@ -1052,7 +1055,7 @@ struct WorkflowPieces: View {
                         HStack(spacing: 4) {
                             if data { Text("data").font(.caption2.weight(.bold)).foregroundStyle(.white)
                                 .padding(.horizontal, 4).background(Tone.warm, in: Capsule()) }
-                            Text(f).font(.callout.monospaced().weight(.semibold)).foregroundStyle(Tone.working)
+                            Text(f).font(.mono(.callout).weight(.semibold)).foregroundStyle(Tone.working)
                         }
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Tone.working.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
@@ -1103,7 +1106,7 @@ struct WorkflowSwitchOnSummary: View {
                 Button("Switch on · runs as you") {
                     Task { if await editor.save(model.api) { saved() } }
                 }
-                .buttonStyle(.borderedProminent)
+                .inkButton()
                 .keyboardShortcut(.defaultAction)
                 .disabled(editor.busy)
                 .accessibilityIdentifier("workflow-switch-on")
@@ -1170,7 +1173,7 @@ struct WorkflowDraftDiff: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .font(.callout.monospaced())
+                        .font(.mono(.callout))
                         .padding(.horizontal, Space.s).padding(.vertical, 1)
                         .background(line.change == .added ? Tone.done.opacity(Fill.chip) : line.change == .removed ? Tone.needsYou.opacity(Fill.chip) : .clear)
                         .accessibilityElement(children: .combine)
@@ -1197,7 +1200,7 @@ struct WorkflowDraftDiff: View {
                     Button(editor.acceptWords) {
                         Task { if await editor.accept(model.api) { saved() } }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .inkButton()
                     .disabled(editor.busy)
                     .accessibilityIdentifier("workflow-accept")
                 }
@@ -1244,7 +1247,7 @@ struct WorkflowTestPage: View {
                 .background(Tone.warm.opacity(Fill.card), in: RoundedRectangle(cornerRadius: Radius.card))
             sources
             if pasting {
-                TextEditor(text: $editor.pasted).font(.callout.monospaced()).frame(minHeight: 120)
+                TextEditor(text: $editor.pasted).font(.mono(.callout)).frame(minHeight: 120)
                     .scrollContentBackground(.hidden).padding(4)
                     .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: Radius.control))
                     .accessibilityIdentifier("workflow-paste")
@@ -1332,7 +1335,7 @@ struct WorkflowTestPage: View {
                 ForEach(conds.indices, id: \.self) { i in
                     let ok = conds[i].holds(in: ctx)
                     Label(conds[i].words, systemImage: ok ? "checkmark" : "xmark")
-                        .font(.callout.monospaced()).foregroundStyle(ok ? Tone.done : Tone.needsYou)
+                        .font(.mono(.callout)).foregroundStyle(ok ? Tone.done : Tone.needsYou)
                 }
             }
             .accessibilityIdentifier("workflow-matches")
@@ -1349,7 +1352,7 @@ struct WorkflowJSON: View {
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let text = (try? String(decoding: e.encode(value), as: UTF8.self)) ?? ""
         return ScrollView([.vertical, .horizontal]) {
-            Text(text).font(.caption.monospaced()).textSelection(.enabled).padding(Space.s)
+            Text(text).font(.mono(.caption)).textSelection(.enabled).padding(Space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 260)
@@ -1458,11 +1461,11 @@ struct WorkflowLogPage: View {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     Image(systemName: e.error == nil ? "checkmark" : "xmark").font(.caption)
                         .foregroundStyle(e.error == nil ? Tone.done : Tone.needsYou)
-                    Text(e.step).font(.callout.monospaced()).foregroundStyle(.secondary)
+                    Text(e.step).font(.mono(.callout)).foregroundStyle(.secondary)
                     Text(WorkflowLogLinks.linked(Workflows.stepLine(e.error ?? e.did ?? Workflows.stepName(e.kind))))
                         .font(.callout).foregroundStyle(e.error == nil ? .primary : Tone.needsYou)
                     Spacer(minLength: 0)
-                    if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.caption).foregroundStyle(.tertiary) }
+                    if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.mono(.caption)).foregroundStyle(.tertiary) }
                 }
             }
             // why it failed shows once: on the step that failed, else (a run that failed between steps) under the run

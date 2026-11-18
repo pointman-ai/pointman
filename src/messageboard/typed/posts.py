@@ -2,14 +2,15 @@
 route underneath, answered as the .proto's messages, with what's around each post (PostActivity) and the summaries of
 what they link (Linked). Every post is its blocks as rows (blockrows.py), each with core's id.
 
-PostService's others (UpdatePost, SearchPosts, PinPost, UnpinPost) are implemented beside the rest of their areas.
+PostService's others (UpdatePost, SearchPosts, PinPost, UnpinPost) are implemented beside the rest of their areas;
+a post's tasks after it's written (LinkPost, UnlinkPost, SuggestTasks: MB-535) are here, over post_tasks.py.
 Every one agents may make is an MCP tool at /next/mcp (typed/mcp.py, TYPES-7)."""
 
 from __future__ import annotations
 
 from pointman.v1 import conversations_pb2, refs_pb2, posts_service_pb2
 
-from ..server import board, decisions, ext_commands, node_binding, robots, thread_status
+from ..server import board, decisions, ext_commands, node_binding, post_tasks, projects, robots, thread_status
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError
@@ -229,6 +230,52 @@ def DeletePost(req: posts_service_pb2.DeletePostRequest, x: Call) -> posts_servi
     return posts_service_pb2.DeletePostResponse()
 
 
+# ---------------------------------------------------------------- a post's tasks, after it's written (MB-535)
+
+
+def task_of(x: Call, task) -> int:
+    """A TaskRef as the item it names (an old ref too: MB-625), in this workspace; 404 in a sentence if none."""
+    try:
+        return projects.task_id(x.c, x.w.id, item_key(task))
+    except projects.ProjectError as e:
+        raise ApiError(404, "not_found", str(e)) from None
+
+
+def relinked(x: Call, post: str, task, change):
+    """A post you can see (404 before anything else) and the task a TaskRef names, `change(row, item)` in one
+    transaction, then the post read back with the summaries of what it links."""
+    v1_conv.post_row(x.c, x.w, x.p, post)
+    item = task_of(x, task)
+    with core_db.transaction(x.c):
+        change(v1_conv.post_row(x.c, x.w, x.p, post), item)
+    q = v1_conv.get_post(post, w=x.w, p=x.p, c=x.c, x=x.ctx).post
+    [out], _ = posts_pb(x.c, [q])
+    return out, convert.linked(x, out)
+
+
+def LinkPost(req: posts_service_pb2.LinkPostRequest, x: Call) -> posts_service_pb2.LinkPostResponse:
+    post, linked = relinked(x, req.post.id, req.task,
+                            lambda row, item: post_tasks.link(x.c, x.p, x.w.id, row, item, own=req.own))
+    return posts_service_pb2.LinkPostResponse(post=post, linked=linked)
+
+
+def UnlinkPost(req: posts_service_pb2.UnlinkPostRequest, x: Call) -> posts_service_pb2.UnlinkPostResponse:
+    post, linked = relinked(x, req.post.id, req.task,
+                            lambda row, item: post_tasks.unlink(x.c, x.p, x.w.id, row, item))
+    return posts_service_pb2.UnlinkPostResponse(post=post, linked=linked)
+
+
+def SuggestTasks(req: posts_service_pb2.SuggestTasksRequest, x: Call) -> posts_service_pb2.SuggestTasksResponse:
+    row = v1_conv.post_row(x.c, x.w, x.p, req.post.id)
+    found = post_tasks.suggest(x.c, x.w.id, row, req.limit if req.HasField("limit") else 6,
+                               getattr(x.ctx, "search_service", None))
+    out = posts_service_pb2.SuggestTasksResponse(suggestions=[
+        posts_service_pb2.TaskSuggestion(task=refs_pb2.TaskRef(id=f"task_{s['item_id']}"), score=s["score"],
+                                         why=s["why"]) for s in found])
+    out.linked.CopyFrom(convert.linked(x, out))
+    return out
+
+
 # ---------------------------------------------------------------- a post's blocks, one at a time
 
 
@@ -300,5 +347,6 @@ def MoveBlock(req: posts_service_pb2.MoveBlockRequest, x: Call) -> posts_service
     return posts_service_pb2.MoveBlockResponse(post=post, linked=linked)
 
 
-IMPLS = {**{f"PostService.{fn.__name__}": fn for fn in (CreatePost, ListPosts, GetPost, DeletePost)},
+IMPLS = {**{f"PostService.{fn.__name__}": fn for fn in (CreatePost, ListPosts, GetPost, DeletePost, LinkPost,
+                                                         UnlinkPost, SuggestTasks)},
          **{f"BlockService.{fn.__name__}": fn for fn in (CreateBlock, UpdateBlock, DeleteBlock, MoveBlock)}}

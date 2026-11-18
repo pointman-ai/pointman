@@ -158,7 +158,9 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
 
     [rings] = sections["rings"]
     assert rings["name"] == "rings" and rings["layout"]["stack"]["horizontal"] is True
-    need, working, nodes = rings["layout"]["stack"]["children"]
+    need, asked, working, nodes = rings["layout"]["stack"]["children"]
+    assert asked["name"] == "ring.asked" and asked["chart"]["tone"] == "TONE_WARN"          # MB-849, in orange
+    assert asked["chart"]["link"] == "messageboard://asked" and asked["chart"]["title"] == "Asked"
     assert need == {"name": "ring.needs_you", "chart": {
         "type": "TYPE_STAT", "title": "Needs you",
         "data": {"columns": ["value", "detail"], "rows": [[1, "1 decision"]]},
@@ -175,7 +177,7 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
     assert cards == {"name": "needs_you", "list": {"style": "STYLE_CARDS", "items": [{
         "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": scene["id"], "name": "scene"},
-        "at": s["asked"]["created_at"].replace("+00:00", "Z"), "icon": "hand.point.up.left.fill", "tone": "TONE_WARN",
+        "at": s["asked"]["created_at"].replace("+00:00", "Z"), "icon": "hand.point.up.left.fill", "tone": "TONE_BAD",
         "badge": "Decision", "context": "#general", "note": "1. SDXL   2. FLUX",
         "link": f"messageboard://thread/{thread}?post={post}",
         "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}]}}

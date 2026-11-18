@@ -145,6 +145,12 @@ extension NSView {
         return isFlipped ? p : CGPoint(x: p.x, y: bounds.height - p.y)
     }
 
+    /// The event is over what shows of this view. A file's preview takes its page's height, 360 points at least, so in a
+    /// short panel it runs on past the panel, cut off by the page's scroll view (MB-737): the part out of sight is the
+    /// panel's below it, and a scroll or a press there isn't this view's (at 150%, an image's hidden part lay under the
+    /// video in the panel below, and both took the scrolls over the video).
+    func shows(_ event: NSEvent) -> Bool { visibleRect.contains(convert(event.locationInWindow, from: nil)) }
+
     /// The window's points in this view's (the app's zoom, AppZoom, makes them fewer or more).
     var pointsPerWindowPoint: CGFloat { abs(convert(NSSize(width: 1, height: 1), from: nil).width) }
 }
@@ -155,12 +161,14 @@ extension NSView {
 final class MediaEvents {
     private var monitor: Any?
 
-    /// Watches while `view` is in a window: call it from its viewDidMoveToWindow.
+    /// Watches while `view` is in a window: call it from its viewDidMoveToWindow. Not a zoomed click's moved press or
+    /// release (ZoomedClicks.isMoved): it's not where the pointer is, and may lie over another viewer.
     @MainActor func watch(_ view: NSView, _ mask: NSEvent.EventTypeMask, _ handle: @escaping (NSEvent) -> NSEvent?) {
         stop()
         guard view.window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak view] event in
-            guard let view, event.window === view.window, !view.isHiddenOrHasHiddenAncestor else { return event }
+            guard let view, event.window === view.window, !view.isHiddenOrHasHiddenAncestor, !ZoomedClicks.isMoved(event)
+            else { return event }
             return handle(event)
         }
     }

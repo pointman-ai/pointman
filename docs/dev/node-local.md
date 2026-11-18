@@ -1,6 +1,6 @@
 # Node-local: work on one machine doesn't go through core (MB-730, step 2 design)
 
-**Status:** design for review (loupe, then shipwright: it touches secrets). No code yet. **Rule:** core keeps the
+**Status:** item 1 (listener, attach, `node.state`) live since 58bd842c; item 2 (the vault cache) built, below. **Rule:** core keeps the
 record (posts, threads, tasks, permissions, the audit log); the node does the work it can do alone and tells core
 afterwards. Numbers are from step 1 (post 27606): a core call is ~205 ms on the wire, the listener 0.4 ms.
 
@@ -65,6 +65,30 @@ the call, as now. A hit takes ~0 ms.
 - **Failure modes:** corrupt entry → treated as a miss and deleted. Machine key changes (re-approved) → cache cleared.
   Disk full → no caching, uses go to core (a miss, not a second path).
 
+**As built (step 3, item 2):** node/src/vault_cache.rs and journal.rs; core's half in v1/secrets.py.
+- `GET /v1/node/vault/{name}` says `cacheable` (a vault item's version with no expiry; this route only gives plain grants).
+- Core's trigger `mb_vault_changed` (pg.py) NOTIFYs `mb_vault` with the workspace for an item revoked or changed, a
+  version made ready or gone, a seal or grant taken away; each node stream in that workspace gets a `vault` frame
+  (`VaultFrame`, stream.proto). There's no payload to trust: the frame stops every use of what's kept as the stream
+  reads it, and the node then asks `POST /v1/node/vault/sync {machine, held: [{name, secret, extension}]}`, which checks
+  each as a use now would (grant, extension installed, this machine's seal, newest version, still cacheable) and
+  answers `{stale: [{name, extension, secret, why: rotated | grant_removed | gone | not_cacheable | refused}]}`. The
+  node deletes those and uses the rest again. It asks on every connect too, and nothing kept is used after a restart
+  until it has.
+- A use from the cache is a `secret.used` record in `<state>/journal/pending.jsonl` (fsynced) before the value is
+  given; past 64 MB the use goes to core instead. `POST /v1/node/journal {machine, records}` (≤256) answers each key
+  `ok | dup | rejected{why}`; the node's token must be bound to `machine` strictly, `by` must be the extension the use
+  was for, installed on that machine (and its robot in the workspace for a named item), and the version the item's.
+  The grant isn't checked again, since the use was made while the node held it; core logs it in the item's log at the
+  node's time (never later than core's), with `vault_log.reported_at` = when core heard, and "after it was revoked"
+  when it was. Its `at` must fall within the hour after core last gave that version to that machine (5 minutes' clock
+  skew allowed), so a node can't date a use before a revoke it came after. Rejected records go to `rejected.jsonl` and
+  the node's log.
+- Core refusing the node's token empties the cache at once, with no offline minutes (shipwright's review [28970]): the
+  stream's handshake answered 401 or 403, a close with 4401 or 4403, a call made with the node's own token answered
+  401, or a 401 or 403 to the sync. A 403 to one item's fetch forgets only that item's seal.
+- `local.vault_offline_minutes` in agent.toml (0 to 60, default 10).
+
 ## 2. Same-machine files (share_file 4.0 s p50 / 12.7 s p95; the app's fetch 161 ms p50 + the download)
 
 **Today:** the agent's `share_file` → node hashes and uploads to core (S3, resumable) → core makes the asset and the
@@ -110,7 +134,8 @@ so `get_job(ljob_…)` resolves through core.
 
 **Today:** the app polls core for `/nodes`, `/machines`, `/status`, `/runs`, `/extensions`.
 **Local:** `node.state` (one reply) and `node.watch` (pushes changes) for this node only: stream connected to core,
-version, sessions and runs here, queue, extensions with state, health (the socket's `node.health`). Read-only, so nothing
+version, sessions and runs here, queue, extensions with state, health (the socket's `node.health`), and `awake`: what
+keeping this machine awake comes to now, a `KeepAwakeStatus` in proto JSON (MB-781, keep-awake.md). Read-only, so nothing
 to journal.
 - **Core still owns** every other machine's row, the aggregate, `fix_health` and anything that changes state.
 - **App:** this Mac's row comes from the local API when attached (and shows "core unreachable" truthfully), other rows

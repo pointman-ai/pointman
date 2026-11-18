@@ -699,6 +699,7 @@ async fn the_sdk_example_runs_here() {
 }
 
 /// A page's files over the stream: `get` → `file` frames, in parts, only from the pane's folder.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_page_serves_its_files_in_parts() {
     use base64::Engine;

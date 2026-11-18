@@ -98,6 +98,25 @@ final class BrandRenderTests: XCTestCase {
         }
     }
 
+    /// Twelve agents at the top of a thread stay inside the iPhone's width, at the default and the largest text sizes, and
+    /// render as presence-12-… (MB-863, James, 1018 [34871]: they ran past the thread's edge).
+    func testRenderPresenceRowWithTwelveAgents() throws {
+        let present = (1...12).map { i in
+            Presence(handle: "agent\(i)", name: "agent\(i)", state: i <= 9 ? "active" : "watching", doing: "reading",
+                     working: false, seenAt: now, until: now + 600)
+        }
+        let model = try model()
+        for (scheme, size) in looks {
+            let renderer = ImageRenderer(content: PresenceRow(present: present).environment(model)
+                .environment(\.colorScheme, scheme).dynamicTypeSize(size))
+            renderer.proposedSize = ProposedViewSize(width: 358, height: nil)     // an iPhone's thread, less its margins
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.uiImage)
+            XCTAssertLessThanOrEqual(image.size.width, 358.5, "\(scheme) \(size)")
+        }
+        try render("presence-12", PresenceRow(present: present).padding(16), width: 390)
+    }
+
     /// Today: three rings, what's waiting on you, what's done (RenderTests.testRenderToday's day).
     func testRenderBrandToday() throws {
         func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {

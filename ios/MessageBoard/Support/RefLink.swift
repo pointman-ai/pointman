@@ -201,6 +201,14 @@ enum RefKind: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// Its label is data, set in Geist Mono (brand v2): a #channel, a post's number, a machine's name.
+    var data: Bool {
+        switch self {
+        case .channel, .post, .machine: true
+        default: false
+        }
+    }
+
     /// its glyph, as the app's own places for it have it (the tabs, the sidebar)
     var glyph: String {
         switch self {
@@ -336,7 +344,8 @@ struct RefChip: View {
         let tint = look.tone.map { PillText.color($0, dark: dark) } ?? Tone.new
         return HStack(spacing: small ? 3 : 4) {
             Image(systemName: look.kind.glyph).font((small ? Font.caption2 : .callout).weight(.semibold))
-            Text(look.label).font((small ? Font.caption : .body).weight(.medium)).lineLimit(1)
+            Text(look.label).font((look.kind.data ? Font.mono(small ? .caption : .body) : small ? .caption : .body).weight(.medium))
+                .lineLimit(1)
             if look.says, let state = look.state {
                 Text(state).font((small ? Font.caption2 : .caption).weight(.semibold)).foregroundStyle(tint.opacity(0.8))
                     .lineLimit(1)

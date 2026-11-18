@@ -28,7 +28,7 @@ struct ProfilePictureSection: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(me.name).font(.title3.weight(.semibold))
                             RefLink(Ref.member(me.handle)) {             // your profile, as others see it (MB-660)
-                                Text("@\(me.handle)").font(.callout.monospaced()).foregroundStyle(Tone.new)
+                                Text("@\(me.handle)").font(.mono(.callout)).foregroundStyle(Tone.new)
                             }
                             .settingRef(SettingsItem.photo.id, Ref.member(me.handle))
                         }
@@ -128,4 +128,39 @@ enum ProfilePicture {
         CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         return CGImageDestinationFinalize(dest) ? out as Data : nil
     }
+}
+
+/// A face as brand v2 draws it (MB-800): a person round, in the highlight with their initials in the sky's colour; an
+/// agent (a robot, the Mac) a rounded square on the raised grey with a hairline, its handle's first two letters in
+/// Geist Mono. A picture fills the shape. No colour of its own: the shape says person or agent.
+struct AvatarFace: View {
+    let member: Member?
+    let size: CGFloat
+
+    private var agent: Bool { member.map { $0.isAgent || $0.isRobot || $0.handle == "mac" } ?? false }
+
+    var body: some View {
+        let shape = agent ? AnyShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)) : AnyShape(Circle())
+        shape.fill(agent ? AnyShapeStyle(Color.primary.opacity(0.1)) : AnyShapeStyle(Tone.highlight))
+            .overlay { if agent { shape.stroke(LookEdge(), lineWidth: 1) } }
+            .frame(width: size, height: size)
+            .overlay {
+                if let picture = member?.avatar {
+                    RemoteImage(file: picture, maxPixel: size * 3)
+                        .frame(width: size, height: size)
+                        .clipShape(shape)
+                } else if member?.handle == "mac" {
+                    Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(.primary)
+                } else if agent {
+                    Text(Self.letters(member)).font(.mono(size: size * 0.36, weight: .medium)).foregroundStyle(.primary)
+                } else {
+                    Text(member?.initials ?? "?").font(.sans(size: size * 0.38, weight: .semibold))
+                        .foregroundStyle(SkyEdge.topEdge)
+                }
+            }
+    }
+
+    /// an agent's two letters: its handle's first two, lower case ("sh" for shipwright)
+    static func letters(_ member: Member?) -> String { member.map { String($0.handle.prefix(2)).lowercased() } ?? "?" }
 }

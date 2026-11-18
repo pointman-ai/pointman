@@ -14,7 +14,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -194,12 +194,87 @@ def caller(request: Request, response: Response, credentials: HTTPAuthorizationC
     # what's left, so a client can slow down before it's refused (per token: the burst, refilled at the rate)
     response.headers["RateLimit-Limit"] = str(int(burst))
     response.headers["RateLimit-Remaining"] = str(left(("token", p.token_id)))
+    if (said := request.headers.get("pointman-reads-as")) is not None:
+        p = reads_as_owner(request, c, p, said)
     return p
 
 
+# what a node reads as its machine's owner (`Pointman-Reads-As: owner`; PT-6, James in thread 4555 [28663]): their
+# Needs you, records and events, DMs among them, for `pm`'s view, with no card. By the matched route's name: the typed
+# calls', and the plain routes' they answer through
+OWNER_READS = frozenset({"list_needs_you", "my_records", "list_events", "NeedsYouService.ListNeedsYou",
+                         "NeedsYouService.ListNeedRecords", "EventService.ListEvents"})
+
+
+def reads_as_owner(request: Request, c: sqlite3.Connection, p, said: str):
+    """A node's GET of one of OWNER_READS, as the owner of the machine its token is bound to (approvals.person_for's:
+    one of the workspace's owners), in that machine's workspace. Kind `read`, as a read card's token is, so it only
+    reads and never reaches MCP; the node's token_id, so the rate limit stays the node's. The owner isn't stamped seen
+    (principal_for_token stamped the node); the audit keeps the machine's first read of each kind an hour
+    (owner_read_kept).
+    Anything else with the header is refused."""
+    from .. import approvals, node_binding
+
+    def no(why: str) -> ApiError:
+        return ApiError(403, "forbidden", f"Pointman-Reads-As: {why}")
+
+    if said.strip().lower() != "owner":
+        raise ApiError(400, "invalid_request", "Pointman-Reads-As: the only one is `owner`")
+    if not node_binding.is_node(p):
+        raise no("only a node's token reads as its machine's owner")
+    if request.method != "GET":
+        raise no("reading as the owner only reads (GET)")
+    if getattr(request.scope.get("route"), "name", None) not in OWNER_READS:
+        raise no("a node reads only its owner's Needs you, records and events")
+    if (machine := node_binding.machine_of(c, p.token_id)) is None:
+        raise no("this node's token speaks for no machine yet")
+    ws = node_binding.workspace_of_machine(c, machine)
+    if route_workspace(c, request) != ws:
+        raise no(f"{machine}'s node reads as its owner in {machine}'s workspace only")
+    try:
+        owner = approvals.person_for(c, ws, machine, None)
+    except approvals.Refused:
+        raise no(f"{machine} has no owner core knows") from None
+    m = board.member(c, owner)
+    owner_read_kept(c, p, ws, machine, m["handle"], request.scope["route"].name)
+    return replace(p, name=f"{machine}'s node, reading as its owner", role="member", member_id=owner,
+                   handle=m["handle"], kind=m["kind"], member_name=m["name"], token_kind="read", reads_for=machine)
+
+
+# what each of OWNER_READS reads, in the audit's words
+OWNER_READ = {"list_needs_you": "Needs you", "NeedsYouService.ListNeedsYou": "Needs you", "my_records": "records",
+              "NeedsYouService.ListNeedRecords": "records", "list_events": "events", "EventService.ListEvents": "events"}
+
+
+def owner_read_kept(c: sqlite3.Connection, p, ws: int, machine: str, owner: str, route: str) -> None:
+    """A node's reads as its owner in the audit (PT-16; shipwright, thread 4555 [28684]): so the owner sees when, and
+    from which machine, their Needs you and DMs were read. One row a clock hour for each machine's node and each of
+    what it reads (Needs you, records, events: at most 3, so the hour's DMs are never hidden behind its Needs you), at
+    its first such read, as `pm` reads every few seconds: by the node, `node.read_as_owner` on the owner, with the
+    machine and what it read (its `detail`, the same text each time, so the hour's row is found by it)."""
+    from .. import audit
+
+    detail = {"machine": machine, "read": OWNER_READ[route]}
+    hour = core_db.now() // 3600 * 3600
+    if c.execute("""SELECT 1 FROM audit WHERE target = ? AND action = 'node.read_as_owner' AND token_id = ?
+                    AND detail = ? AND at >= ? LIMIT 1""",
+                 (f"@{owner}", p.token_id, core_db.dumps(detail), hour)).fetchone() is None:
+        audit.by(c, p, "node.read_as_owner", f"@{owner}", detail, workspace_id=ws)
+
+
+def route_workspace(c: sqlite3.Connection, request: Request) -> int | None:
+    """The workspace a route's path names: a plain route's {ws}, a typed one's {workspace.id} (its id, or its slug)."""
+    given = str(request.path_params.get("ws") or request.path_params.get("workspace__id") or "")
+    prefix, _, number = given.partition("_")
+    if prefix == "ws" and number.isascii() and number.isdigit() and len(number) <= 18:
+        return int(number)
+    row = c.execute("SELECT id FROM workspaces WHERE slug = ?", (given.lower(),)).fetchone()
+    return row[0] if row else None
+
+
 def person(p=Depends(caller)):
-    """Routes for a person, through an app they're signed in on."""
-    if p.token_kind != "app":
+    """Routes for a person, through an app they're signed in on (or a node reading as its machine's owner: caller)."""
+    if p.token_kind != "app" and not p.reads_for:
         raise ApiError(403, "forbidden", "this needs an app signed in as a person")
     return p
 

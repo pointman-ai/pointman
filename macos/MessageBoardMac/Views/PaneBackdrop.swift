@@ -46,9 +46,36 @@ extension View {
 extension View {
     /// A row of a list with a selection: tagged `tag`, and picked out while it's the one `selection` holds. With `again`,
     /// a click on it while it's picked runs that; with `click`, every click on it does, in place of the list's (RowClick).
-    func themedRow<T: Hashable>(_ tag: T, selection: T?, again: (() -> Void)? = nil, click: (() -> Void)? = nil) -> some View {
-        self.tag(tag).listRowBackground(PickedRowBackground(picked: tag == selection,
+    /// `lit`: a Needs you row, in red; `asked`: an Asked of you row, in orange (MB-849).
+    func themedRow<T: Hashable>(_ tag: T, selection: T?, lit: Bool = false, asked: Bool = false, again: (() -> Void)? = nil,
+                                click: (() -> Void)? = nil) -> some View {
+        self.tag(tag).listRowBackground(PickedRowBackground(picked: tag == selection, lit: lit, asked: asked,
                                                             clicks: click.map { RowClick(.any, $0) } ?? again.map { RowClick(.picked, $0) }))
+    }
+}
+
+extension View {
+    /// The sidebar's or the thread list's own mark of the keys (MB-736): the same stroke a panel has, while `part` has them.
+    /// An opacity, not a view that comes and goes: no layout on a move.
+    func keysEdge(_ part: WindowPart) -> some View { modifier(KeysEdge(part: part)) }
+}
+
+struct KeysEdge: ViewModifier {
+    @Environment(Navigator.self) private var nav
+    let part: WindowPart
+    /// What each part's edge shows now (the keys-smoke reads it).
+    @MainActor static var drawn: [WindowPart: Bool] = [:]
+
+    func body(content: Content) -> some View {
+        let has = nav.keysIn == part
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(.tint, lineWidth: 1.5)  // the chrome (MB-803)
+                    .opacity(has ? 1 : 0)
+                    .padding(2)
+                    .allowsHitTesting(false)
+            }
+            .onChange(of: has, initial: true) { _, now in Self.drawn[part] = now }
     }
 }
 
@@ -59,6 +86,10 @@ extension EnvironmentValues {
 
 private struct PickedRowBackground: View {
     let picked: Bool
+    /// a Needs you row: lit (NeedsYouLit) while it isn't picked
+    var lit = false
+    /// an Asked of you row (MB-849): its orange (AskedLit) while it isn't picked
+    var asked = false
     var clicks: RowClick?
     @Environment(\.listHasKeys) private var keys
     @Environment(\.appearsActive) private var appearsActive
@@ -71,6 +102,10 @@ private struct PickedRowBackground: View {
         let inFront = appearsActive && windowInFront
         RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .fill(picked ? (keys && inFront ? Tone.new : Tone.highlight).opacity(inFront ? Fill.chip : Fill.chip / 2) : .clear)
+            .background {
+                if lit && !picked { NeedsYouLit(radius: Radius.control).padding(.vertical, 2) }
+                else if asked && !picked { AskedLit(radius: Radius.control).padding(.vertical, 2) }
+            }
             .padding(.horizontal, 10)            // where AppKit drew its own
             .background(SystemSelectionOff())
             .background { if let clicks { clicks } }

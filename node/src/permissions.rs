@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -116,6 +117,7 @@ pub fn read(path: &Path) -> Result<Map<String, Value>, String> {
 
 /// The file written whole: to a new file beside it, then renamed over it (through a symlink, to where it
 /// points), keeping its mode; 0600 when it's new. Two-space indents, as Claude Code writes it.
+#[cfg(unix)]
 pub fn write(path: &Path, settings: &Map<String, Value>) -> Result<(), String> {
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = real.parent().ok_or_else(|| format!("{} has no folder", real.display()))?;
@@ -142,6 +144,12 @@ pub fn write(path: &Path, settings: &Map<String, Value>) -> Result<(), String> {
         return Err(format!("writing {}: {e}", real.display()));
     }
     Ok(())
+}
+
+/// Windows: the file keeps its mode, 0600 when new, and owner-only files aren't there yet (MB-361).
+#[cfg(windows)]
+pub fn write(path: &Path, _settings: &Map<String, Value>) -> Result<(), String> {
+    Err(crate::compat::not_yet(&format!("writing {} owner-only", path.display())).to_string())
 }
 
 /// The list's rules, if it's there.
@@ -216,6 +224,7 @@ pub fn lists(path: &Path) -> Result<Map<String, Value>, String> {
 // ------------------------------------------------------------------------------- the record
 
 /// One line appended to the node's permissions log (owner-only JSON lines): what changed, and who said so.
+#[cfg(unix)]
 pub fn log(file: &Path, entry: Value) {
     let mut entry = entry;
     entry["at"] =
@@ -229,6 +238,12 @@ pub fn log(file: &Path, entry: Value) {
     if let Err(e) = wrote {
         warn!("couldn't log a permission change in {}: {e}", file.display());
     }
+}
+
+/// Windows: the log is owner-only, which isn't there yet (MB-361), so nothing is logged.
+#[cfg(windows)]
+pub fn log(file: &Path, _entry: Value) {
+    warn!("couldn't log a permission change in {}: {}", file.display(), crate::compat::not_yet("owner-only files"));
 }
 
 /// The log beside the node's socket (~/.local/state/message-board/permissions.log).
@@ -262,6 +277,7 @@ impl Used {
         self.seen.get(request)
     }
 
+    #[cfg(unix)]
     fn mark(&mut self, request: &str, list: &str, rule: &str) -> Result<(), String> {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -278,6 +294,12 @@ impl Used {
             .map_err(|e| format!("{}: {e}", self.file.display()))?;
         self.seen.insert(request.to_string(), (list.to_string(), rule.to_string()));
         Ok(())
+    }
+
+    /// Windows: the record is owner-only, which isn't there yet (MB-361).
+    #[cfg(windows)]
+    fn mark(&mut self, _request: &str, _list: &str, _rule: &str) -> Result<(), String> {
+        Err(crate::compat::not_yet(&format!("writing {} owner-only", self.file.display())).to_string())
     }
 }
 
@@ -453,6 +475,7 @@ mod tests {
         d
     }
 
+    #[cfg(unix)]
     #[test]
     fn adds_keeping_everything_else() {
         let d = tmp("keep");
@@ -470,6 +493,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o644);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_new_auto_mode_list_keeps_the_defaults() {
         let d = tmp("auto");
@@ -482,6 +506,7 @@ mod tests {
         assert!(add(&f, "autoMode.allow", "$defaults").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn writes_through_a_symlink() {
         let d = tmp("link");
@@ -688,7 +713,7 @@ mod tests {
         // a device that isn't pinned here
         let (other, odev) = device(9);
         let out = f.perms.perform(&job(40, sign(&other, &odev.fingerprint, &payload(&n(40))), |_| {})).await;
-        assert!(out.message.contains("hasn't joined"), "{}", out.message);
+        assert!(out.message.contains("isn't in"), "{}", out.message);
         // a signature that isn't the device's, and a nonce used before
         let mut forged = sign(&f.sk, &f.fp, &payload(&n(50)));
         forged["signature"] = json!("AAAA");
@@ -757,7 +782,7 @@ mod tests {
             created_by: None,
         };
         let out = f.perms.perform(&cmd).await;
-        assert!(out.status == "failed" && out.message.contains("hasn't joined"), "{}", out.message);
+        assert!(out.status == "failed" && out.message.contains("isn't in"), "{}", out.message);
         let done = PermissionAddResult {
             added: Some(true),
             device: Some("1A2B-3C4D-5E6F-7A8B".into()),

@@ -8,6 +8,9 @@
 //! MB_NODE_REAL_CLAUDE=1 cargo test --test sessions real_claude -- --ignored --nocapture
 //! ```
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::io::Write as _;
@@ -645,7 +648,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(
         mcp["mcpServers"]["pointman-agent-channel"],
         json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"),
-               "args": ["channel", "--name", "pointman-agent-channel"],
+               "args": ["channel", "--name", "pointman-agent-channel", "--socket", sock],
                "env": {"POINTMAN_BOARD_URL": core.url(), "POINTMAN_BOARD_TOKEN": "scout-tok-0123456789"}})
     );
     let text = says(&scout, "standin: channels loaded: server:pointman-agent-channel").await;
@@ -817,6 +820,95 @@ async fn core_wakes_resident_agents_through_the_node() {
     ] {
         assert!(!log.contains(secret), "{secret:?} is in the node's log:\n{log}");
     }
+}
+
+/// A session whose shell's startup waits for input never starts its program: an rc file's question nobody here
+/// answers (oh-my-zsh's 13-day "Would you like to update? [Y/n]", MB-801). Past `--session-start-secs` (60 s; 3 here,
+/// after the wake's answer at `--session-settle-ms`) the node puts the session away, and its run fails saying what
+/// the terminal showed, instead of reading as starting for good. The stand-in plays claude; it never runs.
+#[tokio::test]
+async fn a_shell_that_waits_at_startup_fails_its_run_saying_why() {
+    let dir = Scratch::new("stuckrc");
+    let standin = standin(&dir);
+    let base = dir.0.canonicalize().unwrap();
+    let scout = base.join("agents/scout");
+    std::fs::create_dir_all(&scout).unwrap();
+    let claude_json = base.join("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+    std::fs::create_dir_all(base.join("tokens")).unwrap();
+    std::fs::write(base.join("tokens/scout.token"), "scout-tok-0123456789\n").unwrap();
+    // a login shell whose startup asks first, then runs its -c line as sh would
+    let shell = base.join("bin/askingsh");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nprintf '[oh-my-zsh] Would you like to update? [Y/n] '\nread answer\nexec /bin/sh \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut core = Mock::start(Opts::default()).await;
+    let s = |p: &Path| p.to_string_lossy().to_string();
+    let (sb, cj, ad, sh) = (s(&standin), s(&claude_json), s(&base.join("tokens")), s(&shell));
+    let af = s(&base.join("node-allow.toml"));
+    let extra = [
+        "--kinds",
+        "node_ping,agent.wake,agent.prompt,agent.stop",
+        "--machine",
+        "studio",
+        "--claude-bin",
+        sb.as_str(),
+        "--claude-json",
+        cj.as_str(),
+        "--agents-dir",
+        ad.as_str(),
+        "--allow-file",
+        af.as_str(),
+        "--wake-poll-ms",
+        "150",
+        "--shell",
+        sh.as_str(),
+        "--session-settle-ms",
+        "1000",
+        "--session-start-secs",
+        "3",
+    ];
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let sock = node.socket.clone();
+
+    let t = Instant::now();
+    let wake = json!({"run_id": 130, "handle": "scout", "thread": 42, "folder": scout, "client": "claude",
+                      "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
+                      "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"}, "prompt": "You are @scout"});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 30, "kind": "agent.wake", "params": wake, "machine": "studio"})))
+        .unwrap();
+    // the wake is taken (its session reads as starting once the settle is over), and the run is the node's
+    let r = patched(&mut core, "/v1/node/requests/30").await;
+    assert_eq!(r["status"], "done", "{r}");
+    let run = patched(&mut core, "/v1/node/runs/130").await;
+    println!("run ended {:.2} s after the wake: {run}", t.elapsed().as_secs_f64());
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(
+        run["error"],
+        "@scout's shell didn't start its program within 3 s; its terminal shows \"[oh-my-zsh] Would you like to update? [Y/n]\"",
+    );
+    assert!(t.elapsed() >= Duration::from_millis(2900), "failed before its bound: {:.2} s", t.elapsed().as_secs_f64());
+    // put away: its keeper's gone, its program never ran, and no launch file is left
+    wait_state(&sock, "scout", &["exited", "missing"], 10).await;
+    for _ in 0..50 {
+        if keepers(&dir).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(keepers(&dir).is_empty(), "its keeper is still there");
+    assert_eq!(said(&scout), "", "the stand-in ran");
+    let left: Vec<_> = std::fs::read_dir(node.socket.parent().unwrap().join("launch"))
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "launch files left: {left:?}");
+    log_says(&node, "its shell didn't start its program within 3 s").await;
 }
 
 /// Restarting agents' sessions when each is next idle (`pointman agents restart`, restarts.rs; James, thread 7940

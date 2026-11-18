@@ -152,7 +152,8 @@ put while each release replaces the last:
 
 **Updating itself** (MB-548; `Support/MacUpdates.swift` does the steps, `App/MacUpdater.swift` decides when,
 `Views/UpdatePrompt.swift` asks): a minute after launch and every four hours while `app.mac.updates` is on for that
-Mac, and whenever Pointman › Check for Updates… (⌃⌘U) asks.
+Mac (ten minutes after a check that failed: offline at wake, or GitHub's 403), and whenever Pointman › Check for
+Updates… (⌃⌘U) asks.
 1. GitHub's list of the releases above: the newest `mac-` one is newer when its build number (CFBundleVersion) is.
 2. Its DMG goes to ~/Library/Caches/ai.aurelio.messageboard.mac/Updates, is checked against the `.sha256` published
    beside it, mounted where Finder doesn't show it, and the app copied out.
@@ -161,8 +162,10 @@ Mac, and whenever Pointman › Check for Updates… (⌃⌘U) asks.
    assessment (`spctl`). At quit after Later, the signature and team only: Gatekeeper passed it when it was fetched.
 4. One prompt, once no key has been pressed for 30 s and no reply is half typed: Return restarts into it, Esc (Later)
    swaps it in when Pointman quits. The swap is one rename (`renamex_np`'s RENAME_SWAP) with the running app's bundle,
-   if that's still the build running. The new one opens once the old has quit, and its launch registers This Mac's
-   node again for the new build (`ThisMacNode.heal`, MB-557).
+   if that's still the build running. The prompt closes before the app quits (AppKit ignores terminate while a sheet
+   is up, MB-775); one still running 10 s after says the new build is installed (read from disk), and its Restart
+   Pointman (Return) closes it and quits again, even if the new one can't be opened. The new one opens once the old
+   has quit, and its launch registers This Mac's node again for the new build (`ThisMacNode.heal`, MB-557).
 
 A step that fails leaves the running app as it is, and says why. Only the download's build updates itself: one made
 on a Mac (Xcode's, keys-smoke, an install script's) is signed by another team or ad hoc, and the download's in its

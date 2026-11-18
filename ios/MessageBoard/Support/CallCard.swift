@@ -180,13 +180,15 @@ enum CallWords {
         return "Sharing: " + (each.count == 1 ? last : each.dropLast().joined(separator: ", ") + " and " + last)
     }
 
-    /// why it ended, as the card says it
+    /// why it ended, as the card says it: its machine by name, so a call that died with it says which (VOICE-48:
+    /// James's calls while mac-m4 slept said only "its machine stopped")
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
-        switch call.endReason {
+        let machine = call.machine ?? "its machine"
+        return switch call.endReason {
         case "ended": call.endedBy.map { $0 == model?.me?.handle ? "ended by you" : "ended by \(name($0, model: model))" } ?? "ended"
         case "empty": call.personJoined ? "everyone left" : "nobody joined"     // an agent's call nobody came to (VOICE-25)
-        case "error": call.joined.isEmpty ? "couldn't start" : "stopped: its machine couldn't keep it"
-        case "shutdown": "its machine stopped"
+        case "error": call.joined.isEmpty ? "couldn't start on \(machine)" : "stopped: \(machine) couldn't keep it"
+        case "shutdown": "\(machine) went offline"
         default: "ended"
         }
     }
@@ -344,7 +346,7 @@ struct CallBar: View {
                             LiveDot(live: call.phase == .live)
                             Text(title(call)).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Spacer(minLength: Space.xs)
-                            Text(call.length(now: context.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(call.length(now: context.date)).font(.mono(.caption)).foregroundStyle(.secondary)
                         }
                     }
                     Text(call.phase == .starting ? "Starting…" : CallWords.speaking(call, calls.speaking, model: model))

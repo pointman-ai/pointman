@@ -45,7 +45,7 @@ struct MachinePermissionsList: View {
                         }
                         ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in
                             Text(PermissionListNames.shown(rule))
-                                .font(rule == "$defaults" ? .callout : .callout.monospaced())
+                                .font(rule == "$defaults" ? .callout : .mono(.callout))
                                 .foregroundStyle(rule == "$defaults" ? .secondary : .primary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)

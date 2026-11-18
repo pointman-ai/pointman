@@ -2,6 +2,9 @@
 //! when it connects and when core says they changed (a `config` frame), and sends what's saved in the
 //! file. HOME and XDG_CONFIG_HOME are a scratch folder, never anyone's real settings.
 
+// Unix only for now: these drive the node through its Unix socket, signals and sh stand-ins (MB-359).
+#![cfg(unix)]
+
 mod mock;
 
 use std::sync::{Arc, Mutex};
@@ -181,10 +184,7 @@ fn extension_settings_from_the_command_line() {
     // a path at any level (James, thread 5827 [6731]): `node` is this machine's; one nothing is under says so
     assert_eq!(
         ok(&["list", "node"]),
-        format!(
-            "node.keep_awake = false  (default)\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n{}",
-            ok(&["list", "node.extensions"])
-        ),
+        format!("{NODE_DEFAULTS}{}", ok(&["list", "node.extensions"])),
         "node.toml's, then the extensions'"
     );
     let (code, out, err) = pointman(&["list", "node.extensions.demo.mo"], None);
@@ -334,12 +334,7 @@ fn config_list_shows_every_setting_yours_or_its_default() {
     let panes = "app.panes.agents = true  (default)\napp.panes.bar = \"hover\"  (default)\napp.panes.blocked = [\"loupe\", \"scene\"]\n";
     assert!(all.contains(panes), "{all}");
     assert!(all.contains("\napp.keys.new.thread = [\"cmd+n\"]  (default)\n"), "keys/keys.toml's too: {all}");
-    assert!(
-        all.ends_with(
-            "\nnode.keep_awake = false  (default)\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n"
-        ),
-        "{all}"
-    );
+    assert!(all.ends_with(&format!("\n{NODE_DEFAULTS}")), "{all}");
     let only = ok(&["list", "panes"]);
     assert!(only.starts_with(panes) && !only.contains("app.keys") && !only.contains("node."), "app. left off: {only}");
     // --docs: what each does and takes above it, and its default when yours isn't it
@@ -376,7 +371,7 @@ fn config_list_shows_every_setting_yours_or_its_default() {
     let (code, _, err) = pointman(&["list", "--on", "nope"], None);
     assert!(code != 0 && err.contains("there's no group or device called \"nope\""), "{err}");
     let asked = paths().len();
-    let (code, _, err) = pointman(&["list", "--on", "mobile", "node.keep_awake"], None);
+    let (code, _, err) = pointman(&["list", "--on", "mobile", "node.keep_awake.mode"], None);
     assert!(code != 0 && err.contains("--on is for your app settings"), "{err}");
     let (code, _, err) = pointman(&["list", "--default", "--on", "mobile"], None);
     assert!(code != 0 && err.contains("takes no --on"), "{err}");
@@ -698,8 +693,8 @@ fn config_edit_with_your_token_calls_config_service() {
     );
 }
 
-/// `pointman config set|unset node.keep_awake` (MB-577): this machine's node.toml, written without core, which the
-/// node looks at every 2 s. HOME and XDG_CONFIG_HOME are the scratch folder.
+/// `pointman config set|unset node.keep_awake.*` (MB-577, MB-781): this machine's node.toml, written without core,
+/// which the node looks at every 2 s. HOME and XDG_CONFIG_HOME are the scratch folder.
 #[test]
 fn keep_awake_from_the_command_line() {
     let dir = Scratch::new("awakecli");
@@ -726,59 +721,396 @@ fn keep_awake_from_the_command_line() {
     };
     let file = dir.path("xdg/pointman/node.toml");
 
-    assert_eq!(ok(&["list", "node.keep_awake"]), "node.keep_awake = false  (default)\n", "no file: off");
-    assert_eq!(ok(&["set", "node.keep_awake", "on"]), "node.keep_awake = true\n");
+    assert_eq!(ok(&["list", "node.keep_awake.mode"]), "node.keep_awake.mode = \"off\"  (default)\n", "no file: off");
+    assert_eq!(ok(&["set", "node.keep_awake.mode", "Working"]), "node.keep_awake.mode = \"working\"\n");
     let text = std::fs::read_to_string(&file).unwrap();
-    assert!(text.contains("\nkeep_awake = true\n"), "{text}");
-    assert_eq!(
-        ok(&["list", "node"]),
-        "node.keep_awake = true\nnode.disk_warn_gb = 50  (default)\nnode.disk_fail_gb = 20  (default)\n",
-        "no extensions here"
-    );
-    let docs = ok(&["list", "--docs", "node.keep_awake"]);
+    assert!(text.contains("\n[keep_awake]\n") && text.contains("\nmode = \"working\"\n"), "{text}");
+    let under = ok(&["list", "node.keep_awake"]);
     assert!(
-        docs.starts_with("# Keep this Mac from sleeping")
-            && docs.contains("#   takes:   true or false\n#   default: false\nnode.keep_awake = true\n"),
+        under.starts_with("node.keep_awake.mode = \"working\"\nnode.keep_awake.linger = \"10m\"  (default)\n")
+            && under.ends_with("node.keep_awake.session.why  (not set)\n")
+            && !under.contains("disk"),
+        "a table lists its keys: {under}"
+    );
+    let docs = ok(&["list", "--docs", "node.keep_awake.mode"]);
+    assert!(
+        docs.starts_with("# When to keep this machine awake: off (the system decides)")
+            && docs.ends_with(
+                "#   takes:   off | working | always | schedule\n#   default: \"off\"\nnode.keep_awake.mode = \"working\"\n\n"
+            ),
         "{docs}"
     );
-    assert_eq!(ok(&["list", "--default", "node.keep_awake"]), "node.keep_awake = false\n");
-    assert!(ok(&["list", "--default"]).contains("\nnode.keep_awake = false\n"), "every key's default has it");
+    assert_eq!(ok(&["list", "--default", "node.keep_awake.mode"]), "node.keep_awake.mode = \"off\"\n");
+    assert!(ok(&["list", "--default"]).contains("\nnode.keep_awake.mode = \"off\"\n"), "every key's default has it");
 
-    let (code, _, err) = pointman(&["set", "node.keep_awake", "maybe"]);
-    assert!(code != 0 && err.contains("node.keep_awake takes true or false"), "{err}");
-    let (code, _, err) = pointman(&["set", "node.keep_awake", "true", "--on", "mobile"]);
+    let (code, _, err) = pointman(&["set", "node.keep_awake.mode", "maybe"]);
+    assert!(code != 0 && err.contains("node.keep_awake.mode takes off, working, always or schedule"), "{err}");
+    let (code, _, err) = pointman(&["set", "node.keep_awake", "true"]);
+    assert!(code != 0 && err.contains("is the old form") && err.contains("mode = \"always\""), "the old way: {err}");
+    let (code, _, err) = pointman(&["set", "node.keep_awake.mode", "always", "--on", "mobile"]);
     assert!(code != 0 && err.contains("unexpected argument '--on'"), "--on is for your app settings: {err}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "a refused set leaves the file");
 
-    assert_eq!(ok(&["unset", "node.keep_awake"]), "node.keep_awake = false (the default)\n");
-    assert!(std::fs::read_to_string(&file).unwrap().contains("\n# keep_awake = false\n"));
-    assert_eq!(ok(&["list", "node.keep_awake"]), "node.keep_awake = false  (default)\n");
+    // every leaf of it, and a session that goes whole
+    for (k, v, shown) in [
+        ("linger", "1h30m", "\"1h30m\""),
+        ("on_battery", "yes", "true"),
+        ("stop_below_percent", "35", "35"),
+        ("display", "true", "true"),
+        ("session.awake", "true", "true"),
+        ("session.until", "2026-11-01T09:00:00Z", "2026-11-01T09:00:00Z"),
+        ("session.by", "@james", "\"james\""),
+        ("session.why", "rendering", "\"rendering\""),
+    ] {
+        assert_eq!(ok(&["set", &format!("node.keep_awake.{k}"), v]), format!("node.keep_awake.{k} = {shown}\n"));
+    }
+    let windows =
+        ok(&["set", "node.keep_awake.windows", r#"[{ days = ["mon", "fri"], from = "08:00", to = "23:00" }]"#]);
+    assert!(windows.starts_with("node.keep_awake.windows = [") && windows.contains("\"08:00\""), "{windows}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("\n[[keep_awake.windows]]\ndays = [\"mon\", \"fri\"]\nfrom = \"08:00\"\nto = \"23:00\"\n"),
+        "{text}"
+    );
+    assert!(text.contains("\n[keep_awake.session]\n"), "{text}");
+    assert_eq!(ok(&["unset", "node.keep_awake.session"]), "node.keep_awake.session: unset\n");
+    assert!(ok(&["list", "node.keep_awake.session"]).lines().all(|l| l.ends_with("(not set)")), "gone whole");
+    let (code, _, err) = pointman(&["set", "node.keep_awake.session.until", "2026-11-01T09:00:00Z"]);
+    assert!(code != 0 && err.contains("session.awake true"), "awake first: {err}");
+
+    assert_eq!(ok(&["unset", "node.keep_awake.mode"]), "node.keep_awake.mode = off (the default)\n");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\n# mode = \"off\"\n"));
+    assert_eq!(ok(&["list", "node.keep_awake.mode"]), "node.keep_awake.mode = \"off\"  (default)\n");
 
     // it's a line in node.toml, which edit doesn't open
-    let (code, _, err) = pointman(&["edit", "node.keep_awake"]);
-    assert!(code != 0 && err.contains("`pointman config set node.keep_awake true`"), "{err}");
+    let (code, _, err) = pointman(&["edit", "node.keep_awake.mode"]);
+    assert!(code != 0 && err.contains("`pointman config set node.keep_awake.mode schedule`"), "{err}");
 
     // the disk's lines (MB-746): set beside keep_awake, which stays
     assert_eq!(ok(&["set", "node.disk_warn_gb", "5000"]), "node.disk_warn_gb = 5000\n");
-    assert_eq!(ok(&["set", "node.keep_awake", "true"]), "node.keep_awake = true\n");
+    assert_eq!(ok(&["set", "node.keep_awake.mode", "always"]), "node.keep_awake.mode = \"always\"\n");
     assert_eq!(ok(&["set", "node.disk_fail_gb", "7.5"]), "node.disk_fail_gb = 7.5\n");
-    assert_eq!(
-        ok(&["list", "node"]),
-        "node.keep_awake = true\nnode.disk_warn_gb = 5000\nnode.disk_fail_gb = 7.5\n",
-        "each kept"
+    let all = ok(&["list", "node"]);
+    assert!(
+        all.starts_with("node.disk_warn_gb = 5000\nnode.disk_fail_gb = 7.5\nnode.keep_awake.mode = \"always\"\n"),
+        "each kept: {all}"
     );
     let json: serde_json::Value = serde_json::from_str(&ok(&["list", "--json", "node.disk_warn_gb"])).unwrap();
     assert_eq!(json, serde_json::json!({"node.disk_warn_gb": 5000}));
+    let json: serde_json::Value = serde_json::from_str(&ok(&["list", "--json", "node.keep_awake.mode"])).unwrap();
+    assert_eq!(json, serde_json::json!({"node.keep_awake.mode": "always"}));
     let (code, _, err) = pointman(&["set", "node.disk_warn_gb", "lots"]);
     assert!(code != 0 && err.contains("node.disk_warn_gb takes GB"), "{err}");
     assert_eq!(ok(&["unset", "node.disk_warn_gb"]), "node.disk_warn_gb = 50 (the default)\n");
     assert_eq!(ok(&["list", "node.disk_warn_gb"]), "node.disk_warn_gb = 50  (default)\n");
-    assert_eq!(ok(&["list", "node.keep_awake"]), "node.keep_awake = true\n", "unsetting one keeps the rest");
+    assert_eq!(
+        ok(&["list", "node.keep_awake.mode"]),
+        "node.keep_awake.mode = \"always\"\n",
+        "unsetting one keeps the rest"
+    );
     let (code, _, err) = pointman(&["edit", "node.disk_fail_gb"]);
     assert!(code != 0 && err.contains("`pointman config set node.disk_fail_gb 20`"), "{err}");
 
-    // a typo in the file is said, not read as off
+    // a typo in the file is said, not read as off; so is the old bool, with its new form
     std::fs::write(&file, "keep_awak = true\n").unwrap();
-    let (code, _, err) = pointman(&["list", "node.keep_awake"]);
+    let (code, _, err) = pointman(&["list", "node.keep_awake.mode"]);
     assert!(code != 0 && err.contains("unknown field `keep_awak`"), "{err}");
+    std::fs::write(&file, "keep_awake = true\n").unwrap();
+    let (code, _, err) = pointman(&["list", "node.keep_awake.mode"]);
+    assert!(code != 0 && err.contains("keep_awake = true is the old form"), "{err}");
 }
+
+/// `pointman config list node.*` from NodeSettings (MB-780, MB-781): each key, its notes, takes and default, as
+/// the proto has them; the disk's two as they were before (origin/main's hand-written KEYS), keep_awake's table after.
+#[test]
+fn node_toml_lists_node_settings() {
+    let dir = Scratch::new("nodelist");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    let ok = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .arg("config")
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"))
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        assert!(out.status.success(), "pointman config {args:?}: {}{}", text(&out.stdout), text(&out.stderr));
+        text(&out.stdout)
+    };
+    assert_eq!(ok(&["list", "node"]), NODE_DEFAULTS);
+    assert_eq!(ok(&["list", "--docs", "node"]), DOCS);
+    assert_eq!(ok(&["list", "--default", "node"]), DEFAULT_LIST);
+    assert_eq!(ok(&["list", "--default", "--docs", "node"]), DEFAULT_DOCS);
+    ok(&["set", "node.keep_awake.mode", "working"]);
+    ok(&["set", "node.disk_warn_gb", "5000"]);
+    assert_eq!(ok(&["list", "node"]), LIST_SET);
+    assert_eq!(ok(&["list", "--docs", "node"]), DOCS_SET);
+}
+
+const NODE_DEFAULTS: &str = r#"node.disk_warn_gb = 50  (default)
+node.disk_fail_gb = 20  (default)
+node.keep_awake.mode = "off"  (default)
+node.keep_awake.linger = "10m"  (default)
+node.keep_awake.windows = []  (default)
+node.keep_awake.on_battery = false  (default)
+node.keep_awake.stop_below_percent = 20  (default)
+node.keep_awake.display = false  (default)
+node.keep_awake.session.awake  (not set)
+node.keep_awake.session.until  (not set)
+node.keep_awake.session.by  (not set)
+node.keep_awake.session.why  (not set)
+"#;
+
+const DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
+# person, which names the folders that grew most (node health's `disk`). It
+# clears 2 GB over it.
+#
+#   takes:   a number
+node.disk_warn_gb = 50  (default)
+
+# Under this much room left on home's disk, node health's `disk` part fails.
+#
+#   takes:   a number
+node.disk_fail_gb = 20  (default)
+
+# When to keep this machine awake: off (the system decides), working (while an
+# agent run, an extension job or a call goes here, and `linger` after; a
+# terminal counts for `linger` after its last input or output), always (while
+# the node runs), or schedule (within `windows`).
+#
+#   takes:   off | working | always | schedule
+node.keep_awake.mode = "off"  (default)
+
+# How long working mode keeps it awake after the last work here ends.
+#
+#   takes:   a time: 90s, 10m, 1h30m
+node.keep_awake.linger = "10m"  (default)
+
+# When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in
+# this machine's own time: `days = ["mon", "tue"]`, `from = "08:00"`, `to =
+# "23:00"` (one that ends before it starts goes on past midnight).
+#
+#   takes:   TOML's inline tables, like [{ days = ["mon"], from = "08:00", to =
+#            "23:00" }]; [] for none
+node.keep_awake.windows = []  (default)
+
+# Let the mode keep it awake on battery too (a session does anyway). Even then
+# it stops below `stop_below_percent` and in Low Power Mode.
+#
+#   takes:   true or false
+node.keep_awake.on_battery = false  (default)
+
+# On battery, stop under this much charge left (a session started under it
+# carries on).
+#
+#   takes:   a number from 0 to 100
+node.keep_awake.stop_below_percent = 20  (default)
+
+# Keep the display awake too, not only the machine.
+#
+#   takes:   true or false
+node.keep_awake.display = false  (default)
+
+# true: keep it awake; false: let it sleep, whatever the mode says.
+#
+#   takes:   true or false
+node.keep_awake.session.awake  (not set)
+
+# When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this
+# machine's). Unset: until it's removed.
+#
+#   takes:   a date and time: 2026-11-01T09:00:00Z
+node.keep_awake.session.until  (not set)
+
+# Who started it: a handle, `by = "james"`.
+#
+#   takes:   a handle: james
+node.keep_awake.session.by  (not set)
+
+# What for, in a few words.
+#
+#   takes:   a string
+node.keep_awake.session.why  (not set)
+
+"#;
+
+const DEFAULT_LIST: &str = r#"node.disk_warn_gb = 50
+node.disk_fail_gb = 20
+node.keep_awake.mode = "off"
+node.keep_awake.linger = "10m"
+node.keep_awake.windows = []
+node.keep_awake.on_battery = false
+node.keep_awake.stop_below_percent = 20
+node.keep_awake.display = false
+node.keep_awake.session.awake  (not set)
+node.keep_awake.session.until  (not set)
+node.keep_awake.session.by  (not set)
+node.keep_awake.session.why  (not set)
+"#;
+
+const DEFAULT_DOCS: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
+# person, which names the folders that grew most (node health's `disk`). It
+# clears 2 GB over it.
+#
+#   takes:   a number
+node.disk_warn_gb = 50
+
+# Under this much room left on home's disk, node health's `disk` part fails.
+#
+#   takes:   a number
+node.disk_fail_gb = 20
+
+# When to keep this machine awake: off (the system decides), working (while an
+# agent run, an extension job or a call goes here, and `linger` after; a
+# terminal counts for `linger` after its last input or output), always (while
+# the node runs), or schedule (within `windows`).
+#
+#   takes:   off | working | always | schedule
+node.keep_awake.mode = "off"
+
+# How long working mode keeps it awake after the last work here ends.
+#
+#   takes:   a time: 90s, 10m, 1h30m
+node.keep_awake.linger = "10m"
+
+# When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in
+# this machine's own time: `days = ["mon", "tue"]`, `from = "08:00"`, `to =
+# "23:00"` (one that ends before it starts goes on past midnight).
+#
+#   takes:   TOML's inline tables, like [{ days = ["mon"], from = "08:00", to =
+#            "23:00" }]; [] for none
+node.keep_awake.windows = []
+
+# Let the mode keep it awake on battery too (a session does anyway). Even then
+# it stops below `stop_below_percent` and in Low Power Mode.
+#
+#   takes:   true or false
+node.keep_awake.on_battery = false
+
+# On battery, stop under this much charge left (a session started under it
+# carries on).
+#
+#   takes:   a number from 0 to 100
+node.keep_awake.stop_below_percent = 20
+
+# Keep the display awake too, not only the machine.
+#
+#   takes:   true or false
+node.keep_awake.display = false
+
+# true: keep it awake; false: let it sleep, whatever the mode says.
+#
+#   takes:   true or false
+node.keep_awake.session.awake  (not set)
+
+# When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this
+# machine's). Unset: until it's removed.
+#
+#   takes:   a date and time: 2026-11-01T09:00:00Z
+node.keep_awake.session.until  (not set)
+
+# Who started it: a handle, `by = "james"`.
+#
+#   takes:   a handle: james
+node.keep_awake.session.by  (not set)
+
+# What for, in a few words.
+#
+#   takes:   a string
+node.keep_awake.session.why  (not set)
+
+"#;
+
+const LIST_SET: &str = r#"node.disk_warn_gb = 5000
+node.disk_fail_gb = 20  (default)
+node.keep_awake.mode = "working"
+node.keep_awake.linger = "10m"  (default)
+node.keep_awake.windows = []  (default)
+node.keep_awake.on_battery = false  (default)
+node.keep_awake.stop_below_percent = 20  (default)
+node.keep_awake.display = false  (default)
+node.keep_awake.session.awake  (not set)
+node.keep_awake.session.until  (not set)
+node.keep_awake.session.by  (not set)
+node.keep_awake.session.why  (not set)
+"#;
+
+const DOCS_SET: &str = r#"# Under this much room left on home's disk, a Needs you card for this machine's
+# person, which names the folders that grew most (node health's `disk`). It
+# clears 2 GB over it.
+#
+#   takes:   a number
+#   default: 50
+node.disk_warn_gb = 5000
+
+# Under this much room left on home's disk, node health's `disk` part fails.
+#
+#   takes:   a number
+node.disk_fail_gb = 20  (default)
+
+# When to keep this machine awake: off (the system decides), working (while an
+# agent run, an extension job or a call goes here, and `linger` after; a
+# terminal counts for `linger` after its last input or output), always (while
+# the node runs), or schedule (within `windows`).
+#
+#   takes:   off | working | always | schedule
+#   default: "off"
+node.keep_awake.mode = "working"
+
+# How long working mode keeps it awake after the last work here ends.
+#
+#   takes:   a time: 90s, 10m, 1h30m
+node.keep_awake.linger = "10m"  (default)
+
+# When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in
+# this machine's own time: `days = ["mon", "tue"]`, `from = "08:00"`, `to =
+# "23:00"` (one that ends before it starts goes on past midnight).
+#
+#   takes:   TOML's inline tables, like [{ days = ["mon"], from = "08:00", to =
+#            "23:00" }]; [] for none
+node.keep_awake.windows = []  (default)
+
+# Let the mode keep it awake on battery too (a session does anyway). Even then
+# it stops below `stop_below_percent` and in Low Power Mode.
+#
+#   takes:   true or false
+node.keep_awake.on_battery = false  (default)
+
+# On battery, stop under this much charge left (a session started under it
+# carries on).
+#
+#   takes:   a number from 0 to 100
+node.keep_awake.stop_below_percent = 20  (default)
+
+# Keep the display awake too, not only the machine.
+#
+#   takes:   true or false
+node.keep_awake.display = false  (default)
+
+# true: keep it awake; false: let it sleep, whatever the mode says.
+#
+#   takes:   true or false
+node.keep_awake.session.awake  (not set)
+
+# When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this
+# machine's). Unset: until it's removed.
+#
+#   takes:   a date and time: 2026-11-01T09:00:00Z
+node.keep_awake.session.until  (not set)
+
+# Who started it: a handle, `by = "james"`.
+#
+#   takes:   a handle: james
+node.keep_awake.session.by  (not set)
+
+# What for, in a few words.
+#
+#   takes:   a string
+node.keep_awake.session.why  (not set)
+
+"#;

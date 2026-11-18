@@ -219,6 +219,14 @@ final class McpServersTests: XCTestCase {
         XCTAssertFalse(McpText.needsSignIn(memory, machines: machines))
     }
 
+    /// ⌫ on a header's or variable's rows asks first, in the words Pointman Next asks with.
+    func testRemovingAHeaderAsksFirst() {
+        XCTAssertEqual(McpText.removeSecretTitle(key: "Authorization", http: true), "Remove the header Authorization?")
+        XCTAssertEqual(McpText.removeSecretTitle(key: " ", http: true), "Remove this header?")
+        XCTAssertEqual(McpText.removeSecretTitle(key: "API_KEY", http: false), "Remove the variable API_KEY?")
+        XCTAssertEqual(McpText.removeSecretWhy, "It comes off this server's form, and nothing changes until you save. Its secret stays in the vault.")
+    }
+
     /// A node that doesn't give a server to its agents says why in its health (`mcp-server/<name>`, mcpnode [10612]):
     /// `failing` in red, `stopped` (stdio off there, someone's choice) in grey, `ok` not at all.
     func testWhereANodeDoesntRunIt() throws {
@@ -652,7 +660,11 @@ final class McpCore: @unchecked Sendable {
         return ["extensions": list, "linked": ["members": members]]
     }
 
-    private init() throws { listener = try NWListener(using: .tcp, on: .any) }
+    private init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)    // MB-788
+        listener = try NWListener(using: parameters)
+    }
 
     static func start() async throws -> McpCore {
         let core = try McpCore()

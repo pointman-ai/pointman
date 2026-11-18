@@ -92,7 +92,7 @@ final class TodayStoreTests: XCTestCase {
         core.page.sections[core.page.sections.firstIndex { $0.id == "needs_you" }!].blocks = .array([.object([
             "id": .string("needs_you"), "type": .string("list"), "style": .string("cards"), "items": .array([
                 .object(["id": .string("post_1"), "title": .string("A"), "badge": .string("Decision")]),
-                .object(["id": .string("post_2"), "title": .string("B"), "badge": .string("Question")])])])])
+                .object(["id": .string("post_2"), "title": .string("B"), "badge": .string("Stuck")])])])])
         core.page.sections[0].blocks = TodayInputs.changing(rings.blocks!, block: "ring.needs_you") { ring in
             guard case .object(var o) = ring else { return ring }
             o["value"] = .number(2)
@@ -109,7 +109,7 @@ final class TodayStoreTests: XCTestCase {
               case .ring(let ring)? = children.first?.kind else { return XCTFail("rings") }
         XCTAssertEqual(ring.value, "1")
         XCTAssertEqual(ring.fill, 1.0 / 3, accuracy: 0.001)
-        XCTAssertEqual(ring.detail, "1 question", "every one left is in the list: its line says what")
+        XCTAssertEqual(ring.detail, "1 stuck run", "every one left is in the list: its line says what")
     }
 
     /// Today's badge (MB-575; James, thread 649 [17188]): how many things its Waiting on you has, from the list core

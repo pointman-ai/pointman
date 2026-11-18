@@ -25,19 +25,23 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import descriptor_pb2 as google_dot_protobuf_dot_descriptor__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x19pointman/v1/options.proto\x12\x0bpointman.v1\x1a google/protobuf/descriptor.proto*R\n\x08TextKind\x12\x19\n\x15TEXT_KIND_UNSPECIFIED\x10\x00\x12\x16\n\x12TEXT_KIND_MARKDOWN\x10\x01\x12\x13\n\x0fTEXT_KIND_TITLE\x10\x02*E\n\nBlockPlace\x12\x1b\n\x17\x42LOCK_PLACE_UNSPECIFIED\x10\x00\x12\x1a\n\x16\x42LOCK_PLACE_PANEL_ONLY\x10\x01*i\n\x06\x43\x61ller\x12\x16\n\x12\x43\x41LLER_UNSPECIFIED\x10\x00\x12\x11\n\rCALLER_PERSON\x10\x01\x12\x10\n\x0c\x43\x41LLER_AGENT\x10\x02\x12\x0f\n\x0b\x43\x41LLER_NODE\x10\x03\x12\x11\n\rCALLER_ANYONE\x10\x04*i\n\x06V1Form\x12\x17\n\x13V1_FORM_UNSPECIFIED\x10\x00\x12\x12\n\x0eV1_FORM_NUMBER\x10\x01\x12\x18\n\x14V1_FORM_UNIX_SECONDS\x10\x02\x12\x18\n\x14V1_FORM_MILLISECONDS\x10\x03:D\n\x04text\x12\x1d.google.protobuf.FieldOptions\x18\xba\x8e\x03 \x01(\x0e\x32\x15.pointman.v1.TextKind:E\n\x07v1_form\x12\x1d.google.protobuf.FieldOptions\x18\xbe\x8e\x03 \x01(\x0e\x32\x13.pointman.v1.V1Form:D\n\x06set_by\x12\x1d.google.protobuf.FieldOptions\x18\xbf\x8e\x03 \x03(\x0e\x32\x13.pointman.v1.Caller:/\n\x06v1_key\x12\x1d.google.protobuf.FieldOptions\x18\xc5\x8e\x03 \x01(\t:.\n\x05media\x12\x1d.google.protobuf.FieldOptions\x18\xc1\x8e\x03 \x01(\t:I\n\x05place\x12\x1f.google.protobuf.MessageOptions\x18\xbb\x8e\x03 \x01(\x0e\x32\x17.pointman.v1.BlockPlace:1\n\x06strict\x12\x1f.google.protobuf.MessageOptions\x18\xbc\x8e\x03 \x01(\x08:4\n\tid_prefix\x12\x1f.google.protobuf.MessageOptions\x18\xbd\x8e\x03 \x01(\t:F\n\x07\x63\x61llers\x12\x1e.google.protobuf.MethodOptions\x18\xc2\x8e\x03 \x03(\x0e\x32\x13.pointman.v1.Caller:5\n\x0b\x61lways_load\x12\x1e.google.protobuf.MethodOptions\x18\xc3\x8e\x03 \x01(\x08:6\n\x0c\x66rom_machine\x12\x1e.google.protobuf.MethodOptions\x18\xc4\x8e\x03 \x01(\x08\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x19pointman/v1/options.proto\x12\x0bpointman.v1\x1a google/protobuf/descriptor.proto\"I\n\x0eSettingOptions\x12\x0f\n\x07\x64\x65\x66\x61ult\x18\x01 \x01(\t\x12&\n\x04kind\x18\x02 \x01(\x0e\x32\x18.pointman.v1.SettingKind*R\n\x08TextKind\x12\x19\n\x15TEXT_KIND_UNSPECIFIED\x10\x00\x12\x16\n\x12TEXT_KIND_MARKDOWN\x10\x01\x12\x13\n\x0fTEXT_KIND_TITLE\x10\x02*E\n\nBlockPlace\x12\x1b\n\x17\x42LOCK_PLACE_UNSPECIFIED\x10\x00\x12\x1a\n\x16\x42LOCK_PLACE_PANEL_ONLY\x10\x01*i\n\x06\x43\x61ller\x12\x16\n\x12\x43\x41LLER_UNSPECIFIED\x10\x00\x12\x11\n\rCALLER_PERSON\x10\x01\x12\x10\n\x0c\x43\x41LLER_AGENT\x10\x02\x12\x0f\n\x0b\x43\x41LLER_NODE\x10\x03\x12\x11\n\rCALLER_ANYONE\x10\x04*i\n\x06V1Form\x12\x17\n\x13V1_FORM_UNSPECIFIED\x10\x00\x12\x12\n\x0eV1_FORM_NUMBER\x10\x01\x12\x18\n\x14V1_FORM_UNIX_SECONDS\x10\x02\x12\x18\n\x14V1_FORM_MILLISECONDS\x10\x03*x\n\x0bSettingKind\x12\x1c\n\x18SETTING_KIND_UNSPECIFIED\x10\x00\x12\x18\n\x14SETTING_KIND_HANDLES\x10\x01\x12\x16\n\x12SETTING_KIND_THEME\x10\x02\x12\x19\n\x15SETTING_KIND_SECTIONS\x10\x03:D\n\x04text\x12\x1d.google.protobuf.FieldOptions\x18\xba\x8e\x03 \x01(\x0e\x32\x15.pointman.v1.TextKind:E\n\x07v1_form\x12\x1d.google.protobuf.FieldOptions\x18\xbe\x8e\x03 \x01(\x0e\x32\x13.pointman.v1.V1Form:D\n\x06set_by\x12\x1d.google.protobuf.FieldOptions\x18\xbf\x8e\x03 \x03(\x0e\x32\x13.pointman.v1.Caller:M\n\x07setting\x12\x1d.google.protobuf.FieldOptions\x18\xc0\x8e\x03 \x01(\x0b\x32\x1b.pointman.v1.SettingOptions:/\n\x06v1_key\x12\x1d.google.protobuf.FieldOptions\x18\xc5\x8e\x03 \x01(\t:.\n\x05media\x12\x1d.google.protobuf.FieldOptions\x18\xc1\x8e\x03 \x01(\t:3\n\nboard_file\x12\x1d.google.protobuf.FieldOptions\x18\xc6\x8e\x03 \x01(\x08:I\n\x05place\x12\x1f.google.protobuf.MessageOptions\x18\xbb\x8e\x03 \x01(\x0e\x32\x17.pointman.v1.BlockPlace:1\n\x06strict\x12\x1f.google.protobuf.MessageOptions\x18\xbc\x8e\x03 \x01(\x08:4\n\tid_prefix\x12\x1f.google.protobuf.MessageOptions\x18\xbd\x8e\x03 \x01(\t:F\n\x07\x63\x61llers\x12\x1e.google.protobuf.MethodOptions\x18\xc2\x8e\x03 \x03(\x0e\x32\x13.pointman.v1.Caller:5\n\x0b\x61lways_load\x12\x1e.google.protobuf.MethodOptions\x18\xc3\x8e\x03 \x01(\x08:6\n\x0c\x66rom_machine\x12\x1e.google.protobuf.MethodOptions\x18\xc4\x8e\x03 \x01(\x08\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.options_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_TEXTKIND']._serialized_start=76
-  _globals['_TEXTKIND']._serialized_end=158
-  _globals['_BLOCKPLACE']._serialized_start=160
-  _globals['_BLOCKPLACE']._serialized_end=229
-  _globals['_CALLER']._serialized_start=231
-  _globals['_CALLER']._serialized_end=336
-  _globals['_V1FORM']._serialized_start=338
-  _globals['_V1FORM']._serialized_end=443
+  _globals['_TEXTKIND']._serialized_start=151
+  _globals['_TEXTKIND']._serialized_end=233
+  _globals['_BLOCKPLACE']._serialized_start=235
+  _globals['_BLOCKPLACE']._serialized_end=304
+  _globals['_CALLER']._serialized_start=306
+  _globals['_CALLER']._serialized_end=411
+  _globals['_V1FORM']._serialized_start=413
+  _globals['_V1FORM']._serialized_end=518
+  _globals['_SETTINGKIND']._serialized_start=520
+  _globals['_SETTINGKIND']._serialized_end=640
+  _globals['_SETTINGOPTIONS']._serialized_start=76
+  _globals['_SETTINGOPTIONS']._serialized_end=149
 # @@protoc_insertion_point(module_scope)

@@ -60,6 +60,9 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     let taken409 = "@loupe has the voice bf_emma already: one agent per voice in a workspace."
     let emmaTaken = Locked(false)
     let log = VoiceDeskLog()
+    /// closed (false) while a check wants to see the spinner: the stand-in holds its sample until the check has seen it, however
+    /// late the main actor gets to look (nov01-d's run read `loading` 0.1 s after Space and found the sample already in)
+    let sampleGate = Locked(true)
     /// `answers`: voice.voices' answers in turn, the last one kept; `refuse`: a save's status for a voice
     func desk(_ answers: [VoiceList], refuse: [String: Int] = [:]) -> VoiceDesk {
         let asks = Locked(0)
@@ -74,6 +77,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             sample: { voice, speed in
                 log.note("sample \(voice) \(AgentVoices.speedLabel(speed))")
                 try await Task.sleep(for: .milliseconds(300))
+                for _ in 0..<250 where !sampleGate.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(20)) }   // 5 s at most
                 return silentWAV()
             },
             agents: { emmaTaken.withLock { $0 } ? all + [loupe] : all },
@@ -171,9 +175,11 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
 
     // Space: a sample at the speed set (a spinner while it's made), Space again stops it, and a third comes from what's kept
     log.clear()
+    sampleGate.withLock { $0 = false }
     await press("space", window: window)
-    await settle(0.1)
+    for _ in 0..<40 where player.loading == nil { await settle(0.05) }       // the spinner, held until it's been seen
     let making = player.loading
+    sampleGate.withLock { $0 = true }
     for _ in 0..<40 where player.playing == nil { await settle(0.05) }
     let playing = player.playing
     await keys("space")
@@ -285,7 +291,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         _ = try? await model.workspaceID(BoardV1(api))                 // an owner's: owners and admins choose voices
-        let keptMembers = model.members, keptMake = VoiceDesk.make, keptPath = nav.detailPath
+        let keptMembers = model.members, keptMake = VoiceDesk.make
         model.members = keptMembers.filter { !["ux2", "james"].contains($0.handle) }
             + [Member(id: 12, handle: "ux2", name: "UX2", kind: "agent", description: nil, lastSeen: nil, wake: true),
                Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)]
@@ -295,12 +301,12 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
         await settle(0.3)
         VoicePickerProbe.seen = nil
         main.makeFirstResponder(nil)
-        nav.detailPath = [.profile("james")]
+        nav.open(.profile("james"))
         await settle(1.5)
         await press("opt+cmd+v", window: main)
         await settle(0.8)
         let onPerson = main.attachedSheet != nil
-        nav.detailPath = [.profile("ux2")]
+        nav.open(.profile("ux2"))
         await settle(1.5)
         let live = MacActions(model: model, nav: nav).can("profile.choose_voice")
         await press("opt+cmd+v", window: main)
@@ -317,7 +323,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
               !onPerson && live && sheet != nil && opened?.voices == voices.map(\.id) && opened?.selected == "af_heart" && closedByEsc,
               "on @james's \(onPerson ? "a sheet" : "nothing"), live on @ux2's \(live), sheet \(sheet != nil), "
                 + "voices \(opened?.voices.count ?? 0) on \(opened?.selected ?? "none"), closed by Esc \(closedByEsc)")
-        nav.detailPath = keptPath
+        nav.closeRoutes()
         await settle(0.5)
         if let left = main.attachedSheet { main.endSheet(left) }
         model.members = keptMembers

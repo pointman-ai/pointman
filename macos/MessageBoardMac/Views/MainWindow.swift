@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// The window. Its link action is set here, in a view that reads nothing observed, so it's made once and never again
@@ -6,11 +7,13 @@ import SwiftUI
 struct MainWindow: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @Environment(\.webAuthenticationSession) private var webSession
     @State private var opener = LinkOpener()
 
     var body: some View {
         opener.model = model
         opener.nav = nav
+        opener.webSession = webSession
         return MainWindowContent().environment(\.openURL, opener.action)
     }
 }
@@ -18,9 +21,19 @@ struct MainWindow: View {
 @MainActor private final class LinkOpener {
     var model: AppModel?
     var nav: Navigator?
+    var webSession: WebAuthenticationSession?
     // links inside posts (messageboard://asset/…) open here rather than in another app
     private(set) lazy var action = OpenURLAction { [weak self] url in
         guard let self, let nav = self.nav, let model = self.model else { return .systemAction }
+        // a sign-in page opens in the system's sign-in window, never a panel, and finishes here as you (MB-820)
+        if let session = self.webSession, SignInWindow.isSignIn(url, board: model.api?.baseURL) {
+            Task { await SignInWindow.open(url, session: session, model: model) }
+            return .handled
+        }
+        if FinishSignInLink.matches(url) {               // one written in a post: not this app's sign-in
+            model.notice = FinishSignInLink.notFromPointman
+            return .handled
+        }
         return nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) ? .handled : .systemAction
     }
 }
@@ -45,6 +58,8 @@ private struct MainWindowContent: View {
         .onOpenURL { url in
             if let link = AppModel.parsePairing(url.absoluteString) {
                 pairing = link
+            } else if FinishSignInLink.matches(url) {     // from Messages, Mail, Safari: refused (MB-820)
+                model.signInRefusal = FinishSignInLink.notFromPointman
             } else {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
@@ -56,6 +71,10 @@ private struct MainWindowContent: View {
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
+        .alert(model.signInRefusal ?? "", isPresented: Binding(get: { model.signInRefusal != nil },
+                                                              set: { if !$0 { model.signInRefusal = nil } })) {
+            Button("Close", role: .cancel) {}
+        }
         .turnsOnTheNode()                                 // the download's node, on at launch (ThisMacSection)
         .offersUpdates()                                  // a newer download build, once it's quiet (MB-548)
         .switchesWorkspaceFromLinks()                     // pointman://workspace/<name>, once signed in
@@ -64,6 +83,7 @@ private struct MainWindowContent: View {
         }
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from a project's menus or ⇧⌘A (MB-537)
+        .modifier(LinkTaskAsks())                         // Link to Task…'s picker on a post (MB-536)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
         .sheet(item: Binding(get: { RefSelection.shared.asked }, set: { RefSelection.shared.asked = $0 })) {
             SelectionRefPicker(entry: $0)                 // Open a Reference… on what has the keys, ⌥⌘L (MB-660)
@@ -112,8 +132,6 @@ struct BoardSplitView: View {
     @State private var fold = SidebarFold()
     /// the window's room (in its zoom's points), for a sheet that would be wider than the window (Keyboard Shortcuts)
     @State private var room = CGSize(width: 1240, height: 860)
-    /// the columns showing before a page filled the window, to go back to
-    @State private var columnsBeforePage: NavigationSplitViewVisibility?
 
     var body: some View {
         @Bindable var nav = nav
@@ -132,17 +150,7 @@ struct BoardSplitView: View {
             }
         }
         .onChange(of: columns) { _, now in if now == .all { fold.folded = false } }   // you opened it yourself
-        .onChange(of: nav.pageFills) { _, fills in                 // a page filling the window, and back
-            withAnimation(.snappy(duration: 0.25)) {
-                if fills {
-                    columnsBeforePage = columns
-                    columns = .detailOnly
-                } else {
-                    columns = columnsBeforePage ?? .all
-                    columnsBeforePage = nil
-                }
-            }
-        }
+        .modifier(SplitWatchers())
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search the board")
         .searchFocused($searchFocused)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
@@ -172,31 +180,9 @@ struct BoardSplitView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.engagements.pause(false)
         }
-        // what you're looking at goes to every pane, and with each open
-        .onChange(of: nav.thread, initial: true) { _, thread in
-            model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
-        }
-        .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
-        .overlay(alignment: .bottom) {
-            VStack(spacing: 0) {
-                NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
-                PinsUndoToast()                                      // "Pinned · Undo" (MB-624)
-                ArrangedToast(sync: nav.layoutSync(model))
-            }
-            .animation(.smooth, value: nav.layoutSync(model).arranged?.by)
-            .animation(.smooth, value: model.needsPending)
-            .animation(.smooth, value: model.pins.undo)
-        }
+        .overlay(alignment: .bottom) { SplitToasts() }
         .machineKeyCheck(model)                     // MB-274: a machine key checked before sealing to it
         .task { await Notifier.requestPermission() }
-        .onChange(of: model.inboxUnread) { old, new in
-            Notifier.badge(new)
-            if new > old, let api = model.api {
-                let needs = Set((model.needsYouCache ?? []).map(\.id))
-                Task { await Notifier.check(api, openThread: nav.thread, needs: needs) }
-            }
-        }
-        .onChange(of: model.needsRecords) { _, records in Task { await Notifier.records(records) } }
         // back in front: with live events the counts are current, so this goes with the others (MB-311)
         .onChange(of: active) { _, now in
             if now == .key, !model.liveUpdates { Task { await model.refreshBoard() } }       // events carry the badges
@@ -232,7 +218,10 @@ struct BoardSplitView: View {
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .today, nil:
-                        TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
+                        TodayView(open: { nav.open($0) }, go: { place in
+                            if place == .asked { model.showAsked = true }       // the Inbox at Asked of you (MB-849)
+                            nav.openList(place == .needsYou ? .needsYou : place == .asked ? .inbox : .machines)
+                        })
                     }
                 }
             }
@@ -245,10 +234,9 @@ struct BoardSplitView: View {
             .toolbar { if !sidebarShown, CallBar.showing(model) { ToolbarItem { CallBar(place: .pill) } } }
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {
-            NavigationStack(path: $nav.detailPath) {
+            NavigationStack {
                 PanelsView()                          // the thread, or several panels (Tiles, 649 [4106])
                 .modifier(DetailToolbarSection())
-                .navigationDestination(for: Route.self) { route in RouteView(route: route) }
             }
             .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone
             .environment(\.panelsReachTop, panelsReachTop)
@@ -263,7 +251,7 @@ struct BoardSplitView: View {
     /// sidebar or the list is beside them with the traffic lights and the window's buttons. Not in full screen: there the toolbar is a window of its own over the content,
     /// and the grey AppKit put behind it at times covered the panels' tops (James, 1018 [9764]).
     private var panelsReachTop: Bool {
-        nav.panels.count > 1 && nav.detailPath.isEmpty && columns != .detailOnly && !FullScreenState.shared.on
+        nav.panels.count > 1 && !FullScreenState.shared.on
     }
 
     /// Zoomed out, the sidebar keeps its width on the screen, at least its usual one: the toolbar's part over it,
@@ -292,17 +280,14 @@ struct BoardSplitView: View {
             withAnimation(snappy) { columns = show ? .all : .doubleColumn }
             fold.folded = false                    // yours: widening the window doesn't bring it back
         case "focus.sidebar":
+            nav.keys(in: .sidebar, true)           // marked at once; the sidebar's focus confirms it
             if sidebarShown { nav.sidebarFocus = true; return }
             withAnimation(snappy) { columns = .all }
             Task { try? await Task.sleep(for: .milliseconds(300)); nav.sidebarFocus = true }   // once it's there
         case "focus.threads":
             guard middleList else { return }
-            if nav.pageFills {                     // a page has the window: the columns come back first
-                nav.pageFull = false
-                Task { try? await Task.sleep(for: .milliseconds(300)); nav.listFocus = true }
-            } else {
-                nav.listFocus = true
-            }
+            nav.keys(in: .list, true)              // marked at once; the list's focus confirms it
+            nav.listFocus = true
         case "go.next_channel": stepChannel(1)
         case "go.previous_channel": stepChannel(-1)
         case "panels.focus_left": focusAcross(.left)
@@ -519,6 +504,49 @@ final class FullScreenState {
     var on = false
 }
 
+/// What the split view follows that changes as threads open, in a modifier of its own (VEL-2): its reads are its own
+/// body's, not BoardSplitView's. Read in BoardSplitView's body, each open (the thread, the page's state, an unread count,
+/// the layout core sent back) evaluated that body again, and SwiftUI gave each of the split view's columns its root view
+/// again, so the thread's pane measured all it shows anew, its rows too (render-bench: ~25 ms an open of a 60-post thread).
+private struct SplitWatchers: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    func body(content: Content) -> some View {
+        content
+            // what you're looking at goes to every pane, and with each open
+            .onChange(of: nav.thread, initial: true) { _, thread in
+                model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }))
+            }
+            .onChange(of: model.paneLayout) { _, l in if let l { nav.layoutSync(model).follow(l) } }
+            .onChange(of: model.inboxUnread) { old, new in
+                Notifier.badge(new)
+                if new > old, let api = model.api {
+                    let needs = Set((model.needsYouCache ?? []).map(\.id))
+                    Task { await Notifier.check(api, openThread: nav.thread, needs: needs) }
+                }
+            }
+            .onChange(of: model.needsRecords) { _, records in Task { await Notifier.records(records) } }
+    }
+}
+
+/// The undo toasts at the foot of the window, a view of their own for the same reason as SplitWatchers.
+private struct SplitToasts: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        VStack(spacing: 0) {
+            NeedsUndoToast()                                     // "Dismissed · Undo" (MB-616)
+            PinsUndoToast()                                      // "Pinned · Undo" (MB-624)
+            ArrangedToast(sync: nav.layoutSync(model))
+        }
+        .animation(.smooth, value: nav.layoutSync(model).arranged?.by)
+        .animation(.smooth, value: model.needsPending)
+        .animation(.smooth, value: model.pins.undo)
+    }
+}
+
 /// The window's header over a column, as something to drag the window by: with the title gone from the
 /// header (several panels up in it) its empty room is the column's, which doesn't move the window. The
 /// header's buttons are over this, so they still take their clicks.
@@ -533,49 +561,6 @@ private struct HeaderDrag: View {
                 .offset(y: -g.safeAreaInsets.top)
         }
         .accessibilityHidden(true)
-    }
-}
-
-struct RouteView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(Navigator.self) private var nav
-    let route: Route
-
-    var body: some View {
-        // a page pushed in a column covers the column's sky with the window's own grey, which showed in
-        // full screen with the top bar over it (James, 1018 [3722]): each page draws its own
-        page
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .paneBackdrop(.sky)
-            // Back at the page's own column, first: SwiftUI's sat over the middle column's list, beside its title
-            .navigationBarBackButtonHidden(true)
-            .toolbar {
-                ToolbarItem {
-                    Button { if !nav.detailPath.isEmpty { nav.detailPath.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
-                        .help("Back")          // no ⌘[ of its own: that's Previous Panel (keys.toml)
-                }
-            }
-    }
-
-    @ViewBuilder private var page: some View {
-        switch route {
-        case .asset(let id, let seek, let version, let thread):
-            if let thread {
-                AssetPager(threadId: thread, assetId: id, version: version, seek: seek,
-                           known: model.threadMedia[thread] ?? [])
-            } else {
-                AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version)
-            }
-        case .message(let id): MessageAttachmentsView(messageId: id)
-        case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
-        case .side(let thread, let root): SideThreadView(thread: thread, root: root)
-        case .profile(let handle): ProfileView(handle: handle)
-        case .doc(let url): DocPageView(url: url)
-        case .item(let id): ProjectItemView(id: id)
-        case .channel, .project, .roadmap, .folder, .requests, .myWork, .machine, .workflow, .run, .ext, .pane, .call, .job, .approval,
-             .needs, .terminal, .secret:
-            Color.clear   // not pushed here (boards and lists are panels; the rest opens where it lives): the sky alone
-        }
     }
 }
 
@@ -633,6 +618,7 @@ struct Sidebar: View {
         .inFrontLook(inFront)
         .focused($focused)
         .environment(\.listHasKeys, focused)
+        .keysEdge(.sidebar)
         .onChange(of: nav.sidebarFocus, initial: true) { _, now in   // ⌥⌘1: ↑↓ open what they move to
             guard now else { return }
             nav.sidebarFocus = false

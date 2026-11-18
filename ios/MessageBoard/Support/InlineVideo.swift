@@ -93,7 +93,7 @@ struct ExpandFileButton: View {
     let route: Route
 
     var body: some View {
-        NavigationLink(value: route) {
+        link {
             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.bold)).foregroundStyle(.white)
                 .padding(8).background(.black.opacity(0.5), in: Circle())
                 #if os(iOS)
@@ -103,6 +103,15 @@ struct ExpandFileButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Open the file")
         .accessibilityIdentifier("expand-file")
+    }
+
+    /// on the Mac its panel (MB-737); on the iPhone and iPad a push onto the stack the card is in
+    @ViewBuilder private func link<Label: View>(@ViewBuilder _ label: @escaping () -> Label) -> some View {
+        #if os(macOS)
+        RouteLink(route: route, label: label)
+        #else
+        NavigationLink(value: route, label: label)
+        #endif
     }
 }
 
@@ -162,7 +171,7 @@ struct FileCard: View {
                 VStack(spacing: Space.xs) {
                     Image(systemName: Self.symbol(file)).font(.title2).foregroundStyle(.secondary)
                     Text(name ?? file.name).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
-                    Text(Fmt.bytes(file.size)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(Fmt.bytes(file.size)).font(.mono(.caption2)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .padding(Space.s)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

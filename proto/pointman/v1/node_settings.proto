@@ -1,0 +1,139 @@
+// A machine's own settings (MB-780, keep-awake's step 0): node.toml's keys, defined here and nowhere else. And what the
+// node does about keeping its machine awake (MB-781, step 1; docs/dev/keep-awake.md).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/resource.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
+
+// This machine's node settings: `~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's
+// set), `node.*` on the command line (`pointman config set node.<key>`, `unset`). A field's name is its key in the
+// file, its comment the notes above its line there, (pointman.v1.setting) its default and buf.validate its limits; a
+// number named `…_gb` is in GB. Each is optional, as unset is its default. A message is a table of the file
+// (`[keep_awake]`), its fields `node.keep_awake.<key>`. The node reads and writes the file from this message's
+// descriptor (node/src/nodetoml.rs), and `pointman config list node.*` lists its keys from it. Core keeps each node's
+// as it last reported (Node.settings), keyed by its machine, and changes it with UpdateNodeSettings (MB-782).
+message NodeSettings {
+  option (google.api.resource) = {
+    type: "pointman.ai/NodeSettings"
+    pattern: "workspaces/{workspace}/node-settings/{machine}"
+    plural: "nodeSettings"
+  };
+  // 1 was `bool keep_awake` (MB-577), on or off; it's KeepAwake's table now, under the same key (MB-781): the
+  // node moved `keep_awake = true` to `mode = "always"` once.
+  reserved 1;
+  // Under this much room left on home's disk, a Needs you card for this machine's person, which names
+  // the folders that grew most (node health's `disk`). It clears 2 GB over it.
+  optional double disk_warn_gb = 2 [
+    (buf.validate.field).double = {gte: 0, finite: true},
+    (pointman.v1.setting).default = "50"
+  ];
+  // Under this much room left on home's disk, node health's `disk` part fails.
+  optional double disk_fail_gb = 3 [
+    (buf.validate.field).double = {gte: 0, finite: true},
+    (pointman.v1.setting).default = "20"
+  ];
+  // Whether, and when, the node keeps this machine from sleeping while it's idle. Node health's
+  // `node/awake` says what it does now, and why.
+  optional KeepAwake keep_awake = 4;
+}
+
+// node.toml's `[keep_awake]`: a Mac's node holds a power assertion (as `caffeinate -i` does), a Linux node a logind
+// lock, while its mode says so.
+message KeepAwake {
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    MODE_OFF = 1;
+    MODE_WORKING = 2;
+    MODE_ALWAYS = 3;
+    MODE_SCHEDULE = 4;
+  }
+  // When to keep this machine awake: off (the system decides), working (while an agent run, an extension
+  // job or a call goes here, and `linger` after; a terminal counts for `linger` after its last input or
+  // output), always (while the node runs), or schedule (within `windows`).
+  optional Mode mode = 1 [(pointman.v1.setting).default = "off"];
+  // How long working mode keeps it awake after the last work here ends.
+  optional google.protobuf.Duration linger = 2 [
+    (buf.validate.field).duration = {gte: {}},
+    (pointman.v1.setting).default = "10m"
+  ];
+  // When schedule mode keeps it awake, each `[[keep_awake.windows]]` a window in this machine's own time:
+  // `days = ["mon", "tue"]`, `from = "08:00"`, `to = "23:00"` (one that ends before it starts goes on
+  // past midnight).
+  repeated Window windows = 3;
+  // Let the mode keep it awake on battery too (a session does anyway). Even then it stops below
+  // `stop_below_percent` and in Low Power Mode.
+  optional bool on_battery = 4 [(pointman.v1.setting).default = "false"];
+  // On battery, stop under this much charge left (a session started under it carries on).
+  optional uint32 stop_below_percent = 5 [
+    (buf.validate.field).uint32 = {lte: 100},
+    (pointman.v1.setting).default = "20"
+  ];
+  // Keep the display awake too, not only the machine.
+  optional bool display = 6 [(pointman.v1.setting).default = "false"];
+  // For a while, whatever the mode says: `[keep_awake.session]`. The node removes it when it ends.
+  optional Session session = 7;
+
+  enum Weekday {
+    WEEKDAY_UNSPECIFIED = 0;
+    WEEKDAY_MON = 1;
+    WEEKDAY_TUE = 2;
+    WEEKDAY_WED = 3;
+    WEEKDAY_THU = 4;
+    WEEKDAY_FRI = 5;
+    WEEKDAY_SAT = 6;
+    WEEKDAY_SUN = 7;
+  }
+
+  // A time schedule mode keeps the machine awake, in its own time.
+  message Window {
+    // The days it starts on: mon, tue, wed, thu, fri, sat or sun.
+    repeated Weekday days = 1 [(buf.validate.field).repeated = {min_items: 1}];
+    // When it starts: "08:00".
+    string from = 2 [(buf.validate.field).string.pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$"];
+    // When it ends: "23:00", or "24:00" for midnight.
+    string to = 3 [(buf.validate.field).string.pattern = "^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"];
+  }
+
+  // Keep awake (or let it sleep) for a while, over the mode: "for 2 hours", "until 09:00", "until I turn it
+  // off".
+  message Session {
+    // true: keep it awake; false: let it sleep, whatever the mode says.
+    bool awake = 1;
+    // When it ends: a TOML date and time, `2026-11-01T09:00:00Z` (with no zone, this machine's). Unset:
+    // until it's removed.
+    optional google.protobuf.Timestamp until = 2;
+    // Who started it: a handle, `by = "james"`.
+    optional MemberRef by = 3;
+    // What for, in a few words.
+    optional string why = 4 [(buf.validate.field).string.max_len = 200];
+  }
+}
+
+// What the node does about keeping its machine awake, now: in node health's `node/awake`, the local API's
+// `node.state` (its `awake`), and core's Node.awake (MB-782).
+message KeepAwakeStatus {
+  // Whether the node holds the machine awake now.
+  bool holding = 1;
+  // The mode in effect: the session's (always while it keeps it awake, off while it lets it sleep), else
+  // node.toml's.
+  KeepAwake.Mode mode = 2;
+  // Why it holds or doesn't, in a few words: "2 agent runs", "until 09:00 (@james: rendering)".
+  string why = 3;
+  // What stops it holding when the mode says it should: "on battery", "battery at 18%", "Low Power Mode",
+  // or why the system refused.
+  optional string blocked = 4;
+  // When what it does now ends, if it knows: a session's end, a window's, working mode's linger.
+  optional google.protobuf.Timestamp until = 5;
+  // The assertions or locks it holds: PreventUserIdleSystemSleep, PreventUserIdleDisplaySleep, sleep:idle.
+  repeated string assertions = 6;
+  // Who else holds the machine awake now, by name: "caffeinate (Claude Code)", "coreaudiod".
+  repeated string others = 7;
+  // What only an administrator can change: on a Mac, that a closed lid on battery sleeps whatever this says.
+  optional string hint = 8;
+}

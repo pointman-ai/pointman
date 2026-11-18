@@ -548,7 +548,7 @@ struct WorkLink: View {
         Link(destination: url) {
             Label(label, systemImage: "arrow.up.right.square").font(.subheadline.weight(.medium))
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderless).tint(Tone.new)
         .accessibilityIdentifier("work-link")
         #if os(macOS)
         .clickable()
@@ -590,7 +590,7 @@ struct ExtensionRow: View {
                     RefLink(ext.name, Ref.ext(ext.id))                     // its page in the manager (MB-660)
                         .settingRef(rowStop, Ref.ext(ext.id))
                     if let version = ExtensionList.version(ext) {          // what its machines run
-                        Text(version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                        Text(version).font(.mono(.caption)).foregroundStyle(.tertiary)
                     }
                 }
                 if let summary = ext.summary, !summary.isEmpty {
@@ -604,7 +604,7 @@ struct ExtensionRow: View {
                     if let runs = ExtensionList.runsIn(profile, catalogue: model.extensions ?? []) {
                         Text(runs).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("/spawn <name> --profile \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text("/spawn <name> --profile \(profile.id)").font(.mono(.caption)).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
                 if let trouble = ExtensionList.problemParts(ext) {
