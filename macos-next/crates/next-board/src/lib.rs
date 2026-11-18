@@ -2713,6 +2713,13 @@ impl FixtureBoard {
     }
 
     /// the files replies have taken, with the post each went with and its bytes
+    /// VEL-170: core says who you are at last, as a live board's load that gets through does (`me` and `me_id` set, its
+    /// version moved, so the window draws the posts again)
+    pub fn learn_me(&mut self) {
+        self.me_unknown = false;
+        self.changes += 1;
+    }
+
     /// A thread's status lines from now on, as core's thread.status would bring them (an empty list: none).
     pub fn set_status(&mut self, thread: &str, lines: Vec<StatusLine>) {
         self.status_lines.insert(thread.to_string(), lines);

@@ -358,7 +358,10 @@ fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_the_main_stream
     assert_eq!(root.read_with(cx, |r, cx| r.posts_view.as_ref().and_then(|v| v.read(cx).selected().map(|i| v.read(cx).posts()[i].id.clone()))), Some(ask.clone()), "the decision, in the main stream");
     click_option(cx, &ask, 0);
     assert_eq!(ask_state(&fixture, &thread, None, &ask), (1, None), "not known who you are: the click sends nothing");
-    fixture.borrow_mut().me_unknown = false;
+    // a load gets through: the board's version moves, and the window's poll draws the posts again
+    fixture.borrow_mut().learn_me();
+    root.update(cx, |r, cx| r.sync_board(cx));
+    cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
     click_option(cx, &ask, 0);
     assert_eq!(ask_state(&fixture, &thread, None, &ask), (2, Some(1)), "known now: the click answers it, with its first option");
@@ -382,7 +385,10 @@ fn a_decisions_option_clicks_once_the_board_knows_who_you_are_in_a_side_thread(c
     assert_eq!(sides(&root, cx), [(side_root.clone(), Some(ask.clone()))], "its side thread, at the decision");
     click_option(cx, &ask, 1);
     assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (1, None), "not known who you are: the click sends nothing");
-    fixture.borrow_mut().me_unknown = false;
+    // a load gets through: the board's version moves, and the window's poll draws the posts again
+    fixture.borrow_mut().learn_me();
+    root.update(cx, |r, cx| r.sync_board(cx));
+    cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
     click_option(cx, &ask, 1);
     assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (2, Some(2)), "known now: the click answers it, with its second option");

@@ -987,6 +987,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 st.me = if me.me.handle.is_empty() { me.me.name.clone() } else { me.me.handle.clone() };
                 st.me_id = me.me.id.clone();
             }
+            // who you are is drawn from now (a decision's options open to you), even if the lists below fail: the
+            // posts are drawn again only when the board's version moves (VEL-170)
+            shared.changed();
             lists(shared, client)?;
             // the sidebar shows its channels now, and the app says which are in view (load_first) before their threads
             shared.changed();
