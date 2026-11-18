@@ -1117,21 +1117,19 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
     let open = state == 1;
     let asker = ctx.member_handle(&a.asker.as_option().map(|m| m.id.clone()).unwrap_or_default(), &a.asker.as_option().map(|m| m.name.clone()).unwrap_or_default());
     let who: Vec<String> = a.decides.iter().map(|m| format!("@{}", ctx.member_handle(&m.id, &m.name))).collect();
-    let status = match state {
-        1 if who.is_empty() => format!("@{asker} is waiting for an answer"),
-        1 => format!("@{asker} is waiting on {}", who.join(", ")),
-        2 | 3 => match a.answer.as_option() {
-            Some(ans) => {
-                let by = ans.by.as_option().map(|m| ctx.member_handle(&m.id, &m.name)).unwrap_or_default();
-                let how = if state == 3 { "decided in the thread" } else { "answered" };
-                format!("{how} by @{by}")
-            }
-            None => "answered".into(),
-        },
-        4 => "declined".into(),
-        5 => "no longer needed".into(),
+    // MB-944: an ask that's no longer open says so in one line, why and when ("Closed: asked again below, 05:01"), its
+    // options dimmed: before, a closed card's options only went dim, which read as broken
+    let closed = next_board::posts::closed_why(a, |m| ctx.member_handle(&m.id, &m.name));
+    let status = match (state, &closed) {
+        (1, _) if who.is_empty() => format!("@{asker} is waiting for an answer"),
+        (1, _) => format!("@{asker} is waiting on {}", who.join(", ")),
+        (_, Some((why, Some(at)))) => format!("Closed: {why}, {}", crate::fmt::time(*at, crate::fmt::now())),
+        (_, Some((why, None))) => format!("Closed: {why}"),
         _ => String::new(),
     };
+    // MB-944: a tap core turned down (it closed first, most often) says so here, where it was made, not only on the
+    // status line: before, the card went back as it was and the tap looked lost
+    let refused = ctx.board.borrow().answer_refused(bx.post);
     let mut col = card(p).id(key.clone()).max_w(rems(36.0));
     match &a.kind {
         Some(Kind::Choice(c)) => {
@@ -1247,7 +1245,13 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
         }
         None => {}
     }
-    col.child(small(p, status)).into_any_element()
+    let key2 = key.clone();
+    col.when_some(refused, |c, line| c.child(small(p, line).text_color(p.alert).debug_selector(move || format!("ask-refused {key2}"))))
+        .child(small(p, status).debug_selector({
+            let k = key.clone();
+            move || format!("ask-status {k}")
+        }))
+        .into_any_element()
 }
 
 // ---- spawn, extension answers

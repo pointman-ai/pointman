@@ -17,6 +17,8 @@ use pb::__buffa::oneof::block::Family;
 /// The starts of a turned-down write's line, as Swift's notices say them (ThreadView.swift's `save`, `remove`; the
 /// DecisionCard's failure line). Not "Couldn't delete": that's a workflow's line (workflow_writes::DELETE_REFUSED).
 pub const ANSWER_REFUSED: &str = "Couldn't answer";
+/// MB-944: a tap that lost the race with the ask's close, as its card says it in place
+pub const ANSWER_LATE: &str = "Your answer didn't go: it had closed";
 pub const EDIT_REFUSED: &str = "Couldn't save the edit";
 pub const REMOVE_REFUSED: &str = "Couldn't remove the post";
 
@@ -195,6 +197,41 @@ pub fn signs_answer(q: &pb::ask::Question, nodes: &[crate::Node]) -> bool {
 
 /// The option an answered question's answer chose, from 1: core's choice (it sends the option's place and label), or
 /// the option with the words Next shows at once (`decided`). None: open, or an answer that's none of its options.
+/// MB-944: why an ask that's no longer open closed, and when (core's answer time, in seconds, where it gives one), for
+/// its card's one line: "Closed: asked again below, 05:01". `who` names a member as the card does. None: still open.
+pub fn closed_why(a: &pb::Ask, who: impl Fn(&pb::MemberRef) -> String) -> Option<(String, Option<i64>)> {
+    use pb::__buffa::oneof::ask::Kind;
+    use pb::ask::State;
+    use pb::ask::answer::How;
+    let ans = a.answer.as_option();
+    let by = ans.and_then(|x| x.by.as_option()).map(&who).filter(|h| !h.is_empty());
+    let named = |what: &str| match &by {
+        Some(b) => format!("{what} by @{b}"),
+        None => what.to_string(),
+    };
+    let why = match a.state.as_known() {
+        None | Some(State::STATE_OPEN | State::STATE_UNSPECIFIED) => return None,
+        Some(State::STATE_ANSWERED) => named("answered"),
+        Some(State::STATE_SETTLED) => match ans.and_then(|x| x.how.as_known()) {
+            Some(How::HOW_ASKED_AGAIN) => "asked again below".into(),
+            Some(How::HOW_ASKER) => named("settled"),
+            Some(How::HOW_REPLY) => match &by {
+                Some(b) => format!("decided by a reply from @{b}"),
+                None => "decided by a reply".into(),
+            },
+            Some(How::HOW_MARKED) => named("marked decided"),
+            _ => named("decided in the thread"),
+        },
+        Some(State::STATE_DECLINED) => named("declined"),
+        Some(State::STATE_GONE) => match a.kind {
+            Some(Kind::Question(_) | Kind::Permission(_)) => "the request ended before an answer".into(),
+            _ => "no longer needed".into(),
+        },
+    };
+    let at = ans.and_then(|x| x.at.as_option()).map(|t| t.seconds).filter(|s| *s > 0);
+    Some((why, at))
+}
+
 pub fn question_chosen(a: &pb::Ask) -> Option<i32> {
     use pb::__buffa::oneof::ask::Kind;
     let Some(Kind::Question(q)) = &a.kind else { return None };
@@ -275,6 +312,32 @@ impl crate::FixtureBoard {
         }
     }
 
+    /// MB-944: a test's: `post`'s ask closes (STATE_GONE) just before your answer reaches core, as a permission prompt
+    /// whose session moved on does; the answer is turned down and said on the card
+    pub fn closes_before_answer(&mut self, post: &str) {
+        self.closing.push(post.to_string());
+    }
+
+    /// MB-944: a test's: core settles `post`'s ask as asked again at `at` (a newer Ask from its asker replaced it), as
+    /// its stream would bring it
+    pub fn asked_again(&mut self, post: &str, at: &str) {
+        let Some(mut p) = self.post_anywhere(post) else { return };
+        for b in p.blocks.iter_mut() {
+            if let Some(Family::Ask(a)) = b.family.as_mut() {
+                a.state = pb::ask::State::STATE_SETTLED.into();
+                let mut ans: pb::ask::Answer = crate::from(json!({"at": at, "how": "HOW_ASKED_AGAIN"}));
+                ans.by = a.asker.clone();
+                a.answer = ans.into();
+            }
+        }
+        self.each_post(|l| {
+            if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
+                *slot = p.clone();
+            }
+        });
+        self.changes += 1;
+    }
+
     /// The first open decision in the fixture's threads: (its thread, its post), for tests and scenarios.
     pub fn first_open_decision(&self) -> Option<(String, String)> {
         self.posts.iter().find_map(|(t, l)| l.iter().find(|p| open_decision(p).is_some()).map(|p| (t.clone(), p.id.clone())))
@@ -283,6 +346,27 @@ impl crate::FixtureBoard {
     pub(crate) fn fixture_answer(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
         let me = self.you();
         let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        // MB-944: closed as the answer went: core turns it down (the live board's answer comes back refused) and the
+        // card shows the ask as core has it now, saying so
+        if let Some(i) = self.closing.iter().position(|x| x == post) {
+            self.closing.remove(i);
+            let mut gone = p.clone();
+            for b in gone.blocks.iter_mut() {
+                if let Some(Family::Ask(a)) = b.family.as_mut()
+                    && a.state == pb::ask::State::STATE_OPEN
+                {
+                    a.state = pb::ask::State::STATE_GONE.into();
+                }
+            }
+            self.each_post(|l| {
+                if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
+                    *slot = gone.clone();
+                }
+            });
+            self.answers_refused.insert(post.to_string(), ANSWER_LATE.to_string());
+            self.changes += 1;
+            return Ok(());
+        }
         // a session's question: answered with the option's words, typed into its pane (nothing posted)
         if let Some(q) = choice.and_then(|n| question_answer(&p, n, &[])) {
             let now = decided(&p, true, Some(&q.label), &me).ok_or_else(|| why_not(&p))?;
@@ -359,6 +443,44 @@ impl crate::FixtureBoard {
 mod tests {
     use super::*;
     use crate::{Board, FixtureBoard, from};
+
+    /// MB-944: an ask in `state`, decided `how` by loupe at 05:01:32 UTC, of `kind` (choice, question or permission)
+    fn closed(state: &str, how: Option<&str>, kind: &str) -> pb::Ask {
+        let mut v = json!({"state": state, "asker": {"id": "mem_290", "name": "loupe"}});
+        v[kind] = match kind {
+            "choice" => json!({"options": ["Yes", "No"]}),
+            "question" => json!({"text": "Do you want to proceed?", "options": [{"key": "1", "label": "Yes"}], "kind": "KIND_PERMISSION"}),
+            _ => json!({"rule": "Bash(rm:*)", "list": "allow"}),
+        };
+        if let Some(h) = how {
+            v["answer"] = json!({"by": {"id": "mem_290", "name": "loupe"}, "at": "2026-11-18T05:01:32Z", "how": h});
+        }
+        from(v)
+    }
+
+    /// MB-944: each way an ask closes says why, and when core gives the time; an open one says nothing
+    #[test]
+    fn a_closed_ask_says_why_and_when() {
+        let who = |m: &pb::MemberRef| m.name.clone();
+        let at = Some(1_794_978_092); // 2026-11-18T05:01:32Z
+        let cases = [
+            ("STATE_OPEN", None, "choice", None),
+            ("STATE_SETTLED", Some("HOW_ASKED_AGAIN"), "choice", Some(("asked again below", at))),
+            ("STATE_SETTLED", Some("HOW_ASKER"), "choice", Some(("settled by @loupe", at))),
+            ("STATE_SETTLED", Some("HOW_REPLY"), "choice", Some(("decided by a reply from @loupe", at))),
+            ("STATE_SETTLED", Some("HOW_MARKED"), "choice", Some(("marked decided by @loupe", at))),
+            ("STATE_SETTLED", None, "choice", Some(("decided in the thread", None))),
+            ("STATE_ANSWERED", Some("HOW_ANSWER"), "choice", Some(("answered by @loupe", at))),
+            ("STATE_DECLINED", Some("HOW_ANSWER"), "permission", Some(("declined by @loupe", at))),
+            ("STATE_GONE", None, "question", Some(("the request ended before an answer", None))),
+            ("STATE_GONE", None, "permission", Some(("the request ended before an answer", None))),
+            ("STATE_GONE", None, "choice", Some(("no longer needed", None))),
+        ];
+        for (state, how, kind, want) in cases {
+            let got = closed_why(&closed(state, how, kind), who);
+            assert_eq!(got, want.map(|(w, t)| (w.to_string(), t)), "{state} {how:?} {kind}");
+        }
+    }
 
     fn me() -> pb::MemberRef {
         pb::MemberRef { id: "mem_2".into(), name: "james".into(), ..Default::default() }

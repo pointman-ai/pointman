@@ -1560,6 +1560,11 @@ pub trait Board {
     fn answer_ask(&mut self, _post: &str, _choice: Option<i32>, _text: Option<&str>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// MB-944: why core turned down your answer to `post`'s ask, shown on its card (the tap lost the race with its
+    /// close); None: nothing turned down
+    fn answer_refused(&self, _post: &str) -> Option<String> {
+        None
+    }
     /// Your post's words changed (UpdatePost, Swift's `edit`: its first text block, its other blocks kept)
     fn edit_post(&mut self, _post: &str, _text: &str) -> Result<(), String> {
         Err(writes::CANT.into())
@@ -2146,6 +2151,10 @@ pub struct FixtureBoard {
     /// a test's (VEL-170): core hasn't said who you are, as a live board's whose first load failed (`me` and `me_id`
     /// empty) until a load gets through
     pub me_unknown: bool,
+    /// MB-944: posts whose ask closes as your answer goes (`closes_before_answer`), and the answers core turned down,
+    /// by post, as the card says them
+    closing: Vec<String>,
+    answers_refused: std::collections::HashMap<String, String>,
     /// a test's: side threads show their first post alone until `sides_come`, as a live board's do while it loads them
     /// (it asks as one opens: VEL-95); where a reply is (`post_side_of`) is known meanwhile, as GetPost says it
     pub sides_later: bool,
@@ -2498,7 +2507,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2712,7 +2721,6 @@ impl FixtureBoard {
         *posts = std::sync::Arc::new(out);
     }
 
-    /// the files replies have taken, with the post each went with and its bytes
     /// VEL-170: core says who you are at last, as a live board's load that gets through does (`me` and `me_id` set, its
     /// version moved, so the window draws the posts again)
     pub fn learn_me(&mut self) {
@@ -2805,6 +2813,21 @@ impl FixtureBoard {
                 {"id": format!("block_{}", self.next_post), "text": {"markdown": words}},
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
                     "decides": [{"id": "mem_2", "name": "james"}], "choice": {"options": options, "pick": 1}}}]}));
+        self.arrive(post);
+        id
+    }
+
+    /// MB-944: a session's permission prompt in `thread`'s main stream, its newest post, as a pane's question comes
+    /// (loupe's Bash prompt: KIND_PERMISSION, its machine and pane, keyed options). Its post's id.
+    pub fn add_permission_question(&mut self, thread: &str, who: &str, text: &str, options: &[&str]) -> String {
+        self.next_post += 1;
+        let id = format!("post_{}", self.next_post);
+        let opts: Vec<Value> = options.iter().enumerate().map(|(i, o)| json!({"key": (i + 1).to_string(), "label": o})).collect();
+        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+            "createdAt": "2026-11-18T06:45:03Z", "blocks": [
+                {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
+                    "question": {"text": text, "options": opts, "id": format!("q_{}", self.next_post), "kind": "KIND_PERMISSION",
+                        "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": format!("{who}-pane")}}}]}));
         self.arrive(post);
         id
     }
@@ -4222,6 +4245,9 @@ impl Board for FixtureBoard {
     // dd-posts (posts.rs)
     fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
         self.fixture_answer(post, choice, text)
+    }
+    fn answer_refused(&self, post: &str) -> Option<String> {
+        self.answers_refused.get(post).cloned()
     }
     fn edit_post(&mut self, post: &str, text: &str) -> Result<(), String> {
         self.fixture_edit(post, text)

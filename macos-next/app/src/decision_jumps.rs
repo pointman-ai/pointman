@@ -472,3 +472,66 @@ fn a_decisions_number_picks_and_return_sends_it_in_a_side_thread(cx: &mut TestAp
     keys(cx, "enter");
     assert_eq!(ask_state(&fixture, &thread, Some(&side_root), &ask), (2, Some(2)), "↩ sends it");
 }
+
+// ---- MB-944: a closed ask says why and when, and a tap that loses the race with its close says so on the card
+
+/// Whether the card of `ask` (its ask in block `b`) draws `what` ("ask-refused", "ask-status").
+fn drawn(cx: &mut VisualTestContext, what: &str, ask: &str, b: usize) -> bool {
+    let sel: &'static str = Box::leak(format!("{what} {ask}-b{b}").into_boxed_str());
+    cx.debug_bounds(sel).is_some()
+}
+
+/// MB-944 (James, Design Skill [70286]: "I clicked yes but then the choice disappeared immediately after, seeming to
+/// be unselected"): loupe's Bash permission prompt [70277] closed (STATE_GONE) as he tapped Yes. Core turns the answer
+/// down; the card now shows the prompt closed, "Closed: the request ended before an answer", and says in place that
+/// the answer didn't go. Before, it went back to open Yes/No with the reason only on the status line.
+#[gpui::test]
+fn a_permission_prompt_that_closes_as_you_tap_says_so_on_its_card(cx: &mut TestAppContext) {
+    let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (thread, ask) = {
+        let mut b = fixture.borrow_mut();
+        let thread = b.needs_you()[0].id.clone();
+        let ask = b.add_permission_question(&thread, "loupe", "Bash command\n rm -f $S/$w/node_modules\n Do you want to proceed?", &["Yes", "No"]);
+        b.closes_before_answer(&ask);
+        (thread, ask)
+    };
+    let (root, cx) = today(fixture.clone(), cx);
+    click_card(&root, cx, &card_link(&thread, &ask));
+    assert!(!drawn(cx, "ask-refused", &ask, 0), "nothing turned down yet");
+    // Yes, its first option, as James tapped it
+    let at = cx.debug_bounds(Box::leak(format!("ask-button {ask}-b0-q0").into_boxed_str())).expect("Yes, drawn").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    root.update(cx, |r, cx| r.sync_board(cx));
+    for _ in 0..2 {
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+    assert_eq!(ask_state(&fixture, &thread, None, &ask).0, 5, "closed as core has it: gone");
+    assert_eq!(fixture.borrow().answer_refused(&ask).as_deref(), Some(next_board::posts::ANSWER_LATE));
+    assert!(drawn(cx, "ask-refused", &ask, 0), "the card says the answer didn't go");
+    assert!(drawn(cx, "ask-status", &ask, 0), "and why it closed");
+    let a = fixture.borrow().posts(&thread).into_iter().find(|p| p.id == ask).and_then(|p| next_board::posts::ask_of(&p).cloned()).expect("its ask");
+    assert_eq!(next_board::posts::closed_why(&a, |m| m.name.clone()), Some(("the request ended before an answer".into(), None)));
+}
+
+/// MB-944 (loupe [70337]): a decision asked again ([70013], settled at 05:01:32 when [70069] replaced it) says
+/// "Closed: asked again below, <time>"; its options send nothing and nothing is said turned down.
+#[gpui::test]
+fn a_decision_asked_again_says_so_and_its_options_send_nothing(cx: &mut TestAppContext) {
+    let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+    let (thread, ask) = {
+        let mut b = fixture.borrow_mut();
+        let thread = b.needs_you()[0].id.clone();
+        let ask = b.add_ask(&thread, "loupe", "Once SKILL-359 is checked, may I promote production?", &["Yes, promote when it's checked", "No, wait for me"]);
+        b.asked_again(&ask, "2026-11-18T05:01:32Z");
+        (thread, ask)
+    };
+    let (root, cx) = today(fixture.clone(), cx);
+    click_card(&root, cx, &card_link(&thread, &ask));
+    click_option(cx, &ask, 0);
+    assert_eq!(ask_state(&fixture, &thread, None, &ask), (3, None), "still settled: the click sends nothing");
+    assert!(fixture.borrow().answer_refused(&ask).is_none() && !drawn(cx, "ask-refused", &ask, 1), "nothing turned down");
+    assert!(drawn(cx, "ask-status", &ask, 1), "its closed line");
+    let a = fixture.borrow().posts(&thread).into_iter().find(|p| p.id == ask).and_then(|p| next_board::posts::ask_of(&p).cloned()).expect("its ask");
+    assert_eq!(next_board::posts::closed_why(&a, |m| m.name.clone()), Some(("asked again below".into(), Some(1_794_978_092))));
+}

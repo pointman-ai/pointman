@@ -292,6 +292,8 @@ struct State {
     follows: Option<Vec<String>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
+    /// MB-944: post id -> why core turned down your answer to its ask, said on its card (posts.rs `turned_down`)
+    asks_refused: HashMap<String, String>,
     /// dd-files: what the secrets stored came to, not yet taken (vault_write.rs)
     secrets_stored: Vec<next_board::vault::SecretStored>,
     /// everyone in the workspace (ListMembers); None until it's asked for and core has said
@@ -2941,6 +2943,10 @@ impl Board for LiveBoard {
     fn is_mine(&self, post: &Post) -> bool {
         let st = self.shared.state.lock().unwrap();
         next_board::posts::is_mine(post, &st.me, Some(&st.me_id))
+    }
+
+    fn answer_refused(&self, post: &str) -> Option<String> {
+        self.shared.state.lock().unwrap().asks_refused.get(post).cloned()
     }
 
     fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {

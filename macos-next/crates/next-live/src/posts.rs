@@ -115,6 +115,30 @@ pub(crate) fn thread_of(shared: &Shared, post: &str) -> Option<String> {
     find(&shared.state.lock().unwrap(), post).map(|(t, _)| t)
 }
 
+/// MB-944: the post as core has it, read again after core turned an answer down (the writer's thread fills it, the
+/// refusal reads it)
+type Fresh = Arc<std::sync::Mutex<Option<Post>>>;
+
+fn read_again(c: &Client, post: &str, into: &Fresh) {
+    let got: Result<pb::GetPostResponse, String> = call(c, "GetPost", json!({"post": {"id": post}}));
+    *into.lock().unwrap() = got.ok().and_then(|g| g.post.into_option());
+}
+
+/// MB-944: an answer, approval or decline core turned down. The card shows the ask as core has it now (read again),
+/// else as it was before the tap, and says why in place: closed first (the tap lost the race), else core's words.
+/// Before, it went back to open with the reason only on the status line, so the tap looked lost.
+fn turned_down(st: &mut State, post: &str, made: &Post, was: &Post, fresh: &Fresh, refused: &str, e: &str) -> String {
+    // (only a post that still asks something stands for it: anything else core says, the card goes back as it was)
+    let now = fresh.lock().unwrap().take().filter(|p| posts::ask_of(p).is_some());
+    let closed = now.as_ref().and_then(posts::ask_of).is_some_and(|a| a.state != pb::ask::State::STATE_OPEN);
+    let line = if closed { posts::ANSWER_LATE.to_string() } else { format!("{refused}: {}", words(e)) };
+    if still(st, post, made) {
+        show(st, post, Some(now.as_ref().unwrap_or(was)));
+    }
+    st.asks_refused.insert(post.to_string(), line.clone());
+    line
+}
+
 pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
     // a session's question: its option's key, signed (`answer_question`)
     let question = {
@@ -136,10 +160,13 @@ pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: 
     shared.changed();
     let req = posts::answer_request(post, choice, text);
     let (p1, p2, made) = (post.to_string(), post.to_string(), now);
+    let fresh = Fresh::default();
+    let got = fresh.clone();
+    let id = post.to_string();
     send_work(shared, client, Work::Run {
         // your reply core posted, kept at once (its post.created may come first or after: kept once)
         run: Box::new(move |s, c| {
-            let v: Value = call(c, "AnswerDecision", req)?;
+            let v: Value = call(c, "AnswerDecision", req).inspect_err(|_| read_again(c, &id, &fresh))?;
             if let Some(reply) = serde_json::from_value::<pb::AnswerDecisionResponse>(v.clone()).ok().and_then(|r| r.reply.into_option()) {
                 sides::keep(s, reply, None);
             }
@@ -147,10 +174,7 @@ pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: 
         }),
         back: Box::new(move |st, e| {
             st.post_writes.release(&p1, write);
-            if still(st, &p1, &made) {
-                show(st, &p1, Some(&was));
-            }
-            Some(format!("{}: {}", posts::ANSWER_REFUSED, words(e)))
+            Some(turned_down(st, &p1, &made, &was, &got, posts::ANSWER_REFUSED, e))
         }),
         took: Box::new(move |st, v| {
             st.post_writes.release(&p2, write);
@@ -197,21 +221,20 @@ fn answer_question(shared: &Arc<Shared>, client: &Client, post: &str, q: posts::
     };
     shared.changed();
     let key = signer(shared);
-    let (p1, p2) = (post.to_string(), post.to_string());
+    let (p1, p2, id) = (post.to_string(), post.to_string(), post.to_string());
+    let fresh = Fresh::default();
+    let got = fresh.clone();
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| {
             let signed = match (&key, &q.machine, &q.pane) {
                 (Some(k), Some(m), Some(_)) => Some(sign(c, k, m, &posts::answer_fields(&q))?),
                 _ => None,
             };
-            call(c, "AnswerQuestion", posts::question_request(&q, signed))
+            call(c, "AnswerQuestion", posts::question_request(&q, signed)).inspect_err(|_| read_again(c, &id, &fresh))
         }),
         back: Box::new(move |st, e| {
             st.post_writes.release(&p1, write);
-            if still(st, &p1, &made) {
-                show(st, &p1, Some(&was));
-            }
-            Some(format!("{}: {}", posts::ANSWER_REFUSED, words(e)))
+            Some(turned_down(st, &p1, &made, &was, &got, posts::ANSWER_REFUSED, e))
         }),
         took: Box::new(move |st, _| st.post_writes.release(&p2, write)),
     });
@@ -241,24 +264,26 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
     // VEL-105: Approve asks the owner first (Touch ID or the password), as approvals and Let in do; Not now doesn't
     let reason = format!("let {} allow {} in {}", if machine.is_empty() { "a machine" } else { machine.as_str() }, perm.rule, perm.file);
     let (p0, was0, made0) = (post.to_string(), was.clone(), made.clone());
-    let (p1, p2) = (post.to_string(), post.to_string());
+    let (p1, p2, id) = (post.to_string(), post.to_string(), post.to_string());
+    let fresh = Fresh::default();
+    let got = fresh.clone();
     let work = Work::Run {
-        run: Box::new(move |_, c| match key.filter(|_| approve) {
-            Some(k) => {
-                if machine.is_empty() {
-                    return Err("the card doesn't say which machine it's for".into());
+        run: Box::new(move |_, c| {
+            match key.filter(|_| approve) {
+                Some(k) => {
+                    if machine.is_empty() {
+                        return Err("the card doesn't say which machine it's for".into());
+                    }
+                    let signed = sign(c, &k, &machine, &posts::approve_fields(&perm))?;
+                    call(c, "ApprovePermission", posts::permission_request(&perm, Some(signed)))
                 }
-                let signed = sign(c, &k, &machine, &posts::approve_fields(&perm))?;
-                call(c, "ApprovePermission", posts::permission_request(&perm, Some(signed)))
+                None => call(c, "DeclinePermission", posts::permission_request(&perm, None)),
             }
-            None => call(c, "DeclinePermission", posts::permission_request(&perm, None)),
+            .inspect_err(|_| read_again(c, &id, &fresh))
         }),
         back: Box::new(move |st, e| {
             st.post_writes.release(&p1, write);
-            if still(st, &p1, &made) {
-                show(st, &p1, Some(&was));
-            }
-            Some(format!("{}: {}", if approve { posts::APPROVE_REFUSED } else { posts::DECLINE_REFUSED }, words(e)))
+            Some(turned_down(st, &p1, &made, &was, &got, if approve { posts::APPROVE_REFUSED } else { posts::DECLINE_REFUSED }, e))
         }),
         took: Box::new(move |st, _| st.post_writes.release(&p2, write)),
     };
@@ -488,6 +513,8 @@ mod tests {
         listed: AtomicUsize,
         /// each write's answer held this long (to see it shown before core answers)
         slow_ms: AtomicUsize,
+        /// MB-944: post_1's decision closed on core (GONE) before an answer: answers are turned down, GetPost says so
+        gone: AtomicBool,
     }
 
     /// A stand-in core: thread thr_9 (#pm-velocity) with velocity's decision post_1 (two options), velocity's post_2 and
@@ -535,11 +562,19 @@ mod tests {
                     (200, json!({"commands": [{"name": name, "usage": format!("/{name} <agent>"), "summary": "core's own"}, {"name": "pin", "usage": "/pin", "summary": "Pin"}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts/post_3") => (200, json!({"post": mine(c.words.lock().unwrap().as_str())})),
+                ("GET", "/v1/workspaces/ws_1/posts/post_1") if c.gone.load(Ordering::SeqCst) => {
+                    let mut d = decision(false);
+                    d["blocks"][1]["ask"]["state"] = json!("STATE_GONE");
+                    (200, json!({"post": d}))
+                }
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") => {
                     let post = r.rsplit('/').next().unwrap_or_default();
                     (200, json!({"post": {"id": post, "thread": {"id": "thr_9"}}}))
                 }
                 ("POST", r) if r.contains("/decisions/") => {
+                    if c.gone.load(Ordering::SeqCst) {
+                        return (409, json!({"error": {"code": "failed_precondition", "message": "this decision is closed"}}));
+                    }
                     if write(c.as_ref()) {
                         return refused();
                     }
@@ -653,6 +688,21 @@ mod tests {
         let lines = b.take_refused();
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("Couldn't answer: ") && lines[0].contains("not today"), "{lines:?}");
+        assert!(post(&b, "post_4").is_none(), "no reply");
+    }
+
+    /// MB-944: an answer that loses the race with the decision's close: core turns it down, the card shows the
+    /// decision as core has it now (read again: gone, not open again) and says on it that the answer didn't go.
+    #[test]
+    fn an_answer_to_a_decision_that_closed_first_shows_it_closed_and_says_so() {
+        let (mut b, _, c) = board();
+        c.gone.store(true, Ordering::SeqCst);
+        assert_eq!(b.answer_refused("post_1"), None);
+        b.answer_ask("post_1", Some(1), None).unwrap();
+        until("core's word", || b.answer_refused("post_1").is_some());
+        assert_eq!(b.answer_refused("post_1").as_deref(), Some(rules::ANSWER_LATE), "said on its card");
+        assert_eq!(state(&b, "post_1"), Some(5), "gone, as core has it: not back to open");
+        assert_eq!(b.take_refused(), vec![rules::ANSWER_LATE.to_string()], "and on the status line");
         assert!(post(&b, "post_4").is_none(), "no reply");
     }
 
