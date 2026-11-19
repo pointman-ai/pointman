@@ -1131,6 +1131,8 @@ class AvailableOut(BaseModel):
                                           "posted in the thread or channel, mentioned and answered, recent, available")
     limited: dict | None = Field(None, description="out of usage now (unheard.limits): its account's limit, with "
                                                    "resets_at when the node said it")
+    mention: str | None = Field(None, description="what to type after @ for them, when it isn't their handle: "
+                                                  "the handle as shown they chose (Atlas [Grokbot])")
 
 
 class AgentLimits(BaseModel):

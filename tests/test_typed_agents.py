@@ -193,3 +193,19 @@ def test_list_available(env):  # noqa: F811
     assert by_name.status_code == 200 and by_name.json()["available"], by_name.text
     assert c.get(f"{NEXT}/available", headers=james, params={"channel": "nowhere"}).status_code == 404
     assert c.get(f"{NEXT}/available", headers=env["mac"]).status_code == 200       # a node reads, as /v1
+
+
+def test_available_says_what_to_type_for_a_handle_as_shown(env):  # noqa: F811
+    """MB-948: the @ pickers type `@Atlas [Grokbot]` for an agent that chose it, and the handle for everyone else."""
+    from messageboard.server import board
+    from tests.test_server import make_token
+
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "atlas-grokbot", "member", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    board.rename(conn, member(conn, "atlas-grokbot"), "Atlas [Grokbot]")
+    conn.commit()
+    got = ok(c.get(f"{NEXT}/available", headers=james))
+    handle = {m["id"]: m["handle"] for m in got["linked"]["members"]}
+    mention = {handle[a["member"]["id"]]: a.get("mention") for a in got["available"]}
+    assert mention["atlas-grokbot"] == "Atlas [Grokbot]" and mention["scene"] is None

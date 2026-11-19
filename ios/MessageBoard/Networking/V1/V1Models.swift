@@ -462,6 +462,7 @@ enum V1Models {
                                  lastInThread: BoardV1.seconds(a.inThreadAt), lastInChannel: BoardV1.seconds(a.inChannelAt),
                                  lastActive: BoardV1.seconds(a.lastActiveAt))
         c.session = known?.session
+        c.mention = a.mention
         return c
     }
 

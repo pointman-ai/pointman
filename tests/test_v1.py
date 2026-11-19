@@ -1609,8 +1609,8 @@ def test_the_thread_screen_and_profiles(env):
     assert ok(c.delete("/v1/me/avatar", headers=james)) == {}
     assert "avatarUrl" not in ok(c.get("/v1/me", headers=james))["me"]
     assert c.patch("/v1/me", json={"changes": {"description": "x"}}, headers=mac).status_code == 403   # not a node
-    # the .proto's checks answer (MB-384): a description of 600, a name of 64, a handle of 32
-    for change in ({"description": "x" * 601}, {"name": "x" * 65}, {"handle": "x" * 33}):
+    # the .proto's checks answer (MB-384): a description of 600, a name of 64, a handle (as shown, MB-948) of 64
+    for change in ({"description": "x" * 601}, {"name": "x" * 65}, {"handle": "x" * 65}):
         r = c.patch("/v1/me", json={"changes": change}, headers=james)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == f"changes.{[*change][0]}", r.text
     # on the value as sent, as every .proto limit is (clients trim before they send): a space more is too long

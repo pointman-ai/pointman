@@ -1877,6 +1877,10 @@
      "member": {
       "$ref": "#/components/schemas/MemberRef"
      },
+     "mention": {
+      "description": "What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).",
+      "type": "string"
+     },
      "outOfUsage": {
       "description": "An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.",
       "type": "boolean"

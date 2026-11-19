@@ -338,7 +338,7 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
                        "AND deleted_at IS NULL", (w.id,)).fetchall()
     channels = {r["id"] for r in public}
     answer.channels(public)     # (the workspace's channels: anyone in it may see them; for a typed answer's Linked)
-    out = []
+    out, shown = [], {h: n for n, h in board.shown_names(c, w.id)}
     for m in board.available_members(c, p.member_id, thread_id=thread_id, channel_id=channel_id):
         if m["id"] not in members:
             continue
@@ -355,7 +355,8 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
             in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
             last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
                                   title=last["title"], at=iso(last["at"]))
-            if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"]))
+            if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"],
+            mention=shown.get(m["handle"])))
     return out
 
 

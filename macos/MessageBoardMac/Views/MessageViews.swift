@@ -1582,7 +1582,7 @@ final class MentionPicker {
         guard !shown.isEmpty else { return false }
         if typed == nil { typed = text }
         index = (min(index, shown.count - 1) + step + shown.count) % shown.count
-        text = Self.replacingMention(in: typed ?? text, with: shown[index].handle, finished: false)
+        text = Self.replacingMention(in: typed ?? text, with: shown[index].typed, finished: false)
         previewed = text
         return true
     }
@@ -1595,7 +1595,7 @@ final class MentionPicker {
     }
 
     func pick(_ c: MentionCandidate, text: inout String) {
-        text = Self.replacingMention(in: typed ?? text, with: c.handle, finished: true)
+        text = Self.replacingMention(in: typed ?? text, with: c.typed, finished: true)
         reset()
     }
 
@@ -1720,7 +1720,7 @@ struct MentionSuggestions: View {
         Button { picker.pick(c, text: &text) } label: {
             HStack(spacing: 8) {
                 Avatar(member: c.member, size: 22)
-                Text("@\(c.handle)").font(.callout.weight(.semibold))
+                Text("@\(c.typed)").font(.callout.weight(.semibold))
                 if c.isRobot { RobotMark(member: c.member) }
                 MentionStatus(candidate: c)
                 Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)

@@ -306,6 +306,10 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     let lastInChannel: Double?
     let lastActive: Double?
     var session: MemberSession? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948)
+    var mention: String? = nil
+    /// what the picker types after @: the handle as shown, else the handle
+    var typed: String { mention ?? handle }
 
     var member: Member {
         Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,
