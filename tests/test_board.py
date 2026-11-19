@@ -169,6 +169,13 @@ def test_a_handle_as_shown_is_mentioned_as_it_is_written(env):
     board.rename(conn, hid, "Sales Helper")
     conn.commit()
     assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
+    # a name given as `name` counts as chosen too when it slugs to the handle, and one that doesn't clears it
+    board.rename(conn, hid, "sales-helper", "Sales Bot")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales"}
+    board.rename(conn, hid, "sales-helper", "Sales Helper")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
+    board.rename(conn, me, "atlas-grokbot", "Atlas (Grokbot)")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Atlas (Grokbot) look")) == {"atlas-grokbot"}
     conn.close()
 
 

@@ -745,15 +745,13 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             raise BoardError(f"a name is up to {NAME_MAX} letters, digits, single spaces and - _ . [ ] ( ), "
                              "starting with a letter or digit")
         name, new = new, slug_of(new)
-        chosen = True
-    else:
-        chosen = False
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
     if names.id_shaped(new):
         raise BoardError(names.shaped(f"@{new}"))
     if len(display := (name or "").strip()) > NAME_MAX:
         raise BoardError(f"a display name is up to {NAME_MAX} characters (this is {len(display)})")
+    given = bool(display)   # this call names it, as the handle as shown or as `name`
     m = member(conn, member_id)
     old = m["handle"]
     display = display or (new if m["name"] in (old, None, "") else m["name"])
@@ -790,8 +788,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
                           names.known_machine(conn, woken_on), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
-    if chosen or display != m["name"]:
-        conn.execute("UPDATE members SET shown = ? WHERE id = ?", (int(chosen), member_id))
+    if given or display != m["name"]:   # a name given now is chosen when it's the handle as shown (MB-948)
+        conn.execute("UPDATE members SET shown = ? WHERE id = ?", (int(given and slug_of(display) == new), member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)
         from . import audit
         audit.record(conn, member_id, "member.rename", f"@{new}", {"old": old})
