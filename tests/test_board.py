@@ -131,6 +131,38 @@ def test_handles_in_code_are_not_mentions(env):
     assert c.get("/api/inbox", headers=env["editor"]).json()["items"] == []
 
 
+def test_a_handle_as_shown_is_mentioned_as_it_is_written(env):
+    """MB-948 (James, thread 71055 [72135], [72136]): a handle may hold spaces and brackets, shown as typed; its
+    slug is the handle underneath, so `@Atlas [Grokbot]` mentions @atlas-grokbot."""
+    from messageboard.server import db as _db, text_refs
+
+    assert board.slug_of("Atlas [Grokbot]") == "atlas-grokbot" and board.slug_of("Dr. Who (2)") == "dr-who-2"
+    assert not board.SHOWN.fullmatch("Atlas  [Grokbot]") and not board.SHOWN.fullmatch(" Atlas")
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "atlas", "member", "agent")          # a shorter name the longer one must win over
+    agent = make_token(env["data"], "atlas-grokbot", "member", "agent")
+    conn = _db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'atlas-grokbot'").fetchone()[0]
+    assert board.rename(conn, me, "Atlas [Grokbot]") == ("atlas-grokbot", "atlas-grokbot")
+    assert conn.execute("SELECT name FROM members WHERE id = ?", (me,)).fetchone()[0] == "Atlas [Grokbot]"
+    with pytest.raises(board.BoardError):
+        board.rename(conn, me, "Atlas  [Grokbot]")
+    general = channel_id(c, james, "general")
+    body = "@atlas [grokbot] can you look, with @scene? Not `@Atlas [Grokbot]` in code"
+    msg = c.post(f"/api/channels/{general}/messages", json={"body": body}, headers=james).json()
+    assert sorted(msg["mentions"]) == ["atlas-grokbot", "scene"]
+    assert [i["why"] for i in c.get("/api/inbox", headers=agent).json()["items"]] == ["mention"]
+    spans = text_refs.find(conn, 1, body)
+    assert [s["written"] for s in spans if s["kind"] == "agent"] == ["@atlas [grokbot]", "@scene"]
+    # a default name (Spark Voice for spark-voice) isn't a shown name: `@james briggs` is still @james
+    make_token(env["data"], "james-briggs", "member", "human")
+    conn.execute("UPDATE members SET name = 'James Briggs' WHERE handle = 'james-briggs'")
+    conn.commit()
+    assert [h for _, h in board.shown_names(conn)] == ["atlas-grokbot"]
+    assert board.mentioned_handles(board.slugged(conn, None, "@james briggs, look")) == {"james"}
+    conn.close()
+
+
 def test_dms_are_private(env):
     c = env["client"]
     dm = c.post("/api/dms", json={"handle": "editor"}, headers=env["james"]).json()

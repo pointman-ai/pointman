@@ -287,7 +287,8 @@ def answered(conn, member_id: int, asks: list) -> set[int]:
                                  WHERE (id IN ({marks}) OR thread_id IN ({marks})) AND author_id = ? AND deleted = 0
                                  ORDER BY id""", (*roots, *roots, member_id)).fetchall():
         mine_in.setdefault(mine["root"], []).append(mine)
-    handles = sorted({h for posts in mine_in.values() for m in posts for h in board.mentioned_handles(m["body"])})
+    slug = board.slugger(conn)
+    handles = sorted({h for posts in mine_in.values() for m in posts for h in board.mentioned_handles(slug(m["body"]))})
     ids = {r["handle"]: r["id"] for r in conn.execute(
         f"SELECT id, handle FROM members WHERE handle IN ({','.join('?' * len(handles))})", handles)} if handles else {}
     done: set[int] = set()
@@ -297,7 +298,7 @@ def answered(conn, member_id: int, asks: list) -> set[int]:
             window = [r for r in rows if prev < r["id"] < mine["id"]]
             if window:
                 done.add(max(r["id"] for r in window))
-                for handle in board.mentioned_handles(mine["body"]):
+                for handle in board.mentioned_handles(slug(mine["body"])):
                     theirs = [r["id"] for r in window if r["author_id"] == ids.get(handle)]
                     if theirs:
                         done.add(max(theirs))

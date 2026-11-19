@@ -37,8 +37,56 @@ def for_nodes(params: dict) -> dict:
 
 
 def mentioned_handles(body: str) -> set[str]:
-    """The handles a message @mentions, lowercased (ones inside code don't count)."""
+    """The handles a message @mentions, lowercased (ones inside code don't count). A shown name
+    (`@Atlas [Grokbot]`) counts once slugged(): callers with a connection pass the body through it first."""
     return {h.lower() for h in MENTION.findall(CODE.sub(" ", body or ""))}
+
+
+# A handle as it's shown and typed (MB-948; James, thread 71055 [72135], [72136]: "shown name should match
+# handle"): letters of any case, digits, single spaces and - _ . [ ] ( ). Its slug, the handle every id,
+# vault label and folder uses, is made from it: `Atlas [Grokbot]` is @atlas-grokbot underneath.
+SHOWN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.()\[\]-]| (?! ))*")
+
+
+def slug_of(shown: str) -> str:
+    """The handle a shown name stands for: lowercased, brackets dropped, the rest joined with -."""
+    return re.sub(r"[^a-z0-9_]+", "-", re.sub(r"[\[\]()]", "", shown.lower())).strip("-")
+
+
+def default_name(handle: str) -> str:
+    """The display name a member gets when none is given: spark-voice is Spark Voice."""
+    return handle.replace("-", " ").replace("_", " ").title()
+
+
+def shown_names(conn, workspace_id: int | None = None) -> list[tuple[str, str]]:
+    """(shown name, handle) for the members whose display name is their handle as shown (it slugs to the
+    handle) but written otherwise, and isn't the default_name (Spark Voice, James Briggs), longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`."""
+    rows = conn.execute("SELECT handle, name FROM members WHERE name IS NOT NULL AND name <> handle" + (
+        " AND id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)" if workspace_id else ""),
+        (workspace_id,) if workspace_id else ()).fetchall()
+    got = [(r["name"], r["handle"]) for r in rows
+           if r["name"] != default_name(r["handle"]) and SHOWN.fullmatch(r["name"]) and slug_of(r["name"]) == r["handle"]]
+    return sorted(got, key=lambda p: -len(p[0]))
+
+
+def shown_mentions(names: list[tuple[str, str]]) -> re.Pattern | None:
+    """One pattern for every shown name in `names`, in any case."""
+    if not names:
+        return None
+    return re.compile(r"(?<![\w@/.:])@(" + "|".join(re.escape(n) for n, _ in names) + r")(?![\w-])", re.IGNORECASE)
+
+
+def slugger(conn, workspace_id: int | None = None):
+    """slugged() for many texts, reading the members once: a function of a text."""
+    if (pattern := shown_mentions(names := shown_names(conn, workspace_id))) is None:
+        return lambda text: text
+    handle = {n.lower(): h for n, h in names}
+    return lambda text: pattern.sub(lambda m: "@" + handle[m[1].lower()], text) if text and "@" in text else text
+
+
+def slugged(conn, workspace_id: int | None, text: str) -> str:
+    """`text` with each `@Shown Name` written as its `@handle`, for the code that finds mentions by handle."""
+    return slugger(conn, workspace_id)(text) if text and "@" in text else text
 
 
 class BoardError(ValueError):
@@ -657,7 +705,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     from ..typed import blockrows   # (it imports this module)
     blockrows.made(conn, mid, [*(shown or []), *blockrows.displayed(conn, blocks or [])], given=rows)
     mentioned = set()
-    for handle in mentioned_handles(body):
+    for handle in mentioned_handles(slugged(conn, ch["workspace_id"], body)):
         m = member_by_handle(conn, handle)
         if m and m["id"] != author_id:
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
@@ -694,8 +742,13 @@ NAME_MAX = 64              # and display name (rename checks both)
 def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[str, str]:
     """A member's new handle (and display name): unique, and changed at most once a day. Old posts
     follow it: they're linked to their author by id, and @old in anyone's post becomes @new.
-    Returns (old, new)."""
-    new = handle.strip().lstrip("@").lower()
+    Returns (old, new). A handle as shown (`Atlas [Grokbot]`, MB-948) is its display name too, under its slug."""
+    new = handle.strip().lstrip("@")
+    if new != new.lower() or not re.fullmatch(r"[a-z0-9_-]*", new):
+        if not SHOWN.fullmatch(new) or len(new) > NAME_MAX:
+            raise BoardError(f"a name is up to {NAME_MAX} letters, digits, single spaces and - _ . [ ] ( ), "
+                             "starting with a letter or digit")
+        name, new = new, slug_of(new)
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
     if names.id_shaped(new):
@@ -881,13 +934,14 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
         _audit(conn, member_id, "post.edit", m, {"was": m["body"]})
     conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body.strip(), db.now(), message_id))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
-    for handle in mentioned_handles(body):
+    ws = channel(conn, m["channel_id"])["workspace_id"]
+    for handle in mentioned_handles(slugged(conn, ws, body)):
         other = member_by_handle(conn, handle)
         if other and other["id"] != m["author_id"]:
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                          (message_id, other["id"]))
     from . import text_refs
-    text_refs.store(conn, channel(conn, m["channel_id"])["workspace_id"], "post", message_id, body.strip())
+    text_refs.store(conn, ws, "post", message_id, body.strip())
 
 
 def _chart(spec: dict) -> tuple[dict, list[str]]:
@@ -1321,7 +1375,7 @@ def add_note(conn, asset_id: int, author_id: int, body: str, *, version_id: int 
     nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author_id, created_at,
                                              updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (asset_id, version_id, body, timecode, x, y, author_id, t, t)).fetchone()[0]
-    mentioned = [h for h in mentioned_handles(body) if member_by_handle(conn, h)]
+    mentioned = [h for h in mentioned_handles(slugged(conn, None, body)) if member_by_handle(conn, h)]
     if mentioned:
         number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()
         where = f" at {_tc(timecode)}" if timecode is not None else ""

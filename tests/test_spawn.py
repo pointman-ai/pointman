@@ -35,6 +35,9 @@ def test_parse():
     assert spawning.parse("/spawn thumbs codex M4 Max MacBook") == (
         "spawn", "thumbs", "codex", "M4 Max MacBook", None, None)
     assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None, None)
+    # a handle as shown is quoted (MB-948)
+    assert spawning.parse('/spawn "Atlas [Grokbot]" grokbot mac-m4 ~/', clients=["grokbot"]) == (
+        "spawn", "Atlas [Grokbot]", "grokbot", "mac-m4", "~/", None)
     # a last part starting with ~ or / is its folder (machine names never do)
     assert spawning.parse("/spawn docs claude M4 Max ~/Documents/message-board") == (
         "spawn", "docs", "claude", "M4 Max", "~/Documents/message-board", None)
@@ -241,6 +244,19 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, tid, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
     assert not err and "already been despawned" in didnt_run(c, james, tid), text
+
+
+def test_a_handle_as_shown_spawns_and_despawns(world):
+    """MB-948: `/spawn "Atlas [Grokbot]"` makes @atlas-grokbot shown as written, and `/despawn` takes the same
+    name back (it's slugged, not only lowercased)."""
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+    text, err = call(c, james, "create_post", thread=tid, blocks=['/spawn "Atlas [Grokbot]" codex studio'])
+    assert not err and spawn_card(text, "atlas-grokbot", "Codex CLI"), text
+    node.take("spawn")
+    assert {m["handle"]: m["name"] for m in members(c, james)}["atlas-grokbot"] == "Atlas [Grokbot]"
+    text, err = call(c, james, "create_post", thread=tid, blocks=['/despawn "Atlas [Grokbot]"'])
+    assert not err and "STATE_DESPAWNED" in text, text
+    assert node.take("despawn")["params"]["handle"] == "atlas-grokbot"
 
 
 def test_a_persons_spawn_and_despawn_wake_no_one_else_in_the_thread(world):
