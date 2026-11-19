@@ -197,7 +197,7 @@ class MemberRef(Message):
 
     # Core's id: mem_412. It never changes.
     id: str = ""
-    # Its handle, with no @: scene.
+    # Its handle, with no @: scene, or as shown: Atlas [Grokbot].
     name: str = ""
 
 

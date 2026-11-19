@@ -63,15 +63,28 @@ def ident(kind: str, n: int) -> str:
     return f"{KINDS[kind][0]}_{n}"
 
 
-def _clean(kind: str, name: str | None) -> str | None:
+def handle_of(c, name: str) -> str:
+    """The handle a member's name stands for: @scene and Scene are scene, and a handle as shown, `Atlas [Grokbot]`,
+    is the handle of the member who chose it as shown (in any case), as mentions find it (board.shown_names). Any
+    other name, a person's own (James Briggs), stands for no handle, so it finds nobody (MB-948)."""
+    name = name.lstrip("@")
+    if re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return name.lower()
+    from . import board     # (it imports this module)
+    row = c.execute("SELECT handle FROM members WHERE handle = ? AND shown = 1 AND lower(name) = lower(?)",
+                    (board.slug_of(name), name)).fetchone()
+    return row[0] if row else name
+
+
+def _clean(c, kind: str, name: str | None) -> str | None:
     if not name:
         return None
-    return name.lstrip("@").lower() if kind == "member" else name
+    return handle_of(c, name) if kind == "member" else name
 
 
 def _one(c, kind: str, id: str | None, name: str | None, ws: int | None = None) -> int:
     _, table, col = KINDS[kind]
-    name = _clean(kind, name)
+    name = _clean(c, kind, name)
     scope, args = ("", ()) if ws is None else (" AND workspace_id = ?", (ws,))
     if id:
         n = number(kind, id)
@@ -102,7 +115,7 @@ def _names(c, kind: str, ns, ws: int | None = None) -> dict[int, str]:
 def _ids(c, kind: str, names, ws: int | None = None, strict: bool = True) -> dict[str, int]:
     from . import answer
     _, table, col = KINDS[kind]
-    want = {n: _clean(kind, n) for n in names if n}
+    want = {n: _clean(c, kind, n) for n in names if n}
     if not want:
         return {}
     known = answer.numbers(kind, ws)     # what this answer has looked up already (TYPES-20): once each

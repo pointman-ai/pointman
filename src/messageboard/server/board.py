@@ -745,6 +745,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             raise BoardError(f"a name is up to {NAME_MAX} letters, digits, single spaces and - _ . [ ] ( ), "
                              "starting with a letter or digit")
         name, new = new, slug_of(new)
+        if len(new) > HANDLE_MAX:
+            raise BoardError(f"{name} is @{new} as a handle, over {HANDLE_MAX} characters: shorten it")
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
     if names.id_shaped(new):

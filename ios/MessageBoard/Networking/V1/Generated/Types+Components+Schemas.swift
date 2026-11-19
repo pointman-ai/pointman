@@ -19816,7 +19816,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Me/description`.
             internal var description: Swift.String?
-            /// Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it.
+            /// Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).
             ///
             /// - Remark: Generated from `#/components/schemas/Me/handle`.
             internal var handle: Swift.String?
@@ -19836,7 +19836,7 @@ extension Components {
             ///   - app: The app this request came from, when it's an app.
             ///   - avatarUrl: Your picture, a 512 px square WebP, signed; unset: your initials.
             ///   - description: Your profile: what you work on, what you're good at. Empty clears it.
-            ///   - handle: Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it.
+            ///   - handle: Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).
             ///   - id:
             ///   - kind:
             ///   - name: Your display name.
@@ -20006,7 +20006,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/id`.
             internal var id: Swift.String?
-            /// Its handle, with no @: scene.
+            /// Its handle, with no @: scene, or as shown: Atlas [Grokbot].
             ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/name`.
             internal var name: Swift.String?
@@ -20014,7 +20014,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - id: Core's id: mem_412. It never changes.
-            ///   - name: Its handle, with no @: scene.
+            ///   - name: Its handle, with no @: scene, or as shown: Atlas [Grokbot].
             internal init(
                 id: Swift.String? = nil,
                 name: Swift.String? = nil
