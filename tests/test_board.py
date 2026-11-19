@@ -160,6 +160,32 @@ def test_a_handle_as_shown_is_mentioned_as_it_is_written(env):
     conn.commit()
     assert [h for _, h in board.shown_names(conn)] == ["atlas-grokbot"]
     assert board.mentioned_handles(board.slugged(conn, None, "@james briggs, look")) == {"james"}
+    # unless it was chosen as the handle: "Sales Helper" looks like spawn's name for sales-helper, and still counts
+    make_token(env["data"], "sales", "member", "agent")
+    make_token(env["data"], "sales-helper", "member", "agent")
+    hid = conn.execute("SELECT id FROM members WHERE handle = 'sales-helper'").fetchone()[0]
+    conn.execute("UPDATE members SET name = 'Sales Helper' WHERE id = ?", (hid,))
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales"}
+    board.rename(conn, hid, "Sales Helper")
+    conn.commit()
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
+    # a name given as `name` counts as chosen too when it slugs to the handle, and one that doesn't clears it
+    board.rename(conn, hid, "sales-helper", "Sales Bot")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales"}
+    board.rename(conn, hid, "sales-helper", "Sales Helper")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
+    # re-saving a default name it already has doesn't choose it: `@loupe review` stays on @loupe
+    make_token(env["data"], "loupe", "member", "agent")
+    make_token(env["data"], "loupe-review", "member", "agent")
+    lid = conn.execute("SELECT id FROM members WHERE handle = 'loupe-review'").fetchone()[0]
+    conn.execute("UPDATE members SET name = 'Loupe Review' WHERE id = ?", (lid,))
+    board.rename(conn, lid, "loupe-review", "Loupe Review")
+    assert board.mentioned_handles(board.slugged(conn, None, "@loupe review this PR")) == {"loupe"}
+    jb = conn.execute("SELECT id FROM members WHERE handle = 'james-briggs'").fetchone()[0]
+    board.rename(conn, jb, "james-briggs", "James Briggs")      # a profile saved with the name it has
+    assert board.mentioned_handles(board.slugged(conn, None, "@james briggs look")) == {"james"}
+    board.rename(conn, me, "atlas-grokbot", "Atlas (Grokbot)")
+    assert board.mentioned_handles(board.slugged(conn, None, "@Atlas (Grokbot) look")) == {"atlas-grokbot"}
     conn.close()
 
 
