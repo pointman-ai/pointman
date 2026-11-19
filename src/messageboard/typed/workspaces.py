@@ -21,7 +21,7 @@ from pointman.v1 import (
     workspaces_service_pb2,
 )
 
-from ..server import audit
+from ..server import audit, board
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1 import people as v1_people
@@ -147,10 +147,13 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     parents' ids."""
     flags = unlocked(x.c, [m.id for m in rows])
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
+    shown = {h: n for n, h in board.shown_names(x.c)}
     out = []
     for m in rows:
         unlock_all, extension, client = flags.get(m.id, (False, None, None))
-        out.append(member_pb(m, unlock_all, parents, extension, client))
+        out.append(pb := member_pb(m, unlock_all, parents, extension, client))
+        if m.handle in shown:
+            pb.mention = shown[m.handle]
     return out
 
 

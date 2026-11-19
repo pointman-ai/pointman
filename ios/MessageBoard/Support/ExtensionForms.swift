@@ -297,7 +297,7 @@ enum ExtensionForms {
     /// that names a form (`commands`, core's "/" menu) opens that one, whatever the verb is called.
     static func parse(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
         guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)(?:\s+([A-Za-z0-9_\-]+))?/) else { return nil }
+            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)(?:\s+([A-Za-z0-9_\-]+|"[^"]+"))?/) else { return nil }
         let ext = String(m.1), verb = String(m.2)
         guard ext != "secrets", ext != "secret" else { return nil }
         let theirs = forms.filter { $0.ext == ext }
@@ -314,12 +314,15 @@ enum ExtensionForms {
 
     /// "/rota add work": with a verb that names its form, the word after it is the new item's label
     /// (patchbay, 1018 [4486]), put in the sheet for you; a fixed item's too ("/grok add work", EXT-115), lowercased
-    /// as the label field would, since that form has no field to fix it in.
+    /// as the label field would, since that form has no field to fix it in. An agent's handle as shown, in quotes
+    /// as /spawn takes it (`/grokbot add "Atlas [Grokbot]"`), is its handle's label: atlas-grokbot (MB-948).
     static func label(_ text: String, commands: [BoardCommand]) -> String? {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
-        guard words.count == 3, words[0].hasPrefix("/"),
-              formVerb(String(words[0].dropFirst()), words[1], commands) != nil else { return nil }
-        return words[2].lowercased()
+        guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")/),
+              formVerb(String(m.1), String(m.2), commands) != nil else { return nil }
+        let slug = String(m.3).lowercased().replacing(/[\[\]()"]/, with: "").replacing(/[^a-z0-9_]+/, with: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return slug.isEmpty ? nil : slug
     }
 
     /// The command as you type it: the box hands over once it names a form (an only one counts) and
@@ -327,7 +330,8 @@ enum ExtensionForms {
     static func ready(_ text: String, forms: [ExtensionForm], commands: [BoardCommand] = []) -> ExtensionForm? {
         guard text.hasSuffix(" ") || text.hasSuffix("\n"), let found = parse(text, forms: forms, commands: commands) else { return nil }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
-        let named = words.count == 3 || (words.count == 2 && formVerb(found.ext, String(words[1]), commands) != nil)
+        let named = words.count == 3 || label(text, commands: commands) != nil
+            || (words.count == 2 && formVerb(found.ext, String(words[1]), commands) != nil)
         return named || forms.filter({ $0.ext == found.ext }).count == 1 ? found : nil
     }
 

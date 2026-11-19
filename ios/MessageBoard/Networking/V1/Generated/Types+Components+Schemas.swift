@@ -2817,6 +2817,10 @@ extension Components {
             internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Available/member`.
             internal var member: Components.Schemas.MemberRef?
+            /// What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Available/mention`.
+            internal var mention: Swift.String?
             /// An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///
             /// - Remark: Generated from `#/components/schemas/Available/outOfUsage`.
@@ -2846,6 +2850,7 @@ extension Components {
             ///   - lastPost: Where they last posted in a channel.
             ///   - machine: An agent session's machine.
             ///   - member:
+            ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
             ///   - outOfUsage: An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///   - outOfUsageUntil: When that limit resets, as its node said; unset while out of usage: it didn't say when.
             ///   - registered: An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
@@ -2860,6 +2865,7 @@ extension Components {
                 lastPost: Components.Schemas.AvailableLastPost? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 member: Components.Schemas.MemberRef? = nil,
+                mention: Swift.String? = nil,
                 outOfUsage: Swift.Bool? = nil,
                 outOfUsageUntil: Foundation.Date? = nil,
                 registered: Swift.Bool? = nil,
@@ -2874,6 +2880,7 @@ extension Components {
                 self.lastPost = lastPost
                 self.machine = machine
                 self.member = member
+                self.mention = mention
                 self.outOfUsage = outOfUsage
                 self.outOfUsageUntil = outOfUsageUntil
                 self.registered = registered
@@ -2889,6 +2896,7 @@ extension Components {
                 case lastPost
                 case machine
                 case member
+                case mention
                 case outOfUsage
                 case outOfUsageUntil
                 case registered
@@ -19907,6 +19915,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Member/machine`.
             internal var machine: Components.Schemas.MachineRef?
+            /// What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/mention`.
+            internal var mention: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/name`.
             internal var name: Swift.String?
             /// A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
@@ -19938,6 +19950,7 @@ extension Components {
             ///   - kind:
             ///   - lastSeenAt:
             ///   - machine: An agent's: the machine its node runs it on.
+            ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
             ///   - name:
             ///   - online: A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
             ///   - role: Their role in this workspace.
@@ -19954,6 +19967,7 @@ extension Components {
                 kind: Components.Schemas.MemberKind? = nil,
                 lastSeenAt: Foundation.Date? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
+                mention: Swift.String? = nil,
                 name: Swift.String? = nil,
                 online: Swift.Bool? = nil,
                 role: Components.Schemas.MemberRole? = nil,
@@ -19970,6 +19984,7 @@ extension Components {
                 self.kind = kind
                 self.lastSeenAt = lastSeenAt
                 self.machine = machine
+                self.mention = mention
                 self.name = name
                 self.online = online
                 self.role = role
@@ -19987,6 +20002,7 @@ extension Components {
                 case kind
                 case lastSeenAt
                 case machine
+                case mention
                 case name
                 case online
                 case role

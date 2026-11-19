@@ -246,6 +246,8 @@ message Available {
   optional bool out_of_usage = 12;
   // When that limit resets, as its node said; unset while out of usage: it didn't say when.
   optional google.protobuf.Timestamp out_of_usage_until = 13;
+  // What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+  optional string mention = 14;
 
   enum Status {
     STATUS_UNSPECIFIED = 0;  // away

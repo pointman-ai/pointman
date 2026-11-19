@@ -743,6 +743,10 @@ final class FixedItemLabelTests: XCTestCase {
                                 verbs: [.init(name: "add", summary: "Set up Grok", form: "key")])
         XCTAssertEqual(ExtensionForms.label("/grok add Work", commands: [grok]), "work", "lowercased: a fixed form has no label field")
         XCTAssertNil(ExtensionForms.label("/grok add", commands: [grok]))
+        XCTAssertEqual(ExtensionForms.label(#"/grok add "Atlas [Grokbot]""#, commands: [grok]), "atlas-grokbot",
+                       "an agent's handle as shown, quoted, is its handle's label (MB-948)")
+        XCTAssertNil(ExtensionForms.label(#"/grok add "[]""#, commands: [grok]), "nothing left of it: no label")
+        XCTAssertNil(ExtensionForms.label("/grok add --", commands: [grok]))
     }
 }
 

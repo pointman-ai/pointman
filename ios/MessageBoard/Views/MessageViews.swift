@@ -1036,7 +1036,7 @@ struct MentionSuggestions: View {
                 Avatar(member: c.member, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
-                        Text("@\(c.handle)").font(.subheadline.weight(.semibold))
+                        Text("@\(c.typed)").font(.subheadline.weight(.semibold))
                         if c.isRobot { RobotMark(member: c.member) }
                         statusBadge(c)
                     }
@@ -1103,7 +1103,7 @@ struct MentionSuggestions: View {
 
     private func insert(_ c: MentionCandidate) {
         guard let at = text.lastIndex(of: "@") else { return }
-        text = String(text[..<at]) + "@\(c.handle) "
+        text = String(text[..<at]) + "@\(c.typed) "
     }
 }
 

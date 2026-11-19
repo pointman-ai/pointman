@@ -383,7 +383,7 @@ def available_pb(a) -> agents_pb2.Available:
     usage and until when (its `limited`, board.available_members' read of unheard.limits)."""
     m = agents_pb2.Available(member=refs_pb2.MemberRef(id=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                              score=a.score)
-    for f in ("registered", "activity", "description"):
+    for f in ("registered", "activity", "description", "mention"):
         put(m, f, getattr(a, f))
     if a.machine:
         m.machine.name = a.machine

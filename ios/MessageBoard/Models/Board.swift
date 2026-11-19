@@ -23,6 +23,8 @@ struct Member: Codable, Hashable, Identifiable {
     var registered: Bool? = nil
     /// The client extension this agent runs on, as linked members carry it.
     var client: String? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948): what a post writes after @ for them
+    var mention: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
@@ -306,6 +308,10 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     let lastInChannel: Double?
     let lastActive: Double?
     var session: MemberSession? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948)
+    var mention: String? = nil
+    /// what the picker types after @: the handle as shown, else the handle
+    var typed: String { mention ?? handle }
 
     var member: Member {
         Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,

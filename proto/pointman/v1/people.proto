@@ -45,6 +45,8 @@ message Member {
   optional ExtensionRef extension = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
   // An agent's coding client, from its settings; unset for people and robots.
   optional ExtensionRef client_extension = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+  optional string mention = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
