@@ -448,7 +448,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     back = existing is not None
     about = made.agent.description if made is not None else \
         f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
-    db.ensure_member(conn, handle, shown or handle.replace("-", " ").replace("_", " ").title(), "agent", about)
+    db.ensure_member(conn, handle, shown or board.default_name(handle), "agent", about)
     conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL WHERE handle = ?",
                  (spawner_id, names.known_machine(conn, machine), handle))
     if back:
@@ -806,7 +806,8 @@ def update_card(conn, message_id: int | None, **changes) -> None:
 def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, channel_id: int | None = None) -> dict:
     """Take a spawned agent away: no more sessions (its machine drops it from wake.toml), its token
     revoked, its posts kept. A person can despawn any spawned agent; an agent only those it spawned."""
-    handle = name.strip().lstrip("@").lower()
+    handle = name.strip().lstrip("@")
+    handle = handle.lower() if re.fullmatch(r"[A-Za-z0-9_-]*", handle) else board.slug_of(handle)   # "Atlas [Grokbot]"
     m = board.member_by_handle(conn, handle)
     if m is None or m["spawned_by"] is None:
         raise SpawnError(f"@{handle} wasn't spawned from the board, so it can't be despawned")

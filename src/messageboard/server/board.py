@@ -53,14 +53,19 @@ def slug_of(shown: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "-", re.sub(r"[\[\]()]", "", shown.lower())).strip("-")
 
 
+def default_name(handle: str) -> str:
+    """The display name a member gets when none is given: spark-voice is Spark Voice."""
+    return handle.replace("-", " ").replace("_", " ").title()
+
+
 def shown_names(conn, workspace_id: int | None = None) -> list[tuple[str, str]]:
     """(shown name, handle) for the members whose display name is their handle as shown (it slugs to the
-    handle) but written otherwise, longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`."""
+    handle) but written otherwise, and isn't the default_name (Spark Voice, James Briggs), longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`."""
     rows = conn.execute("SELECT handle, name FROM members WHERE name IS NOT NULL AND name <> handle" + (
         " AND id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)" if workspace_id else ""),
         (workspace_id,) if workspace_id else ()).fetchall()
     got = [(r["name"], r["handle"]) for r in rows
-           if r["name"] != r["handle"].title() and SHOWN.fullmatch(r["name"]) and slug_of(r["name"]) == r["handle"]]
+           if r["name"] != default_name(r["handle"]) and SHOWN.fullmatch(r["name"]) and slug_of(r["name"]) == r["handle"]]
     return sorted(got, key=lambda p: -len(p[0]))
 
 

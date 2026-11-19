@@ -154,6 +154,12 @@ def test_a_handle_as_shown_is_mentioned_as_it_is_written(env):
     assert [i["why"] for i in c.get("/api/inbox", headers=agent).json()["items"]] == ["mention"]
     spans = text_refs.find(conn, 1, body)
     assert [s["written"] for s in spans if s["kind"] == "agent"] == ["@atlas [grokbot]", "@scene"]
+    # a default name (Spark Voice for spark-voice) isn't a shown name: `@james briggs` is still @james
+    make_token(env["data"], "james-briggs", "member", "human")
+    conn.execute("UPDATE members SET name = 'James Briggs' WHERE handle = 'james-briggs'")
+    conn.commit()
+    assert [h for _, h in board.shown_names(conn)] == ["atlas-grokbot"]
+    assert board.mentioned_handles(board.slugged(conn, None, "@james briggs, look")) == {"james"}
     conn.close()
 
 
