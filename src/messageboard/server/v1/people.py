@@ -349,7 +349,7 @@ def get_workspace(w: Workspace = Depends(workspace)):
 
 MEMBER_SELECT = f"""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
                           m.session_id, m.session_status, m.cwd, {names.machine_named('m.machine_id')},
-                          pm.handle AS parent_handle, m.unlock_all, m.extension,
+                          pm.handle AS parent_handle, m.unlock_all, m.extension, m.shown,
                           {agent_registry.member_client_columns()}
                    FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                    {agent_registry.member_client_joins()}

@@ -57,12 +57,18 @@ def shown_names(conn, workspace_id: int | None = None) -> list[tuple[str, str]]:
     """(shown name, handle) for the members whose name was chosen as their handle as shown (rename, a quoted
     /spawn) and still slugs to it, longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`. A name spawn gave
     (Spark Voice) or a person's own (James Briggs) isn't one: `@james briggs` stays a mention of @james."""
-    rows = conn.execute("SELECT handle, name FROM members WHERE shown = 1 AND name <> handle" + (
+    rows = conn.execute("SELECT handle, name, shown FROM members WHERE shown = 1 AND name <> handle" + (
         " AND id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)" if workspace_id else ""),
         (workspace_id,) if workspace_id else ()).fetchall()
-    got = [(r["name"], r["handle"]) for r in rows
-           if SHOWN.fullmatch(r["name"]) and slug_of(r["name"]) == r["handle"]]
+    got = [(r["name"], r["handle"]) for r in rows if mention_of(r)]
     return sorted(got, key=lambda p: -len(p[0]))
+
+
+def mention_of(row) -> str | None:
+    """A member row's (handle, name, shown) handle as shown, by shown_names' rule, else None."""
+    name = row["name"]
+    return name if row["shown"] and name and name != row["handle"] and SHOWN.fullmatch(name) \
+        and slug_of(name) == row["handle"] else None
 
 
 def shown_mentions(names: list[tuple[str, str]]) -> re.Pattern | None:
