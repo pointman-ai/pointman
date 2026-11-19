@@ -181,20 +181,45 @@ enum MentionLinks {
     static func known(_ handle: String) -> Bool { Directory.shared.member(handle.lowercased()) != nil }
 
     private static let mention = try! NSRegularExpression(pattern: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#)
-    private static let link = try! NSRegularExpression(pattern: #"\[[^\]]*\]\([^)]*\)"#)
+    private static let link = try! NSRegularExpression(pattern: #"\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([^)]*\)"#)   // [a [b] c](…) too
     private static let code = try! NSRegularExpression(pattern: #"`[^`]*`"#)
 
-    static func linkify(_ text: String, known: (String) -> Bool = known) -> String {
+    static func linkify(_ text: String, known: (String) -> Bool = known,
+                        shown: [(name: String, handle: String)] = Directory.shared.shown) -> String {
+        let text = asShown(text, shown)
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
         let links = link.matches(in: text, range: all).map(\.range), codes = code.matches(in: text, range: all).map(\.range)
-        func within(_ r: NSRange, _ spans: [NSRange]) -> Bool { spans.contains { NSIntersectionRange($0, r).length == r.length } }
         var out = text
         for m in mention.matches(in: text, range: all).reversed() where !within(m.range, codes) {
             let handle = ns.substring(with: m.range(at: 1))
             guard let range = Range(m.range, in: out) else { continue }
             out.replaceSubrange(range, with: within(m.range, links) || !known(handle) ? "**@\(handle)**"
                                 : "[**@\(handle)**](\(Ref.member(handle).absoluteString))")
+        }
+        return out
+    }
+
+    private static func within(_ r: NSRange, _ spans: [NSRange]) -> Bool {
+        spans.contains { NSIntersectionRange($0, r).length == r.length }
+    }
+
+    /// "@Atlas [Grokbot]", a handle as shown its member chose (MB-948), linked first, longest first and in any case, as
+    /// core reads it (board.shown_mentions). A display name that wasn't chosen ("@James Briggs") isn't one.
+    private static func asShown(_ text: String, _ shown: [(name: String, handle: String)]) -> String {
+        let names = shown.sorted { $0.name.count > $1.name.count }
+        guard !names.isEmpty, text.contains("@"), let re = try? NSRegularExpression(
+            pattern: #"(?<![\w@/.`*\[])@("# + names.map { NSRegularExpression.escapedPattern(for: $0.name) }.joined(separator: "|")
+                + #")(?![\w-])"#, options: .caseInsensitive) else { return text }
+        let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
+        let links = link.matches(in: text, range: all).map(\.range), codes = code.matches(in: text, range: all).map(\.range)
+        var out = text
+        for m in re.matches(in: text, range: all).reversed() where !within(m.range, codes) {
+            let typed = ns.substring(with: m.range(at: 1))
+            guard let range = Range(m.range, in: out),
+                  let handle = names.first(where: { $0.name.caseInsensitiveCompare(typed) == .orderedSame })?.handle else { continue }
+            let words = "**@" + typed.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]") + "**"
+            out.replaceSubrange(range, with: within(m.range, links) ? words : "[\(words)](\(Ref.member(handle).absoluteString))")
         }
         return out
     }

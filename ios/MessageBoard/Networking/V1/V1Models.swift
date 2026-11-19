@@ -287,7 +287,8 @@ enum V1Models {
         }
         return Member(id: BoardV1.number(m.id) ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, client: m.clientExtension?.id)
+                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine), registered: registered, client: m.clientExtension?.id,
+                      mention: m.mention)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
@@ -702,6 +703,10 @@ final class Directory: @unchecked Sendable {
     func member(_ handle: String) -> Member? { lock.withLock { members[handle] } }
     func member(id: Int) -> Member? { lock.withLock { members.values.first { $0.id == id } } }
     func channel(_ id: Int) -> Channel? { lock.withLock { channels[id] } }
+    /// the handles as shown members chose (Atlas [Grokbot], MB-948), with their handles
+    var shown: [(name: String, handle: String)] {
+        lock.withLock { members.values.compactMap { m in m.mention.map { ($0, m.handle) } } }
+    }
     /// your handle, once core has said who this app is signed in as
     var me: String? { lock.withLock { you } }
 

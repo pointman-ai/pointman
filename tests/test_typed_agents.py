@@ -209,3 +209,6 @@ def test_available_says_what_to_type_for_a_handle_as_shown(env):  # noqa: F811
     handle = {m["id"]: m["handle"] for m in got["linked"]["members"]}
     mention = {handle[a["member"]["id"]]: a.get("mention") for a in got["available"]}
     assert mention["atlas-grokbot"] == "Atlas [Grokbot]" and mention["scene"] is None
+    # the member list the apps link mentions from carries it too: a person's own display name isn't one
+    listed = {m["handle"]: m.get("mention") for m in ok(c.get(f"{NEXT}/members", headers=james))["members"]}
+    assert listed["atlas-grokbot"] == "Atlas [Grokbot]" and listed["james"] is None

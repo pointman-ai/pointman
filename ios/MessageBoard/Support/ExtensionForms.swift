@@ -320,8 +320,9 @@ enum ExtensionForms {
         guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 .wholeMatch(of: /\/([a-z0-9_\-]+)\s+([a-z0-9_\-]+)\s+([A-Za-z0-9_\-]+|"[^"]+")/),
               formVerb(String(m.1), String(m.2), commands) != nil else { return nil }
-        return String(m.3).lowercased().replacing(/[\[\]()"]/, with: "").replacing(/[^a-z0-9_]+/, with: "-")
+        let slug = String(m.3).lowercased().replacing(/[\[\]()"]/, with: "").replacing(/[^a-z0-9_]+/, with: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return slug.isEmpty ? nil : slug
     }
 
     /// The command as you type it: the box hands over once it names a form (an only one counts) and

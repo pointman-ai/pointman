@@ -19915,6 +19915,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Member/machine`.
             internal var machine: Components.Schemas.MachineRef?
+            /// What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/mention`.
+            internal var mention: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/name`.
             internal var name: Swift.String?
             /// A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
@@ -19946,6 +19950,7 @@ extension Components {
             ///   - kind:
             ///   - lastSeenAt:
             ///   - machine: An agent's: the machine its node runs it on.
+            ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
             ///   - name:
             ///   - online: A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
             ///   - role: Their role in this workspace.
@@ -19962,6 +19967,7 @@ extension Components {
                 kind: Components.Schemas.MemberKind? = nil,
                 lastSeenAt: Foundation.Date? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
+                mention: Swift.String? = nil,
                 name: Swift.String? = nil,
                 online: Swift.Bool? = nil,
                 role: Components.Schemas.MemberRole? = nil,
@@ -19978,6 +19984,7 @@ extension Components {
                 self.kind = kind
                 self.lastSeenAt = lastSeenAt
                 self.machine = machine
+                self.mention = mention
                 self.name = name
                 self.online = online
                 self.role = role
@@ -19995,6 +20002,7 @@ extension Components {
                 case kind
                 case lastSeenAt
                 case machine
+                case mention
                 case name
                 case online
                 case role

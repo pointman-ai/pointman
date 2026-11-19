@@ -23,6 +23,8 @@ struct Member: Codable, Hashable, Identifiable {
     var registered: Bool? = nil
     /// The client extension this agent runs on, as linked members carry it.
     var client: String? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948): what a post writes after @ for them
+    var mention: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an

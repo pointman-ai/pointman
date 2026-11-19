@@ -12561,6 +12561,10 @@
       "$ref": "#/components/schemas/MachineRef",
       "description": "An agent's: the machine its node runs it on."
      },
+     "mention": {
+      "description": "What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).",
+      "type": "string"
+     },
      "name": {
       "type": "string"
      },
