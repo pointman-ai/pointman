@@ -140,7 +140,9 @@ def plan(conn, message_id: int) -> dict | None:
     participants = list(dict.fromkeys(r["handle"] for r in before if r["kind"] == "agent" and r["handle"] in wake))
     rules: list[str] = []
     if before and before[-1]["kind"] == "human":               # you, continuing a post that named agents
-        rules = list(dict.fromkeys(h for h in MENTION.findall(before[-1]["body"] or "") if h in wake))
+        from . import board      # (it's imported by what imports this module)
+        rules = list(dict.fromkeys(h for h in MENTION.findall(board.slugged(conn, None, before[-1]["body"] or ""))
+                                   if h in wake))
     if not rules:
         last = next((r["handle"] for r in reversed(before) if r["handle"] in wake), None)
         rules = [last] if last else []
@@ -264,9 +266,11 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
                           (root_id, root_id, m["id"])).fetchall()
     stream = [q for q in before if _stream(q) == _stream(m) or q["id"] == m["side_of"]]
     prev = stream[-1] if stream else (before[-1] if before else None)
+    from . import board          # (it's imported by what imports this module)
+    slug = board.slugger(conn)   # `@Atlas [Grokbot]` read as its handle (MB-948)
     rules: list[str] = []
     if prev is not None and relays(prev):                       # continuing your post that named agents
-        rules = [h for h in dict.fromkeys(MENTION.findall(prev["body"] or "")) if h in wake]
+        rules = [h for h in dict.fromkeys(MENTION.findall(slug(prev["body"] or ""))) if h in wake]
     case = "continuation" if rules else None
     if not rules:
         last = next((q["handle"] for q in reversed(stream or before) if q["handle"] in wake), None)
@@ -282,7 +286,7 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
     newest = {q["handle"]: q["created_at"] for q in seen}
     replied = conn.execute("SELECT a.handle FROM messages x JOIN members a ON a.id = x.author_id WHERE x.id = ?",
                            (m["reply_to"],)).fetchone() if m["reply_to"] else None
-    named = {h for q in before if q["kind"] == "human" for h in MENTION.findall(q["body"] or "")}
+    named = {h for q in before if q["kind"] == "human" for h in MENTION.findall(slug(q["body"] or ""))}
     feats = {h: {"last": float(h in rules), "reply": float(replied is not None and h == replied[0]),
                  "recency": 1 / (1 + recency.get(h, 9)), "count": math.log1p(order.count(h)),
                  "named": float(h in named), "wrec": 1 / (1 + wrank.get(h, 9)),

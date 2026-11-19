@@ -203,9 +203,12 @@ def parse(text: str, profiles=(), machines=(), clients=None) -> tuple[str, ...] 
     '/spawn ux2 codex studio --profile loupe' -> ('spawn', 'ux2', 'codex', 'studio', None, 'loupe'). It's taken
     out first, and the other words read as without it. A profile's id where the type goes is refused, saying the
     flag, unless it's one of `machines` too: one of `profiles` (agent profiles' ids) isn't a type any more."""
-    parts = text.strip().split("\n", 1)[0].split()
+    line = text.strip().split("\n", 1)[0]
+    parts = line.split()
     if not parts or parts[0] not in ("/spawn", "/despawn"):
         return None
+    if quoted := re.match(r'/(?:de)?spawn\s+"([^"]+)"(.*)$', line):    # a handle as shown: "Atlas [Grokbot]" (MB-948)
+        parts = [parts[0], quoted[1].strip(), *quoted[2].split()]
     if parts[0] == "/despawn":
         if len(parts) != 2:
             raise SpawnError("usage: /despawn <name>")
@@ -331,9 +334,16 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
           profile: str | None = None, profiles: dict | None = None) -> dict:
     """`profile`: the agent profile the /spawn names (`kind` is then its `:client`, if any), from
     `profiles` (the workspace's: profiles())."""
-    handle = name.strip().lstrip("@").lower()
+    handle = name.strip().lstrip("@")
+    shown = handle if handle != handle.lower() or not re.fullmatch(r"[a-z0-9_-]*", handle) else None
+    if shown is not None:        # a handle as shown, `Atlas [Grokbot]`: its slug underneath (MB-948)
+        if not board.SHOWN.fullmatch(shown) or len(shown) > board.NAME_MAX:
+            raise SpawnError(f"{name!r} can't be a handle: letters, digits, single spaces and - _ . [ ] ( ) "
+                             f"(up to {board.NAME_MAX})")
+        handle = board.slug_of(shown)
     if not HANDLE.match(handle):
-        raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)")
+        raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)"
+                         if shown is None else f"{name!r} makes the handle {handle!r}, longer than 32: shorten it")
     existing = board.member_by_handle(conn, handle)
     if existing is None and names.id_shaped(handle):
         raise SpawnError(names.shaped(f"@{handle}"))
@@ -438,7 +448,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     back = existing is not None
     about = made.agent.description if made is not None else \
         f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
-    db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent", about)
+    db.ensure_member(conn, handle, shown or handle.replace("-", " ").replace("_", " ").title(), "agent", about)
     conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL WHERE handle = ?",
                  (spawner_id, names.known_machine(conn, machine), handle))
     if back:

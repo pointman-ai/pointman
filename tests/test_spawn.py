@@ -35,6 +35,9 @@ def test_parse():
     assert spawning.parse("/spawn thumbs codex M4 Max MacBook") == (
         "spawn", "thumbs", "codex", "M4 Max MacBook", None, None)
     assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None, None)
+    # a handle as shown is quoted (MB-948)
+    assert spawning.parse('/spawn "Atlas [Grokbot]" grokbot mac-m4 ~/', clients=["grokbot"]) == (
+        "spawn", "Atlas [Grokbot]", "grokbot", "mac-m4", "~/", None)
     # a last part starting with ~ or / is its folder (machine names never do)
     assert spawning.parse("/spawn docs claude M4 Max ~/Documents/message-board") == (
         "spawn", "docs", "claude", "M4 Max", "~/Documents/message-board", None)
