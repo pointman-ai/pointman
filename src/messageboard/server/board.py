@@ -751,8 +751,9 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
         raise BoardError(names.shaped(f"@{new}"))
     if len(display := (name or "").strip()) > NAME_MAX:
         raise BoardError(f"a display name is up to {NAME_MAX} characters (this is {len(display)})")
-    given = bool(display)   # this call names it, as the handle as shown or as `name`
     m = member(conn, member_id)
+    # this call chooses a name: the handle as shown, or a `name` that isn't the one it has (a re-save leaves the mark)
+    given = bool(display) and (new != handle.strip().lstrip("@") or display != m["name"])
     old = m["handle"]
     display = display or (new if m["name"] in (old, None, "") else m["name"])
     if new != old:
