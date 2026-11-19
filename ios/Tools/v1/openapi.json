@@ -12591,7 +12591,7 @@
       "type": "string"
      },
      "name": {
-      "description": "Its handle, with no @: scene.",
+      "description": "Its handle, with no @: scene, or as shown: Atlas [Grokbot].",
       "type": "string"
      }
     },

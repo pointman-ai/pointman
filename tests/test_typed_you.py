@@ -96,6 +96,8 @@ def test_an_agent_names_and_describes_itself(core):  # noqa: F811
     assert r.status_code == 400 and "@editor is taken" in r.json()["error"]["message"]
     r = c.patch(ME, headers=scene, json={"changes": {"handle": "Not A Handle!"}})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.handle"
+    r = c.patch(ME, headers=scene, json={"changes": {"handle": "A Very Long Shown Name [With Brackets]"}})
+    assert r.status_code == 400 and "@a-very-long-shown-name-with-brackets as a handle, over 32" in r.text
     # a handle as shown (MB-948): its display name, over its slug
     r = c.patch(ME, headers=scene, json={"changes": {"handle": "Loft [Lights]"}})
     assert r.status_code == 200, r.text

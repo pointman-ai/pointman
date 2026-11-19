@@ -279,7 +279,7 @@ def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
             ref.id = want
             if kind == "member":    # a handle as shown (Atlas [Grokbot]) reaches its call as its handle (MB-948)
                 from ..server.names import handle_of
-                ref.name = handle_of(ref.name)
+                ref.name = handle_of(x.c, ref.name)
     fill(req, x, skip)
 
 

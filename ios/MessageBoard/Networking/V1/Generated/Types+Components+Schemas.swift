@@ -20006,7 +20006,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/id`.
             internal var id: Swift.String?
-            /// Its handle, with no @: scene.
+            /// Its handle, with no @: scene, or as shown: Atlas [Grokbot].
             ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/name`.
             internal var name: Swift.String?
@@ -20014,7 +20014,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - id: Core's id: mem_412. It never changes.
-            ///   - name: Its handle, with no @: scene.
+            ///   - name: Its handle, with no @: scene, or as shown: Atlas [Grokbot].
             internal init(
                 id: Swift.String? = nil,
                 name: Swift.String? = nil
