@@ -254,6 +254,9 @@ def test_a_handle_as_shown_spawns_and_despawns(world):
     assert not err and spawn_card(text, "atlas-grokbot", "Codex CLI"), text
     node.take("spawn")
     assert {m["handle"]: m["name"] for m in members(c, james)}["atlas-grokbot"] == "Atlas [Grokbot]"
+    conn = db.connect(world["data"] / "board.db")
+    assert board.shown_names(conn) == [("Atlas [Grokbot]", "atlas-grokbot")]        # mentioned as written
+    conn.close()
     text, err = call(c, james, "create_post", thread=tid, blocks=['/despawn "Atlas [Grokbot]"'])
     assert not err and "STATE_DESPAWNED" in text, text
     assert node.take("despawn")["params"]["handle"] == "atlas-grokbot"

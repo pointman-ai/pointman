@@ -448,9 +448,9 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     back = existing is not None
     about = made.agent.description if made is not None else \
         f"{label} on {machine}, in {folder} ({'brought back' if back else 'spawned'} by @{spawner['handle']})"
-    db.ensure_member(conn, handle, shown or board.default_name(handle), "agent", about)
-    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL WHERE handle = ?",
-                 (spawner_id, names.known_machine(conn, machine), handle))
+    db.ensure_member(conn, handle, shown or handle.replace("-", " ").replace("_", " ").title(), "agent", about)
+    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine_id = ?, despawned_at = NULL, "
+                 "shown = shown | ? WHERE handle = ?", (spawner_id, names.known_machine(conn, machine), int(shown is not None), handle))
     if back:
         conn.execute("UPDATE members SET description = ? WHERE handle = ?", (about, handle))
     status = (f"⏳ Bringing **{handle}** back{source}: {label} on {machine}, working in `{folder}`." if back else

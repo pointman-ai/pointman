@@ -53,19 +53,15 @@ def slug_of(shown: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "-", re.sub(r"[\[\]()]", "", shown.lower())).strip("-")
 
 
-def default_name(handle: str) -> str:
-    """The display name a member gets when none is given: spark-voice is Spark Voice."""
-    return handle.replace("-", " ").replace("_", " ").title()
-
-
 def shown_names(conn, workspace_id: int | None = None) -> list[tuple[str, str]]:
-    """(shown name, handle) for the members whose display name is their handle as shown (it slugs to the
-    handle) but written otherwise, and isn't the default_name (Spark Voice, James Briggs), longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`."""
-    rows = conn.execute("SELECT handle, name FROM members WHERE name IS NOT NULL AND name <> handle" + (
+    """(shown name, handle) for the members whose name was chosen as their handle as shown (rename, a quoted
+    /spawn) and still slugs to it, longest first, so `@Atlas [Grokbot]` wins over an `@Atlas`. A name spawn gave
+    (Spark Voice) or a person's own (James Briggs) isn't one: `@james briggs` stays a mention of @james."""
+    rows = conn.execute("SELECT handle, name FROM members WHERE shown = 1 AND name <> handle" + (
         " AND id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)" if workspace_id else ""),
         (workspace_id,) if workspace_id else ()).fetchall()
     got = [(r["name"], r["handle"]) for r in rows
-           if r["name"] != default_name(r["handle"]) and SHOWN.fullmatch(r["name"]) and slug_of(r["name"]) == r["handle"]]
+           if SHOWN.fullmatch(r["name"]) and slug_of(r["name"]) == r["handle"]]
     return sorted(got, key=lambda p: -len(p[0]))
 
 
@@ -749,6 +745,9 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             raise BoardError(f"a name is up to {NAME_MAX} letters, digits, single spaces and - _ . [ ] ( ), "
                              "starting with a letter or digit")
         name, new = new, slug_of(new)
+        chosen = True
+    else:
+        chosen = False
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
     if names.id_shaped(new):
@@ -791,6 +790,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
                           names.known_machine(conn, woken_on), t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
+    if chosen or display != m["name"]:
+        conn.execute("UPDATE members SET shown = ? WHERE id = ?", (int(chosen), member_id))
     if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)
         from . import audit
         audit.record(conn, member_id, "member.rename", f"@{new}", {"old": old})

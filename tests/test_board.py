@@ -160,6 +160,15 @@ def test_a_handle_as_shown_is_mentioned_as_it_is_written(env):
     conn.commit()
     assert [h for _, h in board.shown_names(conn)] == ["atlas-grokbot"]
     assert board.mentioned_handles(board.slugged(conn, None, "@james briggs, look")) == {"james"}
+    # unless it was chosen as the handle: "Sales Helper" looks like spawn's name for sales-helper, and still counts
+    make_token(env["data"], "sales", "member", "agent")
+    make_token(env["data"], "sales-helper", "member", "agent")
+    hid = conn.execute("SELECT id FROM members WHERE handle = 'sales-helper'").fetchone()[0]
+    conn.execute("UPDATE members SET name = 'Sales Helper' WHERE id = ?", (hid,))
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales"}
+    board.rename(conn, hid, "Sales Helper")
+    conn.commit()
+    assert board.mentioned_handles(board.slugged(conn, None, "@Sales Helper, look")) == {"sales-helper"}
     conn.close()
 
 

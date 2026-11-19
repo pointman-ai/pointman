@@ -513,7 +513,8 @@ CREATE TABLE IF NOT EXISTS members (
     spawned_machine_id bigint REFERENCES machines(id),
     despawned_at double precision,
     wake_machine_id bigint REFERENCES machines(id),
-    unlock_all integer NOT NULL DEFAULT 0
+    unlock_all integer NOT NULL DEFAULT 0,
+    shown integer NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) WHERE session_id IS NOT NULL;
 -- The move from names to numbers, once for each column, as core starts on a board from before (a new board makes
@@ -1575,6 +1576,9 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS extension text;
 CREATE UNIQUE INDEX IF NOT EXISTS members_extension ON members(extension) WHERE extension IS NOT NULL;
 -- a robot of a workspace's own, that no extension owns (FLOW-37): the owner who made it, for workflows to run as
 ALTER TABLE members ADD COLUMN IF NOT EXISTS robot_by bigint REFERENCES members(id);
+-- 1 when its name was chosen as its handle as shown (MB-948: rename or /spawn "Sales Helper"), so it's mentioned as
+-- written even when it looks like the name spawn would have given
+ALTER TABLE members ADD COLUMN IF NOT EXISTS shown integer NOT NULL DEFAULT 0;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
