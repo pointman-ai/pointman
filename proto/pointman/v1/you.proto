@@ -22,9 +22,10 @@ message Me {
   ];
   Member.Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a
-  // day, and your old posts follow it.
+  // day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and
+  // - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).
   string handle = 3 [(buf.validate.field) = {
-    string: {pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"}
+    string: {pattern: "^[A-Za-z0-9][A-Za-z0-9_.()\\[\\]-]*( [A-Za-z0-9_.()\\[\\]-]+)*$", max_len: 64}
     ignore: IGNORE_IF_ZERO_VALUE
   }];
   // Your display name.

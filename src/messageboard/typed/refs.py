@@ -277,6 +277,9 @@ def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:
                 raise ApiError(422, "invalid_request", f"{where}: {said}",
                                more={"violations": [{"field": where, "message": said}]})
             ref.id = want
+            if kind == "member":    # a handle as shown (Atlas [Grokbot]) reaches its call as its handle (MB-948)
+                from ..server.names import handle_of
+                ref.name = handle_of(ref.name)
     fill(req, x, skip)
 
 

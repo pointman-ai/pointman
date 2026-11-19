@@ -1174,8 +1174,8 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it, not @scene-4f"},
                headers=james).json()
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "On it"}, headers=scene)
-    text, err = call(c, scene, "update_me", handle="Loft-Lighting", name="Loft Lighting")
-    assert err and "handle" in text                     # a handle as it's written: lowercase
+    text, err = call(c, scene, "update_me", handle="Loft Lighting!", name="Loft Lighting")
+    assert err and "handle" in text                     # neither a handle nor one as shown (MB-948)
     text, err = call(c, scene, "update_me", handle="loft-lighting", name="Loft Lighting")
     assert not err and line(text, "handle") == "loft-lighting"
     thread = c.get(f"/api/threads/{t['id']}", headers=james).json()
@@ -1186,7 +1186,7 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     assert err and "once a day" in text
     text, err = call(c, env["editor"], "update_me", handle="james")
     assert err and "taken" in text
-    _, err = call(c, env["editor"], "update_me", handle="no spaces")
+    _, err = call(c, env["editor"], "update_me", handle="no  spaces")    # one space at a time
     assert err
     from messageboard.server import db as _db
     conn = _db.connect(env["data"] / "board.db")         # on a wake list from before they named their machine

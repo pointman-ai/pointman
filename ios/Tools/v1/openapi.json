@@ -12494,7 +12494,7 @@
       "type": "string"
      },
      "handle": {
-      "description": "Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it.",
+      "description": "Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).",
       "type": "string"
      },
      "id": {

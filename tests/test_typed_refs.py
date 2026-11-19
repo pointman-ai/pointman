@@ -179,3 +179,24 @@ def test_a_channel_the_reader_cant_see_is_no_channel_to_them(env):  # noqa: F811
         conn.close()
     assert named == {"james": "secret", "scene": ""}
     assert (req.channel.id, req.channel.name) == (secret, "secret")
+
+
+def test_a_member_by_its_handle_as_shown(env):  # noqa: F811
+    """MB-948: a tool names a member as it's shown (`Atlas [Grokbot]`), and core finds it by its slug."""
+    from messageboard.server import board, db as _db, names
+    from tests.test_server import make_token
+
+    c, james = env["client"], env["james"]
+    make_token(env["data"], "atlas-grokbot", "member", "agent")
+    conn = _db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'atlas-grokbot'").fetchone()[0]
+    board.rename(conn, me, "Atlas [Grokbot]")
+    conn.commit()
+    assert names.member(conn, name="Atlas [Grokbot]") == names.member(conn, name="@atlas [grokbot]") == me
+    dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": "Atlas [Grokbot]"}]}))
+    assert dm["channel"]["id"].startswith("ch_")
+    for bad in ("Atlas  [Grokbot]", " Atlas", "Atlas!", "a" * 65):
+        r = c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": bad}]})
+        assert r.status_code == 422, bad
+    r = c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": "Nobody [Here]"}]})
+    assert r.status_code == 404 and "no member Nobody [Here]" in r.text

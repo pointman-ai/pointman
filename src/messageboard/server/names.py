@@ -63,10 +63,20 @@ def ident(kind: str, n: int) -> str:
     return f"{KINDS[kind][0]}_{n}"
 
 
+def handle_of(name: str) -> str:
+    """The handle a member's name stands for: @scene and Scene are scene, and a handle as shown, `Atlas [Grokbot]`,
+    is its slug, atlas-grokbot (MB-948)."""
+    name = name.lstrip("@")
+    if re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return name.lower()
+    from . import board     # (it imports this module)
+    return board.slug_of(name)
+
+
 def _clean(kind: str, name: str | None) -> str | None:
     if not name:
         return None
-    return name.lstrip("@").lower() if kind == "member" else name
+    return handle_of(name) if kind == "member" else name
 
 
 def _one(c, kind: str, id: str | None, name: str | None, ws: int | None = None) -> int:

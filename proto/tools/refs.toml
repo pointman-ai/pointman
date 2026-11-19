@@ -21,8 +21,9 @@
 [member]
 about = "A member: a person or an agent."
 prefix = "mem"
-name = "^[a-z0-9][a-z0-9_-]{0,63}$"
-name_is = "its handle, with no @: scene"
+name = "^[A-Za-z0-9][A-Za-z0-9_.()\\[\\]-]*( [A-Za-z0-9_.()\\[\\]-]+)*$"
+name_max_len = 64
+name_is = "its handle, with no @: scene, or as shown: Atlas [Grokbot]"
 object = 5
 
 [workspace]
