@@ -413,7 +413,7 @@ mod imp {
     use objc2_av_foundation::{AVPlayer, AVPlayerLayer};
     use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
     use objc2_core_media::CMTime;
-    use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL};
+    use objc2_foundation::{NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_pdf_kit::{PDFDocument, PDFView};
     use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
     use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
@@ -1455,7 +1455,7 @@ mod imp {
     #[cfg(not(test))]
     fn show_selected(path: &Path) {
         let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
-        ws.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url(path)]));
+        ws.activateFileViewerSelectingURLs(&objc2_foundation::NSArray::from_retained_slice(&[url(path)]));
     }
 
     #[cfg(test)]
