@@ -36,6 +36,8 @@ objc2-core-graphics = "0.3"
 # a covered video's still: its frame as AVPlayerItemVideoOutput gives it (VEL-147), as next-live has it
 objc2-core-video = "0.3"
 objc2-image-io = "0.3"
+# VEL-173: Show in Finder as a block of its own on the main queue (next-live has it already)
+dispatch2 = "0.3"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

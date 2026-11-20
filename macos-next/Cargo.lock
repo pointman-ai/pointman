@@ -3739,6 +3739,7 @@ dependencies = [
  "block2 0.6.2",
  "buffa",
  "buffa-types",
+ "dispatch2",
  "gpui",
  "gpui-a11y",
  "image",

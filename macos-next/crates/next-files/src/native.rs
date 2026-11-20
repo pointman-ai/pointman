@@ -409,7 +409,6 @@ mod imp {
     };
     use objc2_app_kit::{
         NSBitmapFormat, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType, NSResponder, NSView, NSWindow,
-        NSWorkspace,
     };
     use objc2_av_foundation::{AVPlayer, AVPlayerLayer};
     use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
@@ -1435,14 +1434,59 @@ mod imp {
         SLOTS.with(|s| s.borrow().get(id).is_some_and(|sl| !sl.container.isHidden()))
     }
 
+    /// VEL-173: Finder is opened from a block of its own on the main queue, never in the caller's turn. A caller is a
+    /// click or a key, with gpui's App borrowed, and NSWorkspace can spin a nested run loop (the Services menu's
+    /// check): the main queue drains in it, and a queued gpui task borrowing the App again aborts the app.
+    /// Off the main thread it's false, as before (another crate's test, say).
     pub fn reveal(path: &Path) -> bool {
-        if mtm().is_none() || !path.exists() {
+        if !(cfg!(test) || mtm().is_some()) || !path.exists() {
             return false;
         }
-        let u = url(path);
-        let ws = NSWorkspace::sharedWorkspace();
-        ws.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[u]));
+        let path = path.to_path_buf();
+        later(Box::new(move || show_selected(&path)));
         true
+    }
+
+    #[cfg(not(test))]
+    fn later(f: Box<dyn FnOnce() + Send>) {
+        dispatch2::DispatchQueue::main().exec_async(f);
+    }
+
+    #[cfg(not(test))]
+    fn show_selected(path: &Path) {
+        let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        ws.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url(path)]));
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// a test's main queue: what `later` was given, run by `run_later`
+        static LATER: RefCell<Vec<Box<dyn FnOnce() + Send>>> = const { RefCell::new(vec![]) };
+        /// what a test's Finder was asked to show
+        static SHOWN_IN_FINDER: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
+    }
+
+    #[cfg(test)]
+    fn later(f: Box<dyn FnOnce() + Send>) {
+        LATER.with(|l| l.borrow_mut().push(f));
+    }
+
+    #[cfg(test)]
+    fn show_selected(path: &Path) {
+        SHOWN_IN_FINDER.with(|s| s.borrow_mut().push(path.to_path_buf()));
+    }
+
+    /// Runs what's queued for the main queue, as the run loop would once the caller's turn is over.
+    #[cfg(test)]
+    pub(super) fn run_later() {
+        for f in LATER.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+            f();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn shown_in_finder() -> Vec<PathBuf> {
+        SHOWN_IN_FINDER.with(|s| s.borrow().clone())
     }
 }
 
@@ -1498,5 +1542,26 @@ mod tests {
         hand_on(p);
         assert_eq!(FEEDS.with(|f| f.borrow().feeds.len()), 1, "the panel's feed went with it");
         assert_eq!(now(&screen), Some(vec![p]));
+    }
+
+    /// VEL-173: Show in Finder only queues Finder for the main queue, so a click handler (gpui's App borrowed) never
+    /// runs AppKit's nested run loop; Finder is asked once that turn is over, for the file it was given.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_is_asked_after_the_callers_turn() {
+        let dir = std::env::temp_dir().join(format!("next-files-vel173-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.png");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(reveal(&file), "it's there");
+        assert!(imp::shown_in_finder().is_empty(), "nothing in the caller's turn");
+        imp::run_later();
+        assert_eq!(imp::shown_in_finder(), vec![file.clone()], "then Finder, once");
+        imp::run_later();
+        assert_eq!(imp::shown_in_finder(), vec![file.clone()], "and only once");
+        assert!(!reveal(&dir.join("gone.png")), "a file that isn't there");
+        imp::run_later();
+        assert_eq!(imp::shown_in_finder().len(), 1, "isn't queued");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
