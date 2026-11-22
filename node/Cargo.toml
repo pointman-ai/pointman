@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.21"    # A board link in the board's own form, pointman://asset/file_<id>, fetches like pointman://asset/<id> (MB-953)
+version = "0.4.22"    # A resident session that never says a word is put away once its run is 30 min old (MB-941)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

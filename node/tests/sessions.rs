@@ -913,7 +913,8 @@ async fn a_shell_that_waits_at_startup_fails_its_run_saying_why() {
 
 /// A session stuck mid-turn (MB-941): one quiet past the hung time with no tool going is put away, and its run
 /// fails with `give_back`, so core wakes the agent again with what it took; a turn whose one tool call runs longer
-/// than that isn't. `POINTMAN_RUN_HUNG_AFTER=3` stands in for 30 minutes, a 5-second tool for a 31-minute one.
+/// than that isn't; nor is one that never says a word before its run is that old, which then is.
+/// `POINTMAN_RUN_HUNG_AFTER=3` stands in for 30 minutes, a 5-second tool for a 31-minute one.
 #[tokio::test]
 async fn a_session_quiet_mid_turn_is_put_away_but_one_in_a_long_tool_isnt() {
     let dir = Scratch::new("hung");
@@ -976,6 +977,24 @@ async fn a_session_quiet_mid_turn_is_put_away_but_one_in_a_long_tool_isnt() {
     assert!(t.elapsed() >= Duration::from_millis(2900), "ended before its bound: {:.2} s", t.elapsed().as_secs_f64());
     wait_state(&node.socket, "scout", &["exited", "missing"], 10).await;
     log_says(&node, "it's put away as hung").await;
+
+    // its next wake resumes it, and it never takes its prompt nor says a word (rtx-render's, left at its start for
+    // days): put away once its run is that old, not before, saying what its terminal shows
+    std::fs::write(scout.join(".standin-silent"), "").unwrap();
+    let t = Instant::now();
+    let wake = json!({"run_id": 142, "handle": "scout", "thread": 42, "folder": scout, "client": "claude",
+                      "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
+                      "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-9f0a1b2c3d4e", "how": "resume"}, "prompt": "hello"});
+    send(42, "agent.wake", wake);
+    assert_eq!(patched(&mut core, "/v1/node/requests/42").await["status"], "done");
+    let run = patched(&mut core, "/v1/node/runs/142").await;
+    println!("run ended {:.2} s after the wake: {run}", t.elapsed().as_secs_f64());
+    assert_eq!((&run["status"], &run["give_back"]), (&json!("failed"), &json!(true)), "{run}");
+    let error = run["error"].as_str().unwrap();
+    assert!(error.starts_with("@scout's session said nothing since it started "), "{run}");
+    assert!(error.ends_with("its terminal shows \"standin: left at its start\""), "{run}");
+    assert!(t.elapsed() >= Duration::from_millis(2900), "ended before its bound: {:.2} s", t.elapsed().as_secs_f64());
+    wait_state(&node.socket, "scout", &["exited", "missing"], 10).await;
 }
 
 /// Restarting agents' sessions when each is next idle (`pointman agents restart`, restarts.rs; James, thread 7940

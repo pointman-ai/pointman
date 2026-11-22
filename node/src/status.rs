@@ -623,6 +623,14 @@ impl Status {
         g.sessions.get(&id).filter(|e| e.state == Hooked::Working && e.tools == 0).map(|e| e.at)
     }
 
+    /// Whether the session this node started in its pane (`started`: with this build's hooks) has said nothing at
+    /// all: no session reports from that pane. One still like that long after its run began never took its prompt,
+    /// which no quiet clock sees (MB-941: rtx-render's, resumed and left at its start for days).
+    pub fn silent(&self, pane: &str, session_id: &str) -> bool {
+        let g = self.inner.lock().unwrap();
+        self.session_in(&g, pane).is_none() && g.agents.get(session_id).is_some_and(|x| x.resident && x.tools_hooked)
+    }
+
     /// Claude Code's process in the node's pane and its session id, as its hooks last said.
     pub fn process_in_pane(&self, pane: &str) -> Option<(u32, String)> {
         let g = self.inner.lock().unwrap();
