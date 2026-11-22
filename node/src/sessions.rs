@@ -511,7 +511,7 @@ impl Live {
 }
 
 /// The last line a screen shows, trimmed, at most 160 characters: what a start-up that's stuck waits on.
-fn last_shown(screen: &str) -> Option<String> {
+pub(crate) fn last_shown(screen: &str) -> Option<String> {
     let line = screen.lines().map(str::trim).rfind(|l| !l.is_empty())?;
     Some(line.chars().take(160).collect())
 }

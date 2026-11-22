@@ -924,7 +924,8 @@ pub fn run_end(state: State, seen_working: bool, elapsed: f64) -> Option<(&'stat
 pub const HUNG_AFTER: f64 = 1800.0;
 
 /// Whether a run's session is hung: working, and quiet since `quiet` (status.rs's `quiet_since`: None while a tool
-/// is going, or for a session whose hooks never say one started) for longer than [`HUNG_AFTER`].
+/// is going, or for a session whose hooks never say one started; its run's start for one that never said anything,
+/// status.rs's `silent`) for longer than [`HUNG_AFTER`].
 pub fn hung(state: State, quiet: Option<f64>, now: f64) -> bool {
     let after = std::env::var("POINTMAN_RUN_HUNG_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(HUNG_AFTER);
     state == State::Working && quiet.is_some_and(|at| now - at > after)
@@ -3038,16 +3039,35 @@ impl Waker {
                 continue;
             }
             let quiet = view.and_then(|v| self.status.get()?.quiet_since(&v.pane));
+            // started here and never heard from: it never took its prompt, and its clock is its run's
+            let known = self.known.lock().unwrap().get(&r.handle).cloned();
+            let silent = view
+                .zip(known)
+                .filter(|(v, id)| quiet.is_none() && self.status.get().is_some_and(|s| s.silent(&v.pane, id)))
+                .map(|(v, _)| v.pane.clone());
+            let quiet = quiet.or(silent.as_ref().map(|_| r.started));
             if hung(state, quiet, now()) {
                 // put away first, so what core sends next isn't typed into it too (its next wake resumes its
                 // conversation); then its run fails, and what it took and didn't answer wakes it again (MB-941)
+                let shows = match &silent {
+                    Some(pane) => Some(self.sessions.screen(pane, false).await.unwrap_or_default())
+                        .map(|screen| sessions::last_shown(&screen).unwrap_or_default()),
+                    None => None,
+                };
                 let put_away = self.sessions.stop_session(&r.handle).await.is_ok();
                 if self.launched.lock().unwrap().remove(&r.handle).is_some() {
                     self.keep();
                 }
                 let mins = (now() - quiet.unwrap_or_default()) / 60.0;
-                let why =
-                    format!("@{}'s session said nothing for {mins:.0} min mid-turn, with no tool going", r.handle);
+                let why = match shows {
+                    Some(shows) => format!(
+                        "@{}'s session said nothing since it started {mins:.0} min ago; its terminal shows {shows:?}",
+                        r.handle
+                    ),
+                    None => {
+                        format!("@{}'s session said nothing for {mins:.0} min mid-turn, with no tool going", r.handle)
+                    }
+                };
                 warn!("run {}: {why}: it's put away as hung", r.run_id);
                 self.finish(r.run_id, "failed", Some(why), None, None, put_away);
                 continue;

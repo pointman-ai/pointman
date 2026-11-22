@@ -21,6 +21,8 @@
 //!   was (never its text), then idle. The prompt `exit` (or `/exit`) ends it with 0, as `/exit` ends Claude Code.
 //!   `tool <ms>` is a turn with one tool call that long (PreToolUse, then PostToolUse); `hang` says nothing more after
 //!   its UserPromptSubmit, as a session stuck mid-turn (MB-941).
+//! - With a `.standin-silent` file in its folder: shows one line and waits for good, no hook run, as a session left
+//!   at its start that never takes its prompt (MB-941).
 //! - With a `.standin-box` file in its folder: draws Claude Code's prompt box, empty, each time it's idle (what a
 //!   restart looks for: nobody typing in it).
 //! - Draws what it has said again, whole, when its terminal is resized (SIGWINCH), as Claude Code does: a node that
@@ -264,6 +266,12 @@ fn main() {
                 say(&format!("standin: channels loaded: {channels}"))
             }
             _ => std::process::exit(4),
+        }
+    }
+    if std::path::Path::new(".standin-silent").exists() {
+        say("standin: left at its start");
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
         }
     }
     say(&format!("standin: ready in {cwd} run={}", run.as_deref().unwrap_or("-")));
