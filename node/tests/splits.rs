@@ -399,6 +399,26 @@ async fn a_commands_marked_params_get_every_board_file_with_the_requesters_acces
     assert_eq!(asked(&core, 921), ["41", "42", "43"], "each through the job");
     assert!(messages(&core, 921).contains(&"fetching 3 files from the board".to_string()));
 
+    // a path to a file fetched for that job isn't a way round the access check: refused before the extension runs,
+    // however it's written (as it is, through `..` or a link from outside the folder); a path elsewhere is passed on
+    let around = dir.path("around");
+    std::fs::create_dir_all(&around).unwrap();
+    std::os::unix::fs::symlink(&pdf_at, around.join("link.pdf")).unwrap();
+    let dotted = files.join(&pdf).join("..").join(&pdf).join("invoice.pdf");
+    for (id, path) in [(930, pdf_at.clone()), (931, dotted), (932, around.join("link.pdf"))] {
+        let params = json!({"attachments": ["pointman://asset/43", path]});
+        let end = job(&mut core, &ctl, &node, id, "blender.mail", params).await;
+        assert_eq!(end["body"]["status"], "failed", "{end}");
+        let said = end["body"]["message"].as_str().unwrap();
+        assert!(said.contains("fetched for another job: give its board link"), "{end}");
+        assert!(end["body"]["result"].is_null(), "the extension never ran: {end}");
+        assert!(asked(&core, id).is_empty(), "refused before anything is fetched");
+    }
+    std::fs::write(around.join("mine.pdf"), b"%PDF").unwrap();
+    let end = job(&mut core, &ctl, &node, 933, "blender.mail", json!({"attachments": [around.join("mine.pdf")]})).await;
+    assert_eq!(end["body"]["status"], "done", "{end}");
+    assert_eq!(end["body"]["result"]["got"]["attachments"], json!([around.join("mine.pdf")]));
+
     // one its member can't see fails the job, saying which, though the node has it already
     refusals.lock().unwrap().insert("922/41".into(), (404, "no such asset that the job's member can see".into()));
     let params = json!({"attachments": ["pointman://asset/43", "pointman://asset/41"]});

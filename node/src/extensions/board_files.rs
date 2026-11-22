@@ -5,6 +5,8 @@
 //! as it did before marks. Each one is fetched with the access of the member who asked for the job (core's
 //! `GET /v1/node/requests/{job}/assets/{id}`) and replaced by its path in the extension's folder (splits.rs).
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::splits;
@@ -22,11 +24,28 @@ pub struct Link {
 /// The board links in `params` that `schema` (the command's, when it has one) marks, and a top-level `file`, in the
 /// order they're found, each place once.
 pub fn links(schema: Option<&Value>, params: &Value) -> Vec<Link> {
+    marked(schema, params).into_iter().filter(|l| splits::asset_link(&l.link).is_some()).collect()
+}
+
+/// The marked strings in `params` that aren't board links: paths, passed to the extension as they are.
+pub fn paths(schema: Option<&Value>, params: &Value) -> Vec<Link> {
+    marked(schema, params).into_iter().filter(|l| splits::asset_link(&l.link).is_none()).collect()
+}
+
+/// Whether `path` (relative ones from `cwd`, the extension's folder) is, after links and `..`, inside `files`, the
+/// board files the node has fetched for the extension's earlier jobs. Only a board link may name one of those, so
+/// that it's fetched with the access of whoever asks this time; a path to one would skip that.
+pub fn in_fetched(path: &str, cwd: &Path, files: &Path) -> bool {
+    let (Ok(real), Ok(root)) = (cwd.join(path).canonicalize(), files.canonicalize()) else { return false };
+    real.starts_with(root)
+}
+
+fn marked(schema: Option<&Value>, params: &Value) -> Vec<Link> {
     let mut out = Vec::new();
     if let Some(s) = schema {
         walk(s, params, "", &mut out);
     }
-    if let Some(f) = params.get("file").and_then(Value::as_str).filter(|f| splits::asset_link(f).is_some()) {
+    if let Some(f) = params.get("file").and_then(Value::as_str) {
         out.push(Link { pointer: "/file".into(), link: f.into() });
     }
     let mut seen = std::collections::HashSet::new();
@@ -38,7 +57,7 @@ fn walk(schema: &Value, v: &Value, at: &str, out: &mut Vec<Link>) {
     let Some(s) = schema.as_object() else { return };
     match v {
         Value::String(text) => {
-            if s.get("format").and_then(Value::as_str) == Some(FORMAT) && splits::asset_link(text).is_some() {
+            if s.get("format").and_then(Value::as_str) == Some(FORMAT) {
                 out.push(Link { pointer: at.to_string(), link: text.clone() });
             }
         }
@@ -117,6 +136,32 @@ mod tests {
         let paths = json!({"file": "/Users/me/scene.blend", "attachments": ["/tmp/a.pdf"]});
         let schema = json!({"type": "object", "properties": {"attachments": {"type": "array", "items": file()}}});
         assert!(links(Some(&schema), &paths).is_empty());
+    }
+
+    #[test]
+    fn paths_are_the_marked_strings_that_arent_board_links() {
+        let schema = json!({"type": "object", "properties": {"attachments": {"type": "array", "items": file()},
+                                                             "note": {"type": "string"}}});
+        let params = json!({"attachments": ["pointman://asset/1", "/tmp/a.pdf"], "note": "/tmp/b", "file": "/x.blend"});
+        assert_eq!(at(&paths(Some(&schema), &params)), [("/attachments/1", "/tmp/a.pdf"), ("/file", "/x.blend")]);
+        assert_eq!(at(&links(Some(&schema), &params)), [("/attachments/0", "pointman://asset/1")]);
+    }
+
+    #[test]
+    fn a_fetched_file_is_found_however_its_path_is_written() {
+        let dir = std::env::temp_dir().join(format!("board-files-{}", std::process::id()));
+        let (files, ext) = (dir.join("state/files"), dir.join("ext"));
+        std::fs::create_dir_all(files.join("ab")).unwrap();
+        std::fs::create_dir_all(&ext).unwrap();
+        std::fs::write(files.join("ab/a.pdf"), b"x").unwrap();
+        std::fs::write(dir.join("other.pdf"), b"x").unwrap();
+        let fetched = |p: &str| in_fetched(p, &ext, &files);
+        assert!(fetched(files.join("ab/a.pdf").to_str().unwrap()));
+        assert!(fetched("../state/files/ab/a.pdf"), "relative to the extension's folder");
+        assert!(fetched(files.join("ab/../ab/a.pdf").to_str().unwrap()));
+        assert!(!fetched(dir.join("other.pdf").to_str().unwrap()));
+        assert!(!fetched("/no/such/file"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

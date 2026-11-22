@@ -1981,7 +1981,20 @@ impl Extensions {
         // one part of a render split across machines (splits.py)
         let part = params.as_object_mut().and_then(|p| p.remove("part"));
         // its board files, each with the access of whoever asked for the job (board_files.rs, MB-817)
-        let links = board_files::links(host.manifest.command(&kind).and_then(|c| c.params_schema()).as_ref(), &params);
+        let schema = host.manifest.command(&kind).and_then(|c| c.params_schema());
+        let fetched = host.state_dir.join("files");
+        // a path to a board file fetched for an earlier job would skip this job's member's access
+        if let Some(p) = board_files::paths(schema.as_ref(), &params)
+            .into_iter()
+            .find(|p| board_files::in_fetched(&p.link, &host.root, &fetched))
+        {
+            return failed(format!(
+                "{} names a board file this node fetched for another job: give its board link (pointman://asset/<id>) \
+                 instead, so it's fetched with your access",
+                p.link
+            ));
+        }
+        let links = board_files::links(schema.as_ref(), &params);
         if !links.is_empty() {
             let what = match links.len() {
                 1 => "fetching the file from the board".to_string(),
