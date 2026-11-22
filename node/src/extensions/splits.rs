@@ -37,11 +37,12 @@ pub const SPLITTABLE: &[&str] = &["blender.render"];
 /// render and preview. Any other command gets a .zip as it is, whatever its name.
 pub const UNPACKS: &[&str] = &["blender.render", "blender.preview"];
 
-/// A board link to a file: its asset's id and what follows `?` (`v=`, a version's id or number).
+/// A board link to a file: its asset's id and what follows `?` (`v=`, a version's id or number). The id may be
+/// written as the board shows it (`file_12`) or bare (`12`).
 pub fn asset_link(s: &str) -> Option<(i64, String)> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"^(?:pointman|messageboard|dailies)://asset/(\d+)(?:\?(\S*))?$").expect("a valid pattern")
+        Regex::new(r"^(?:pointman|messageboard|dailies)://asset/(?:file_)?(\d+)(?:\?(\S*))?$").expect("a valid pattern")
     });
     let c = re.captures(s)?;
     Some((c[1].parse().ok()?, c.get(2).map_or("", |m| m.as_str()).to_string()))
@@ -424,6 +425,8 @@ mod tests {
         assert_eq!(asset_link("dailies://asset/7?v=3&t=2"), Some((7, "v=3&t=2".into())));
         assert_eq!(asset_link("/Users/me/scene.blend"), None);
         assert_eq!(asset_link("pointman://asset/12 x"), None);
+        assert_eq!(asset_link("pointman://asset/file_7457?v=2"), Some((7457, "v=2".into())));
+        assert_eq!(asset_link("pointman://asset/file_"), None);
     }
 
     #[test]
