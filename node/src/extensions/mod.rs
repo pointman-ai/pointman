@@ -1982,16 +1982,20 @@ impl Extensions {
         let part = params.as_object_mut().and_then(|p| p.remove("part"));
         // its board files, each with the access of whoever asked for the job (board_files.rs, MB-817)
         let schema = host.manifest.command(&kind).and_then(|c| c.params_schema());
-        let fetched = host.state_dir.join("files");
-        // a path to a board file fetched for an earlier job would skip this job's member's access
-        if let Some(p) = board_files::paths(schema.as_ref(), &params)
-            .into_iter()
-            .find(|p| board_files::in_fetched(&p.link, &host.root, &fetched))
-        {
+        if let Some(p) = board_files::not_links(schema.as_ref(), &params).first() {
             return failed(format!(
-                "{} names a board file this node fetched for another job: give its board link (pointman://asset/<id>) \
-                 instead, so it's fetched with your access",
-                p.link
+                "{} isn't a board link: {} takes board files only (pointman://asset/<id>)",
+                p.link,
+                p.pointer.trim_start_matches('/')
+            ));
+        }
+        // an unmarked `file` may be a path, but not to a board file fetched for an earlier job
+        let fetched = host.state_dir.join("files");
+        let cached = |f: &&str| board_files::in_fetched(f, &host.root, &fetched);
+        if let Some(f) = params.get("file").and_then(Value::as_str).filter(cached) {
+            return failed(format!(
+                "{f} names a board file this node fetched for another job: give its board link (pointman://asset/<id>) \
+                 instead, so it's fetched with your access"
             ));
         }
         let links = board_files::links(schema.as_ref(), &params);

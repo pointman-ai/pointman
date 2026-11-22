@@ -1,8 +1,8 @@
 //! A job's board files (MB-817): every board link (`pointman://asset/<id>`, `?v=` a version) in the params of an
 //! extension's command that its manifest marks as a file. A mark is `format = "pointman-file"` on a string in the
 //! command's `params` schema, written from the proto's `(pointman.v1.board_file)` by the SDK's `manifest write`; a
-//! marked string may be a param, a list's items or a field of a nested object. A top-level `file` counts as marked,
-//! as it did before marks. Each one is fetched with the access of the member who asked for the job (core's
+//! marked string may be a param, a list's items or a field of a nested object, and takes board links only. A top-level
+//! `file` counts as marked, as it did before marks, but may be a path too. Each one is fetched with the access of the member who asked for the job (core's
 //! `GET /v1/node/requests/{job}/assets/{id}`) and replaced by its path in the extension's folder (splits.rs).
 
 use std::path::Path;
@@ -24,32 +24,38 @@ pub struct Link {
 /// The board links in `params` that `schema` (the command's, when it has one) marks, and a top-level `file`, in the
 /// order they're found, each place once.
 pub fn links(schema: Option<&Value>, params: &Value) -> Vec<Link> {
-    marked(schema, params).into_iter().filter(|l| splits::asset_link(&l.link).is_some()).collect()
+    let mut out = marked(schema, params);
+    out.retain(|l| splits::asset_link(&l.link).is_some());
+    if let Some(f) = params.get("file").and_then(Value::as_str).filter(|f| splits::asset_link(f).is_some()) {
+        out.push(Link { pointer: "/file".into(), link: f.into() });
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|l| seen.insert(l.pointer.clone()));
+    out
 }
 
-/// The marked strings in `params` that aren't board links: paths, passed to the extension as they are.
-pub fn paths(schema: Option<&Value>, params: &Value) -> Vec<Link> {
-    marked(schema, params).into_iter().filter(|l| splits::asset_link(&l.link).is_none()).collect()
+/// The strings `schema` marks that aren't board links. A marked param takes board links only, so each is refused:
+/// a path there, even to a file that isn't there yet, could name one fetched for another job, maybe with another
+/// member's access. An unmarked top-level `file` may still be a path (Blender's .blend on the machine).
+pub fn not_links(schema: Option<&Value>, params: &Value) -> Vec<Link> {
+    let mut out = marked(schema, params);
+    out.retain(|l| !l.link.is_empty() && splits::asset_link(&l.link).is_none());
+    out
 }
 
 /// Whether `path` (relative ones from `cwd`, the extension's folder) is, after links and `..`, inside `files`, the
-/// board files the node has fetched for the extension's earlier jobs. Only a board link may name one of those, so
-/// that it's fetched with the access of whoever asks this time; a path to one would skip that.
+/// board files the node has fetched for the extension's earlier jobs: only a board link may name one.
 pub fn in_fetched(path: &str, cwd: &Path, files: &Path) -> bool {
     let (Ok(real), Ok(root)) = (cwd.join(path).canonicalize(), files.canonicalize()) else { return false };
     real.starts_with(root)
 }
 
+/// The strings `schema` marks, in the order they're found.
 fn marked(schema: Option<&Value>, params: &Value) -> Vec<Link> {
     let mut out = Vec::new();
     if let Some(s) = schema {
         walk(s, params, "", &mut out);
     }
-    if let Some(f) = params.get("file").and_then(Value::as_str) {
-        out.push(Link { pointer: "/file".into(), link: f.into() });
-    }
-    let mut seen = std::collections::HashSet::new();
-    out.retain(|l| seen.insert(l.pointer.clone()));
     out
 }
 
@@ -139,12 +145,15 @@ mod tests {
     }
 
     #[test]
-    fn paths_are_the_marked_strings_that_arent_board_links() {
+    fn a_marked_string_thats_not_a_board_link_is_refused_but_an_unmarked_file_may_be_a_path() {
         let schema = json!({"type": "object", "properties": {"attachments": {"type": "array", "items": file()},
-                                                             "note": {"type": "string"}}});
-        let params = json!({"attachments": ["pointman://asset/1", "/tmp/a.pdf"], "note": "/tmp/b", "file": "/x.blend"});
-        assert_eq!(at(&paths(Some(&schema), &params)), [("/attachments/1", "/tmp/a.pdf"), ("/file", "/x.blend")]);
+                                                             "cover": file(), "note": {"type": "string"}}});
+        let params = json!({"attachments": ["pointman://asset/1", "/tmp/not-there-yet.pdf"], "cover": "",
+                            "note": "/tmp/b", "file": "/x.blend"});
+        assert_eq!(at(&not_links(Some(&schema), &params)), [("/attachments/1", "/tmp/not-there-yet.pdf")]);
         assert_eq!(at(&links(Some(&schema), &params)), [("/attachments/0", "pointman://asset/1")]);
+        let marked_file = json!({"type": "object", "properties": {"file": file()}});
+        assert_eq!(at(&not_links(Some(&marked_file), &params)), [("/file", "/x.blend")], "marked, it's links only");
     }
 
     #[test]

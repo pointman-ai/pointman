@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.20"    # A path to a board file fetched for an earlier job is refused: only its board link reaches it (EXT-121)
+version = "0.4.20"    # A marked board-file param takes board links only, so a path can't reach a file fetched for another job (EXT-121)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
