@@ -841,11 +841,12 @@ itself; the node does, before the command starts, and the extension gets a path 
   extension only what it could open itself. A job with no member (a panel's, an MCP server's) gets none. The original is
   fetched (a PDF as itself, a video as itself; never a thumbnail), once per version, checked against its sha256,
   into the extension's `files/<sha256>/`, and the link is replaced by its path. A file already there is still asked
-  for, so the check is never skipped. A string that isn't a board link (a path) is left as it is, as is an unmarked
-  one.
-- **A path reaches the extension as written:** the node checks board links only, so a marked param can still name any
-  file on the machine. An extension that sends files off the machine (mail's attachments) must take only paths in its
-  own `files/` folder, where the node puts what it fetched, and refuse any other.
+  for, so the check is never skipped. An unmarked string is left as it is.
+- **A marked param takes board links only** (EXT-121, node 0.4.20): any other string there (a path) fails the job
+  before anything is fetched or the extension runs, so an extension that sends a marked file off the machine (mail's
+  attachments) only ever gets one fetched for this job's member. An unmarked top-level `file` may still be a path on
+  the machine (Blender's .blend), except one into the extension's `files/` folder, after links, `..` and the
+  extension's folder for a relative one: those were fetched for earlier jobs, so only a board link reaches one.
 - **When it can't:** a link core refuses (unknown, or one the job's member can't see), a `?v=` that names none of
   the file's versions (never the newest instead), or too little room on the disk for what isn't fetched yet, fails the
   job before the extension runs, naming the link.
