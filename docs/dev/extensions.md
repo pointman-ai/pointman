@@ -835,7 +835,7 @@ itself; the node does, before the command starts, and the extension gets a path 
 - **Marking a param:** `format = "pointman-file"` on a string in the command's `params`: a param, a list's `items`,
   or a field of an object the params hold. From a proto, `(pointman.v1.board_file) = true` on the field, which
   `manifest write` turns into that. A top-level `file` counts as marked without it, as it always has.
-- **What the node does:** each `pointman://asset/<id>` in a marked place (`?v=` pins a version, by its id or number;
+- **What the node does:** each `pointman://asset/<id>` (or `file_<id>`, as the board writes it) in a marked place (`?v=` pins a version, by its id or number;
   the newest without one, or with an empty one) is asked for through the job, `GET /v1/node/requests/{job}/assets/{id}`, so core answers
   only for a file the member who asked for the job can see, in the node's own workspace: an agent can hand an
   extension only what it could open itself. A job with no member (a panel's, an MCP server's) gets none. The original is
