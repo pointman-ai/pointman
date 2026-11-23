@@ -87,6 +87,8 @@ pub enum InstallFrom {
     Binary,
     /// PyPI's package, installed by the node's own uv as a tool of its own (Mistral Vibe's)
     Pypi,
+    /// its maker's update manifest, `{version, url, sha512}`, at `url` (Antigravity CLI's)
+    Updater,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -111,6 +113,9 @@ pub struct SignInTable {
     pub how: String,
     #[serde(default)]
     pub check: Option<Vec<String>>,
+    /// The machine's own sign-in files, by their path in its home: each run's agent home gets a copy (Antigravity's).
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -309,8 +314,8 @@ impl Manifest {
         };
         only("package", i.package.is_some(), matches!(i.from, InstallFrom::Npm | InstallFrom::Pypi))?;
         only("repo", i.repo.is_some(), i.from == InstallFrom::Release)?;
-        only("asset", i.asset.is_some(), i.from == InstallFrom::Release)?;
-        only("url", i.url.is_some(), i.from == InstallFrom::Binary)?;
+        only("asset", i.asset.is_some(), matches!(i.from, InstallFrom::Release | InstallFrom::Updater))?;
+        only("url", i.url.is_some(), matches!(i.from, InstallFrom::Binary | InstallFrom::Updater))?;
         only("sha256", !i.sha256.is_empty(), i.from == InstallFrom::Binary)?;
         if let Some(p) = i.package.as_deref().filter(|p| i.from == InstallFrom::Npm && !package(p)) {
             return Err(format!("client.install.package: {p:?} isn't an npm package"));
@@ -325,16 +330,22 @@ impl Manifest {
         if let Some(r) = i.repo.as_deref().filter(|r| !matches(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", r)) {
             return Err(format!("client.install.repo: {r:?} isn't owner/name"));
         }
-        if let Some(a) =
-            i.asset.as_deref().filter(|a| (!a.contains("{triple}") && !a.contains("{platform}")) || a.contains('/'))
-        {
+        if let Some(a) = i.asset.as_deref().filter(|a| {
+            a.contains('/') || (i.from == InstallFrom::Release && !a.contains("{triple}") && !a.contains("{platform}"))
+        }) {
             return Err(format!("client.install.asset: {a:?} names a file, with {{triple}} or {{platform}} in it"));
         }
+        if let Some(a) =
+            i.asset.as_deref().filter(|a| i.from == InstallFrom::Updater && !matches(r"^[A-Za-z0-9._-]{1,64}$", a))
+        {
+            return Err(format!("client.install.asset: {a:?} is the program's name in the .tar.gz"));
+        }
         // https from a catalogue; a file a development copy names, here
+        let wanted = if i.from == InstallFrom::Updater { "{goplatform}" } else { "{platform}" };
         if let Some(u) = i.url.as_deref().filter(|u| {
-            !u.contains("{platform}") || !(u.starts_with("https://") || u.starts_with("file:///")) || u.contains(' ')
+            !u.contains(wanted) || !(u.starts_with("https://") || u.starts_with("file:///")) || u.contains(' ')
         }) {
-            return Err(format!("client.install.url: {u:?} is an https link with {{platform}} in it"));
+            return Err(format!("client.install.url: {u:?} is an https link with {wanted} in it"));
         }
         for (p, sha) in &i.sha256 {
             if !PLATFORMS.contains(&p.as_str()) {
@@ -350,6 +361,9 @@ impl Manifest {
             }
             if s.check.as_ref().is_some_and(|c| c.len() > 8) {
                 return Err("client.sign_in.check: 8 arguments at most".into());
+            }
+            if s.files.iter().any(|f| !inside(f)) {
+                return Err("client.sign_in.files: paths inside its home".into());
             }
         }
         if let Some(r) = &self.run {
@@ -401,7 +415,11 @@ impl Manifest {
                     return Err("client.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
                 }
                 (
-                    Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream | Protocol::VibeStream,
+                    Protocol::GrokStream
+                    | Protocol::ZcodeStream
+                    | Protocol::OpencodeStream
+                    | Protocol::VibeStream
+                    | Protocol::AgyStream,
                     PromptVia::Stdin,
                 ) => {
                     return Err("client.run.prompt: this stream client takes its prompt in argv".into());
@@ -411,7 +429,8 @@ impl Manifest {
                     | Protocol::GrokStream
                     | Protocol::ZcodeStream
                     | Protocol::OpencodeStream
-                    | Protocol::VibeStream,
+                    | Protocol::VibeStream
+                    | Protocol::AgyStream,
                     PromptVia::Arg,
                 ) if !prompt => return Err("client.run.args: {prompt}, where the prompt goes".into()),
                 (_, PromptVia::Stdin) if prompt => return Err("client.run.args: no {prompt}: it goes on stdin".into()),
@@ -568,6 +587,10 @@ impl ManifestClient {
                     maker: leak(repo.split('/').next().unwrap_or(repo)),
                 }
             }
+            InstallFrom::Updater => Source::Updater {
+                url: leak(i.url.as_deref().unwrap_or_default()),
+                asset: leak(i.asset.as_deref().unwrap_or_default()),
+            },
             InstallFrom::Binary => Source::Binary {
                 url: leak(i.url.as_deref().unwrap_or_default()),
                 sha256: Box::leak(
@@ -632,7 +655,7 @@ impl ManifestClient {
         Err(crate::compat::not_yet(&format!("making {} owner-only", home.display())).to_string())
     }
 
-    fn command_in(&self, s: &Session<'_>, _machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
+    fn command_in(&self, s: &Session<'_>, machine_home: &Path, data: &Path) -> Result<CommandLine, String> {
         let label = self.client.label;
         let run = self.m.run.as_ref().ok_or_else(|| format!("{label}'s manifest doesn't say how it runs"))?;
         if !self.runs() {
@@ -642,10 +665,13 @@ impl ManifestClient {
         if self.m.protocol == Protocol::OpencodeStream && wake.permission_mode == "acceptEdits" {
             return Err("OpenCode cannot enforce acceptEdits mode; choose plan or auto".into());
         }
-        // Vibe's own ask and accept-edits agents skip every approval headless, the board's tools too.
-        if self.m.protocol == Protocol::VibeStream && matches!(wake.permission_mode.as_str(), "acceptEdits" | "plan") {
+        // Vibe's own ask and accept-edits agents skip every approval headless, the board's tools too; Antigravity
+        // soft-denies every tool that needs a review in a headless run, the board's too.
+        if matches!(self.m.protocol, Protocol::VibeStream | Protocol::AgyStream)
+            && matches!(wake.permission_mode.as_str(), "acceptEdits" | "plan")
+        {
             return Err(format!(
-                "Vibe can't run in {} mode headless: it would refuse the board's tools too; choose default or auto",
+                "{label} can't run in {} mode headless: it would refuse the board's tools too; choose default or auto",
                 wake.permission_mode
             ));
         }
@@ -653,6 +679,14 @@ impl ManifestClient {
             Some(_) => Some(self.home(s.state_dir, &wake.handle)?),
             None => None,
         };
+        // the machine's sign-in, fresh each run, so one sign-in serves every agent
+        if let (Some(home), Some(sign_in)) = (&home, &self.m.sign_in) {
+            for f in &sign_in.files {
+                if let Ok(text) = std::fs::read_to_string(machine_home.join(f)) {
+                    write_in(home, f, &text)?;
+                }
+            }
+        }
         let ins = self.m.instructions.as_ref();
         let apart = ins.is_some_and(|i| i.via != InstructionsVia::Prompt);
         let prompt = if apart { s.asked.to_string() } else { wake.prompt.clone() };
@@ -711,12 +745,17 @@ impl ManifestClient {
         if let Some(key) = &self.m.home_env {
             env.insert(key.clone(), home_said);
         }
-        if self.m.protocol == Protocol::ZcodeStream {
+        // ZCode and Antigravity name their own sessions: core's is paired with theirs in the agent's home.
+        if let Some(folder) = match self.m.protocol {
+            Protocol::ZcodeStream => Some(".zcode/pointman-sessions"),
+            Protocol::AgyStream => Some(".gemini/pointman-sessions"),
+            _ => None,
+        } {
             let dir = home
                 .as_ref()
                 .filter(|p| p.is_absolute())
-                .ok_or("ZCode session pairing requires an absolute isolated home")?
-                .join(".zcode/pointman-sessions");
+                .ok_or_else(|| format!("{label} session pairing requires an absolute isolated home"))?
+                .join(folder);
             let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
             crate::clientstream::sessions::woken(&dir, &mut argv, flag, &wake.session_id)?;
             // Node-owned: the keeper must pair in the same folder, regardless of the client's storage setting.
@@ -916,6 +955,7 @@ impl ClientSpec for ManifestClient {
                 | Protocol::ZcodeStream
                 | Protocol::OpencodeStream
                 | Protocol::VibeStream
+                | Protocol::AgyStream
         ) && self.m.run.is_some()
     }
 
@@ -967,6 +1007,7 @@ impl ClientSpec for ManifestClient {
                 | Protocol::ZcodeStream
                 | Protocol::OpencodeStream
                 | Protocol::VibeStream
+                | Protocol::AgyStream
         )
         .then(|| Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label)))
     }
@@ -977,9 +1018,11 @@ impl ClientSpec for ManifestClient {
             Protocol::Text => {
                 keep_text(logs, run, argv, self.m.run.as_ref().is_some_and(|r| r.prompt == PromptVia::Stdin))
             }
-            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream | Protocol::VibeStream => {
-                crate::clientstream::keep(logs, run, argv, self.m.protocol)
-            }
+            Protocol::GrokStream
+            | Protocol::ZcodeStream
+            | Protocol::OpencodeStream
+            | Protocol::VibeStream
+            | Protocol::AgyStream => crate::clientstream::keep(logs, run, argv, self.m.protocol),
             Protocol::CodexExec | Protocol::Acp => {
                 crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", self.client.label))
             }
@@ -991,9 +1034,11 @@ impl ClientSpec for ManifestClient {
             Protocol::ClaudeStream => crate::claude::Claude.events(line),
             Protocol::Text => text_events(line),
             Protocol::CodexExec => crate::codex::Codex.events(line),
-            Protocol::GrokStream | Protocol::ZcodeStream | Protocol::OpencodeStream | Protocol::VibeStream => {
-                crate::clientstream::events(self.m.protocol, line)
-            }
+            Protocol::GrokStream
+            | Protocol::ZcodeStream
+            | Protocol::OpencodeStream
+            | Protocol::VibeStream
+            | Protocol::AgyStream => crate::clientstream::events(self.m.protocol, line),
             Protocol::Acp => Vec::new(),
         }
     }
@@ -1508,6 +1553,133 @@ settings = { enable_auto_update = false, enable_update_checks = false }
         let _ = std::fs::remove_dir_all(state);
     }
 
+    /// pointman-ai/pointman-antigravity's extension.toml (0.1.0), as the catalogue has it.
+    const AGY: &str = r#"
+[extension]
+id = "antigravity"
+name = "Antigravity CLI"
+version = "0.1.0"
+
+[client]
+binaries = ["agy"]
+protocol = "agy-stream"
+home_env = "HOME"
+api_keys = ["GEMINI_API_KEY"]
+
+[client.install]
+from = "updater"
+url = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{goplatform}.json"
+asset = "antigravity"
+
+[client.sign_in]
+how = "agy, once, in a terminal on the machine"
+files = [".gemini/antigravity-cli/antigravity-oauth-token"]
+
+[client.run]
+prompt = "arg"
+args = ["-p", "{prompt}", "--output-format", "stream-json", "{session}", "{model}", "{permissions}", "{add_dirs}"]
+resume = ["--conversation", "{value}"]
+model = ["--model", "{value}"]
+add_dir = ["--add-dir", "{value}"]
+
+[client.run.env]
+AGY_CLI_DISABLE_AUTO_UPDATE = "true"
+
+[client.run.permissions]
+default = ["--dangerously-skip-permissions"]
+auto = ["--dangerously-skip-permissions"]
+
+[client.instructions]
+via = "file"
+file = ".gemini/GEMINI.md"
+
+[client.mcp]
+via = "config-file"
+file = ".gemini/config/mcp_config.json"
+key = "mcpServers"
+rename = { url = "serverUrl" }
+drop = ["type"]
+"#;
+
+    #[test]
+    fn antigravity_installs_from_its_update_manifest_and_resumes_its_own_conversation() {
+        let client = ManifestClient::new(Path::new("/ext"), AGY).unwrap();
+        assert_eq!(
+            client.client().source,
+            Source::Updater {
+                url:
+                    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{goplatform}.json",
+                asset: "antigravity"
+            }
+        );
+        let state = std::env::temp_dir().join(format!("pointman-agy-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        let home = state.join("homes/antigravity/agy1");
+        let (core, own) = ("03f34556-0441-5571-bee2-32bf433ad907", "c3b6a1f0-1111-4222-8333-444455556666");
+        let line = |how: &str, mode: &str| {
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"agy1","thread":9,
+                "folder":"/w","client":"antigravity","model":"gemini-3.1-pro","permission_mode":mode,
+                "session":{"id":core,"how":how},"prompt":"Check this."}))
+            .unwrap();
+            client.command_in(
+                &Session {
+                    wake: &wake,
+                    bin: Path::new("/bin/agy"),
+                    state_dir: &state,
+                    servers: &json!({"pointman":{"type":"http","url":"http://127.0.0.1:19090/mcp","headers":{"A":"b"}}}),
+                    mcp_file: None,
+                    settings: None,
+                    asked: "Check this.",
+                    guidance: "You are agy1.",
+                },
+                &state.join("machine-home"),
+                &state.join("machine-data"),
+            )
+        };
+        let token = ".gemini/antigravity-cli/antigravity-oauth-token";
+        assert!(line("new", "default").is_ok() && !home.join(token).exists(), "no sign-in on the machine: none copied");
+        write_in(&state.join("machine-home"), token, "{\"token\":{}}").unwrap();
+        let head = ["/bin/agy", "-p", "Check this.", "--output-format", "stream-json"];
+        let tail = ["--model", "gemini-3.1-pro", "--dangerously-skip-permissions"];
+        assert_eq!(line("new", "default").unwrap().argv, [&head[..], &tail].concat());
+        // no run has said Antigravity's conversation for core's session yet: a new one, never core's id
+        assert_eq!(line("resume", "auto").unwrap().argv, [&head[..], &tail].concat());
+        crate::clientstream::sessions::keep_own(&home.join(".gemini/pointman-sessions"), own).unwrap();
+        let resumed = line("resume", "auto").unwrap();
+        assert_eq!(resumed.argv, [&head[..], &["--conversation", own], &tail].concat());
+        let env: BTreeMap<_, _> = resumed.env.into_iter().collect();
+        assert_eq!(env["HOME"], home.to_string_lossy());
+        assert_eq!(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true");
+        assert_eq!(env["POINTMAN_ZCODE_SESSIONS"], home.join(".gemini/pointman-sessions").to_string_lossy());
+        assert_eq!(std::fs::read_to_string(home.join(".gemini/GEMINI.md")).unwrap(), "You are agy1.");
+        assert_eq!(std::fs::read_to_string(home.join(token)).unwrap(), "{\"token\":{}}");
+        let config: Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            config["mcpServers"]["pointman"],
+            json!({"serverUrl": "http://127.0.0.1:19090/mcp", "headers": {"A": "b"}})
+        );
+        for mode in ["acceptEdits", "plan"] {
+            assert!(line("new", mode).err().is_some_and(|e| e.contains("choose default or auto")), "{mode}");
+        }
+        assert!(client.queue(Path::new("/state"), 1, "Next post").unwrap().is_err());
+        let _ = std::fs::remove_dir_all(state);
+    }
+
+    #[test]
+    fn an_update_manifest_names_its_link_and_program() {
+        for (from, to, error) in [
+            ("{goplatform}", "{platform}", "{goplatform}"),
+            ("asset = \"antigravity\"", "asset = \"bin/antigravity\"", "asset"),
+            ("asset = \"antigravity\"\n", "", "asset: needed"),
+            ("\".gemini/antigravity-cli/antigravity-oauth-token\"]", "\"../token\"]", "sign_in.files"),
+        ] {
+            let e = Manifest::parse(&AGY.replace(from, to)).unwrap_err();
+            assert!(e.contains(error), "{from}: {e}");
+        }
+    }
+
     #[test]
     fn vibe_servers_are_a_named_list_and_an_old_grant_goes() {
         let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
@@ -1853,6 +2025,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
                 }
                 Source::Binary { .. } => panic!("{}: no built-in client downloads", c.name),
                 Source::Pypi { .. } => panic!("{}: no built-in client is on PyPI", c.name),
+                Source::Updater { .. } => panic!("{}: no built-in client has an update manifest", c.name),
             }
             let s = spec.sign_in();
             let table = m.sign_in.as_ref().unwrap_or_else(|| panic!("{}: [client.sign_in]", c.name));

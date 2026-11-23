@@ -113,11 +113,13 @@ class FindExtensionsResponse(_message.Message):
         SOURCE_CATALOGUE: _ClassVar[FindExtensionsResponse.Source]
         SOURCE_WORKSPACE_MCP: _ClassVar[FindExtensionsResponse.Source]
         SOURCE_CLAUDE_CONNECTOR: _ClassVar[FindExtensionsResponse.Source]
+        SOURCE_REGISTRY: _ClassVar[FindExtensionsResponse.Source]
     SOURCE_UNSPECIFIED: FindExtensionsResponse.Source
     SOURCE_CONNECTED: FindExtensionsResponse.Source
     SOURCE_CATALOGUE: FindExtensionsResponse.Source
     SOURCE_WORKSPACE_MCP: FindExtensionsResponse.Source
     SOURCE_CLAUDE_CONNECTOR: FindExtensionsResponse.Source
+    SOURCE_REGISTRY: FindExtensionsResponse.Source
     class Auth(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         AUTH_UNSPECIFIED: _ClassVar[FindExtensionsResponse.Auth]

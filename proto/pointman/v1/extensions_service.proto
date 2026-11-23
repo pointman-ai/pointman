@@ -85,7 +85,8 @@ service ExtensionService {
   // Find a tool for a need, in words ("read my Notion pages", "send an invoice"): what you have already, then the
   // catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5.
   // Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person
-  // setup steps. Agents only.
+  // setup steps. Nothing fits? Search the web for the service's own MCP server and ask_mcp_server it by its https URL:
+  // an owner's card, since nobody has checked who runs it. Agents only.
   rpc FindExtensions(FindExtensionsRequest) returns (FindExtensionsResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
   }
@@ -225,6 +226,8 @@ message FindExtensionsResponse {
     SOURCE_WORKSPACE_MCP = 3;
     // A claude.ai connector of the person's: an owner allows it.
     SOURCE_CLAUDE_CONNECTOR = 4;
+    // The public MCP registry's: added at once when verified (its maker runs it), else an owner adds it.
+    SOURCE_REGISTRY = 5;
   }
   // What it needs before it works.
   enum Auth {

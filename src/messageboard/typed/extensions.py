@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, refs_pb2, secrets_pb2
 
-from ..server import agent_extensions, board, db, extension_releases, extension_search, mcp_access
+from ..server import agent_extensions, board, db, extension_releases, extension_search, mcp_access, mcp_servers
 from ..server.v1 import extensions as v1_ext
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.extensions import ReleaseIn
@@ -258,7 +258,8 @@ Match = svc.FindExtensionsResponse.Match
 SOURCES = {"connected": svc.FindExtensionsResponse.SOURCE_CONNECTED,
            "catalogue": svc.FindExtensionsResponse.SOURCE_CATALOGUE,
            "workspace_mcp": svc.FindExtensionsResponse.SOURCE_WORKSPACE_MCP,
-           "claude_connector": svc.FindExtensionsResponse.SOURCE_CLAUDE_CONNECTOR}
+           "claude_connector": svc.FindExtensionsResponse.SOURCE_CLAUDE_CONNECTOR,
+           "registry": svc.FindExtensionsResponse.SOURCE_REGISTRY}
 AUTHS = {"none": svc.FindExtensionsResponse.AUTH_NONE, "key": svc.FindExtensionsResponse.AUTH_KEY,
          "oauth": svc.FindExtensionsResponse.AUTH_OAUTH}
 TRUSTS = {"verified": svc.FindExtensionsResponse.TRUST_VERIFIED,
@@ -273,11 +274,14 @@ def FindExtensions(req: svc.FindExtensionsRequest, x: Call) -> svc.FindExtension
     if agent["kind"] != "agent":
         raise ApiError(403, "forbidden", "find_extensions is for agents: people add extensions in the apps")
     registry = x.ctx.registry
-    found = extension_search.rank(req.need, extension_search.candidates(
+    near = extension_search.candidates(
         x.c, registry, agent_id=agent["id"], handle=agent["handle"], workspace_id=x.w.id,
         machine=agent["wake_machine"] or agent["spawned_machine"] or agent["machine"],
         installed=v1_ext.nodes_running(x.request, x.c, x.w),
-        manifests=extension_releases.manifests(registry, x.c, workspace_id=x.w.id)))
+        manifests=extension_releases.manifests(registry, x.c, workspace_id=x.w.id))
+    urls = {s["url"] for s in mcp_servers.listing(x.c, x.w.id) if s.get("url")}
+    found = extension_search.rank(req.need, extension_search.hold(
+        near + extension_search.registry(req.need, urls), extension_search.held_back(x.c, agent["id"])))
     return svc.FindExtensionsResponse(matches=[Match(
         name=m.name, summary=m.summary, source=SOURCES[m.source], auth=AUTHS[m.auth], trust=TRUSTS[m.trust],
         ref=m.ref, next=m.next) for m in found])
@@ -377,7 +381,8 @@ def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerRespo
                                      extension_releases.manifests(getattr(x.ctx, "registry", None), x.c,
                                                                   workspace_id=x.w.id))
             board.in_thread(x.c, x.p.member_id, mid, "posting")
-            server = db.loads(board.message(x.c, mid)["meta"], {})["access"]["server"]
+            # a verified registry server is added at once: its post says so, with no card to read it from
+            server = (db.loads(board.message(x.c, mid)["meta"], {}).get("access") or {}).get("server") or req.server
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return svc.AskMcpServerResponse(post=refs_pb2.PostRef(id=encode("post", mid)), server=server)
