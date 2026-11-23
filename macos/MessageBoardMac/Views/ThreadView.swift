@@ -862,6 +862,10 @@ struct ThreadView: View {
             reacting = false
             return .handled
         }
+        if press.key == .return, press.modifiers.isEmpty, let d = m.decision, DecisionCard.signInForm(d, nodes: model.nodes) != nil {
+            NotificationCenter.default.post(name: .decisionSignInKey, object: m.id)   // an Add card's sign-in, before Reply (EXT-173)
+            return .handled
+        }
         let mine = m.author?.id == model.me?.id && !m.deleted && !m.isDailies
         let outcome = Keys.shared.pressed(in: "post")
         guard case .act(let id) = outcome else {

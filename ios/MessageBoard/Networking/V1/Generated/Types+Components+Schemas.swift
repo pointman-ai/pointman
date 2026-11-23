@@ -2421,21 +2421,54 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AskChoice/pick`.
             internal var pick: Swift.Int32?
+            /// An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskChoice/signIn`.
+            internal var signIn: Components.Schemas.AskChoiceSignIn?
             /// Creates a new `AskChoice`.
             ///
             /// - Parameters:
             ///   - options:
             ///   - pick: the asker's recommendation, from 1
+            ///   - signIn: An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
             internal init(
                 options: [Swift.String]? = nil,
-                pick: Swift.Int32? = nil
+                pick: Swift.Int32? = nil,
+                signIn: Components.Schemas.AskChoiceSignIn? = nil
             ) {
                 self.options = options
                 self.pick = pick
+                self.signIn = signIn
             }
             internal enum CodingKeys: String, CodingKey {
                 case options
                 case pick
+                case signIn
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AskChoiceSignIn`.
+        internal struct AskChoiceSignIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AskChoiceSignIn/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef?
+            /// where the agent installs it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskChoiceSignIn/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// Creates a new `AskChoiceSignIn`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - machine: where the agent installs it
+            internal init(
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil
+            ) {
+                self._extension = _extension
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case machine
             }
         }
         /// A permission rule for a machine's settings, approved signed.

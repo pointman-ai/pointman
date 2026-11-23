@@ -826,8 +826,17 @@ class Ask(Message):
     class Choice(Message):
         """Options for people to pick from (today's decision)."""
 
+        @dataclass(kw_only=True)
+        class SignIn(Message):
+
+            extension: ExtensionRef | None = None
+            machine: MachineRef | None = None
+
         options: list[str] = _field(default_factory=list)
         pick: int | None = None
+        # An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the
+        # card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
+        sign_in: Ask.Choice.SignIn | None = None
 
     @dataclass(kw_only=True)
     class Permission(Message):
@@ -2313,7 +2322,8 @@ Layout.Tabs._SPEC = (('tabs', 'tabs', 'message', Layout.Tabs.Tab, 'rep', None), 
 Layout._SPEC = (('stack', 'stack', 'message', Layout.Stack, 'opt', 'kind'), ('tabs', 'tabs', 'message', Layout.Tabs, 'opt', 'kind'))
 Layout._ONEOFS = {'kind': ('stack', 'tabs')}
 Ask.Answer._SPEC = (('by', 'by', 'message', MemberRef, 'opt', None), ('choice', 'choice', 'int32', None, 'opt', None), ('text', 'text', 'string', None, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('how', 'how', 'enum', Ask.Answer.How, 'one', None))
-Ask.Choice._SPEC = (('options', 'options', 'string', None, 'rep', None), ('pick', 'pick', 'int32', None, 'opt', None))
+Ask.Choice.SignIn._SPEC = (('extension', 'extension', 'message', ExtensionRef, 'opt', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
+Ask.Choice._SPEC = (('options', 'options', 'string', None, 'rep', None), ('pick', 'pick', 'int32', None, 'opt', None), ('sign_in', 'signIn', 'message', Ask.Choice.SignIn, 'opt', None))
 Ask.Permission._SPEC = (('rule', 'rule', 'string', None, 'one', None), ('list', 'list', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('why', 'why', 'string', None, 'one', None), ('result', 'result', 'string', None, 'opt', None), ('id', 'id', 'string', None, 'one', None), ('file', 'file', 'string', None, 'one', None), ('device', 'device', 'string', None, 'opt', None))
 Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None), ('fields', 'fields', 'message', SecretField, 'rep', None))
 Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None))

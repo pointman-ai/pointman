@@ -383,7 +383,8 @@ enum V1Models {
                            how: BoardV1.word(a.how, "HOW_") ?? (ask.state == "STATE_SETTLED" ? "marked" : "answer"))
         }
         return Decision(options: c.options ?? [], pick: c.pick.map(Int.init), for: (ask.decides ?? []).compactMap(\.number),
-                        asker: linked.member(ask.asker)?.handle, status: BoardV1.word(ask.state, "STATE_") ?? "open", answer: answer)
+                        asker: linked.member(ask.asker)?.handle, status: BoardV1.word(ask.state, "STATE_") ?? "open", answer: answer,
+                        signIn: c.signIn.flatMap { s in s._extension?.id.map { .init(ext: $0, machine: MachineNames.shared.key(s.machine)) } })
     }
 
     /// A session's question (an Ask with a question): what a signed answer names (its id, machine and pane, MB-274).
