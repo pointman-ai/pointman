@@ -569,6 +569,24 @@ mod selftest {
             );
         }
 
+        // 12. Done while the terminal has the keys: its view leaves the window, and GPUI's view has the keys again (AppKit
+        // would leave them with the window itself, and no key would reach the app till it's reopened); a click on the
+        // text box and a key go to GPUI
+        let before = ns.responder();
+        on(cx, any, |w, cx| pane.update(cx, |p, cx| p.run("terminal.done", w, cx)));
+        wait(500).await;
+        let after = ns.responder();
+        let b = cx.update(|cx| input.read(cx).bounds().unwrap()).unwrap();
+        let hit = ns.click(f32::from(b.center().x), f32::from(b.center().y));
+        wait(200).await;
+        let who = ns.key("x", "x", 7, NSEventModifierFlags::empty());
+        wait(200).await;
+        c.check(
+            "Done with the keys: GPUI's view has them back, and a key after a click goes to GPUI",
+            before == "PointmanNextTerminalView" && after.ends_with("GPUIView") && ns.responder().ends_with("GPUIView") && who == "first responder" && focused(cx, 1),
+            format!("first responder {before} → {after} after Done, hit {hit}, x taken by the {who} ({}), text box focused {}", ns.responder(), focused(cx, 1)),
+        );
+
         let failed: Vec<_> = c.results.iter().filter(|r| !r.1).map(|r| r.0.clone()).collect();
         println!("\nselftest: {} passed, {} failed{}", c.results.len() - failed.len(), failed.len(), if failed.is_empty() { String::new() } else { format!(": {}", failed.join("; ")) });
         let _ = point(px(0.), px(0.));
