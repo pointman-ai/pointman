@@ -177,16 +177,10 @@ impl Bridge {
         self.server == crate::extensions::mcp::GATEWAY
     }
 
+    /// Its two tools, `list_tools` and `call_tool`, from McpGatewayService (node_tools.proto) as the node's own are.
     fn gateway_tools() -> Value {
-        json!([
-            {"name": "list_tools", "description": "The tools of the workspace's MCP servers you're given: each one's server, \
-              name and what it does, in a line. Name a server for its tools only. A server an owner gives you while you \
-              work is here at once.",
-             "inputSchema": {"type": "object", "properties": {"server": {"type": "string"}}}},
-            {"name": "call_tool", "description": "Run one of those tools: its server, its name, and its arguments.",
-             "inputSchema": {"type": "object", "required": ["server", "tool"], "properties": {
-                 "server": {"type": "string"}, "tool": {"type": "string"}, "arguments": {"type": "object"}}}}
-        ])
+        let tools = crate::cli::doors::service_tools(crate::types::pool(), "McpGatewayService");
+        Value::Array(tools.iter().map(crate::node_tools::definition).collect())
     }
 
     /// The gateway's `list_tools`: each server's tools (the one named, else every one given), one line each. A server

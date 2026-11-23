@@ -687,7 +687,8 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
     let servers = config["mcpServers"].as_object().unwrap();
     let mut names: Vec<&String> = servers.keys().collect();
     names.sort();
-    assert_eq!(names, ["pointman", "spacesheep"], "Claude Code's own servers stay out, granted or not");
+    // and the gateway to the workspace's servers (EXT-174), in every run beside what the node serves
+    assert_eq!(names, ["pointman", "pointman-tools", "spacesheep"], "Claude Code's own servers stay out, granted or not");
     assert!(!servers.contains_key("grafana"));
     let argv = std::fs::read_to_string(bin.join("argv.txt")).unwrap();
     assert!(argv.lines().any(|a| a == "--strict-mcp-config"), "no other config loads: {argv}");
