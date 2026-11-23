@@ -239,6 +239,9 @@ def test_every_update_door_answers_so(env):  # noqa: F811
     ref = json.loads(said.split("```json\n", 1)[1].rsplit("```", 1)[0])["task"]["ref"]
     said = run("tasks", f"update {ref} --title New")
     assert said == f"**{ref}: updated.**\n```diff\n- work.title: Old\n+ work.title: New\n```", said
+    # a value as people type it (`--priority high`), not its proto name (PRIORITY_HIGH)
+    said = run("tasks", f"update {ref} --priority high")
+    assert "PRIORITY_" not in said and said.endswith("+ priority: high\n```"), said
 
 
 def test_an_update_with_no_get_says_what_it_set():
