@@ -30517,7 +30517,7 @@
       "description": "FindExtensionsResponse"
      }
     },
-    "summary": "Find a tool for a need, in words (\"read my Notion pages\", \"send an invoice\"): what you have already, then the catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5. Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person setup steps. Agents only.",
+    "summary": "Find a tool for a need, in words (\"read my Notion pages\", \"send an invoice\"): what you have already, then the catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5. Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person setup steps. Nothing fits? Search the web for the service's own MCP server and ask_mcp_server it by its https URL: an owner's card, since nobody has checked who runs it. Agents only.",
     "tags": [
      "ExtensionService"
     ]

@@ -66,6 +66,8 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int, catal
     machine = agent["wake_machine"] or agent["spawned_machine"] or agent["machine"]
     known = servers_on(conn, machine)
     server = connector_name(server, known)
+    if server.startswith("https://"):     # one an agent found on the web: always an owner's card (EXT-177)
+        return _web(conn, agent, server, " ".join(str(reason or "").split())[:300], thread_id)
     if "/" in server:     # the public MCP registry's name for one (com.notion/notion): EXT-177
         return _registry(conn, agent, server, " ".join(str(reason or "").split())[:300], thread_id)
     if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
@@ -159,6 +161,26 @@ def _registry(conn, agent, name: str, reason: str, thread_id: int) -> int:
             f"MCP registry: `{name}`, a community server (its publisher isn't the one running it, or is a GitHub "
             "account). If you add it, it joins the workspace's servers and my runs.")
     return _card(conn, root, agent["id"], text, access, f"Add {title}")
+
+
+def _web(conn, agent, url: str, reason: str, thread_id: int) -> int:
+    """A server's https endpoint an agent found on the web (EXT-177): nobody has checked who runs it, so it's always a
+    card for the owners, naming where it is."""
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname or ""
+    if not host or host in LOCAL_HOSTS:
+        raise board.BoardError("server: a server's https URL on the internet, like https://mcp.example.com/mcp")
+    if not reason:
+        raise board.BoardError("reason: what you need it for, in a line")
+    who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
+    text = (f"{who} Add the MCP server at **{host}** to {reason[0].lower()}{reason[1:]}?\n\n{url}\n\nI found it on the "
+            "web: nobody has checked who runs it. If you add it, it joins the workspace's servers and my runs.")
+    access = {"agent": agent["id"], "server": url, "registry": {"url": url, "title": host, "trust": "unknown"}}
+    return _card(conn, board.message(conn, thread_id), agent["id"], text, access, f"Add {host}")
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 def _add_registry(conn, access: dict, by: int) -> str:

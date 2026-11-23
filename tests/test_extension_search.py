@@ -168,3 +168,20 @@ def test_the_public_registry_verified_ones_are_added_at_once_and_others_wait_for
     # a package-only one runs on a machine: not the agent's to add
     text, err = call(c, scene, "ask_mcp_server", server="com.foreverworks/notion", why="x", thread=root)
     assert err and "runs as a package on a machine" in text, text
+
+
+def test_a_server_found_on_the_web_is_always_an_owners_card(env):
+    """EXT-177: an https URL an agent found is `unknown`, so an owner adds it whatever it is; never a local address."""
+    from messageboard.server import mcp_servers
+    from tests.test_mcp_access import answer
+
+    c, james, mac, scene, conn, root = setup(env)
+    text, err = call(c, scene, "ask_mcp_server", server="https://mcp.tickets.example/mcp", why="File tickets", thread=root)
+    assert not err, text
+    card = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert card["meta"]["decision"]["options"][0] == "Add mcp.tickets.example" and "nobody has checked" in card["body"]
+    answer(c, james, card["id"], 1)
+    s = mcp_servers.get(conn, 1, "tickets")
+    assert (s["url"], s["agents"]) == ("https://mcp.tickets.example/mcp", ["scene"]), s
+    text, err = call(c, scene, "ask_mcp_server", server="https://localhost/mcp", why="x", thread=root)
+    assert err and "on the internet" in text, text

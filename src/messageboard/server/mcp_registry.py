@@ -95,6 +95,9 @@ def signs_in(url: str) -> bool:
 def local_name(name: str, taken: set[str]) -> str:
     """A workspace server's name for it: its last part (`notion`), else with its domain's (`notion-foreverworks`)."""
     clean = lambda t: "".join(c if c.isalnum() else "-" for c in t.lower()).strip("-")[:32]  # noqa: E731
+    if name.startswith("https://"):      # one found on the web: its host's main label (mcp.notion.com -> notion)
+        labels = [p for p in (urlsplit(name).hostname or "").split(".") if p not in ("mcp", "www", "api")]
+        name = labels[-2] if len(labels) >= 2 else (labels[0] if labels else "server")
     first = clean(name.rsplit("/", 1)[-1])
     if first and first not in taken and not first.startswith("pointman"):
         return first
