@@ -23,6 +23,8 @@ struct DecisionCard: View {
     /// your tap is being sent again after a lost connection, and that's taken a while (TryingAgain)
     @State private var tryingAgain = false
     @State private var writing: Writing?
+    /// the vault's form for an extension it added (EXT-173), open
+    @State private var signingIn: SecretDraft?
     @State private var words = ""
     @FocusState private var wordsFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -68,6 +70,7 @@ struct DecisionCard: View {
             ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
                 option(i + 1, label, d, canAnswer: canAnswer)
             }
+            if let s = d.signIn, d.status == "answered", d.answer?.choice == 1 { signIn(s) }
             if let a = d.answer, a.choice == nil, let text = a.text, a.how != "asked_again" {
                 Text(RefText.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
             }
@@ -83,6 +86,29 @@ struct DecisionCard: View {
         .frame(maxWidth: 520, alignment: .leading)
         .statusCard(tone(d), quiet: !d.isOpen, lit: canAnswer)
         .accessibilityIdentifier("decision-card")
+        .secretForm($signingIn)
+    }
+
+    /// An extension it added that a person signs in to (EXT-173): installing until its machine's node says what it needs,
+    /// then "Sign in to <it>", the same form as `/<it> add` there.
+    @ViewBuilder
+    private func signIn(_ s: Decision.SignIn) -> some View {
+        let there = (model.nodes ?? []).filter { s.machine == nil || MachineNames.shared.key(stored: $0.machine) == s.machine }
+        if let form = ExtensionForms.all(there).first(where: { $0.ext == s.ext }) {
+            Button { signingIn = SecretDraft(form: form) } label: {
+                Label("Sign in to \(model.extensions?.first { $0.id == s.ext }?.name ?? s.ext)", systemImage: "person.badge.key")
+            }
+            .inkButton().clickable()
+            #if os(macOS)
+            .controlSize(.large).keyboardShortcut(.defaultAction)
+            #endif
+            .padding(.leading, 8)
+            .accessibilityIdentifier("decision-sign-in")
+            .task { if model.extensions == nil { await model.refreshExtensions() } }   // its name, not its id
+        } else {
+            Text("Installing on \(s.machine.map(MachineNames.shared.name) ?? "its machine")…")
+                .font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
+        }
     }
 
     /// Open and yours to answer: Needs you's red, lit. Open and waiting on someone else: warm. Answered or settled: done.
