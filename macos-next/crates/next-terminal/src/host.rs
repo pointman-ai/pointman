@@ -128,7 +128,22 @@ pub fn sweep(parent: &NSView) {
             host.hide();
         }
     }
+    keys_to_a_view(parent);
     FRAME.with(|f| f.set(frame + 1));
+}
+
+/// A window whose first responder is no view (the window itself, as AppKit leaves it when the view with the keys is
+/// taken off it) gives them to GPUI's view: else no key reaches the app until it's reopened.
+fn keys_to_a_view(parent: &NSView) {
+    let Some(w) = parent.window() else { return };
+    if w.firstResponder().is_none_or(|r| !responder_is_view(&r)) {
+        w.makeFirstResponder(Some(parent));
+    }
+}
+
+fn responder_is_view(r: &NSResponder) -> bool {
+    let o: &AnyObject = r.as_ref();
+    o.downcast_ref::<NSView>().is_some()
 }
 
 pub fn each_surface(mut f: impl FnMut(g::Surface)) {
@@ -1168,6 +1183,10 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.gone.store(true, Ordering::Release);
         let s = self.cb.surface.swap(null_mut(), Ordering::AcqRel);
+        // a terminal let go with the keys (Done, its shell's exit, Open again) gives them back first: AppKit makes the
+        // window itself the first responder when that view leaves it, and GPUI's view never takes them back on a click
+        // (it isn't a first responder by clicks), so no key would reach the app again until it's reopened
+        self.give_back();
         unsafe {
             self.clip.removeFromSuperview();
             if !s.is_null() {

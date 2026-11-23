@@ -1000,6 +1000,27 @@ fn s05_terminal_keeps_ctrl_w_and_ctrl_c(cx: &mut TestAppContext) {
     assert_eq!(s.panels().len(), n + 1, "⌘D still opens a panel");
 }
 
+/// 5b (Next's own, VEL-174). a terminal typed in, then Done: it lets go of the keys, and the reply box types again.
+/// (The window's AppKit half, where the keys went to the window itself, needs a real window: next-terminal's mac demo
+/// self-test, step 12.)
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn s05b_typing_after_a_terminal_is_done(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let pane = terminal_beside(&mut s);
+    s.type_text("ls");
+    assert!(terminal_has_keys(&mut s) && !s.typing(), "the terminal has the keys while it's typed in");
+    s.with_window(|r, window, cx| r.run("terminal.done", window, cx));
+    s.draw();
+    assert_eq!(s.cx.read_entity(&pane, |p, _| p.phase().clone()), next_terminal::Phase::Done);
+    assert!(!terminal_has_keys(&mut s), "Done: the terminal let go of the keys");
+    s.press("opt+cmd+r");
+    assert!(s.typing(), "⌥⌘R: the reply box has the keys");
+    s.type_text("hi");
+    assert_eq!(s.reply_text(), "hi", "and typing goes in it");
+}
+
 /// 7 (the terminal's part). your ⌥H from the terminal moves the keys to the panel left of it, and isn't the
 /// terminal's; ⌃W stays the shell's
 #[cfg(target_os = "macos")]
