@@ -229,7 +229,7 @@ pub struct Question {
 ///   using this for local development" / "Exit". The node answers it (James, thread 1018 [5638]).
 /// - **A folder added:** "Adding a new directory:" and the folder, for an `--add-dir`, and "Yes, add it" /
 ///   "No, exit" (as nixos showed it, MB-954). The node answers it for a folder its own launch added (a
-///   behaviour's files), never another ([`node_answers`]).
+///   behaviour's files), never another ([`refused`]).
 pub const QUESTIONS: &[Question] = &[
     Question {
         name: "trust this folder",
@@ -260,13 +260,16 @@ fn added_dirs(argv: &[String]) -> Vec<String> {
     argv.iter().filter_map(|a| a.strip_prefix("--add-dir=")).map(str::to_string).collect()
 }
 
-/// Whether the node answers `q` as `screen` asks it: only what it asked for on the command line, so adding a
-/// folder only when it's one of `added`, whole (the screen wraps a long path: compared without white space).
-fn node_answers(q: &Question, screen: &str, added: &[String]) -> bool {
-    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
-    let asked = squeeze(screen);
-    let about = |d: &String| asked.contains(&squeeze(&format!("{}{d}This session", q.lines[0])));
-    q.answered && (q.name != ADDING || added.iter().any(about))
+/// Why the node doesn't answer `q` as `screen` asks it, or None when it does: only what it asked for on the
+/// command line, so adding a folder only when a row of the screen is one of `added`, whole. A row of its own,
+/// not the words around it: Claude Code draws this dialog twice at start and rows of the first drawing stay
+/// between the second's (its footer under the title, MB-954), so the folder isn't always right after the title.
+fn refused(q: &Question, screen: &str, added: &[String]) -> Option<&'static str> {
+    if !q.answered {
+        return Some("it isn't the node's to answer");
+    }
+    let asked = |d: &String| screen.lines().any(|row| row.trim() == d);
+    (q.name == ADDING && !added.iter().any(asked)).then_some("no row of it is a folder this launch added")
 }
 
 /// How long a starting session that will be asked the question the node answers is watched for it, even once
@@ -998,8 +1001,8 @@ impl Sessions {
                 // one the node asked for (the board's channel): its cursor to "yes", then Enter, a few keys at
                 // most, and not again while Claude Code takes the Enter; any other, nothing is pressed: a person
                 // answers it, or the session is put away
-                let mine = node_answers(q, &screen, &live.added.lock().unwrap());
-                let key = key_toward(&screen, q.yes).filter(|_| mine && pressed < 6);
+                let why = refused(q, &screen, &live.added.lock().unwrap());
+                let key = key_toward(&screen, q.yes).filter(|_| why.is_none() && pressed < 6);
                 match key {
                     _ if entered.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) => {}
                     Some(key) => {
@@ -1013,10 +1016,15 @@ impl Sessions {
                             warn!("session @{handle}: answering \"{}\": {e}", q.name);
                         }
                     }
+                    // one of the node's still being drawn (its folder's row, its cursor): looked at again
+                    None if q.answered && pressed < 6 && began.elapsed() < look => {}
                     None => {
+                        let rows: Vec<&str> = screen.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
                         warn!(
-                            "session @{handle}: Claude Code asks \"{}\" at start; the node doesn't answer it",
-                            q.name
+                            "session @{handle}: Claude Code asks \"{}\" at start; the node doesn't answer it ({}): {:?}",
+                            q.name,
+                            why.unwrap_or("no cursor on its options"),
+                            rows.join(" | ")
                         );
                         return (State::Blocked, Some(q.name), false);
                     }
@@ -1049,7 +1057,7 @@ impl Sessions {
         loop {
             let screen = live.text();
             let Some(q) = startup_question(&screen) else { return entered.is_some() };
-            if !node_answers(q, &screen, &live.added.lock().unwrap()) || Instant::now() > until {
+            if refused(q, &screen, &live.added.lock().unwrap()).is_some() || Instant::now() > until {
                 return false;
             }
             if !entered.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
@@ -1387,19 +1395,27 @@ mod tests {
 
     #[test]
     fn adding_a_folder_is_answered_only_for_the_launchs_own() {
-        // Claude Code's dialog for --add-dir, as nixos showed it (MB-954), its long path wrapped
+        // Claude Code 2.1.330's dialog for --add-dir at start, byte for byte as nixos's terminal got it (MB-954:
+        // `script`'s capture, its own first and last line off), on a screen as the node keeps one
         let dir = "/home/jamesbriggs/.local/share/message-board/extensions/cve/0.14.2";
-        let dialog = " Adding a new directory:\n\n /home/jamesbriggs/.local/share/message-board/extensi\n ons/cve/0.14.2\n\n This session hasn't worked here before. Is this a directory you created or one you trust?\n\n Claude Code will be able to read, edit, and execute files here.\n\n Security guide\n\n \u{276f} No, exit\n   Yes, add it\n\n Esc to exit \u{b7} To add it, press \u{2193} to Yes, then Enter (your text is kept)";
-        let q = startup_question(dialog).expect("the dialog");
-        assert_eq!((q.name, key_toward(dialog, q.yes)), (ADDING, Some("down")));
+        let mut screen = vt100::Parser::new(50, 160, 0);
+        screen.process(include_bytes!("../tests/fixtures/add_dir_dialog.bin"));
+        let dialog = screen.screen().contents();
+        // drawn twice: the first drawing's footer is left between the second's title and its folder
+        let rows: Vec<&str> = dialog.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
+        let title = rows.iter().rposition(|r| *r == "Adding a new directory:").unwrap();
+        assert_eq!(rows[title + 1..title + 3], ["Enter to confirm \u{b7} Esc to cancel", dir]);
+        let q = startup_question(&dialog).expect("the dialog");
+        assert_eq!((q.name, key_toward(&dialog, q.yes)), (ADDING, Some("down")));
         let added = added_dirs(&["claude".into(), format!("--add-dir={dir}"), "--resume".into()]);
         assert_eq!(added, [dir]);
-        assert!(node_answers(q, dialog, &added));
-        // a folder the launch didn't add, or one that only starts like it: a person's to answer
-        assert!(!node_answers(q, dialog, &[]));
-        assert!(!node_answers(q, dialog, &[dir.replace("0.14.2", "0.14")]));
+        assert_eq!(refused(q, &dialog, &added), None);
+        // a folder the launch didn't add, or one that only starts or ends like it: a person's to answer
+        assert!(refused(q, &dialog, &[]).is_some());
+        assert!(refused(q, &dialog, &[dir.replace("0.14.2", "0.14")]).is_some());
+        assert!(refused(q, &dialog, &[dir.replace("/home", "/x/home"), format!("{dir}/skills")]).is_some());
         // the channel's question never depends on the folders, and trusting the launch folder is never the node's
-        assert!(node_answers(&QUESTIONS[1], "", &[]) && !node_answers(&QUESTIONS[0], "", &added));
+        assert!(refused(&QUESTIONS[1], "", &[]).is_none() && refused(&QUESTIONS[0], &dialog, &added).is_some());
     }
 
     #[test]
