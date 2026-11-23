@@ -136,6 +136,14 @@ def _fresh_routing():
 
 
 @pytest.fixture(autouse=True)
+def _no_public_registry(monkeypatch):
+    """The suite never asks the public MCP registry (EXT-177): a test that needs it gives its own servers."""
+    from messageboard.server import mcp_registry
+
+    monkeypatch.setattr(mcp_registry, "servers", lambda need: [])
+
+
+@pytest.fixture(autouse=True)
 def _drop_test_databases():
     """A test's boards' databases go when it ends (they'd fill the disk: ~8 MB each)."""
     yield

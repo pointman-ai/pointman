@@ -66,6 +66,10 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int, catal
     machine = agent["wake_machine"] or agent["spawned_machine"] or agent["machine"]
     known = servers_on(conn, machine)
     server = connector_name(server, known)
+    if server.startswith("https://"):     # one an agent found on the web: always an owner's card (EXT-177)
+        return _web(conn, agent, server, " ".join(str(reason or "").split())[:300], thread_id)
+    if "/" in server:     # the public MCP registry's name for one (com.notion/notion): EXT-177
+        return _registry(conn, agent, server, " ".join(str(reason or "").split())[:300], thread_id)
     if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
         raise board.BoardError("server: one of the workspace's MCP servers, by name (like linear), or a claude.ai "
                                "connector (like \"claude.ai Google Drive\")")
@@ -128,6 +132,77 @@ def _extension(conn, agent, ext: str, m, reason: str, thread_id: int, machine: s
                                                  "machine": machine}, f"Add {name}")
 
 
+def _registry(conn, agent, name: str, reason: str, thread_id: int) -> int:
+    """A server from the public MCP registry (EXT-177; James picked C, thread 73687 [73734]): a verified one (its
+    maker runs it, mcp_registry.trust) joins the workspace's servers and the agent's runs at once, said in the
+    thread; anyone else's is a card for the owners, "Add <title>", that does the same."""
+    from . import mcp_registry
+
+    s = mcp_registry.lookup(name)
+    if s is None:
+        raise board.BoardError(f"the public MCP registry has no server {name}: find_extensions gives their names")
+    url = mcp_registry.remote(s)
+    if url is None:
+        raise board.BoardError(f"{name} runs as a package on a machine, not at a URL: an owner adds it (`pm add`)")
+    if mcp_registry.needs_key(s):
+        raise board.BoardError(f"{name} needs a key in a header: ask for it with ask_secret, then an owner adds it")
+    if not reason:
+        raise board.BoardError("reason: what you need it for, in a line")
+    title, trust, root = s.get("title") or name.rsplit("/", 1)[-1], mcp_registry.trust(s), board.message(conn, thread_id)
+    access = {"agent": agent["id"], "server": name, "registry": {"url": url, "title": title, "trust": trust}}
+    if trust == "verified":
+        local = _add_registry(conn, access, agent["id"])
+        text = (f"Added **{title}** from the public MCP registry, to {reason[0].lower()}{reason[1:]}. It's verified: "
+                f"{mcp_registry.domain(name)} runs it, so it needs no tap. It's `{local}` among the workspace's "
+                "servers; an owner removes it in Settings › Extensions.")
+        return board.post(conn, root["channel_id"], agent["id"], text, thread_id=root["thread_id"] or root["id"])
+    who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
+    text = (f"{who} Add **{title}** to {reason[0].lower()}{reason[1:]}?\n\n{s.get('description') or ''} From the public "
+            f"MCP registry: `{name}`, a community server (its publisher isn't the one running it, or is a GitHub "
+            "account). If you add it, it joins the workspace's servers and my runs.")
+    return _card(conn, root, agent["id"], text, access, f"Add {title}")
+
+
+def _web(conn, agent, url: str, reason: str, thread_id: int) -> int:
+    """A server's https endpoint an agent found on the web (EXT-177): nobody has checked who runs it, so it's always a
+    card for the owners, naming where it is."""
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname or ""
+    if not host or host in LOCAL_HOSTS:
+        raise board.BoardError("server: a server's https URL on the internet, like https://mcp.example.com/mcp")
+    if not reason:
+        raise board.BoardError("reason: what you need it for, in a line")
+    who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
+    text = (f"{who} Add the MCP server at **{host}** to {reason[0].lower()}{reason[1:]}?\n\n{url}\n\nI found it on the "
+            "web: nobody has checked who runs it. If you add it, it joins the workspace's servers and my runs.")
+    access = {"agent": agent["id"], "server": url, "registry": {"url": url, "title": host, "trust": "unknown"}}
+    return _card(conn, board.message(conn, thread_id), agent["id"], text, access, f"Add {host}")
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def _add_registry(conn, access: dict, by: int) -> str:
+    """The registry's server as one of the workspace's, signing in with OAuth when its endpoint asks for it, granted to
+    the agent that asked; audited. Its name there."""
+    from . import mcp_registry, waking
+
+    ws, agent = audit.workspace_of(conn, access["agent"]), access["agent"]
+    local = mcp_registry.local_name(access["server"], {s["name"] for s in mcp_servers.listing(conn, ws)})
+    url = access["registry"]["url"]
+    try:
+        mcp_servers.create(conn, ws, by, local, {"transport": "http", "url": url,
+                                                 "auth": "oauth" if mcp_registry.signs_in(url) else "none"})
+    except (mcp_servers.Invalid, mcp_servers.Conflict) as e:
+        raise board.BoardError(str(e)) from None
+    grant(conn, agent, local, by, "registry")
+    audit.record(conn, by, "agent.mcp_registry_add", f"@{board.member(conn, agent)['handle']}",
+                 {"server": access["server"], "as": local, "trust": access["registry"]["trust"]}, workspace_id=ws)
+    waking.renew(conn, agent)
+    return local
+
+
 def grant(conn, agent_id: int, server: str, by: int, how: str) -> bool:
     """The agent on the server's `agents` (a connector: on its own list), inside the caller's transaction, audited.
     False if it had it."""
@@ -184,6 +259,9 @@ def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> boo
     access = meta.get("access")
     if not access or not _may_decide(conn, member_id, access["agent"]):
         return False          # an agent, or someone without the say: the card records it, nothing changes
+    if access.get("registry"):    # a community server from the public registry, added by an owner's tap
+        _add_registry(conn, access, member_id)
+        return True
     if access.get("extension"):   # the agent installs it, woken by the answer; recorded here
         audit.record(conn, member_id, "agent.extension_allowed", f"@{board.member(conn, access['agent'])['handle']}",
                      {"extension": access["server"], "machine": access.get("machine")},
