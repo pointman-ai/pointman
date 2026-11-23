@@ -517,19 +517,24 @@ struct Decision: Codable, Hashable {
     let asker: String?
     let status: String               // open | answered | settled
     var answer: DecisionAnswer? = nil
+    /// an extension to add that a person signs in to, and the machine it goes on (EXT-173): picked 1, "Sign in to <it>"
+    var signIn: SignIn? = nil
+    struct SignIn: Codable, Hashable { let ext: String; let machine: String? }
 
     var isOpen: Bool { status == "open" }
     var isSettled: Bool { status == "settled" }
 
-    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer }
+    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer, signIn }
 
-    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil) {
+    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil,
+         signIn: SignIn? = nil) {
         self.options = options
         self.pick = pick
         self.for = people
         self.asker = asker
         self.status = status
         self.answer = answer
+        self.signIn = signIn
     }
 
     /// Never fails: every post carries `decision`, and one the app can't read mustn't stop its
@@ -542,6 +547,7 @@ struct Decision: Codable, Hashable {
         asker = try? c?.decodeIfPresent(String.self, forKey: .asker)
         status = (try? c?.decodeIfPresent(String.self, forKey: .status)) ?? "open"
         answer = try? c?.decodeIfPresent(DecisionAnswer.self, forKey: .answer)
+        signIn = try? c?.decodeIfPresent(SignIn.self, forKey: .signIn)
     }
 }
 
