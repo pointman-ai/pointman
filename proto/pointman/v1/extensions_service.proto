@@ -113,6 +113,7 @@ service McpServerService {
   // person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in
   // the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there.
   // The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
+  // A catalogue extension that signs in (find_extensions says so) is asked for here too, as one "Add" card.
   rpc AskMcpServer(AskMcpServerRequest) returns (AskMcpServerResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
   }
@@ -333,7 +334,9 @@ message DeleteMcpServerResponse {}
 
 message AskMcpServerRequest {
   WorkspaceRef workspace = 1;
-  // The server: one of the workspace's by name, or "claude.ai <a connector's name>".
+  // The server: one of the workspace's by name, or "claude.ai <a connector's name>". Or an extension in the
+  // workspace's catalogue, by its id (find_extensions gives it): the card says "Add <name>", and once added you
+  // install it (install_extension); one that signs in is signed in by the person who added it.
   string server = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
   // What it's for, in a line.
   string why = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300}];

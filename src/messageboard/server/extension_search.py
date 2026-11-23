@@ -107,8 +107,8 @@ def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int,
             nxt = f"a behaviour: an owner gives it you (`/agent {handle} add {ext_id}`); ask in the thread"
         else:
             nxt = f"install_extension(extension=\"{ext_id}\"" + (f", nodes=[\"{machine}\"])" if machine else ")")
-            if m.credentials:
-                nxt += f", then its person runs `/{ext_id} add` to sign in"
+            if m.credentials:     # a person signs in: one card asks them first (mcp_access._extension)
+                nxt = f"ask_mcp_server(server=\"{ext_id}\", why=…, thread=…): once added, {nxt}"
         out.append(Candidate(m.extension.name, m.extension.summary, "connected" if have else "catalogue",
                              manifest_auth(m), "verified", ext_id, nxt,
                              {"name": words(f"{m.extension.name} {ext_id}"), "summary": words(m.extension.summary),
