@@ -56,6 +56,8 @@ enum PermissionSigning {
 extension Notification.Name {
     /// A permission card's keys from the thread (the Mac's selected post): `object` is a PermissionCardKey.
     static let permissionCardKey = Notification.Name("permissionCardKey")
+    /// Return on the Mac's selected post, for its decision card's "Sign in to <it>" (EXT-173): `object` is its id.
+    static let decisionSignInKey = Notification.Name("decisionSignInKey")
 }
 
 /// A selected post's A or N, for its permission card.
