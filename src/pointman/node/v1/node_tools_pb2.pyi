@@ -35,6 +35,20 @@ class GatewayTool(_message.Message):
     error: str
     def __init__(self, server: _Optional[str] = ..., tool: _Optional[str] = ..., summary: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...
 
+class DescribeToolRequest(_message.Message):
+    __slots__ = ("server", "tool")
+    SERVER_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    server: str
+    tool: str
+    def __init__(self, server: _Optional[str] = ..., tool: _Optional[str] = ...) -> None: ...
+
+class DescribeToolResponse(_message.Message):
+    __slots__ = ("tool",)
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    tool: _struct_pb2.Struct
+    def __init__(self, tool: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+
 class CallToolRequest(_message.Message):
     __slots__ = ("server", "tool", "arguments")
     SERVER_FIELD_NUMBER: _ClassVar[int]
