@@ -70,7 +70,7 @@ struct DecisionCard: View {
             ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
                 option(i + 1, label, d, canAnswer: canAnswer)
             }
-            if let s = d.signIn, d.status == "answered", d.answer?.choice == 1 { signIn(s) }
+            if let s = d.signIn, d.status == "answered", d.answer?.choice == 1 { signIn(s, d) }
             if let a = d.answer, a.choice == nil, let text = a.text, a.how != "asked_again" {
                 Text(RefText.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
             }
@@ -87,20 +87,30 @@ struct DecisionCard: View {
         .statusCard(tone(d), quiet: !d.isOpen, lit: canAnswer)
         .accessibilityIdentifier("decision-card")
         .secretForm($signingIn)
+        .onReceive(NotificationCenter.default.publisher(for: .decisionSignInKey)) { note in   // Return on the Mac's selected post
+            guard note.object as? Int == message.id, let f = Self.signInForm(answered ?? decision, nodes: model.nodes) else { return }
+            signingIn = SecretDraft(form: f)
+        }
+    }
+
+    /// The form "Sign in to <it>" opens: an Add card answered 1, once the machine it goes on has reported it (EXT-173)
+    static func signInForm(_ d: Decision, nodes: [NodeInfo]?) -> ExtensionForm? {
+        guard let s = d.signIn, d.status == "answered", d.answer?.choice == 1 else { return nil }
+        let there = (nodes ?? []).filter { s.machine == nil || MachineNames.shared.key(stored: $0.machine) == s.machine }
+        return ExtensionForms.all(there).first { $0.ext == s.ext }
     }
 
     /// An extension it added that a person signs in to (EXT-173): installing until its machine's node says what it needs,
     /// then "Sign in to <it>", the same form as `/<it> add` there.
     @ViewBuilder
-    private func signIn(_ s: Decision.SignIn) -> some View {
-        let there = (model.nodes ?? []).filter { s.machine == nil || MachineNames.shared.key(stored: $0.machine) == s.machine }
-        if let form = ExtensionForms.all(there).first(where: { $0.ext == s.ext }) {
+    private func signIn(_ s: Decision.SignIn, _ d: Decision) -> some View {
+        if let form = Self.signInForm(d, nodes: model.nodes) {
             Button { signingIn = SecretDraft(form: form) } label: {
                 Label("Sign in to \(model.extensions?.first { $0.id == s.ext }?.name ?? s.ext)", systemImage: "person.badge.key")
             }
             .inkButton().clickable()
             #if os(macOS)
-            .controlSize(.large).keyboardShortcut(.defaultAction)
+            .controlSize(.large)
             #endif
             .padding(.leading, 8)
             .accessibilityIdentifier("decision-sign-in")
