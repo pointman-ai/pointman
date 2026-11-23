@@ -115,7 +115,9 @@ def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int,
                               "tools": words(" ".join(tools))}))
     for s in mcp_servers.listing(conn, workspace_id):
         have = mcp_servers.applies(s, handle, machine)
-        nxt = (f"you have it: its tools are {s['name']}'s" if have else
+        # through the gateway (EXT-174) at once, granted mid-turn too: no restart to wait for
+        nxt = (f"you have it: list_tools(server=\"{s['name']}\") and call_tool(server=\"{s['name']}\", tool=…, "
+               "arguments=…), in pointman-tools" if have else
                f"ask_mcp_server(server=\"{s['name']}\", why=…, thread=…)")
         out.append(Candidate(s["name"], f"The workspace's {s['name']} MCP server", "connected" if have else
                              "workspace_mcp", server_auth(s), "verified", s["name"], nxt,

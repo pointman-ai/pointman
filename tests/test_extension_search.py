@@ -45,6 +45,7 @@ def test_an_agent_finds_a_server_and_a_connector_and_is_told_the_call_that_adds_
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "find_extensions", need="linear issues")
     assert not err and "source: connected" in text and "you have it" in text and "ask_mcp_server" not in text, text
+    assert 'call_tool(server="linear"' in text, text      # through the gateway at once (EXT-174)
     # nothing fits: no matches, not an error
     text, err = call(c, scene, "find_extensions", need="zzqx")
     assert not err and "claude.ai" not in text and "linear" not in text, text
