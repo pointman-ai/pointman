@@ -8300,7 +8300,7 @@
     "type": "object"
    },
    "FindExtensionsResponseSource": {
-    "description": "Known values: SOURCE_UNSPECIFIED, SOURCE_CONNECTED, SOURCE_CATALOGUE, SOURCE_WORKSPACE_MCP, SOURCE_CLAUDE_CONNECTOR",
+    "description": "Known values: SOURCE_UNSPECIFIED, SOURCE_CONNECTED, SOURCE_CATALOGUE, SOURCE_WORKSPACE_MCP, SOURCE_CLAUDE_CONNECTOR, SOURCE_REGISTRY",
     "type": "string"
    },
    "FindExtensionsResponseTrust": {

@@ -71,7 +71,9 @@ def rank(need: str, candidates: list[Candidate], limit: int = LIMIT) -> list[Can
     scored = [(score(asked, c), c) for c in candidates]
     best = max((s for s, _ in scored), default=0)
     scored = [(s, c) for s, c in scored if s > 0 and 2 * s >= best]
-    scored.sort(key=lambda sc: (sc[1].held, -sc[0], sc[1].source != "connected", sc[1].name.lower()))
+    # the public registry's after what the agent has and the workspace's own (grokbot's order, thread 649 [73201])
+    scored.sort(key=lambda sc: (sc[1].held, sc[1].source == "registry", -sc[0], sc[1].source != "connected",
+                                sc[1].name.lower()))
     return [c for _, c in scored[:limit]]
 
 
@@ -95,6 +97,35 @@ def hold(found: list[Candidate], held: dict[str, tuple[str, float]]) -> list[Can
             c.next = (f"@{who} said Not now on {day(at)}: don't offer it again before {day(at + HOLD_DAYS * 86400)} "
                       f"unless they ask for it; then {c.next}")
     return found
+
+
+def registry(need: str, known_urls: set[str]) -> list[Candidate]:
+    """The public MCP registry's servers for the need's first three words (EXT-177): each with its trust (verified
+    when its maker runs it, mcp_registry.trust) and the call that adds it. One the workspace has (its URL) is left
+    out; it's there already."""
+    from . import mcp_registry
+
+    seen: set[str] = set()
+    out = []
+    for w in words(need)[:3]:
+        for e in mcp_registry.servers(w):
+            s = e["server"]
+            name, url = s.get("name") or "", mcp_registry.remote(s)
+            if not name or name in seen or (url and url in known_urls):
+                continue
+            seen.add(name)
+            trust = mcp_registry.trust(s)
+            nxt = (f"ask_mcp_server(server=\"{name}\", why=…, thread=…): "
+                   + ("added at once: it's verified" if trust == "verified" else "a card for an owner"))
+            if url is None:
+                nxt = "runs as a package on a machine: an owner adds it (`pm add`)"
+            elif mcp_registry.needs_key(s):
+                nxt = "needs a key: ask_secret for it, then an owner adds the server"
+            title = s.get("title") or name.rsplit("/", 1)[-1]
+            out.append(Candidate(title, s.get("description") or "", "registry", mcp_registry.auth(s), trust, name, nxt,
+                                 {"name": words(f"{title} {name.replace('/', ' ').replace('.', ' ')}"),
+                                  "summary": words(s.get("description") or "")}))
+    return out
 
 
 def server_auth(s: dict) -> str:

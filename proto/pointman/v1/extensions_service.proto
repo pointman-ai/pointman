@@ -225,6 +225,8 @@ message FindExtensionsResponse {
     SOURCE_WORKSPACE_MCP = 3;
     // A claude.ai connector of the person's: an owner allows it.
     SOURCE_CLAUDE_CONNECTOR = 4;
+    // The public MCP registry's: added at once when verified (its maker runs it), else an owner adds it.
+    SOURCE_REGISTRY = 5;
   }
   // What it needs before it works.
   enum Auth {
