@@ -8,6 +8,10 @@ now". When a person who's an owner or admin there allows it (a tap in the apps, 
 the agent goes on that server's `agents` (a claude.ai connector: on its own `mcp_servers` in the registry),
 audited, and its node restarts its session with the server once it's idle; the answer, which @mentions the
 agent, wakes it in that thread, so it carries on where it was, with the tool.
+
+An extension in the workspace's catalogue is asked for the same way (EXT-173: one card to add a tool an agent found
+with find_extensions): "Add <name>" says yes to it going on the agent's machine. The agent installs it then
+(install_extension, as it may anyway), and one that signs in is signed in by the person who allowed it.
 """
 
 from __future__ import annotations
@@ -52,8 +56,9 @@ def owners(conn, member_id: int) -> list[dict]:
     return [dict(r) for r in rows] or [dict(board.member(conn, db.owner_member(conn)))]
 
 
-def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> int:
-    """The agent's request, as a decision in its thread (inside the caller's transaction). Returns its id."""
+def request(conn, agent_id: int, server: str, reason: str, thread_id: int, catalogue: dict | None = None) -> int:
+    """The agent's request, as a decision in its thread (inside the caller's transaction). Returns its id.
+    `catalogue`: the workspace's extensions (extension_releases.manifests), so one of them can be asked for too."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("ask_mcp_server is for agents; a person changes an agent's settings in the apps")
@@ -67,8 +72,12 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     connector = server.startswith(CONNECTOR)
     if connector and server in agent_registry.mcp_servers_of(conn, agent_id):
         raise board.BoardError(f"you have {server} already: it's in your next run")
+    reason = " ".join(str(reason or "").split())[:300]
+    servers = {} if connector else {s["name"]: s for s in mcp_servers.listing(conn, audit.workspace_of(conn, agent_id))}
+    m = None if connector or server in servers else (catalogue or {}).get(server, (None,))[0]
+    if m is not None and m.credentials and not m.guidance_only:     # one a person signs in to: find_extensions
+        return _extension(conn, agent, server, m, reason, thread_id, machine)
     if not connector:
-        servers = {s["name"]: s for s in mcp_servers.listing(conn, audit.workspace_of(conn, agent_id))}
         if server not in servers:
             have = ", ".join(sorted(servers)) or "none yet"
             raise board.BoardError(f"the workspace has no MCP server called {server} (it has: {have}). A claude.ai "
@@ -80,7 +89,6 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
             off = "" if mcp_servers.applies(s, agent["handle"], machine) else \
                 f", but it isn't on {machine or 'your machine'}: an owner adds that machine to its nodes"
             raise board.BoardError(f"you have {server} already{off}")
-    reason = " ".join(str(reason or "").split())[:300]
     if not reason:
         raise board.BoardError("reason: what you need it for, in a line")
     root = board.message(conn, thread_id)
@@ -95,12 +103,29 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
         text = (f"{who} I'd like the **{server}** MCP server: {reason}\n\n"
                 f"If you allow it, it's added to my runs{f' on {machine}' if machine else ''}, and I carry on here "
                 f"with it.")
+    return _card(conn, root, agent_id, text, {"agent": agent_id, "server": server}, ALLOW.format(server=server))
+
+
+def _card(conn, root, agent_id: int, text: str, access: dict, allow: str) -> int:
     mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
-    meta["access"] = {"agent": agent_id, "server": server}            # before attach, which reads it
+    meta["access"] = access                                           # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
-    decisions.attach(conn, mid, [ALLOW.format(server=server), NOT_NOW], None)
+    decisions.attach(conn, mid, [allow, NOT_NOW], None)
     return mid
+
+
+def _extension(conn, agent, ext: str, m, reason: str, thread_id: int, machine: str | None) -> int:
+    """A catalogue extension a person signs in to, asked for: "Add <name> to <what for>?" and where it goes."""
+    if not reason:
+        raise board.BoardError("reason: what you need it for, in a line")
+    name, root = m.extension.name, board.message(conn, thread_id)
+    who = " ".join(f"@{o['handle']}" for o in owners(conn, agent["id"]))
+    text = (f"{who} Add **{name}** to {reason[0].lower()}{reason[1:]}?\n\n{m.extension.summary} From the "
+            f"workspace's catalogue. If you add it, I install it{f' on {machine}' if machine else ''}, and you sign "
+            f"in to it there (`/{ext} add`).")
+    return _card(conn, root, agent["id"], text, {"agent": agent["id"], "server": ext, "extension": True,
+                                                 "machine": machine}, f"Add {name}")
 
 
 def grant(conn, agent_id: int, server: str, by: int, how: str) -> bool:
@@ -149,6 +174,11 @@ def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> boo
     access = meta.get("access")
     if not access or not _may_decide(conn, member_id, access["agent"]):
         return False          # an agent, or someone without the say: the card records it, nothing changes
+    if access.get("extension"):   # the agent installs it, woken by the answer; recorded here
+        audit.record(conn, member_id, "agent.extension_allowed", f"@{board.member(conn, access['agent'])['handle']}",
+                     {"extension": access["server"], "machine": access.get("machine")},
+                     workspace_id=audit.workspace_of(conn, access["agent"]))
+        return False
     granted, agent = grant(conn, access["agent"], access["server"], member_id, "decision"), access["agent"]
     if granted:
         # the agent asked and waits: its session starts again with it, and the answer (posted with this) wakes it

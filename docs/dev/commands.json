@@ -548,15 +548,16 @@
     },
     {
       "name": "extensions",
-      "usage": "/extensions list [flags] · /extensions create <repo> [flags] · /extensions delete <extension> · /extensions install <extension> [flags] · /extensions uninstall <extension> [flags] · /extensions approve <extension> --version <text>",
-      "summary": "extensions: list, create, delete, install, uninstall, approve",
+      "usage": "/extensions list [flags] · /extensions create <repo> [flags] · /extensions delete <extension> · /extensions install <extension> [flags] · /extensions uninstall <extension> [flags] · /extensions approve <extension> --version <text> · /extensions find --need <text>",
+      "summary": "extensions: list, create, delete, install, uninstall, approve, find",
       "verbs": [
         "list",
         "create",
         "delete",
         "install",
         "uninstall",
-        "approve"
+        "approve",
+        "find"
       ],
       "thread": false,
       "typed": true

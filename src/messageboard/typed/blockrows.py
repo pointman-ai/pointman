@@ -548,6 +548,10 @@ def decision_ask(d, by_handle) -> blocks_pb2.Ask:
                 choice=B.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
     if (m := member_of(by_handle, d.asker)) is not None:
         out.asker.CopyFrom(m)
+    if d.sign_in:
+        out.choice.sign_in.extension.id = d.sign_in.extension
+        if d.sign_in.machine:
+            out.choice.sign_in.machine.name = d.sign_in.machine
     if d.answer:
         a = answered(out, by_handle, d.answer.by)
         a.text = d.answer.text
