@@ -97,10 +97,6 @@ class ChartError(Exception):
         self.message = message
         self.path = path
 
-    def to_dict(self) -> dict[str, dict[str, str]]:
-        """The wire shape the MCP tools and the API return."""
-        return {"error": {"code": self.code.value, "message": self.message, "path": self.path}}
-
     def __repr__(self) -> str:
         return f"ChartError(code={self.code.value!r}, path={self.path!r})"
 
