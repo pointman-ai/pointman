@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import re
 from functools import cache
 from typing import Callable
 
@@ -29,7 +28,7 @@ from ..server import approvals
 from ..server.v1.common import ApiError, encode
 from . import refs
 from .doors import descriptors, doors, kebab
-from .routes import Call, all_impls, from_text, kind_of, message, violations
+from .routes import Call, all_impls, enum_prefix, from_text, kind_of, message, violations
 
 CALLERS = {"people": 1, "agents": 2, "nodes": 3}
 JSON_VALUES = {"google.protobuf.Struct", "google.protobuf.Value", "google.protobuf.ListValue"}
@@ -152,8 +151,7 @@ def flat(value, desc, asked: set[str], at: str = "") -> dict[str, object]:
 
 def word(enum, name):
     """An enum's value as its word (PRIORITY_HIGH: high), the one `--priority high` takes (routes.from_text)."""
-    prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", enum.name).upper() + "_"
-    return name.removeprefix(prefix).lower() if isinstance(name, str) else name
+    return name.removeprefix(enum_prefix(enum)).lower() if isinstance(name, str) else name
 
 
 def named(body) -> set[str]:
