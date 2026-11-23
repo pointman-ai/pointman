@@ -731,8 +731,10 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
 async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let dir = Scratch::new("mcp-records");
     let public = setup(&dir, "");
-    // the made-up extension runs the SDK's pointman_mcp_remote: the stand-in plays it here
+    // the made-up extensions run the SDK's pointman_mcp_remote (OAuth) and pointman_mcp_client (a key or none): the
+    // stand-in plays both here
     std::fs::write(dir.path("sdk/pointman_mcp_remote.py"), SCRIPT).unwrap();
+    std::fs::write(dir.path("sdk/pointman_mcp_client.py"), SCRIPT).unwrap();
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
@@ -837,7 +839,7 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let (servers, argv) = started_with("figma").await.unwrap_or_else(|| panic!("no run:\n{}", node.log_text()));
     let mut names: Vec<&String> = servers.keys().collect();
     names.sort();
-    assert_eq!(names, ["figma", "linear", "notes", "pointman", "spacesheep"], "one whose secret isn't sealed");
+    assert_eq!(names, ["figma", "linear", "notes", "pointman", "pointman-tools", "spacesheep"], "one whose secret isn't sealed");
     assert_eq!(
         servers["notes"],
         json!({"type": "stdio", "command": "notes-mcp", "args": ["--quiet"], "env": {"NOTES_TOKEN": "n-456"}}),
@@ -881,10 +883,32 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let (_, mut sheep) = session(&sock, "tok-other", "spacesheep").await;
     assert!(sheep.call("tools/list", json!({})).await.get("result").is_some());
 
-    // figma goes: mcp.changed gets the list again, and its extension stops
-    *opts.mcp_servers.lock().unwrap() = json!([listed(&linear, &["scene"])]);
-    let changed = job(&mut core, &ctl, &node, 73, "mcp.changed", json!({"agents": ["scene"]})).await;
+    // the gateway (EXT-174), in every run: each of the workspace's servers the agent is given, as they are now
+    assert_eq!(
+        (&servers["pointman-tools"]["args"], &servers["pointman-tools"]["env"]),
+        (&json!(["mcp", "--gateway", "--socket", sock]), &json!({"MB_TOKEN": "tok-scene"}))
+    );
+    let (hello, mut gate) = session(&sock, "tok-scene", "*").await;
+    assert_eq!((hello["ok"].clone(), hello["member"].clone()), (json!(true), json!("scene")), "{hello}");
+    let mine = gate.call("servers", json!({})).await;
+    assert_eq!(mine["result"], json!(["figma", "linear", "notes"]), "drive-x's secret isn't sealed here: {mine}");
+    let tools = gate.call("tools/list", json!({"server": "linear"})).await;
+    assert!(tools.get("result").is_some(), "{tools}");
+    let installed = gate.call("tools/list", json!({"server": "spacesheep"})).await;
+    assert!(installed["error"].as_str().unwrap_or_default().contains("has no MCP server \"spacesheep\""), "{installed}");
+    let (_, mut other_gate) = session(&sock, "tok-other", "*").await;
+    assert_eq!(other_gate.call("servers", json!({})).await["result"], json!([]));
+    let refused = other_gate.call("tools/list", json!({"server": "linear"})).await;
+    assert!(refused["error"].as_str().unwrap_or_default().contains("@other isn't given the MCP server linear"), "{refused}");
+
+    // figma goes and @other is given linear: mcp.changed gets the list again, figma's extension stops, and the
+    // gateway's sessions, still open, have what's given now (EXT-174: mid-turn, no restart)
+    *opts.mcp_servers.lock().unwrap() = json!([listed(&linear, &["scene", "other"])]);
+    let changed = job(&mut core, &ctl, &node, 73, "mcp.changed", json!({"agents": ["scene", "other"]})).await;
     assert_eq!(changed["status"], "done", "{changed}");
+    assert_eq!(other_gate.call("servers", json!({})).await["result"], json!(["linear"]));
+    assert!(other_gate.call("tools/list", json!({"server": "linear"})).await.get("result").is_some());
+    assert_eq!(gate.call("servers", json!({})).await["result"], json!(["linear"]));
     assert!(changed["message"].as_str().unwrap().contains("stopped MCP server figma"), "{changed}");
     assert!(!package.exists(), "its package goes with it");
     let gone = frame(&mut core, 20.0, |f| {
