@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pointman.v1 import extensions_pb2, extensions_service_pb2 as svc, github_pb2, refs_pb2, secrets_pb2
 
-from ..server import agent_extensions, board, db, mcp_access
+from ..server import agent_extensions, board, db, extension_releases, extension_search, mcp_access
 from ..server.v1 import extensions as v1_ext
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.extensions import ReleaseIn
@@ -254,6 +254,35 @@ def ApproveExtension(req: svc.ApproveExtensionRequest, x: Call) -> svc.ApproveEx
     return out
 
 
+Match = svc.FindExtensionsResponse.Match
+SOURCES = {"connected": svc.FindExtensionsResponse.SOURCE_CONNECTED,
+           "catalogue": svc.FindExtensionsResponse.SOURCE_CATALOGUE,
+           "workspace_mcp": svc.FindExtensionsResponse.SOURCE_WORKSPACE_MCP,
+           "claude_connector": svc.FindExtensionsResponse.SOURCE_CLAUDE_CONNECTOR}
+AUTHS = {"none": svc.FindExtensionsResponse.AUTH_NONE, "key": svc.FindExtensionsResponse.AUTH_KEY,
+         "oauth": svc.FindExtensionsResponse.AUTH_OAUTH}
+TRUSTS = {"verified": svc.FindExtensionsResponse.TRUST_VERIFIED,
+          "community": svc.FindExtensionsResponse.TRUST_COMMUNITY,
+          "unknown": svc.FindExtensionsResponse.TRUST_UNKNOWN}
+
+
+def FindExtensions(req: svc.FindExtensionsRequest, x: Call) -> svc.FindExtensionsResponse:
+    """extension_search: what the agent has, the catalogue, the workspace's MCP servers and its person's claude.ai
+    connectors, best first. Its machine is where it was last woken."""
+    agent = board.member(x.c, x.p.member_id)
+    if agent["kind"] != "agent":
+        raise ApiError(403, "forbidden", "find_extensions is for agents: people add extensions in the apps")
+    registry = x.ctx.registry
+    found = extension_search.rank(req.need, extension_search.candidates(
+        x.c, registry, agent_id=agent["id"], handle=agent["handle"], workspace_id=x.w.id,
+        machine=agent["wake_machine"] or agent["spawned_machine"] or agent["machine"],
+        installed=v1_ext.nodes_running(x.request, x.c, x.w),
+        manifests=extension_releases.manifests(registry, x.c, workspace_id=x.w.id)))
+    return svc.FindExtensionsResponse(matches=[Match(
+        name=m.name, summary=m.summary, source=SOURCES[m.source], auth=AUTHS[m.auth], trust=TRUSTS[m.trust],
+        ref=m.ref, next=m.next) for m in found])
+
+
 # ---------------------------------------------------------------- MCP servers
 
 def server_nodes(s: extensions_pb2.McpServer) -> list[str] | None:
@@ -399,7 +428,7 @@ def RevokeAgentExtension(req: svc.RevokeAgentExtensionRequest, x: Call) -> svc.R
 IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
     ("PackageService", (ListPackages, ListPackageVersions)),
     ("ExtensionService", (ListExtensions, CreateExtension, DeleteExtension, InstallExtension, UninstallExtension,
-                          ApproveExtension)),
+                          ApproveExtension, FindExtensions)),
     ("McpServerService", (CreateMcpServer, UpdateMcpServer, DeleteMcpServer, AskMcpServer)),
     ("ExtensionSignInService", (CreateSignIn,)),
     ("AgentExtensionService", (GrantAgentExtension, RevokeAgentExtension))) for fn in fns}

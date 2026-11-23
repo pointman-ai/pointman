@@ -1,0 +1,134 @@
+"""An agent finding a tool for a need in words (EXT-173, part (a) of EXT-172; James, thread 649 [72897]: agents
+discover, suggest and use extensions, MCP servers and APIs with little or no effort from the person).
+
+`find_extensions(need)` looks where the agent could get a tool from, in grokbot's order (thread 649 [73201]): what it
+has already (installed on its machine, granted to it), then the workspace's catalogue, the workspace's MCP servers
+and the person's claude.ai connectors. Each match has the shape every part of EXT-172 shares: name, summary, source,
+auth, trust, ref, and the call that adds it. The public registry and the web come with EXT-177.
+
+Matching is by words, not a model: each word of the need against an extension's name, id, summary, tools and
+commands, a word's first five letters standing for it (transcribe, transcript). A name counts most, then the summary,
+then tools and commands; a tool you have already wins a tie."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from . import agent_registry, mcp_access, mcp_servers
+
+LIMIT = 5
+STOP = frozenset("a an and the to for of in on at my our your me i we it its with from by into some any this that "
+                 "these those is are be do does can could would should will please need want get use using".split())
+CONNECTOR = mcp_access.CONNECTOR
+# what a connector does, for the common ones: a connector has a name and nothing core could describe
+HINTS = {"gmail": "mail email inbox messages send", "google drive": "files documents docs sheets folders",
+         "google calendar": "calendar events meetings schedule", "notion": "pages notes docs wiki databases",
+         "slack": "messages chat channels", "linear": "issues tickets bugs projects",
+         "github": "code repos pull requests issues", "figma": "designs frames files"}
+
+
+@dataclass
+class Candidate:
+    name: str
+    summary: str
+    source: str              # connected | catalogue | workspace_mcp | claude_connector
+    auth: str                # none | key | oauth
+    trust: str               # verified | community | unknown
+    ref: str
+    next: str
+    words: dict[str, list[str]] = field(default_factory=dict)   # name / summary / tools: the words it matches on
+
+
+def words(text: str) -> list[str]:
+    """Lower-case words of two letters or more, stop words left out: 'Read my Notion pages' -> [read, notion, pages]."""
+    return [w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 1 and w not in STOP]
+
+
+def stem(word: str) -> str:
+    return word[:5]
+
+
+WEIGHT = {"name": 3, "summary": 2, "tools": 1}
+
+
+def score(need: list[str], c: Candidate) -> int:
+    """How well it fits: each need word found in its name, summary or tools (by stem), the best place counting."""
+    got = 0
+    stems = {k: {stem(w) for w in ws} for k, ws in c.words.items()}
+    for w in need:
+        got += max((WEIGHT[k] for k, s in stems.items() if stem(w) in s), default=0)
+    return got
+
+
+def rank(need: str, candidates: list[Candidate], limit: int = LIMIT) -> list[Candidate]:
+    """The best `limit` that fit, best first; what you have already first among equals, then by name. One that fits
+    less than half as well as the best (a word in a tool's description) is left out."""
+    asked = words(need)
+    scored = [(score(asked, c), c) for c in candidates]
+    best = max((s for s, _ in scored), default=0)
+    scored = [(s, c) for s, c in scored if s > 0 and 2 * s >= best]
+    scored.sort(key=lambda sc: (-sc[0], sc[1].source != "connected", sc[1].name.lower()))
+    return [c for _, c in scored[:limit]]
+
+
+def server_auth(s: dict) -> str:
+    """An MCP server's: oauth, a key when a header or variable is a vault secret, else none."""
+    if s.get("auth") == "oauth":
+        return "oauth"
+    held = [*(s.get("headers") or {}).values(), *(s.get("env") or {}).values()]
+    return "key" if any(isinstance(v, str) and "secret:" in v for v in held) else "none"
+
+
+def manifest_auth(m) -> str:
+    if any(c.sign_in for c in m.credentials):
+        return "oauth"
+    return "key" if m.credentials else "none"
+
+
+def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int, machine: str | None,
+               installed: dict[str, list], manifests: dict) -> list[Candidate]:
+    """Every tool the agent could use or add. `installed` is each extension id and the nodes that have it
+    (v1.extensions.nodes_running); `manifests` the workspace's catalogue (extension_releases.manifests)."""
+    out: list[Candidate] = []
+    behaviours = set(agent_registry.behaviors_of(conn, agent_id))
+    for ext_id, (m, _source) in sorted(manifests.items()):
+        if m.agent is not None or m.client is not None:      # an agent profile or a client is no tool
+            continue
+        on_mine = any(getattr(n, "machine", None) == machine for n in installed.get(ext_id, [])) if machine else False
+        have = on_mine or ext_id in behaviours
+        tools = [t.name for t in m.tools] + [t.description for t in m.tools] + \
+            [c.kind for c in m.commands] + [c.title for c in m.commands]
+        if have:
+            nxt = (f"you have it: its tools ({', '.join(t.name for t in m.tools[:3])})" if m.tools else
+                   f"you have it: create_job(kind=\"{m.commands[0].kind}\", …)" if m.commands else
+                   "you have it: its guidance is in your runs")
+        elif m.guidance_only:
+            nxt = f"a behaviour: an owner gives it you (`/agent {handle} add {ext_id}`); ask in the thread"
+        else:
+            nxt = f"install_extension(extension=\"{ext_id}\"" + (f", nodes=[\"{machine}\"])" if machine else ")")
+            if m.credentials:
+                nxt += f", then its person runs `/{ext_id} add` to sign in"
+        out.append(Candidate(m.extension.name, m.extension.summary, "connected" if have else "catalogue",
+                             manifest_auth(m), "verified", ext_id, nxt,
+                             {"name": words(f"{m.extension.name} {ext_id}"), "summary": words(m.extension.summary),
+                              "tools": words(" ".join(tools))}))
+    for s in mcp_servers.listing(conn, workspace_id):
+        have = mcp_servers.applies(s, handle, machine)
+        nxt = (f"you have it: its tools are {s['name']}'s" if have else
+               f"ask_mcp_server(server=\"{s['name']}\", why=…, thread=…)")
+        out.append(Candidate(s["name"], f"The workspace's {s['name']} MCP server", "connected" if have else
+                             "workspace_mcp", server_auth(s), "verified", s["name"], nxt,
+                             {"name": words(s["name"].replace("-", " ").replace("_", " ")),
+                              "summary": words(HINTS.get(s["name"].lower(), ""))}))
+    mine = set(agent_registry.mcp_servers_of(conn, agent_id))
+    for k in sorted((mcp_access.servers_on(conn, machine) or set()) | mine):
+        if not k.startswith(CONNECTOR):
+            continue
+        bare = k[len(CONNECTOR):]
+        have = k in mine
+        nxt = f"you have it: its tools are {k}'s" if have else f"ask_mcp_server(server=\"{k}\", why=…, thread=…)"
+        out.append(Candidate(k, f"The person's {bare} on claude.ai", "connected" if have else "claude_connector",
+                             "oauth", "verified", k, nxt,
+                             {"name": words(bare), "summary": words(HINTS.get(bare.lower(), ""))}))
+    return out

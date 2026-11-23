@@ -8224,6 +8224,73 @@
     },
     "type": "object"
    },
+   "FindExtensionsRequest": {
+    "properties": {
+     "need": {
+      "description": "What you need to do, in words: \"read Notion pages\", \"transcribe a video\".",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponse": {
+    "properties": {
+     "matches": {
+      "description": "Best first, at most 5; none when nothing fits.",
+      "items": {
+       "$ref": "#/components/schemas/FindExtensionsResponseMatch"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponseAuth": {
+    "description": "Known values: AUTH_UNSPECIFIED, AUTH_NONE, AUTH_KEY, AUTH_OAUTH",
+    "type": "string"
+   },
+   "FindExtensionsResponseMatch": {
+    "description": "One tool that could do it.",
+    "properties": {
+     "auth": {
+      "$ref": "#/components/schemas/FindExtensionsResponseAuth"
+     },
+     "name": {
+      "description": "What people call it: Linear, claude.ai Notion.",
+      "type": "string"
+     },
+     "next": {
+      "description": "The call that adds it, or how to use it when you have it.",
+      "type": "string"
+     },
+     "ref": {
+      "description": "What adds it: an extension's id, an MCP server's name, or \"claude.ai <a connector's name>\".",
+      "type": "string"
+     },
+     "source": {
+      "$ref": "#/components/schemas/FindExtensionsResponseSource"
+     },
+     "summary": {
+      "description": "What it does, in a line.",
+      "type": "string"
+     },
+     "trust": {
+      "$ref": "#/components/schemas/FindExtensionsResponseTrust"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponseSource": {
+    "description": "Known values: SOURCE_UNSPECIFIED, SOURCE_CONNECTED, SOURCE_CATALOGUE, SOURCE_WORKSPACE_MCP, SOURCE_CLAUDE_CONNECTOR",
+    "type": "string"
+   },
+   "FindExtensionsResponseTrust": {
+    "description": "Known values: TRUST_UNSPECIFIED, TRUST_VERIFIED, TRUST_COMMUNITY, TRUST_UNKNOWN",
+    "type": "string"
+   },
    "FinishSignInRequest": {
     "properties": {
      "token": {
@@ -30394,6 +30461,47 @@
      }
     },
     "summary": "Stop an extension on nodes and turn it off there: every node unless `nodes` names some. It stays in the catalogue.",
+    "tags": [
+     "ExtensionService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/extensions:find": {
+   "post": {
+    "operationId": "findExtensions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FindExtensionsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FindExtensionsResponse"
+        }
+       }
+      },
+      "description": "FindExtensionsResponse"
+     }
+    },
+    "summary": "Find a tool for a need, in words (\"read my Notion pages\", \"send an invoice\"): what you have already, then the catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5. Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person setup steps. Agents only.",
     "tags": [
      "ExtensionService"
     ]
