@@ -1505,6 +1505,22 @@
       "description": "the asker's recommendation, from 1",
       "format": "int32",
       "type": "integer"
+     },
+     "signIn": {
+      "$ref": "#/components/schemas/AskChoiceSignIn",
+      "description": "An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers \"Sign in to <extension>\" there, which opens the same form as `/<extension> add` on that machine."
+     }
+    },
+    "type": "object"
+   },
+   "AskChoiceSignIn": {
+    "properties": {
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionRef"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "where the agent installs it"
      }
     },
     "type": "object"

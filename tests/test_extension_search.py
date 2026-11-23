@@ -74,6 +74,11 @@ def test_an_agent_asks_for_a_catalogue_extension_with_one_card_and_installs_it_o
     assert "I install it on studio, and you sign in to it there (`/accounts add`)." in m["body"], m["body"]
     assert meta["decision"]["options"][1] == "Not now" and meta["decision"]["options"][0].startswith("Add ")
     assert meta["access"] == {"agent": agent, "server": "accounts", "extension": True, "machine": "studio"}
+    # the apps offer "Sign in to accounts" on studio once it's added (Ask.Choice.sign_in)
+    from messageboard.server.v1.conversations import decision_out
+    from messageboard.typed.blockrows import decision_ask
+    choice = decision_ask(decision_out(m), {}).choice
+    assert (choice.sign_in.extension.id, choice.sign_in.machine.name) == ("accounts", "studio"), choice
     answer(c, james, mid, 1)
     got = [e for e in audited(c, james) if e["action"] == "agent.extension_allowed"]
     assert len(got) == 1 and "accounts" in str(got[0]), got
