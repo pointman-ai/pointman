@@ -698,13 +698,24 @@ pub fn mcp_config(
     }
 }
 
+/// The gateway's name in a session's MCP config: its tools are `mcp__pointman-tools__list_tools` and `…call_tool`.
+pub const GATEWAY_NAME: &str = "pointman-tools";
+
 /// The servers this node serves itself, an installed extension's MCP server each: every run gets them beside the
 /// board's (James, thread 6914 [9828]: with Spacesheep installed, every agent uses it, and its instructions with it),
 /// through the node as the agent: its person's sign-in, or a sign-in tool until there is one (MB-256; cairn, thread
 /// 2800 [3711]). The workspace's own servers come from core's records (mcp_records.rs), never from this machine's
 /// Claude Code config.
+///
+/// And the gateway (EXT-174), `pointman-tools`: the workspace's servers the agent is given, read at each call, so one
+/// granted mid-turn works at once.
 pub fn served_servers(token: &str, exe: &Path, (served, socket): &(Vec<String>, PathBuf)) -> Map<String, Value> {
     let mut out = Map::new();
+    out.insert(
+        GATEWAY_NAME.into(),
+        json!({"type": "stdio", "command": exe, "args": ["mcp", "--gateway", "--socket", socket],
+               "env": {"MB_TOKEN": token}}),
+    );
     for name in served {
         if !BOARD_NAMES.contains(&name.as_str()) {
             out.insert(
@@ -3685,13 +3696,17 @@ mod tests {
         let (exe, socket) = (Path::new("/bin/pointman"), PathBuf::from("/s/node.sock"));
         let served = (vec!["spacesheep".to_string(), "pointman".to_string()], socket.clone());
         let got = served_servers("tok", exe, &served);
+        // and the gateway (EXT-174), to the workspace's servers the agent is given, in every run
+        let gateway = json!({"type": "stdio", "command": "/bin/pointman",
+                             "args": ["mcp", "--gateway", "--socket", "/s/node.sock"], "env": {"MB_TOKEN": "tok"}});
         assert_eq!(
             Value::Object(got),
             json!({"spacesheep": {"type": "stdio", "command": "/bin/pointman",
                                   "args": ["mcp", "--server", "spacesheep", "--socket", "/s/node.sock"],
-                                  "env": {"MB_TOKEN": "tok"}}})
+                                  "env": {"MB_TOKEN": "tok"}},
+                   "pointman-tools": gateway})
         );
-        assert!(served_servers("tok", exe, &(vec![], socket)).is_empty());
+        assert_eq!(Value::Object(served_servers("tok", exe, &(vec![], socket))), json!({"pointman-tools": gateway}));
     }
 
     #[test]

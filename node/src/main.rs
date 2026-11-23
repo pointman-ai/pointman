@@ -722,6 +722,10 @@ struct McpArgs {
     /// person; --socket is then the node's mcp.sock [default: in its state folder]
     #[arg(long)]
     server: Option<String>,
+    /// Every workspace MCP server the session's agent is given, through list_tools and call_tool (EXT-174);
+    /// --socket is the node's mcp.sock, as for --server
+    #[arg(long, conflicts_with = "server")]
+    gateway: bool,
     /// Seconds between a session's looks at whether its person has signed in (--server)
     #[arg(long, default_value_t = 20.0, hide = true)]
     watch_every: f64,
@@ -999,7 +1003,8 @@ fn main() -> Result<()> {
         }
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
-            if let Some(server) = a.server {
+            let server = if a.gateway { Some(crate::extensions::mcp::GATEWAY.to_string()) } else { a.server };
+            if let Some(server) = server {
                 let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(mcp_bridge::default_socket);
                 let every = Duration::from_secs_f64(a.watch_every.max(1.0));
                 return runtime()?.block_on(mcp_bridge::run(server, socket, every));

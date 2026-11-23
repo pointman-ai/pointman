@@ -10,6 +10,11 @@
 //!
 //! Until the person has signed in, the only tool is `<id>_sign_in`, which gives a link to open; once
 //! they have, the server's own tools appear (the session is told the list changed).
+//!
+//! `pointman mcp --gateway` (EXT-174) is every workspace server the session's agent is given, through two tools:
+//! `list_tools(server?)`, each tool's name and the first line of what it does, and `call_tool(server, tool,
+//! arguments)`. The node reads the agent's servers at each call, so one an owner grants mid-turn works at once,
+//! with no new config and no restart.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -168,6 +173,62 @@ impl Bridge {
 
     // ------------------------------------------------------------ the session
 
+    fn gateway(&self) -> bool {
+        self.server == crate::extensions::mcp::GATEWAY
+    }
+
+    fn gateway_tools() -> Value {
+        json!([
+            {"name": "list_tools", "description": "The tools of the workspace's MCP servers you're given: each one's server, \
+              name and what it does, in a line. Name a server for its tools only. A server an owner gives you while you \
+              work is here at once.",
+             "inputSchema": {"type": "object", "properties": {"server": {"type": "string"}}}},
+            {"name": "call_tool", "description": "Run one of those tools: its server, its name, and its arguments.",
+             "inputSchema": {"type": "object", "required": ["server", "tool"], "properties": {
+                 "server": {"type": "string"}, "tool": {"type": "string"}, "arguments": {"type": "object"}}}}
+        ])
+    }
+
+    /// The gateway's `list_tools`: each server's tools (the one named, else every one given), one line each. A server
+    /// that doesn't answer is said, in its place, so the rest still come.
+    async fn gateway_list(&self, only: Option<&str>) -> Result<Value, String> {
+        let servers: Vec<String> = match only {
+            Some(s) => vec![s.to_string()],
+            None => serde_json::from_value(self.node("servers", json!({}), Duration::from_secs(30)).await?)
+                .map_err(|e| format!("the node's list of servers: {e}"))?,
+        };
+        let mut out = vec![];
+        for server in servers {
+            match self.node("tools/list", json!({"server": server}), Duration::from_secs(120)).await {
+                Ok(got) => {
+                    for t in got.get("tools").and_then(Value::as_array).into_iter().flatten() {
+                        let line = t.get("description").and_then(Value::as_str).unwrap_or("").lines().next().unwrap_or("");
+                        out.push(json!({"server": server, "tool": t.get("name"), "summary": line}));
+                    }
+                }
+                Err(e) => out.push(json!({"server": server, "error": e})),
+            }
+        }
+        Ok(json!(out))
+    }
+
+    async fn gateway_call(&self, params: &Value) -> Value {
+        let args = params.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({}));
+        let got = match params.get("name").and_then(Value::as_str).unwrap_or("") {
+            "list_tools" => self
+                .gateway_list(args.get("server").and_then(Value::as_str))
+                .await
+                .map(|list| json!({"content": [{"type": "text", "text": list.to_string()}], "structuredContent": {"tools": list}})),
+            "call_tool" => {
+                let ask = json!({"server": args.get("server"), "name": args.get("tool"),
+                                 "arguments": args.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({}))});
+                self.node("tools/call", ask, Duration::from_secs(700)).await
+            }
+            other => Err(format!("no tool {other}: list_tools or call_tool")),
+        };
+        got.unwrap_or_else(|e| json!({"content": [{"type": "text", "text": e}], "isError": true}))
+    }
+
     fn name(&self) -> String {
         self.info("name").unwrap_or_else(|| {
             let mut c = self.server.chars();
@@ -184,6 +245,9 @@ impl Bridge {
     }
 
     async fn list_tools(&self) -> Value {
+        if self.gateway() {
+            return Self::gateway_tools();
+        }
         match self.node("tools/list", json!({}), Duration::from_secs(120)).await {
             Err(e) => {
                 warn!("tools/list: {e}");
@@ -203,6 +267,9 @@ impl Bridge {
     }
 
     async fn call_tool(&self, params: &Value) -> Value {
+        if self.gateway() {
+            return self.gateway_call(params).await;
+        }
         let name = params.get("name").and_then(Value::as_str).unwrap_or("");
         let got = if name == format!("{}_sign_in", self.server) {
             self.node("sign_in", json!({}), Duration::from_secs(120)).await.map(|got| {
@@ -228,6 +295,9 @@ impl Bridge {
 
     /// Tells the session when the list changes: the node came up, or the person signed in.
     async fn watch(self: Arc<Self>, every: Duration) {
+        if self.gateway() {
+            return; // its two tools never change; what they reach is read at each call
+        }
         loop {
             tokio::time::sleep(every).await;
             let before = *self.state.lock().unwrap();
@@ -259,7 +329,8 @@ impl Bridge {
                 let version =
                     crate::relay::VERSIONS.iter().find(|v| **v == asked).unwrap_or(&crate::relay::VERSIONS[0]);
                 let mut r = json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": true}},
-                                   "serverInfo": {"name": self.server, "version": crate::proto::VERSION}});
+                                   "serverInfo": {"name": if self.gateway() { "pointman-tools" } else { &self.server },
+                                                  "version": crate::proto::VERSION}});
                 if let Some(text) = self.info("instructions").filter(|t| !t.is_empty()) {
                     r["instructions"] = json!(text);
                 }
