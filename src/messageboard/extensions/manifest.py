@@ -435,34 +435,37 @@ def _words(v: list[str] | None, where: str) -> list[str] | None:
 
 class ClientInstall(_Strict):
     """How a node installs a client with nothing else on the machine (AGC-17; James, thread 13661 [14112])."""
-    from_: Literal["native", "release", "npm", "binary", "pypi"] = Field(
+    from_: Literal["native", "release", "npm", "binary", "pypi", "updater"] = Field(
         alias="from", description="native: its own installer (Claude Code's only, code in the node); release: a GitHub "
                                   "release binary, checked against GitHub's sha-256; npm: with the node's own Node.js; "
                                   "binary: a download checked against the sha256 here; pypi: a PyPI package, as a "
-                                  "tool of the node's own uv")
+                                  "tool of the node's own uv; updater: its maker's update manifest ({version, url, "
+                                  "sha512}), a .tar.gz checked against that sha-512")
     package: str | None = Field(default=None, description="from npm or pypi: its package")
     repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
                              description="from a release: the GitHub repo, owner/name")
     asset: str | None = Field(default=None, description="from a release: the latest release's asset, {triple} in it: "
-                                                         "codex-{triple}.tar.gz")
-    url: str | None = Field(default=None, pattern=r"^https://", description="a binary: where, {platform} in it")
+                                                         "codex-{triple}.tar.gz; from an updater: the program in its "
+                                                         ".tar.gz")
+    url: str | None = Field(default=None, pattern=r"^https://", description="a binary: where, {platform} in it; an "
+                                                                            "updater: its manifest, {goplatform} in "
+                                                                            "it (darwin_arm64)")
     sha256: dict[ClientPlatform, str] | None = Field(default=None, min_length=1,
                                                      description="a binary: each platform's sha-256, 64 hex")
 
-    @field_validator("asset")
-    @classmethod
-    def _asset(cls, v: str | None) -> str | None:
-        if v is not None and (not any(p in v for p in ("{triple}", "{platform}")) or "/" in v):
+    @model_validator(mode="after")
+    def _asset_url(self) -> ClientInstall:
+        updater = self.from_ == "updater"
+        if self.asset is not None and ("/" in self.asset or (
+                not updater and not any(p in self.asset for p in ("{triple}", "{platform}")))):
             raise ValueError("client.install.asset: the release's asset, a file's name with {triple} or {platform} in it: "
                              "codex-{triple}.tar.gz")
-        return v
-
-    @field_validator("url")
-    @classmethod
-    def _url(cls, v: str | None) -> str | None:
-        if v is not None and ("{platform}" not in v or " " in v):
-            raise ValueError("client.install.url: an https:// link with {platform} in it, and no spaces")
-        return v
+        if self.asset is not None and updater and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.asset):
+            raise ValueError("client.install.asset: the program's name in the updater's .tar.gz")
+        wanted = "{goplatform}" if updater else "{platform}"
+        if self.url is not None and (wanted not in self.url or " " in self.url):
+            raise ValueError(f"client.install.url: an https:// link with {wanted} in it, and no spaces")
+        return self
 
     @field_validator("sha256")
     @classmethod
@@ -475,7 +478,7 @@ class ClientInstall(_Strict):
     @model_validator(mode="after")
     def _from(self) -> ClientInstall:
         needs = {"native": (), "release": ("repo", "asset"), "npm": ("package",), "binary": ("url", "sha256"),
-                 "pypi": ("package",)}
+                 "pypi": ("package",), "updater": ("url", "asset")}
         if self.package is not None and not re.fullmatch(PYPI if self.from_ == "pypi" else NPM, self.package):
             which = "a PyPI" if self.from_ == "pypi" else "an npm"
             raise ValueError(f"client.install.package: {self.package!r} isn't {which} package")
@@ -485,7 +488,7 @@ class ClientInstall(_Strict):
                 raise ValueError(f'client.install: from = "{self.from_}" needs {key}')
             if given and key not in needs[self.from_]:
                 raise ValueError(f'client.install: {key} is only for from = '
-                                 f'"{next(f for f, keys in needs.items() if key in keys)}"')
+                                 + " or ".join(f'"{f}"' for f, keys in needs.items() if key in keys))
         return self
 
 
@@ -493,6 +496,13 @@ class ClientSignIn(_Strict):
     how: str = Field(min_length=1, max_length=80, description="what a person runs on its machine: codex login")
     check: list[str] = Field(default=[], max_length=8, description="signed in when `<program> <check…>` exits 0; "
                                                                    "none: it can't say")
+    files: list[str] = Field(default=[], description="the machine's own sign-in files, by their path in its home: "
+                                                     "each run copies them into the agent's home")
+
+    @field_validator("files")
+    @classmethod
+    def _files(cls, v: list[str]) -> list[str]:
+        return [_client_path(f, "client.sign_in.files") for f in v]
 
     @field_validator("how")
     @classmethod
@@ -688,7 +698,7 @@ class Client(_Strict):
         min_length=1, max_length=4, description="its program, by name, looked for in this order; the first is the "
                                                 "name it's installed as")
     protocol: Literal["claude-stream", "codex-exec", "text", "acp", "grok-stream", "zcode-stream", "opencode-stream",
-                      "vibe-stream"] = Field(
+                      "vibe-stream", "agy-stream"] = Field(
         description="how its runs talk: Claude Code's stream-json, Codex's exec --json, plain text out, or ACP (runs "
                     "once the ACP host lands, AGC-35)")
     live: StrictBool = Field(default=False, description="whether its agents can join a voice call: a live session "
@@ -740,7 +750,7 @@ class Client(_Strict):
         if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
             raise ValueError('client.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
                              "input, so no {prompt}")
-        if self.protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"):
+        if self.protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream", "agy-stream"):
             if self.run.prompt != "arg":
                 raise ValueError("client.run.prompt: this stream client takes its prompt in argv")
             if "{prompt}" not in self.run.args:

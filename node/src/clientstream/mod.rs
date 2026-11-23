@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::clientspec::{Event, Outcome, Protocol};
 
+pub mod agy;
 pub mod grok;
 pub mod opencode;
 pub mod sessions;
@@ -31,6 +32,7 @@ fn vendor_events(protocol: Protocol, line: &str) -> Vec<Event> {
         Protocol::ZcodeStream => zcode::events(line),
         Protocol::OpencodeStream => opencode::events(line),
         Protocol::VibeStream => vibe::events(line),
+        Protocol::AgyStream => agy::events(line),
         _ => Vec::new(),
     }
 }
@@ -63,8 +65,9 @@ pub(crate) fn keep_with_environment(
     startup_timeout: Duration,
     pairing_dir: Option<std::ffi::OsString>,
 ) -> i32 {
-    let zcode_pairs = if protocol == Protocol::ZcodeStream { pairing_dir.map(std::path::PathBuf::from) } else { None };
-    keep_with_pairing(logs, run, argv, protocol, startup_timeout, zcode_pairs.as_deref())
+    let paired = matches!(protocol, Protocol::ZcodeStream | Protocol::AgyStream);
+    let pairs = if paired { pairing_dir.map(std::path::PathBuf::from) } else { None };
+    keep_with_pairing(logs, run, argv, protocol, startup_timeout, pairs.as_deref())
 }
 
 #[cfg(unix)]
@@ -84,10 +87,11 @@ fn keep_with_pairing(
         let _ = std::fs::write(path("exit"), "1");
         1
     };
-    if protocol == Protocol::ZcodeStream
+    if matches!(protocol, Protocol::ZcodeStream | Protocol::AgyStream)
         && !zcode_pairs.is_some_and(|dir| dir.is_absolute() && dir.is_dir() && dir.join("woken-session").is_file())
     {
-        return fail("ZCode needs POINTMAN_ZCODE_SESSIONS naming the pairing folder prepared by the node".into());
+        let label = if protocol == Protocol::ZcodeStream { "ZCode" } else { "Antigravity" };
+        return fail(format!("{label} needs POINTMAN_ZCODE_SESSIONS naming the pairing folder prepared by the node"));
     }
     let Some(program) = argv.first() else { return fail("no command to run".into()) };
     let expected_session = argv
@@ -341,7 +345,7 @@ fn keep_with_pairing(
         };
         if let Err(error) = paired {
             result.error = true;
-            result.text.push_str(&format!("; keeping ZCode session: {error}"));
+            result.text.push_str(&format!("; keeping its own session: {error}"));
         }
     }
     // Vendor terminal events remain in the raw log but are not exposed as Result until the process exits.

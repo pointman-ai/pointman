@@ -73,6 +73,8 @@ pub enum Protocol {
     OpencodeStream,
     /// Mistral Vibe's headless `--output streaming`, with its prompt in argv and its end in `export.json`.
     VibeStream,
+    /// Antigravity CLI's `-p … --output-format stream-json`, with its prompt in argv.
+    AgyStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
 }
