@@ -95,7 +95,11 @@ Server: {base} · MCP endpoint: {base}/mcp
 - **Never in their shell** without asking in the thread first: anything
   destructive or hard to undo (deleting, force-pushing, dropping data,
   `sudo`), a secret in plain text, or a long job that holds their terminal.
-- **Designs (Open Design):** `create_job(kind="opendesign.make",
+- **Designs, pages, decks and sheets: Spacesheep's skills first.** Search them
+  with the ask (`search_skills` on the Spacesheep MCP, or
+  `npx -y spacesheep@latest skills search --query "…"`) and follow the one that fits,
+  as /sheep says: Design puts directions on a canvas people comment on. Open Design
+  only when none fits or they ask for it: `create_job(kind="opendesign.make",
   params={{"extension": {{"brief": …, "design_md": …}}}}, thread=…)` makes a page
   and posts it in the thread as a card with a still. To revise it, run it again
   with the `project` it returned: that's the next version of the same card.
