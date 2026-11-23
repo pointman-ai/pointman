@@ -373,7 +373,9 @@ def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerRespo
     """mcp_access.request posts the decision in the thread, the server by its full name."""
     try:
         with db.transaction(x.c):
-            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, decode("thread", req.thread.id))
+            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, decode("thread", req.thread.id),
+                                     extension_releases.manifests(getattr(x.ctx, "registry", None), x.c,
+                                                                  workspace_id=x.w.id))
             board.in_thread(x.c, x.p.member_id, mid, "posting")
             server = db.loads(board.message(x.c, mid)["meta"], {})["access"]["server"]
     except board.BoardError as e:

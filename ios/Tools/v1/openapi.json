@@ -1505,6 +1505,22 @@
       "description": "the asker's recommendation, from 1",
       "format": "int32",
       "type": "integer"
+     },
+     "signIn": {
+      "$ref": "#/components/schemas/AskChoiceSignIn",
+      "description": "An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers \"Sign in to <extension>\" there, which opens the same form as `/<extension> add` on that machine."
+     }
+    },
+    "type": "object"
+   },
+   "AskChoiceSignIn": {
+    "properties": {
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionRef"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "where the agent installs it"
      }
     },
     "type": "object"
@@ -1512,7 +1528,7 @@
    "AskMcpServerRequest": {
     "properties": {
      "server": {
-      "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\".",
+      "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\". Or an extension in the workspace's catalogue, by its id (find_extensions gives it): the card says \"Add <name>\", and once added you install it (install_extension); one that signs in is signed in by the person who added it.",
       "type": "string"
      },
      "thread": {
@@ -33215,7 +33231,7 @@
       "description": "AskMcpServerResponse"
      }
     },
-    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.",
+    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only. A catalogue extension that signs in (find_extensions says so) is asked for here too, as one \"Add\" card.",
     "tags": [
      "McpServerService"
     ]

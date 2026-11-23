@@ -54,3 +54,39 @@ def test_people_add_extensions_in_the_apps(env):
     c, james, mac, scene, conn, root = setup(env)
     r = c.post(f"{WS}/extensions:find", json={"need": "file bugs"}, headers=james)
     assert r.status_code == 403, r.text
+
+
+def test_an_agent_asks_for_a_catalogue_extension_with_one_card_and_installs_it_once_added(env):
+    """EXT-173's card: find_extensions points a catalogue extension a person signs in to at ask_mcp_server, whose
+    card says "Add <name>" to what it's for; added, the agent installs it (nothing is granted behind it)."""
+    from messageboard.server import board, db, mcp_access
+    from tests.test_extension_credentials import manifest
+    from tests.test_mcp_access import answer, audited
+
+    c, james, mac, scene, conn, root = setup(env)
+    agent = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    catalogue = {"accounts": (manifest(), {})}
+    with db.transaction(conn):
+        mid = mcp_access.request(conn, agent, "accounts", "Read my Claude accounts", root, catalogue)
+    m = board.message(conn, mid)
+    meta = db.loads(m["meta"], {})
+    assert m["body"].startswith("@james Add **") and " to read my Claude accounts?" in m["body"], m["body"]
+    assert "I install it on studio, and you sign in to it there (`/accounts add`)." in m["body"], m["body"]
+    assert meta["decision"]["options"][1] == "Not now" and meta["decision"]["options"][0].startswith("Add ")
+    assert meta["access"] == {"agent": agent, "server": "accounts", "extension": True, "machine": "studio"}
+    # the apps offer "Sign in to accounts" on studio once it's added (Ask.Choice.sign_in)
+    from messageboard.server.v1.conversations import decision_out
+    from messageboard.typed.blockrows import decision_ask
+    choice = decision_ask(decision_out(m), {}).choice
+    assert (choice.sign_in.extension.id, choice.sign_in.machine.name) == ("accounts", "studio"), choice
+    answer(c, james, mid, 1)
+    got = [e for e in audited(c, james) if e["action"] == "agent.extension_allowed"]
+    assert len(got) == 1 and "accounts" in str(got[0]), got
+    # one that needs no sign-in, or a behaviour, isn't the card's: the agent installs it, or an owner gives it
+    with db.transaction(conn):
+        for ext in ("blender", "spacesheep"):
+            try:
+                mcp_access.request(conn, agent, ext, "x", root, {ext: (manifest(""), {})})
+                raise AssertionError(ext)
+            except board.BoardError as e:
+                assert "has no MCP server called" in str(e), e

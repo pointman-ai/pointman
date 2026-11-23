@@ -41,6 +41,8 @@ final class RenderTests: XCTestCase {
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
         model.channels = []
+        model.nodes = nodes
+        model.extensions = extensions
         return model
     }
 
@@ -533,6 +535,31 @@ final class RenderTests: XCTestCase {
                                looks: [(.dark, .accessibility3)])
         try await windowRender("decision-trying-again", height: 60, TryingAgainLine().padding(16), looks: [(.light, .large)])
     }
+
+    /// An Add card for an extension a person signs in to (EXT-173), answered "Add Notion": before, nothing under it; after,
+    /// "Installing on mac-m4…" until its node reports the form, then "Sign in to notion".
+    func testRenderDecisionSignIn() async throws {
+        func card(_ signIn: Bool) throws -> some View {
+            let decision: [String: Any] = ["options": ["Add Notion", "Not now"], "pick": 1, "for": [9], "asker": "boardsmith",
+                                           "status": "answered", "answer": ["memberId": 9, "choice": 1, "at": now - 60],
+                                           "signIn": signIn ? ["ext": "notion", "machine": "mac-m4"] : NSNull()]
+            let post = try decode(Message.self, message(5, by: boardsmith, "@james Add **Notion** to read your pages?", ago: 120,
+                                                        decision: decision))
+            return DecisionCard(message: post, decision: post.decision!).padding(16)
+        }
+        let looks: [(ColorScheme, DynamicTypeSize)] = [(.light, .large), (.dark, .large)]
+        try await windowRender("decision-sign-in-before", height: 280, card(false), looks: looks)
+        try await windowRender("decision-sign-in-installing", height: 280, card(true), looks: looks)
+        nodes = [NodeInfo(node: "n1", machine: "mac-m4", via: "stream", online: true, extensions: [NodeExtension(
+            id: "notion", credentials: [CredentialForm(id: "key", title: "Notion token", item: "notion.{label}")])])]
+        extensions = [BoardV1.Extension(id: "notion", name: "Notion", version: "0.1.0")]
+        try await windowRender("decision-sign-in-ready", height: 280, card(true), looks: looks)
+        nodes = nil
+        extensions = nil
+    }
+
+    private var nodes: [NodeInfo]?
+    private var extensions: [BoardV1.Extension]?
 
     /// A view at the top of a phone-wide window, drawn with drawHierarchy (UIKit's menus and materials too).
     private func windowRender<V: View>(_ name: String, height: CGFloat, _ view: V,
