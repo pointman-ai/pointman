@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.24"    # The "Adding a new directory" question is answered from the folder's own row: Claude Code draws it twice (MB-954)
+version = "0.4.25"    # Antigravity CLI (agy) runs as an extension client (AGC-35)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
