@@ -29,13 +29,17 @@ from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
 from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!pointman/node/v1/node_tools.proto\x12\x10pointman.node.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"2\n\x10ListToolsRequest\x12\x13\n\x06server\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\t\n\x07_server\"A\n\x11ListToolsResponse\x12,\n\x05tools\x18\x01 \x03(\x0b\x32\x1d.pointman.node.v1.GatewayTool\"Z\n\x0bGatewayTool\x12\x0e\n\x06server\x18\x01 \x01(\t\x12\x0c\n\x04tool\x18\x02 \x01(\t\x12\x0f\n\x07summary\x18\x03 \x01(\t\x12\x12\n\x05\x65rror\x18\x04 \x01(\tH\x00\x88\x01\x01\x42\x08\n\x06_error\"u\n\x0f\x43\x61llToolRequest\x12\x1b\n\x06server\x18\x01 \x01(\tB\x0b\xe2\x41\x01\x02\xbaH\x04r\x02\x10\x01\x12\x19\n\x04tool\x18\x02 \x01(\tB\x0b\xe2\x41\x01\x02\xbaH\x04r\x02\x10\x01\x12*\n\targuments\x18\x03 \x01(\x0b\x32\x17.google.protobuf.Struct\";\n\x10\x43\x61llToolResponse\x12\'\n\x06result\x18\x01 \x01(\x0b\x32\x17.google.protobuf.Struct\"\x84\x01\n\x0bLookRequest\x12-\n\x05share\x18\x01 \x01(\x0b\x32\x19.pointman.v1.CallShareRefH\x00\x88\x01\x01\x12\x31\n\x06region\x18\x02 \x01(\x0b\x32\x1c.pointman.node.v1.LookRegionH\x01\x88\x01\x01\x42\x08\n\x06_shareB\t\n\x07_region\"\xac\x01\n\nLookRegion\x12&\n\x01x\x18\x01 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01y\x18\x02 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01w\x18\x03 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01h\x18\x04 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\"D\n\x0cLookResponse\x12\x34\n\x05shown\x18\x01 \x03(\x0b\x32\x1b.pointman.node.v1.LookShownB\x08\xbaH\x05\x92\x01\x02\x10\x04\"]\n\tLookShown\x12\x1b\n\x07\x63\x61ption\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12*\n\x04jpeg\x18\x02 \x01(\x0c\x42\x17\xbaH\x06z\x04\x18\x80\x80 \x8a\xf4\x18\nimage/jpegH\x00\x88\x01\x01\x42\x07\n\x05_jpeg2_\n\x0fNodeToolService\x12L\n\x04Look\x12\x1d.pointman.node.v1.LookRequest\x1a\x1e.pointman.node.v1.LookResponse\"\x05\x92\xf4\x18\x01\x02\x32\xca\x01\n\x11McpGatewayService\x12[\n\tListTools\x12\".pointman.node.v1.ListToolsRequest\x1a#.pointman.node.v1.ListToolsResponse\"\x05\x92\xf4\x18\x01\x02\x12X\n\x08\x43\x61llTool\x12!.pointman.node.v1.CallToolRequest\x1a\".pointman.node.v1.CallToolResponse\"\x05\x92\xf4\x18\x01\x02\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!pointman/node/v1/node_tools.proto\x12\x10pointman.node.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"2\n\x10ListToolsRequest\x12\x13\n\x06server\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\t\n\x07_server\"A\n\x11ListToolsResponse\x12,\n\x05tools\x18\x01 \x03(\x0b\x32\x1d.pointman.node.v1.GatewayTool\"Z\n\x0bGatewayTool\x12\x0e\n\x06server\x18\x01 \x01(\t\x12\x0c\n\x04tool\x18\x02 \x01(\t\x12\x0f\n\x07summary\x18\x03 \x01(\t\x12\x12\n\x05\x65rror\x18\x04 \x01(\tH\x00\x88\x01\x01\x42\x08\n\x06_error\"M\n\x13\x44\x65scribeToolRequest\x12\x1b\n\x06server\x18\x01 \x01(\tB\x0b\xe2\x41\x01\x02\xbaH\x04r\x02\x10\x01\x12\x19\n\x04tool\x18\x02 \x01(\tB\x0b\xe2\x41\x01\x02\xbaH\x04r\x02\x10\x01\"=\n\x14\x44\x65scribeToolResponse\x12%\n\x04tool\x18\x01 \x01(\x0b\x32\x17.google.protobuf.Struct\"u\n\x0f\x43\x61llToolRequest\x12\x1b\n\x06server\x18\x01 \x01(\tB\x0b\xe2\x41\x01\x02\xbaH\x04r\x02\x10\x01\x12\x19\n\x04tool\x18\x02 \x01(\tB\x0b\xe2\x41\x01\x02\xbaH\x04r\x02\x10\x01\x12*\n\targuments\x18\x03 \x01(\x0b\x32\x17.google.protobuf.Struct\";\n\x10\x43\x61llToolResponse\x12\'\n\x06result\x18\x01 \x01(\x0b\x32\x17.google.protobuf.Struct\"\x84\x01\n\x0bLookRequest\x12-\n\x05share\x18\x01 \x01(\x0b\x32\x19.pointman.v1.CallShareRefH\x00\x88\x01\x01\x12\x31\n\x06region\x18\x02 \x01(\x0b\x32\x1c.pointman.node.v1.LookRegionH\x01\x88\x01\x01\x42\x08\n\x06_shareB\t\n\x07_region\"\xac\x01\n\nLookRegion\x12&\n\x01x\x18\x01 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01y\x18\x02 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?)\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01w\x18\x03 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\x12&\n\x01h\x18\x04 \x01(\x01\x42\x1b\xe2\x41\x01\x02\xbaH\x14\x12\x12\x19\x00\x00\x00\x00\x00\x00\xf0?!\x00\x00\x00\x00\x00\x00\x00\x00\"D\n\x0cLookResponse\x12\x34\n\x05shown\x18\x01 \x03(\x0b\x32\x1b.pointman.node.v1.LookShownB\x08\xbaH\x05\x92\x01\x02\x10\x04\"]\n\tLookShown\x12\x1b\n\x07\x63\x61ption\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xac\x02\x12*\n\x04jpeg\x18\x02 \x01(\x0c\x42\x17\xbaH\x06z\x04\x18\x80\x80 \x8a\xf4\x18\nimage/jpegH\x00\x88\x01\x01\x42\x07\n\x05_jpeg2_\n\x0fNodeToolService\x12L\n\x04Look\x12\x1d.pointman.node.v1.LookRequest\x1a\x1e.pointman.node.v1.LookResponse\"\x05\x92\xf4\x18\x01\x02\x32\xb0\x02\n\x11McpGatewayService\x12[\n\tListTools\x12\".pointman.node.v1.ListToolsRequest\x1a#.pointman.node.v1.ListToolsResponse\"\x05\x92\xf4\x18\x01\x02\x12\x64\n\x0c\x44\x65scribeTool\x12%.pointman.node.v1.DescribeToolRequest\x1a&.pointman.node.v1.DescribeToolResponse\"\x05\x92\xf4\x18\x01\x02\x12X\n\x08\x43\x61llTool\x12!.pointman.node.v1.CallToolRequest\x1a\".pointman.node.v1.CallToolResponse\"\x05\x92\xf4\x18\x01\x02\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.node.v1.node_tools_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
+  _globals['_DESCRIBETOOLREQUEST'].fields_by_name['server']._loaded_options = None
+  _globals['_DESCRIBETOOLREQUEST'].fields_by_name['server']._serialized_options = b'\342A\001\002\272H\004r\002\020\001'
+  _globals['_DESCRIBETOOLREQUEST'].fields_by_name['tool']._loaded_options = None
+  _globals['_DESCRIBETOOLREQUEST'].fields_by_name['tool']._serialized_options = b'\342A\001\002\272H\004r\002\020\001'
   _globals['_CALLTOOLREQUEST'].fields_by_name['server']._loaded_options = None
   _globals['_CALLTOOLREQUEST'].fields_by_name['server']._serialized_options = b'\342A\001\002\272H\004r\002\020\001'
   _globals['_CALLTOOLREQUEST'].fields_by_name['tool']._loaded_options = None
@@ -58,6 +62,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_NODETOOLSERVICE'].methods_by_name['Look']._serialized_options = b'\222\364\030\001\002'
   _globals['_MCPGATEWAYSERVICE'].methods_by_name['ListTools']._loaded_options = None
   _globals['_MCPGATEWAYSERVICE'].methods_by_name['ListTools']._serialized_options = b'\222\364\030\001\002'
+  _globals['_MCPGATEWAYSERVICE'].methods_by_name['DescribeTool']._loaded_options = None
+  _globals['_MCPGATEWAYSERVICE'].methods_by_name['DescribeTool']._serialized_options = b'\222\364\030\001\002'
   _globals['_MCPGATEWAYSERVICE'].methods_by_name['CallTool']._loaded_options = None
   _globals['_MCPGATEWAYSERVICE'].methods_by_name['CallTool']._serialized_options = b'\222\364\030\001\002'
   _globals['_LISTTOOLSREQUEST']._serialized_start=198
@@ -66,20 +72,24 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LISTTOOLSRESPONSE']._serialized_end=315
   _globals['_GATEWAYTOOL']._serialized_start=317
   _globals['_GATEWAYTOOL']._serialized_end=407
-  _globals['_CALLTOOLREQUEST']._serialized_start=409
-  _globals['_CALLTOOLREQUEST']._serialized_end=526
-  _globals['_CALLTOOLRESPONSE']._serialized_start=528
-  _globals['_CALLTOOLRESPONSE']._serialized_end=587
-  _globals['_LOOKREQUEST']._serialized_start=590
-  _globals['_LOOKREQUEST']._serialized_end=722
-  _globals['_LOOKREGION']._serialized_start=725
-  _globals['_LOOKREGION']._serialized_end=897
-  _globals['_LOOKRESPONSE']._serialized_start=899
-  _globals['_LOOKRESPONSE']._serialized_end=967
-  _globals['_LOOKSHOWN']._serialized_start=969
-  _globals['_LOOKSHOWN']._serialized_end=1062
-  _globals['_NODETOOLSERVICE']._serialized_start=1064
-  _globals['_NODETOOLSERVICE']._serialized_end=1159
-  _globals['_MCPGATEWAYSERVICE']._serialized_start=1162
-  _globals['_MCPGATEWAYSERVICE']._serialized_end=1364
+  _globals['_DESCRIBETOOLREQUEST']._serialized_start=409
+  _globals['_DESCRIBETOOLREQUEST']._serialized_end=486
+  _globals['_DESCRIBETOOLRESPONSE']._serialized_start=488
+  _globals['_DESCRIBETOOLRESPONSE']._serialized_end=549
+  _globals['_CALLTOOLREQUEST']._serialized_start=551
+  _globals['_CALLTOOLREQUEST']._serialized_end=668
+  _globals['_CALLTOOLRESPONSE']._serialized_start=670
+  _globals['_CALLTOOLRESPONSE']._serialized_end=729
+  _globals['_LOOKREQUEST']._serialized_start=732
+  _globals['_LOOKREQUEST']._serialized_end=864
+  _globals['_LOOKREGION']._serialized_start=867
+  _globals['_LOOKREGION']._serialized_end=1039
+  _globals['_LOOKRESPONSE']._serialized_start=1041
+  _globals['_LOOKRESPONSE']._serialized_end=1109
+  _globals['_LOOKSHOWN']._serialized_start=1111
+  _globals['_LOOKSHOWN']._serialized_end=1204
+  _globals['_NODETOOLSERVICE']._serialized_start=1206
+  _globals['_NODETOOLSERVICE']._serialized_end=1301
+  _globals['_MCPGATEWAYSERVICE']._serialized_start=1304
+  _globals['_MCPGATEWAYSERVICE']._serialized_end=1608
 # @@protoc_insertion_point(module_scope)
