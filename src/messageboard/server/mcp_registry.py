@@ -14,13 +14,12 @@ error: the agent still gets what it has and the workspace's own.
 
 from __future__ import annotations
 
-import os
 import time
 from urllib.parse import urlsplit
 
 import httpx
 
-URL = os.environ.get("POINTMAN_MCP_REGISTRY") or "https://registry.modelcontextprotocol.io"
+URL = "https://registry.modelcontextprotocol.io"
 WAIT = 4.0
 KEEP = 600
 _kept: dict[str, tuple[float, list[dict]]] = {}
