@@ -19,7 +19,7 @@ from .. import agent_registry, agent_extensions, alerts, answer, audit, board, c
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
-                     DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
+                     DecisionOut, SignInOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, MentionOut, NeedDone, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostItemOut, PostOut, PresentOut,
                      StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
@@ -330,7 +330,8 @@ def side_out(s: dict) -> SideOut:
 
 
 def decision_out(r: sqlite3.Row) -> DecisionOut | None:
-    d = (core_db.loads(r["meta"], {}) or {}).get("decision")
+    meta = core_db.loads(r["meta"], {}) or {}
+    d, access = meta.get("decision"), meta.get("access") or {}
     if not d:
         return None
     a = d.get("answer")
@@ -338,7 +339,9 @@ def decision_out(r: sqlite3.Row) -> DecisionOut | None:
                        for_=[encode("member", m) for m in d.get("for", [])], status=d["status"],
                        answer=AnswerOut(by=a["handle"], choice=a.get("choice"), text=a["text"], at=iso(a["at"]),
                                         post=encode("post", a.get("message_id")), how=a.get("how") or "answer")
-                       if a else None)
+                       if a else None,
+                       sign_in=SignInOut(extension=access["server"], machine=access.get("machine"))
+                       if access.get("extension") else None)
 
 
 def cursor(value: str | None) -> int | None:
