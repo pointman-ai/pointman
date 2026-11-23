@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 from functools import cache
 from typing import Callable
 
@@ -141,10 +142,18 @@ def flat(value, desc, asked: set[str], at: str = "") -> dict[str, object]:
         f = desc.fields_by_name.get(k)
         if f is not None and k not in asked and OUTPUT_ONLY in f.GetOptions().Extensions[behavior_pb2.field_behavior]:
             continue
+        if f is not None and f.enum_type is not None:   # as people type it: priority high, not PRIORITY_HIGH
+            v = [word(f.enum_type, x) for x in v] if isinstance(v, list) else word(f.enum_type, v)
         m = f.message_type if f is not None and not f.is_repeated else None
         inner = m if m is not None and not m.full_name.startswith("google.protobuf.") else None
         out.update(flat(v, inner, asked, f"{at}.{k}" if at else k))
     return out
+
+
+def word(enum, name):
+    """An enum's value as its word (PRIORITY_HIGH: high), the one `--priority high` takes (routes.from_text)."""
+    prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", enum.name).upper() + "_"
+    return name.removeprefix(prefix).lower() if isinstance(name, str) else name
 
 
 def named(body) -> set[str]:
@@ -182,7 +191,9 @@ def changed(out, before, asked: dict) -> str:
             return f"**{who}: nothing changed.**"
     else:
         one = next(iter(asked.values()), None)
-        lines = [f"+ {k}: {said(v)}" for k, v in (one if len(asked) == 1 and isinstance(one, dict) else asked).items()]
+        set_ = one if len(asked) == 1 and isinstance(one, dict) else asked
+        desc = fields[key].message_type if key is not None else None
+        lines = [f"+ {k}: {said(v)}" for k, v in (flat(set_, desc, named(set_)) if desc else set_).items()]
     job = after.get("job", {})
     if job and job.get("state", "STATE_QUEUED") != "STATE_DONE":   # its node applies it: the next step, then the job
         machine = (job.get("machine") or {}).get("name") or who
