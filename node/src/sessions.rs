@@ -262,8 +262,9 @@ fn added_dirs(argv: &[String]) -> Vec<String> {
 
 /// Why the node doesn't answer `q` as `screen` asks it, or None when it does: only what it asked for on the
 /// command line, so adding a folder only when a row of the screen is one of `added`, whole. A row of its own,
-/// not the words around it: Claude Code draws this dialog twice at start and rows of the first drawing stay
-/// between the second's (its footer under the title, MB-954), so the folder isn't always right after the title.
+/// not the words around it: when Claude Code draws this dialog again (its terminal's size changing), rows of the
+/// first drawing can stay between the second's (its footer under the title), so the folder isn't always right
+/// after the title.
 fn refused(q: &Question, screen: &str, added: &[String]) -> Option<&'static str> {
     if !q.answered {
         return Some("it isn't the node's to answer");
@@ -988,9 +989,11 @@ impl Sessions {
     async fn settle(&self, handle: &str, live: &Live, asks: bool) -> (State, Option<&'static str>, bool) {
         let began = Instant::now();
         let look = if asks { STARTUP_LOOK.min(self.opts.settle) } else { Duration::ZERO };
-        let deadline = began + self.opts.settle;
+        let mut deadline = began + self.opts.settle;
         let mut pressed = 0;
         let mut entered: Option<Instant> = None;
+        // when the node last pressed a key: a question of its own is looked at again for `look` from then
+        let mut acted = began;
         let mut worked = false;
         loop {
             if let s @ (State::Exited | State::Missing) = live.state(self.status()) {
@@ -1004,26 +1007,32 @@ impl Sessions {
                 let why = refused(q, &screen, &live.added.lock().unwrap());
                 let key = key_toward(&screen, q.yes).filter(|_| why.is_none() && pressed < 6);
                 match key {
-                    _ if entered.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) => {}
+                    Some("enter") | None if entered.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) => {}
                     Some(key) => {
                         pressed += 1;
+                        acted = Instant::now();
                         if key == "enter" {
-                            // the next question (another folder) gets its own few keys
-                            (entered, pressed) = (Some(Instant::now()), 0);
+                            // the next question (a launch adds several folders, each asked about) gets its own
+                            // few keys and its own time
+                            (entered, pressed, deadline) = (Some(acted), 0, acted + self.opts.settle);
                             info!("session @{handle}: answered \"{}\" at start", q.name);
+                        } else {
+                            // its cursor isn't on "yes": a question not answered yet, so its Enter needn't wait
+                            entered = None;
                         }
                         if let Err(e) = live.press(&[key]).await {
                             warn!("session @{handle}: answering \"{}\": {e}", q.name);
                         }
                     }
                     // one of the node's still being drawn (its folder's row, its cursor): looked at again
-                    None if q.answered && pressed < 6 && began.elapsed() < look => {}
+                    None if q.answered && pressed < 6 && acted.elapsed() < look => {}
                     None => {
                         let rows: Vec<&str> = screen.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
                         warn!(
-                            "session @{handle}: Claude Code asks \"{}\" at start; the node doesn't answer it ({}): {:?}",
+                            "session @{handle}: Claude Code asks \"{}\" at start; the node doesn't answer it ({}; this launch added {:?}): {:?}",
                             q.name,
                             why.unwrap_or("no cursor on its options"),
+                            live.added.lock().unwrap(),
                             rows.join(" | ")
                         );
                         return (State::Blocked, Some(q.name), false);
@@ -1396,20 +1405,36 @@ mod tests {
     #[test]
     fn adding_a_folder_is_answered_only_for_the_launchs_own() {
         // Claude Code 2.1.330's dialog for --add-dir at start, byte for byte as nixos's terminal got it (MB-954:
-        // `script`'s capture, its own first and last line off), on a screen as the node keeps one
+        // `script`'s captures, its own first and last line off), on a screen as the node keeps one
         let dir = "/home/jamesbriggs/.local/share/message-board/extensions/cve/0.14.2";
+        let added = added_dirs(&["claude".into(), format!("--add-dir={dir}"), "--resume".into()]);
+        assert_eq!(added, [dir]);
+        // at the node's own size (COLS x ROWS), drawn once: the folder under the title, the cursor on "No, exit"
+        let bytes = include_bytes!("../tests/fixtures/add_dir_dialog_120.bin");
+        let shown = |bytes: &[u8]| {
+            let mut screen = vt100::Parser::new(ROWS, COLS, 0);
+            screen.process(bytes);
+            screen.screen().contents()
+        };
+        let dialog = shown(bytes);
+        let q = startup_question(&dialog).expect("the dialog");
+        assert_eq!((q.name, key_toward(&dialog, q.yes), refused(q, &dialog, &added)), (ADDING, Some("down"), None));
+        // its cursor comes in a later write, after Claude Code has asked its terminal about itself: the first
+        // frame is the whole question with no key to press yet, which the node took for one it couldn't answer
+        let asks = bytes.windows(6).position(|w| w == b"\x1b]11;?").unwrap();
+        let first = shown(&bytes[..asks]);
+        assert_eq!(startup_question(&first).map(|q| (q.name, refused(q, &first, &added))), Some((ADDING, None)));
+        assert_eq!(key_toward(&first, q.yes), None);
+        // at 160 x 50 after a resize, drawn twice: the first drawing's footer is left between the second's title
+        // and its folder
         let mut screen = vt100::Parser::new(50, 160, 0);
         screen.process(include_bytes!("../tests/fixtures/add_dir_dialog.bin"));
         let dialog = screen.screen().contents();
-        // drawn twice: the first drawing's footer is left between the second's title and its folder
         let rows: Vec<&str> = dialog.lines().map(str::trim).filter(|r| !r.is_empty()).collect();
         let title = rows.iter().rposition(|r| *r == "Adding a new directory:").unwrap();
         assert_eq!(rows[title + 1..title + 3], ["Enter to confirm \u{b7} Esc to cancel", dir]);
         let q = startup_question(&dialog).expect("the dialog");
-        assert_eq!((q.name, key_toward(&dialog, q.yes)), (ADDING, Some("down")));
-        let added = added_dirs(&["claude".into(), format!("--add-dir={dir}"), "--resume".into()]);
-        assert_eq!(added, [dir]);
-        assert_eq!(refused(q, &dialog, &added), None);
+        assert_eq!((q.name, key_toward(&dialog, q.yes), refused(q, &dialog, &added)), (ADDING, Some("down"), None));
         // a folder the launch didn't add, or one that only starts or ends like it: a person's to answer
         assert!(refused(q, &dialog, &[]).is_some());
         assert!(refused(q, &dialog, &[dir.replace("0.14.2", "0.14")]).is_some());
