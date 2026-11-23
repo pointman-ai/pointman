@@ -13,11 +13,13 @@ then tools and commands; a tool you have already wins a tie."""
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 
-from . import agent_registry, mcp_access, mcp_servers
+from . import agent_registry, audit, mcp_access, mcp_servers
 
 LIMIT = 5
+HOLD_DAYS = 30      # a tool its people declined isn't offered again before this, unless they ask for it (EXT-176)
 STOP = frozenset("a an and the to for of in on at my our your me i we it its with from by into some any this that "
                  "these those is are be do does can could would should will please need want get use using".split())
 CONNECTOR = mcp_access.CONNECTOR
@@ -38,6 +40,7 @@ class Candidate:
     ref: str
     next: str
     words: dict[str, list[str]] = field(default_factory=dict)   # name / summary / tools: the words it matches on
+    held: bool = False       # declined lately by the agent's people: ranked last, and its next says so
 
 
 def words(text: str) -> list[str]:
@@ -68,8 +71,30 @@ def rank(need: str, candidates: list[Candidate], limit: int = LIMIT) -> list[Can
     scored = [(score(asked, c), c) for c in candidates]
     best = max((s for s, _ in scored), default=0)
     scored = [(s, c) for s, c in scored if s > 0 and 2 * s >= best]
-    scored.sort(key=lambda sc: (-sc[0], sc[1].source != "connected", sc[1].name.lower()))
+    scored.sort(key=lambda sc: (sc[1].held, -sc[0], sc[1].source != "connected", sc[1].name.lower()))
     return [c for _, c in scored[:limit]]
+
+
+def held_back(conn, agent_id: int, now: float | None = None) -> dict[str, tuple[str, float]]:
+    """The tools the agent's people (its workspace's owners, who answer its cards) declined in the last HOLD_DAYS:
+    each ref, by whom and when (the newest)."""
+    since = (now or time.time()) - HOLD_DAYS * 86400
+    people = {p["id"]: p["handle"] for p in mcp_access.owners(conn, agent_id)}
+    rows = conn.execute("""SELECT member_id, ref, at FROM tool_choices WHERE workspace_id = ? AND choice = 'declined'
+                           AND at >= ? ORDER BY at""", (audit.workspace_of(conn, agent_id), since)).fetchall()
+    return {r["ref"]: (people[r["member_id"]], r["at"]) for r in rows if r["member_id"] in people}
+
+
+def hold(found: list[Candidate], held: dict[str, tuple[str, float]]) -> list[Candidate]:
+    """Each one its people declined, unless the agent has it already: ranked last, and its next says when to ask."""
+    day = lambda at: time.strftime("%-d %b", time.gmtime(at))   # noqa: E731
+    for c in found:
+        if c.source != "connected" and c.ref in held:
+            who, at = held[c.ref]
+            c.held = True
+            c.next = (f"@{who} said Not now on {day(at)}: don't offer it again before {day(at + HOLD_DAYS * 86400)} "
+                      f"unless they ask for it; then {c.next}")
+    return found
 
 
 def server_auth(s: dict) -> str:

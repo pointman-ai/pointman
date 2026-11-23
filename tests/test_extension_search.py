@@ -90,3 +90,33 @@ def test_an_agent_asks_for_a_catalogue_extension_with_one_card_and_installs_it_o
                 raise AssertionError(ext)
             except board.BoardError as e:
                 assert "has no MCP server called" in str(e), e
+
+
+def test_a_tool_its_person_declined_isnt_offered_again_for_30_days_unless_they_ask(env):
+    """EXT-176: "Not now" on an agent's card is remembered for whoever tapped it; find_extensions ranks that tool last
+    and says when to ask again, and an Add is kept too."""
+    import time
+
+    from messageboard.server import extension_search
+    from tests.test_mcp_access import answer
+
+    c, james, mac, scene, conn, root = setup(env)
+    linear(c, james)
+    text, err = call(c, scene, "ask_mcp_server", server="linear", why="to file the bugs", thread=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    answer(c, james, ask["id"], 2)                                 # Not now
+    text, err = call(c, scene, "find_extensions", need="file the bugs in Linear")
+    assert not err and "name: linear" in text and "@james said Not now on" in text, text
+    assert "unless they ask for it; then ask_mcp_server" in text, text
+    agent = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    assert set(extension_search.held_back(conn, agent)) == {"linear"}
+    assert extension_search.held_back(conn, agent, now=time.time() + 31 * 86400) == {}, "it's offered again after 30 days"
+    # asked again and added: the newest answer is what's kept
+    text, err = call(c, scene, "ask_mcp_server", server="linear", why="James asked me to file them", thread=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    answer(c, james, ask["id"], 1)
+    assert extension_search.held_back(conn, agent) == {}
+    got = conn.execute("SELECT choice FROM tool_choices WHERE ref = 'linear'").fetchone()
+    assert got["choice"] == "added"

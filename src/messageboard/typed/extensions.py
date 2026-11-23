@@ -273,11 +273,12 @@ def FindExtensions(req: svc.FindExtensionsRequest, x: Call) -> svc.FindExtension
     if agent["kind"] != "agent":
         raise ApiError(403, "forbidden", "find_extensions is for agents: people add extensions in the apps")
     registry = x.ctx.registry
-    found = extension_search.rank(req.need, extension_search.candidates(
+    found = extension_search.rank(req.need, extension_search.hold(extension_search.candidates(
         x.c, registry, agent_id=agent["id"], handle=agent["handle"], workspace_id=x.w.id,
         machine=agent["wake_machine"] or agent["spawned_machine"] or agent["machine"],
         installed=v1_ext.nodes_running(x.request, x.c, x.w),
-        manifests=extension_releases.manifests(registry, x.c, workspace_id=x.w.id)))
+        manifests=extension_releases.manifests(registry, x.c, workspace_id=x.w.id)),
+        extension_search.held_back(x.c, agent["id"])))
     return svc.FindExtensionsResponse(matches=[Match(
         name=m.name, summary=m.summary, source=SOURCES[m.source], auth=AUTHS[m.auth], trust=TRUSTS[m.trust],
         ref=m.ref, next=m.next) for m in found])

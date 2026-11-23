@@ -3638,6 +3638,18 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
 );
 CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON mcp_servers
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+
+-- what a person said to a tool an agent asked to add (EXT-176, mcp_access.remember): find_extensions offers one they
+-- declined again only after 30 days, or when they ask for it. ref is what the card asked for (a server, a connector's
+-- full name, an extension's id)
+CREATE TABLE IF NOT EXISTS tool_choices (
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL,
+    ref text NOT NULL,
+    choice text NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, member_id, ref)
+);
 -- where each of a workspace's extensions is meant to be (ext_scope.py; James, thread 10562 [10780]): "all" or a
 -- JSON list of machines, from an install in the apps or `pm add`; a node that connects is sent the installs it's
 -- missing. `want`: the versions they keep to
