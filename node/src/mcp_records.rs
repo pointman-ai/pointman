@@ -502,6 +502,25 @@ impl McpServers {
         }
     }
 
+    /// A listed server as its made-up extension runs it: an OAuth one signs in through it; an http or stdio one is
+    /// given the headers or env its record names, opened here.
+    fn record_server(&self, s: &Listed) -> Result<crate::extensions::mcp::RecordServer, String> {
+        use crate::extensions::mcp::{Opened, RecordServer};
+        let r = &s.record;
+        let mut out = RecordServer { url: r.url.clone().unwrap_or_default(), agents: s.agents.clone(), ..Default::default() };
+        if r.auth() == "oauth" {
+            return Ok(out);
+        }
+        let here = Here { vault: Some(&*self.vault), machine: &self.machine, exe: Path::new(""), socket: None, token: "" };
+        let opened = json!({"headers": opened(r, &r.headers, &here)?, "env": opened(r, &r.env, &here)?});
+        if r.transport == "stdio" {
+            out.command = Some(r.command.clone().unwrap_or_default());
+            out.args = r.args.clone();
+        }
+        out.opened = Some(Opened(Zeroizing::new(opened.to_string())));
+        Ok(out)
+    }
+
     async fn fetch(&self) -> Result<(Vec<Listed>, Vec<String>), String> {
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.machine));
@@ -519,7 +538,7 @@ impl McpServers {
         parse_list(&body)
     }
 
-    /// The list again; OAuth servers' extensions kept to it; each of `agents` (None: every session the node
+    /// The list again; every server's made-up extension kept to it; each of `agents` (None: every session the node
     /// keeps) given its records, its MCP file rewritten and its open session restarted when idle (only those whose
     /// records changed, at the start). What it did.
     async fn refresh(&self, agents: Option<&[String]>) -> Result<String, String> {
@@ -530,15 +549,17 @@ impl McpServers {
         }
         let mut said = vec![format!("{} on {}", list.len(), self.machine)];
         if let Some(x) = &self.extensions {
-            let oauth: BTreeMap<String, crate::extensions::mcp::RecordServer> = list
-                .iter()
-                .filter(|s| s.record.auth() == "oauth")
-                .map(|s| {
-                    let url = s.record.url.clone().unwrap_or_default();
-                    (s.record.name.clone(), crate::extensions::mcp::RecordServer { url, agents: s.agents.clone() })
-                })
-                .collect();
-            said.extend(x.set_record_servers(oauth).await);
+            // every server as a made-up extension (EXT-174: the gateway reaches each the same way), its secrets opened
+            let mut servers = BTreeMap::new();
+            for s in &list {
+                match self.record_server(s) {
+                    Ok(r) => {
+                        servers.insert(s.record.name.clone(), r);
+                    }
+                    Err(why) => warn!("MCP server {} isn't reachable through the gateway here: {why}", s.record.name),
+                }
+            }
+            said.extend(x.set_record_servers(servers).await);
         }
         *self.last.lock().unwrap() = Some(list.clone());
         let named = agents.is_some();

@@ -9,6 +9,7 @@ package pointman.node.v1;
 
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
 
@@ -20,6 +21,70 @@ service NodeToolService {
   rpc Look(LookRequest) returns (LookResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
   }
+}
+
+// The gateway to the workspace's MCP servers (EXT-174, `pointman mcp --gateway`, in every run as `pointman-tools`):
+// each server the agent is given, read at each call, so one an owner grants mid-turn works at once. The node's
+// bridge serves it, not core.
+service McpGatewayService {
+  // The tools of the workspace's MCP servers you're given: each one's server, name and what it does, in a line. Name a
+  // server for its tools only. A server an owner gives you while you work is here at once. Before you call one,
+  // describe_tool gives its inputs.
+  rpc ListTools(ListToolsRequest) returns (ListToolsResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // One tool's full description and inputs, as its server gives them: ask for it just before you call that tool.
+  rpc DescribeTool(DescribeToolRequest) returns (DescribeToolResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Run one of those tools: its server, its name, and its arguments.
+  rpc CallTool(CallToolRequest) returns (CallToolResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+}
+
+message ListToolsRequest {
+  // One server's tools only. Unset: every server's.
+  optional string server = 1;
+}
+
+message ListToolsResponse {
+  repeated GatewayTool tools = 1;
+}
+
+// A server's tool, or why the server didn't answer.
+message GatewayTool {
+  string server = 1;
+  string tool = 2;
+  // The first line of its description.
+  string summary = 3;
+  optional string error = 4;
+}
+
+message DescribeToolRequest {
+  // The server, as list_tools names it.
+  string server = 1 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).string.min_len = 1];
+  // The tool.
+  string tool = 2 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).string.min_len = 1];
+}
+
+message DescribeToolResponse {
+  // MCP's own Tool: its name, description and inputSchema.
+  google.protobuf.Struct tool = 1;
+}
+
+message CallToolRequest {
+  // The server, as list_tools names it.
+  string server = 1 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).string.min_len = 1];
+  // The tool.
+  string tool = 2 [(google.api.field_behavior) = REQUIRED, (buf.validate.field).string.min_len = 1];
+  // Its arguments.
+  google.protobuf.Struct arguments = 3;
+}
+
+message CallToolResponse {
+  // MCP's own CallToolResult, as the server gives it.
+  google.protobuf.Struct result = 1;
 }
 
 message LookRequest {

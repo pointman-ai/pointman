@@ -300,11 +300,20 @@ class Files(_Strict):
 
 class Mcp(_Strict):
     """An MCP server the extension brings (the `mcp` kind): it signs in with OAuth and makes the
-    calls upstream; sessions reach it through the node (`mb mcp --server <id>`)."""
-    url: str = Field(pattern=r"^https?://", description="the server's Streamable HTTP endpoint")
+    calls upstream; sessions reach it through the node (`mb mcp --server <id>`). The node's made-up one for a
+    workspace server that runs on the machine (EXT-174) has `command` and `args` in `url`'s place."""
+    url: str | None = Field(default=None, pattern=r"^https?://", description="the server's Streamable HTTP endpoint")
+    command: str | None = Field(default=None, min_length=1, description="a stdio server's program, instead of url")
+    args: list[str] = Field(default=[], description="a stdio server's arguments")
     scopes: list[str] = Field(default=[], description="OAuth scopes to ask for; none: what the server says")
     instructions: str | None = Field(default=None, max_length=2000,
                                      description="what sessions are told about it, if the server says nothing")
+
+    @model_validator(mode="after")
+    def _one_way_in(self):
+        if (self.url is None) == (self.command is None):
+            raise ValueError("give url (an http server) or command (a stdio one)")
+        return self
 
 
 class Behavior(_Strict):

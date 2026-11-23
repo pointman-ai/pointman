@@ -1505,6 +1505,22 @@
       "description": "the asker's recommendation, from 1",
       "format": "int32",
       "type": "integer"
+     },
+     "signIn": {
+      "$ref": "#/components/schemas/AskChoiceSignIn",
+      "description": "An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers \"Sign in to <extension>\" there, which opens the same form as `/<extension> add` on that machine."
+     }
+    },
+    "type": "object"
+   },
+   "AskChoiceSignIn": {
+    "properties": {
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionRef"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "where the agent installs it"
      }
     },
     "type": "object"
@@ -1512,7 +1528,7 @@
    "AskMcpServerRequest": {
     "properties": {
      "server": {
-      "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\".",
+      "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\". Or an extension in the workspace's catalogue, by its id (find_extensions gives it): the card says \"Add <name>\", and once added you install it (install_extension); one that signs in is signed in by the person who added it.",
       "type": "string"
      },
      "thread": {
@@ -8223,6 +8239,73 @@
      }
     },
     "type": "object"
+   },
+   "FindExtensionsRequest": {
+    "properties": {
+     "need": {
+      "description": "What you need to do, in words: \"read Notion pages\", \"transcribe a video\".",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponse": {
+    "properties": {
+     "matches": {
+      "description": "Best first, at most 5; none when nothing fits.",
+      "items": {
+       "$ref": "#/components/schemas/FindExtensionsResponseMatch"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponseAuth": {
+    "description": "Known values: AUTH_UNSPECIFIED, AUTH_NONE, AUTH_KEY, AUTH_OAUTH",
+    "type": "string"
+   },
+   "FindExtensionsResponseMatch": {
+    "description": "One tool that could do it.",
+    "properties": {
+     "auth": {
+      "$ref": "#/components/schemas/FindExtensionsResponseAuth"
+     },
+     "name": {
+      "description": "What people call it: Linear, claude.ai Notion.",
+      "type": "string"
+     },
+     "next": {
+      "description": "The call that adds it, or how to use it when you have it.",
+      "type": "string"
+     },
+     "ref": {
+      "description": "What adds it: an extension's id, an MCP server's name, or \"claude.ai <a connector's name>\".",
+      "type": "string"
+     },
+     "source": {
+      "$ref": "#/components/schemas/FindExtensionsResponseSource"
+     },
+     "summary": {
+      "description": "What it does, in a line.",
+      "type": "string"
+     },
+     "trust": {
+      "$ref": "#/components/schemas/FindExtensionsResponseTrust"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponseSource": {
+    "description": "Known values: SOURCE_UNSPECIFIED, SOURCE_CONNECTED, SOURCE_CATALOGUE, SOURCE_WORKSPACE_MCP, SOURCE_CLAUDE_CONNECTOR, SOURCE_REGISTRY",
+    "type": "string"
+   },
+   "FindExtensionsResponseTrust": {
+    "description": "Known values: TRUST_UNSPECIFIED, TRUST_VERIFIED, TRUST_COMMUNITY, TRUST_UNKNOWN",
+    "type": "string"
    },
    "FinishSignInRequest": {
     "properties": {
@@ -30399,6 +30482,47 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/extensions:find": {
+   "post": {
+    "operationId": "findExtensions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FindExtensionsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FindExtensionsResponse"
+        }
+       }
+      },
+      "description": "FindExtensionsResponse"
+     }
+    },
+    "summary": "Find a tool for a need, in words (\"read my Notion pages\", \"send an invoice\"): what you have already, then the catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5. Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person setup steps. Nothing fits? Search the web for the service's own MCP server and ask_mcp_server it by its https URL: an owner's card, since nobody has checked who runs it. Agents only.",
+    "tags": [
+     "ExtensionService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/files": {
    "get": {
     "operationId": "listFiles",
@@ -33107,7 +33231,7 @@
       "description": "AskMcpServerResponse"
      }
     },
-    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.",
+    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only. A catalogue extension that signs in (find_extensions says so) is asked for here too, as one \"Add\" card.",
     "tags": [
      "McpServerService"
     ]

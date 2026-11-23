@@ -212,6 +212,12 @@ class AnswerOut(BaseModel):
                                            "replaced it) | marked (someone it's for marked it decided)")
 
 
+class SignInOut(BaseModel):
+    """An extension a decision adds that a person signs in to, once its first option is picked (EXT-173)."""
+    extension: str
+    machine: str | None = None
+
+
 class DecisionOut(BaseModel):
     """A post that asks a person to choose (an agent's options and its pick)."""
     options: list[str]
@@ -220,6 +226,7 @@ class DecisionOut(BaseModel):
     for_: list[str] = Field(alias="for", description="who decides (member ids)")
     status: str = Field(description="open | answered | settled (decided in the conversation, not by a tap)")
     answer: AnswerOut | None = None
+    sign_in: SignInOut | None = None
 
     model_config = {"populate_by_name": True}
 
