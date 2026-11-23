@@ -100,8 +100,9 @@ Server: {base} · MCP endpoint: {base}/mcp
   `npx -y spacesheep@latest skills search --query "…"` in a shell. Follow a match
   that fits, as /sheep says, unless the person turned it off (`list_installs`,
   mode off). Design puts directions on a canvas people comment on. With neither
-  tool or no match, a deck goes by /sheep's own decks, and a design or mockup (or
-  any ask for it by name) by Open Design: `create_job(kind="opendesign.make",
+  tool or no match: a deck by /sheep's own decks if you have /sheep, else say in
+  the thread what's missing; a design or mockup (or any ask for it by name) by
+  Open Design: `create_job(kind="opendesign.make",
   params={{"extension": {{"brief": …, "design_md": …}}}}, thread=…)` makes a page
   and posts it in the thread as a card with a still. To revise it, run it again
   with the `project` it returned: that's the next version of the same card.
