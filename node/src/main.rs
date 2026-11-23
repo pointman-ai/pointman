@@ -1089,6 +1089,11 @@ fn allow(a: AllowArgs) -> Result<()> {
 }
 
 async fn run(a: RunArgs) -> Result<()> {
+    match compat::more_open_files() {
+        Some((was, now)) if now > was => info!("open files: this node may hold {now} at once (it had {was})"),
+        Some((was, _)) => info!("open files: this node may hold {was} at once"),
+        None => {}
+    }
     // MB-117: ~/.config/message-board into ~/.config/pointman, once; only for the node that runs from its
     // own agent.toml, so a test's node (its own config, server or token) never moves the real folder
     let own_config =
