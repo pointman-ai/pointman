@@ -148,6 +148,14 @@ def grant(conn, agent_id: int, server: str, by: int, how: str) -> bool:
     return True
 
 
+def remember(conn, agent_id: int, member_id: int, ref: str, choice: str) -> None:
+    """What a person said to a tool an agent asked for, added or declined, newest kept (EXT-176): find_extensions
+    holds back one they declined (extension_search.held_back)."""
+    conn.execute("""INSERT INTO tool_choices (workspace_id, member_id, ref, choice, at) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (workspace_id, member_id, ref) DO UPDATE SET choice = excluded.choice, at = excluded.at""",
+                 (audit.workspace_of(conn, agent_id), member_id, ref, choice, db.now()))
+
+
 def _may_decide(conn, member_id: int, agent_id: int) -> bool:
     who = board.member(conn, member_id)
     ws = audit.workspace_of(conn, agent_id)
@@ -161,6 +169,8 @@ def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> boo
     or admin of the agent's workspace, grant it. Returns whether it granted. (A permission rule an agent asks for
     is its machine's settings file's: permissions.py, MB-722.)"""
     meta = db.loads(board.message(conn, message_id)["meta"], {}) or {}
+    if (asked := meta.get("access")) and choice in (1, 2) and board.member(conn, member_id)["kind"] == "human":
+        remember(conn, asked["agent"], member_id, asked["server"], "added" if choice == 1 else "declined")
     if choice != 1:
         return False
     if (asked := meta.get("permission")) and _may_decide(conn, member_id, asked["agent"]):
