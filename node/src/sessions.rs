@@ -227,6 +227,9 @@ pub struct Question {
 /// - **The board's channel:** "WARNING: Loading development channels", for the
 ///   `--dangerously-load-development-channels` the node starts a resident session with, and "I am
 ///   using this for local development" / "Exit". The node answers it (James, thread 1018 [5638]).
+/// - **A folder added:** "Adding a new directory:" and the folder, for an `--add-dir`, and "Yes, add it" /
+///   "No, exit" (as nixos showed it, MB-954). The node answers it for a folder its own launch added (a
+///   behaviour's files), never another ([`node_answers`]).
 pub const QUESTIONS: &[Question] = &[
     Question {
         name: "trust this folder",
@@ -242,7 +245,29 @@ pub const QUESTIONS: &[Question] = &[
         no: &["Exit"],
         answered: true,
     },
+    Question {
+        name: ADDING,
+        lines: &["Adding a new directory:", "Is this a directory you created or one you trust?"],
+        yes: "Yes, add it",
+        no: &["No, exit"],
+        answered: true,
+    },
 ];
+const ADDING: &str = "adding a directory";
+
+/// The folders a launch adds itself: its `--add-dir=<folder>` arguments (wakes.rs writes one each).
+fn added_dirs(argv: &[String]) -> Vec<String> {
+    argv.iter().filter_map(|a| a.strip_prefix("--add-dir=")).map(str::to_string).collect()
+}
+
+/// Whether the node answers `q` as `screen` asks it: only what it asked for on the command line, so adding a
+/// folder only when it's one of `added`, whole (the screen wraps a long path: compared without white space).
+fn node_answers(q: &Question, screen: &str, added: &[String]) -> bool {
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    let asked = squeeze(screen);
+    let about = |d: &String| asked.contains(&squeeze(&format!("{}{d}This session", q.lines[0])));
+    q.answered && (q.name != ADDING || added.iter().any(about))
+}
 
 /// How long a starting session that will be asked the question the node answers is watched for it, even once
 /// its hooks report (at most the node's settle time), when the question doesn't come.
@@ -338,6 +363,8 @@ struct Live {
     /// whose screen starts from what the keeper still held: Claude Code turns it on once, at start (PT-12).
     paste: AtomicBool,
     paste_mark: PathBuf,
+    /// The folders its launch added ([`added_dirs`]); none for a session a node before this one started.
+    added: Mutex<Vec<String>>,
 }
 
 impl Live {
@@ -364,6 +391,7 @@ impl Live {
             changed: tokio::sync::Notify::new(),
             paste: AtomicBool::new(paste),
             paste_mark,
+            added: Mutex::new(Vec::new()),
         })
     }
 
@@ -857,7 +885,9 @@ impl Sessions {
             }
         });
         self.live.lock().unwrap().insert(handle.to_string(), live.clone());
-        let asks = launch.argv.iter().any(|a| a == crate::wakes::DEV_CHANNELS);
+        let added = added_dirs(&launch.argv);
+        let asks = !added.is_empty() || launch.argv.iter().any(|a| a == crate::wakes::DEV_CHANNELS);
+        *live.added.lock().unwrap() = added;
         let (state, question, hooked) = self.settle(handle, &live, asks).await;
         info!(
             "session @{handle} started in {pane}: {}{} ({:.1} s)",
@@ -968,13 +998,15 @@ impl Sessions {
                 // one the node asked for (the board's channel): its cursor to "yes", then Enter, a few keys at
                 // most, and not again while Claude Code takes the Enter; any other, nothing is pressed: a person
                 // answers it, or the session is put away
-                let key = key_toward(&screen, q.yes).filter(|_| q.answered && pressed < 6);
+                let mine = node_answers(q, &screen, &live.added.lock().unwrap());
+                let key = key_toward(&screen, q.yes).filter(|_| mine && pressed < 6);
                 match key {
                     _ if entered.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) => {}
                     Some(key) => {
                         pressed += 1;
                         if key == "enter" {
-                            entered = Some(Instant::now());
+                            // the next question (another folder) gets its own few keys
+                            (entered, pressed) = (Some(Instant::now()), 0);
                             info!("session @{handle}: answered \"{}\" at start", q.name);
                         }
                         if let Err(e) = live.press(&[key]).await {
@@ -1017,7 +1049,7 @@ impl Sessions {
         loop {
             let screen = live.text();
             let Some(q) = startup_question(&screen) else { return entered.is_some() };
-            if !q.answered || Instant::now() > until {
+            if !node_answers(q, &screen, &live.added.lock().unwrap()) || Instant::now() > until {
                 return false;
             }
             if !entered.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
@@ -1351,6 +1383,23 @@ mod tests {
         assert!(startup_question("❯ reply with the word ok\n⏺ ok\n  -- INSERT -- ⏵⏵ auto mode on").is_none());
         // the node never answers it: nothing to press
         assert!(!startup_question(trust).unwrap().answered);
+    }
+
+    #[test]
+    fn adding_a_folder_is_answered_only_for_the_launchs_own() {
+        // Claude Code's dialog for --add-dir, as nixos showed it (MB-954), its long path wrapped
+        let dir = "/home/jamesbriggs/.local/share/message-board/extensions/cve/0.14.2";
+        let dialog = " Adding a new directory:\n\n /home/jamesbriggs/.local/share/message-board/extensi\n ons/cve/0.14.2\n\n This session hasn't worked here before. Is this a directory you created or one you trust?\n\n Claude Code will be able to read, edit, and execute files here.\n\n Security guide\n\n \u{276f} No, exit\n   Yes, add it\n\n Esc to exit \u{b7} To add it, press \u{2193} to Yes, then Enter (your text is kept)";
+        let q = startup_question(dialog).expect("the dialog");
+        assert_eq!((q.name, key_toward(dialog, q.yes)), (ADDING, Some("down")));
+        let added = added_dirs(&["claude".into(), format!("--add-dir={dir}"), "--resume".into()]);
+        assert_eq!(added, [dir]);
+        assert!(node_answers(q, dialog, &added));
+        // a folder the launch didn't add, or one that only starts like it: a person's to answer
+        assert!(!node_answers(q, dialog, &[]));
+        assert!(!node_answers(q, dialog, &[dir.replace("0.14.2", "0.14")]));
+        // the channel's question never depends on the folders, and trusting the launch folder is never the node's
+        assert!(node_answers(&QUESTIONS[1], "", &[]) && !node_answers(&QUESTIONS[0], "", &added));
     }
 
     #[test]
