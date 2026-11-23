@@ -994,6 +994,8 @@ impl Sessions {
         let mut entered: Option<Instant> = None;
         // when the node last pressed a key: a question of its own is looked at again for `look` from then
         let mut acted = began;
+        // the questions it has answered: at most one for each folder its launch added and one for the channel
+        let (mut answers, most) = (0, live.added.lock().unwrap().len() + 1);
         let mut worked = false;
         loop {
             if let s @ (State::Exited | State::Missing) = live.state(self.status()) {
@@ -1013,8 +1015,13 @@ impl Sessions {
                         acted = Instant::now();
                         if key == "enter" {
                             // the next question (a launch adds several folders, each asked about) gets its own
-                            // few keys and its own time
-                            (entered, pressed, deadline) = (Some(acted), 0, acted + self.opts.settle);
+                            // few keys and its own time, for as many as the launch can be asked: an Enter that
+                            // doesn't take still ends at the deadline
+                            entered = Some(acted);
+                            answers += 1;
+                            if answers <= most {
+                                (pressed, deadline) = (0, acted + self.opts.settle);
+                            }
                             info!("session @{handle}: answered \"{}\" at start", q.name);
                         } else {
                             // its cursor isn't on "yes": a question not answered yet, so its Enter needn't wait
