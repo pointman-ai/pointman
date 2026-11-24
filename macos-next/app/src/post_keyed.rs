@@ -407,10 +407,13 @@ mod tests {
     /// The thread's post `post` selected, its view too, as j/k leave it.
     fn select_here(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, fixture: &Fixture, thread: &str, post: &str) {
         let ix = fixture.borrow().posts(thread).iter().position(|p| p.id == post).expect("in the thread");
-        root.update(cx, |r, cx| {
+        // and the posts have the keys, as a click on them gives: without them each frame lets the ring go
+        // (`set_keys_here_in_draw`)
+        cx.update(|window, cx| root.update(cx, |r, cx| {
+            window.focus(&r.focus);
             r.post_ix = Some(ix);
             r.select_in_view(ix, cx);
-        });
+        }));
         draw(cx);
     }
 
@@ -485,7 +488,15 @@ mod tests {
         let ask = fixture.borrow_mut().add_side_ask(&thread, &root_post, "loupe", "And the docs?", &["Now", "Later"]);
         root.update(cx, |r, cx| r.sync_board(cx));
         draw(cx);
+        // made on the 16th, so before the prompt (the 24th): G, then k up to it
+        let at = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: &str| {
+            root.read_with(cx, |r, cx| r.keyed_side().and_then(|(_, s)| s.posts.read(cx).posts().iter().position(|p| p.id == id)))
+        };
         assert!(key(&root, cx, "shift-g"));
+        let ups = at(&root, cx, &perm).unwrap() - at(&root, cx, &ask).expect("the ask in the side thread");
+        for _ in 0..ups {
+            assert!(key(&root, cx, "k"));
+        }
         assert_eq!(picked(&root, cx), Some(ask.clone()));
         assert!(key(&root, cx, "l"), "l: its first item rung");
         assert!(key(&root, cx, "2"), "2: the ring on option 2");
