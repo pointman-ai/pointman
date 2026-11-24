@@ -91,3 +91,19 @@ def test_one_machines_sign_in_is_sealed_only_by_its_own_node(nodes, world):
     assert c.put(f"/v1/node/signins/{made['id']}/seals", json=seals, headers=other).status_code == 403
     assert c.post("/v1/node/signins", json={"machine": "studio", "client": "antigravity"},
                   headers=other).status_code == 403
+
+
+def test_a_sign_in_its_owner_revoked_is_not_stored_again_by_a_node(nodes):
+    c, conn, mac = nodes
+    assert share(c, mac).status_code == 201
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    with db.transaction(conn):
+        vault.revoke(conn, "antigravity.signin", james, "james")
+    r = share(c, mac)                           # the machine still has its file: the revoke must hold
+    assert r.status_code == 403 and "pointman secrets add antigravity.signin" in r.text
+    assert vault.item(conn, "antigravity.signin")["revoked_at"] is not None
+    # someone else's revoked item (the stop-gap copy a helper stored) is replaced by the owner's own
+    agent = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    with db.transaction(conn):
+        conn.execute("UPDATE vault_items SET created_by = ? WHERE name = 'antigravity.signin'", (agent,))
+    assert share(c, mac).status_code == 201
