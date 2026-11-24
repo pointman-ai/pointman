@@ -116,6 +116,10 @@ pub struct SignInTable {
     /// The machine's own sign-in files, by their path in its home: each run's agent home gets a copy (Antigravity's).
     #[serde(default)]
     pub files: Vec<String>,
+    /// The JSON field, dotted, whose change in a file is a new sign-in (agy: `token.refresh_token`): only then is it
+    /// shared with the client's other machines (signin_share.rs). None: any change.
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -364,6 +368,9 @@ impl Manifest {
             }
             if s.files.iter().any(|f| !inside(f)) {
                 return Err("client.sign_in.files: paths inside its home".into());
+            }
+            if s.key.as_ref().is_some_and(|k| !matches(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$", k)) {
+                return Err("client.sign_in.key: a JSON field, dotted (token.refresh_token)".into());
             }
         }
         if let Some(r) = &self.run {
@@ -884,6 +891,10 @@ impl ClientSpec for ManifestClient {
 
     fn sign_in(&self) -> SignIn {
         SignIn { how: self.how, check: self.check.map_or(Check::None, Check::Exit) }
+    }
+
+    fn shared_sign_in(&self) -> Option<(&[String], Option<&str>)> {
+        self.m.sign_in.as_ref().filter(|s| !s.files.is_empty()).map(|s| (s.files.as_slice(), s.key.as_deref()))
     }
 
     fn client_key(&self) -> Option<&Key> {

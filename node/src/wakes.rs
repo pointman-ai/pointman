@@ -1775,6 +1775,20 @@ impl Waker {
     /// A live session's start: configured as a wake's run is (its folder, client, servers, hooks and account), with
     /// what the node adds to a run's first message (its persona, notes and behaviours) after its system prompt
     /// instead, then the call's instructions.
+    /// The client's sign-in files in step with the vault before it starts (AGC-93): one signed in on any machine is
+    /// every machine's. Never stops the wake.
+    async fn share_sign_in(&self, client: &str) {
+        let (Some(spec), Some(vault)) = (crate::clientspec::named(client), self.opts.vault.as_deref()) else {
+            return;
+        };
+        if let Some((files, key)) = spec.shared_sign_in() {
+            let home = crate::config::home();
+            let machine = &self.opts.relay.machine;
+            let state = &self.opts.state_dir;
+            crate::signin_share::sync(&self.stream, vault, machine, &home, state, spec.client().name, files, key).await;
+        }
+    }
+
     async fn start_live(&self, wake: Wake, j: &LiveJoin, out: crate::runs::LiveOut) -> Result<(), String> {
         let spec = crate::clientspec::runnable(&wake.client)?;
         if !spec.live() {
@@ -1782,6 +1796,7 @@ impl Waker {
             return Err(format!("@{}'s client {label} can't join a call: it doesn't take words mid-turn", wake.handle));
         }
         self.mcp_settled(&wake.handle).await;
+        self.share_sign_in(&wake.client).await;
         let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
             let c = self.configure(wake, true, false)?;
             Ok((c.wake, c.folder, c.argv, c.env, c.spec))
@@ -1973,6 +1988,7 @@ impl Waker {
         // everything that reads the agent's folder, its files and the CLI's, off the runtime's threads: on
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
+        self.share_sign_in(&wake.client).await;
         let configuring = std::time::Instant::now();
         let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
             let c = self.configure(wake, true, false)?;
@@ -2461,6 +2477,7 @@ impl Waker {
                 status.pane.as_deref().unwrap_or("?")
             ));
         }
+        self.share_sign_in(&wake.client).await;
         let (c, machine) = crate::runs::off_runtime(|| {
             let c = self.configure(wake, false, spec.token_later)?;
             let machine = machine_servers(&self.opts.board.claude_json, &c.folder);
@@ -2509,6 +2526,7 @@ impl Waker {
             (wake.prompt, wake.run_id, wake.thread, wake.person) = (w.prompt.clone(), w.run_id, w.thread, w.person.clone());
         }
         self.note_person(&wake.handle, &wake.person);
+        self.share_sign_in(&wake.client).await;
         let c = crate::runs::off_runtime(|| self.configure(wake, true, false))?;
         // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
         // from then on
