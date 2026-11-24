@@ -91,7 +91,7 @@ pub const JOIN_FAILED: &str = "Couldn't join the call";
 pub const DELETED_POST: &str = "A deleted post can't be shown";
 
 /// The actions this module does for Root::run.
-pub const RUNS: [&str; 3] = ["thread.start_call", "go.call", "post.show_in_call"];
+pub const RUNS: [&str; 2] = ["thread.start_call", "go.call"];
 
 /// A thread row's call items (CallMenuItem) put in its menu before Archive (else before Copy Link): the line over that
 /// item goes over the first of them.
@@ -132,13 +132,6 @@ impl Root {
                 self.toggle_call(thread, at, cx)
             }
             "go.call" => self.go_to_call(window, cx),
-            "post.show_in_call" => {
-                let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
-                let Some(post) = self.board.borrow().posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
-                self.show_post_in_call(&thread, &post);
-                cx.notify();
-                true
-            }
             _ => false,
         }
     }

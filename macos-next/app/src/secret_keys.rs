@@ -29,9 +29,8 @@ impl Root {
         if ks.modifiers.number_of_modifiers() != 0 || !matches!(ks.key.as_str(), "v" | "c") {
             return false;
         }
-        let Some(thread) = self.current_thread() else { return false };
-        let Some(ix) = self.post_ix else { return false };
-        let Some(p) = self.board.borrow().posts(&thread).get(ix).cloned() else { return false };
+        // VEL-177: the selected post where the keys are, the thread's or a side thread's
+        let Some((_, p)) = self.keyed_post(cx) else { return false };
         let names = secrets::names(&next_board::post_text(&p));
         if names.is_empty() {
             return false;

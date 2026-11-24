@@ -40,6 +40,8 @@ fn fixed(group: &str) -> Vec<Line> {
         "list" => vec![line("list.arrows", &["↑↓"], "Move through the threads")],
         "post" => vec![
             line("post.tab", &["⇧⇥"], "From the reply box: select the newest post"),
+            // VEL-177: a side thread's posts take the thread's keys, but Esc, one level up (loupe, thread 1018 [75361])
+            line("post.side_escape", &["⎋"], "In a side thread: back to its post (i types)"),
             // VEL-158: a decision's keys, the card's own (decide_keys.rs), as A and N are a permission card's
             line("post.decision_pick", &["1–9"], "On a decision: pick that option"),
             line("post.decision_send", &["↩"], "On a decision: send the option picked"),

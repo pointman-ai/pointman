@@ -606,7 +606,7 @@ impl Root {
 
     /// Edit…: a side thread's post in that side thread's box (it comes forward, the keys in its box); the rest in the
     /// thread's own (post_writes.rs).
-    fn edit_where_shown(&mut self, thread: &str, post: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_where_shown(&mut self, thread: &str, post: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.find(thread, post) else { return };
         let Some(root) = p.side_of.as_option().map(|r| r.id.clone()) else {
             self.edit_in_box(thread, post, cx);

@@ -36,12 +36,9 @@ impl Root {
         cx.notify();
     }
 
-    /// The selected post in the open thread: (thread, post id).
-    fn selected_post(&self) -> Option<(String, String)> {
-        let thread = self.current_thread()?;
-        let ix = self.post_ix?;
-        let post = self.board.borrow().posts(&thread).get(ix).map(|p| p.id.clone())?;
-        Some((thread, post))
+    /// The selected post where the keys are (the open thread, or a side thread with them): (thread, post id).
+    fn selected_post(&self, cx: &gpui::App) -> Option<(String, String)> {
+        self.keyed_post(cx).map(|(t, p)| (t, p.id))
     }
 
     /// VEL-158: a key on `view`'s selected post for its decision (decide_keys.rs): a number picks an option, ↩ sends
@@ -68,7 +65,7 @@ impl Root {
     /// (ThreadView.swift; James, 5179 [5994]), which keys.toml leaves to the card. False: another key, or no such card.
     /// The thread's decision keys (VEL-158) come first.
     pub(super) fn card_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
-        if let Some(v) = self.posts_view.clone()
+        if let Some(v) = self.keyed_view()
             && self.decision_key(&v, &ks.key, ks.modifiers.number_of_modifiers() == 0, cx)
         {
             return true;
@@ -76,7 +73,7 @@ impl Root {
         if ks.modifiers.number_of_modifiers() != 0 || !matches!(ks.key.as_str(), "a" | "n") {
             return false;
         }
-        let Some((thread, post)) = self.selected_post() else { return false };
+        let Some((thread, post)) = self.selected_post(cx) else { return false };
         if !self.find(&thread, &post).is_some_and(|p| next_board::posts::open_permission(&p).is_some()) {
             return false;
         }
@@ -84,8 +81,8 @@ impl Root {
         true
     }
 
-    /// E, dd and Edit Your Last Post… (Root::run): the selected post's, or your newest's.
-    pub(super) fn run_post_write(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Edit Your Last Post… (Root::run): your newest's. E and dd are the selected post's (post_keyed.rs).
+    pub(super) fn run_post_write(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         match id {
             "thread.edit_last" => {
                 let Some(thread) = self.current_thread() else { return false };
@@ -100,11 +97,6 @@ impl Root {
                         cx.notify();
                     }
                 }
-                true
-            }
-            "post.edit" | "post.delete" => {
-                let Some((thread, post)) = self.selected_post() else { return self.run("thread.select_post", window, cx) };
-                if id == "post.edit" { self.edit_in_box(&thread, &post, cx) } else { self.ask_delete(&thread, &post, window, cx) }
                 true
             }
             _ => false,

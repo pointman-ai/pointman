@@ -19,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{ClipboardItem, Context, EntityId, Pixels, Point, Window};
+use gpui::{ClipboardItem, Context, EntityId, Pixels, Point};
 use next_board::Rendition;
 use next_posts::tiles::{FileState, set_state, state_of};
 
@@ -101,16 +101,6 @@ impl Root {
     pub(crate) fn file_panel_menu(&mut self, thread: &str, file: &str, version: Option<String>, at: Point<Pixels>, cx: &mut Context<Self>) {
         let items = file_menu_items(thread, "", file, version, false);
         self.open_items_menu(thread, "", at, items, cx);
-    }
-
-    /// `.` (post.menu) on the window's posts: a ringed file's menu, else the selected post's; none selected, the newest
-    /// is selected first, as the post keys do.
-    pub(super) fn menu_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(v) = self.posts_view.clone() else { return false };
-        if self.post_ix.is_none() {
-            return self.run("thread.select_post", window, cx);
-        }
-        v.update(cx, |v, cx| v.menu_key(cx))
     }
 
     /// Show in Finder: the watched folder's copy where it is; else the bytes, then a copy in Downloads, shown.

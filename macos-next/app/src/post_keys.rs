@@ -60,37 +60,8 @@ pub fn workflow_of(activity: &[next_board::PostActivity], post: &str) -> Option<
 }
 
 impl Root {
-    /// One of KEYS on the thread's selected post; none picked: the newest is picked first.
-    pub(super) fn run_post_key(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(thread) = self.current_thread() else { return false };
-        let Some(ix) = self.post_ix else { return self.run("thread.select_post", window, cx) };
-        let Some(p) = self.board.borrow().posts(&thread).get(ix).cloned() else { return false };
-        self.post_key(id, &thread, &p, None, window, cx)
-    }
-
-    /// One of KEYS on a side thread's selected post (its panel `key`); none picked: its newest is picked first.
-    pub(super) fn run_side_post_key(&mut self, key: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let side = self.panels.inside.get(key).or_else(|| match self.panels.held.get(key) {
-            Some(super::panels::Panel::Side(s)) => Some(s),
-            _ => None,
-        });
-        let Some((thread, root, posts)) = side.map(|s| (s.thread.clone(), s.root.clone(), s.posts.clone())) else { return false };
-        let picked = {
-            let v = posts.read(cx);
-            v.selected().and_then(|i| v.posts().get(i).cloned())
-        };
-        let Some(p) = picked else {
-            posts.update(cx, |v, cx| {
-                let last = v.posts().len().checked_sub(1);
-                v.select(last, cx);
-            });
-            return true;
-        };
-        self.post_key(id, &thread, &p, Some(&root), window, cx)
-    }
-
     /// What the key does to `p`, in `thread` (`side`: the side thread's root, there).
-    fn post_key(&mut self, id: &str, thread: &str, p: &Post, side: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn post_key(&mut self, id: &str, thread: &str, p: &Post, side: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if CHANGES.contains(&id) && self.thread_archived(thread, cx) {
             self.status = ARCHIVED.into();
             return true;

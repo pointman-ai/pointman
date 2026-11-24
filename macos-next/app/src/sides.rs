@@ -238,7 +238,7 @@ impl Root {
     }
 
     /// The keys to a side thread: its reply box, or its posts.
-    fn side_keys(&mut self, key: &str, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn side_keys(&mut self, key: &str, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(side) = self.side_of_key(key) else { return };
         let (posts, reply) = (side.posts.clone(), side.reply.clone());
         if typing {
@@ -249,22 +249,22 @@ impl Root {
     }
 
     /// The keys back to a split panel's main stream: the window's own handle, on its posts.
-    fn main_keys(&mut self, key: &str, window: &mut Window) {
+    pub(crate) fn main_keys(&mut self, key: &str, window: &mut Window) {
         self.panels.keyed.remove(key);
         self.area = Area::Thread;
         window.focus(&self.focus);
     }
 
-    /// A key while a side thread has the keys: what's typed goes in its reply box; in its posts, the posts' keys move
-    /// through them (j k g G), i or Esc types; keys with ⌘, ⌃ or ⌥ go on to the window's, but for the posts' own (⌥⇧P).
-    /// None: not a side thread's.
-    pub(in super::super) fn side_key(&mut self, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+    /// A key while a side thread has the keys: what's typed goes in its reply box; in its posts, the posts' keys, the
+    /// thread's own (post_keyed.rs: VEL-177, one key map), but Esc, which goes back to its post in the thread; keys with
+    /// ⌘, ⌃ or ⌥ go on to the window's, but for the posts' own (⌥⇧P). None: not a side thread's.
+    pub(in super::super) fn side_key(&mut self, ks: &gpui::Keystroke, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let now = std::time::Instant::now();
         let mine = (!stroke.is_command() && !stroke.is_function()) || self.keys.place_starts("post", stroke);
         if self.area != Area::Thread || self.shows_view() || !mine || self.keys.waiting("window", now) {
             return None;
         }
-        let (key, side) = self.keyed_side()?;
+        let (_, side) = self.keyed_side()?;
         if side.reply.focus_handle(cx).is_focused(window) {
             return Some(false);
         }
@@ -273,104 +273,19 @@ impl Root {
         if super::super::field_has_keys(window) {
             return None;
         }
-        // an item ringed on the selected reply (h/l): ↩ opens it as a click does, Esc goes back to the reply
-        let posts = side.posts.clone();
-        if stroke.mods == 0 && matches!(stroke.key.as_str(), "enter" | "escape") && posts.read(cx).ringed().is_some() {
-            self.status = if stroke.key == "enter" {
-                posts.update(cx, |v, cx| v.ring_open(cx));
-                String::new()
-            } else {
-                posts.update(cx, |v, cx| v.ring_off(cx));
-                "Back to the post".into()
-            };
+        // a ringed item's ↩ and Esc, a decision's keys (VEL-158), a secret chip's, a permission card's, then Esc
+        if self.post_first_key(ks, window, cx) {
             cx.notify();
-            return Some(true);
-        }
-        // VEL-158: a number, ↩ or Esc on the selected reply's decision, before the posts' own keys
-        if self.decision_key(&posts, &stroke.key, stroke.mods == 0, cx) {
             return Some(true);
         }
         match self.keys.feed(stroke, "post", false, false, now) {
             Outcome::Act(id) => {
-                let done = self.run_side(&key, &id, window, cx);
+                let done = self.run(&id, window, cx);
                 cx.notify();
                 Some(done)
             }
             Outcome::Hold => Some(true),
             Outcome::Pass => Some(false),
-        }
-    }
-
-    /// A post key in a side thread's posts.
-    fn run_side(&mut self, key: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(side) = self.side_of_key(key) else { return false };
-        let posts = side.posts.clone();
-        match id {
-            "post.next" | "post.previous" | "post.first" | "post.last" => {
-                posts.update(cx, |v, cx| {
-                    v.ring_off(cx);
-                    let n = v.posts().len();
-                    if n == 0 {
-                        return;
-                    }
-                    let last = n - 1;
-                    let ix = match (id, v.selected()) {
-                        ("post.first", _) => 0,
-                        ("post.last", _) => last,
-                        ("post.next", Some(i)) => (i + 1).min(last),
-                        ("post.previous", Some(i)) => i.saturating_sub(1),
-                        _ => last,
-                    };
-                    v.select(Some(ix), cx);
-                });
-                true
-            }
-            // i, Esc, and ↩ on a reply (a side thread has no side threads of its own): its reply box answers
-            "post.to_reply" | "list.reply" | "post.open_side" => {
-                posts.update(cx, |v, cx| v.ring_off(cx));
-                self.side_keys(key, true, window, cx);
-                true
-            }
-            // ⇧P pins the selected post, ⌥⇧P its root with the side thread, F follows it (writes.rs)
-            "post.pin" | "post.pin_side" | "post.follow" => {
-                let root = side.root.clone();
-                if id == "post.follow" {
-                    return self.toggle_follow(&root, cx);
-                }
-                let picked = { let v = posts.read(cx); v.selected().and_then(|i| v.posts().get(i).map(|p| p.id.clone())) };
-                let Some(post) = picked else { return false };
-                let reply = post != root;
-                self.pin_key(id, &post, !reply, reply, cx)
-            }
-            // y ⇧Y r t o w p u z, as in the thread (post_keys.rs)
-            k if super::super::post_keys::KEYS.contains(&k) => self.run_side_post_key(key, k, window, cx),
-            // dd-files (VEL-120): `.`, a ringed file's menu, else the selected reply's, as in the thread (file_menu.rs)
-            "post.menu" => {
-                if posts.read(cx).selected().is_none() {
-                    posts.update(cx, |v, cx| {
-                        let last = v.posts().len().checked_sub(1);
-                        v.select(last, cx);
-                    });
-                    return true;
-                }
-                posts.update(cx, |v, cx| v.menu_key(cx))
-            }
-            // h and l ring the selected reply's items, as in the thread
-            "post.item_next" | "post.item_previous" => {
-                if posts.read(cx).selected().is_none() {
-                    posts.update(cx, |v, cx| {
-                        let last = v.posts().len().checked_sub(1);
-                        v.select(last, cx);
-                    });
-                }
-                let by = if id == "post.item_next" { 1 } else { -1 };
-                self.status = match posts.update(cx, |v, cx| v.ring_step(by, cx)) {
-                    Ok(said) => said,
-                    Err(why) => why.into(),
-                };
-                true
-            }
-            _ => false,
         }
     }
 

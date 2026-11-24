@@ -61,6 +61,9 @@ pub mod post_writes;
 pub mod post_menu;
 #[path = "post_keys.rs"]
 pub mod post_keys;
+// VEL-177: the selected post's keys, the thread's and a side thread's, in one place
+#[path = "post_keyed.rs"]
+pub mod post_keyed;
 // dd-chips (VEL-102): secrets' chips in posts: V and C on the selected post, a chip's presses
 #[path = "secret_keys.rs"]
 pub mod secret_keys;
@@ -1487,7 +1490,7 @@ impl Root {
             return done;
         }
         // a side thread has the keys: what's typed is its reply box's, its posts take the posts' keys
-        if let Some(done) = self.side_key(&stroke, window, cx) {
+        if let Some(done) = self.side_key(ks, &stroke, window, cx) {
             return done;
         }
         // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
@@ -1559,32 +1562,9 @@ impl Root {
             cx.notify();
             return done;
         }
-        // an item ringed on the selected post (h/l): ↩ opens it as a click does, Esc goes back to the post, whatever the
-        // posts' own keys are (the Mac's postKey)
-        if scope == "post"
-            && !waiting
-            && ks.modifiers.number_of_modifiers() == 0
-            && matches!(ks.key.as_str(), "enter" | "escape")
-            && let Some(v) = self.posts_view.clone()
-            && v.read(cx).ringed().is_some()
-        {
-            self.status = if ks.key == "enter" {
-                v.update(cx, |v, cx| v.ring_open(cx));
-                String::new()
-            } else {
-                v.update(cx, |v, cx| v.ring_off(cx));
-                "Back to the post".into()
-            };
-            cx.notify();
-            return true;
-        }
-        // dd-chips (VEL-102): V or C on a selected post with secrets, the chip's before keys.toml's (secret_keys.rs)
-        if scope == "post" && !waiting && self.secret_key(ks, cx) {
-            cx.notify();
-            return true;
-        }
-        // A or N on a selected post's open permission card (the Mac's cardKey: not keys.toml's)
-        if scope == "post" && !waiting && self.card_key(ks, cx) {
+        // the keys a selected post takes before keys.toml's: ↩ and Esc on a ringed item (the Mac's postKey), a decision's,
+        // a secret chip's V and C (dd-chips, VEL-102), a permission card's A and N (the Mac's cardKey) (post_keyed.rs)
+        if scope == "post" && !waiting && self.post_first_key(ks, window, cx) {
             cx.notify();
             return true;
         }
@@ -1684,6 +1664,10 @@ impl Root {
                 window.focus(&self.focus);
             }
         }
+        // VEL-177: keys.toml's post.*, on the posts with the keys, the thread's or a side thread's (post_keyed.rs)
+        if let Some(done) = self.run_post(id, window, cx) {
+            return done;
+        }
         match id {
             // the focused panel's instructions (FLOW-4): Done, or put away on this Mac
             "instructions.done" => self.instructions_done(self.panels.tiles.focused, cx),
@@ -1782,42 +1766,14 @@ impl Root {
                 self.area = Area::Sidebar;
                 true
             }
-            "focus.threads" | "post.to_list" => {
+            "focus.threads" => {
                 self.area = Area::List;
                 true
             }
-            "thread.reply" | "post.to_reply" | "list.reply" => {
+            "thread.reply" | "list.reply" => {
                 self.ring_off(cx);
                 self.area = Area::Thread;
                 self.reply.update(cx, |r, cx| r.focus(cx));
-                true
-            }
-            // ⇧↩ and q: the selected post answered in the thread itself, its quote over the reply box, which has the keys
-            // (the Mac's quoteInThread); with none picked, the newest is picked first (PostKeys.picksFirst)
-            "post.quote" => {
-                let Some(t) = self.current_thread() else { return false };
-                let Some(ix) = self.post_ix else { return self.run("thread.select_post", window, cx) };
-                let Some(post) = self.board.borrow().posts(&t).get(ix).map(|p| p.id.clone()) else { return false };
-                self.ring_off(cx);
-                self.area = Area::Thread;
-                self.reply.update(cx, |r, cx| {
-                    r.open(Target::answering(&t, &post), cx);
-                    r.focus(cx);
-                });
-                true
-            }
-            // h and l: the selected post's items ringed one at a time, what's ringed said in the status line (the Mac's
-            // VoiceOver announcement); with none picked, the newest first
-            "post.item_next" | "post.item_previous" => {
-                let Some(v) = self.posts_view.clone() else { return false };
-                if self.post_ix.is_none() {
-                    return self.run("thread.select_post", window, cx);
-                }
-                let by = if id == "post.item_next" { 1 } else { -1 };
-                self.status = match v.update(cx, |v, cx| v.ring_step(by, cx)) {
-                    Ok(said) => said,
-                    Err(why) => why.into(),
-                };
                 true
             }
             // ⌥⌘S: the open thread's status lines opened from their pill, or folded back into it; with one line or
@@ -1892,41 +1848,7 @@ impl Root {
                     false
                 }
             }
-            "post.next" | "post.previous" | "post.first" | "post.last" => {
-                if self.posts.is_empty() {
-                    return false;
-                }
-                let last = self.posts.len() - 1;
-                let ix = match (id, self.post_ix) {
-                    ("post.first", _) => 0,
-                    ("post.last", _) => last,
-                    ("post.next", Some(i)) => (i + 1).min(last),
-                    ("post.previous", Some(i)) => i.saturating_sub(1),
-                    _ => last,
-                };
-                self.post_ix = Some(ix);
-                self.post_list.scroll_to_reveal_item(ix);
-                self.select_in_view(ix, cx);
-                true
-            }
-            "post.show_in_finder" => self.show_post_in_finder(cx),
-            // dd-files (VEL-120): `.`, a ringed file's menu, else the selected post's (file_menu.rs)
-            "post.menu" => self.menu_key(window, cx),
-            // E, dd, ⌘E: your post's words in the reply box, "Delete this post?" (post_writes.rs)
-            "post.edit" | "post.delete" | "thread.edit_last" => self.run_post_write(id, window, cx),
-            // ⇧P ⌥⇧P pin the selected post, F follows its side thread (writes.rs)
-            "post.pin" | "post.pin_side" | "post.follow" => {
-                let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
-                let (post, has_side) = {
-                    let b = self.board.borrow();
-                    let Some(post) = b.posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
-                    let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
-                    (post, n > 0)
-                };
-                if id == "post.follow" { self.toggle_follow(&post, cx) } else { self.pin_key(id, &post, has_side, false, cx) }
-            }
-            // ↩ on a post: its side thread inside its panel (to read, or typing to start one)
-            "post.open_side" => self.open_selected_side(window, cx),
+            "thread.edit_last" => self.run_post_write(id, window, cx),
             "thread.side_root" => self.go_side_root(window, cx),
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
             "view.full_screen" => {
@@ -1948,13 +1870,13 @@ impl Root {
                 None => false,
             },
             // ⌘F, and / in the sidebar, the list or the posts: the ⌘K bar, as ⌘K (search.rs)
-            "go.search" | "sidebar.search" | "list.search" | "post.search" => {
+            "go.search" | "sidebar.search" | "list.search" => {
                 self.search_focus(window, cx);
                 true
             }
             "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
-            "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
+            "view.shortcuts" | "list.shortcuts" => self.open_keymap(window),
             // dd-panes-term (VEL-103): ⌃⌘A's picker over the shell, the thread's agents first; Take Back, from the
             // terminal with the keys, else the focused terminal panel's
             "terminal.let_agent" => {
@@ -1981,8 +1903,6 @@ impl Root {
             }
             // dd-calls (VEL-109): ⇧⌘H and ⌥⌘3 (calls.rs)
             c if calls::RUNS.contains(&c) => self.run_call(c, window, cx),
-            // y ⇧Y r t o w p u z on the selected post (post_keys.rs)
-            k if post_keys::KEYS.contains(&k) => self.run_post_key(k, window, cx),
             // Rename…, Archive, Stop Auto-Sync, Stop the Agent, ⌘↩ ⌘⌫ on the open thread (thread_writes.rs)
             t if thread_writes::RUNS.contains(&t) => self.run_thread_write(t, window, cx),
             t if sidebar_menu::RUNS.contains(&t) => self.run_sidebar(t, window, cx),
@@ -3557,10 +3477,8 @@ impl Root {
 
     /// ⇧F on the selected post (LocalFiles.swift's show(post:)): the first of its files that's on this Mac, in Finder;
     /// else the status says why, and nothing opens.
-    fn show_post_in_finder(&mut self, cx: &mut Context<Self>) -> bool {
+    fn show_post_in_finder(&mut self, post: &next_board::Post) {
         use next_board::pb::__buffa::oneof::block::Family as F;
-        let Some(ix) = self.post_ix else { return false };
-        let Some(post) = self.posts_view.as_ref().and_then(|v| v.read(cx).posts().get(ix).cloned()) else { return false };
         let files: Vec<String> = post
             .blocks
             .iter()
@@ -3578,11 +3496,10 @@ impl Root {
             if let Some(p) = here
                 && next_files::local::reveal(&p)
             {
-                return true;
+                return;
             }
         }
         self.status = if files.is_empty() { "That post has no file" } else { "That post's file isn't on this Mac" }.into();
-        true
     }
 
     /// The column whose keys edge shows (and whose picked row has the accent): where the keys are, the sidebar or the
