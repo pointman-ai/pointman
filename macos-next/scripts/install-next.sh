@@ -204,7 +204,7 @@ cat > "$staged/Contents/Info.plist" <<PL
 <key>CFBundleExecutable</key><string>$exe</string>
 <key>CFBundleIconFile</key><string>PointmanNext</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.0.52</string>
+<key>CFBundleShortVersionString</key><string>0.0.53</string>
 <key>CFBundleVersion</key><string>$rev</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
