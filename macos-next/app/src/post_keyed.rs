@@ -407,6 +407,11 @@ mod tests {
     /// The thread's post `post` selected, its view too, as j/k leave it.
     fn select_here(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, fixture: &Fixture, thread: &str, post: &str) {
         let ix = fixture.borrow().posts(thread).iter().position(|p| p.id == post).expect("in the thread");
+        // on screen first, as a link to it puts it: `select`'s scroll counts the rows not drawn yet as no height, so
+        // from where the thread opened it can stop short of a post far down, and the card isn't drawn
+        let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts");
+        view.update(cx, |v, cx| v.land(ix, cx));
+        draw(cx);
         // and the posts have the keys, as a click on them gives: without them each frame lets the ring go
         // (`set_keys_here_in_draw`)
         cx.update(|window, cx| root.update(cx, |r, cx| {
@@ -467,7 +472,9 @@ mod tests {
         assert!(status(&root, cx).starts_with("Option 2: No, "), "{}", status(&root, cx));
         let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts");
         assert_eq!(view.read_with(cx, |v, _| v.picked()), Some((ask.clone(), 2)), "the ringed option is the pick");
-        assert!(cx.debug_bounds(Box::leak(format!("ask-button {ask}-b1-o1").into_boxed_str())).is_some(), "option 2 drawn");
+        let drawn = cx.debug_bounds(Box::leak(format!("ask-button {ask}-b1-o1").into_boxed_str()));
+        let viewport = view.read_with(cx, |v, _| v.list_viewport());
+        assert!(drawn.is_some_and(|b| viewport.intersects(&b)), "option 2 drawn in the posts: {drawn:?}, posts at {viewport:?}");
         assert!(key(&root, cx, "enter"));
         assert_eq!(answered(&fixture, &thread, None, &ask), Some(2), "↩: sent, as its click does");
     }
@@ -500,7 +507,7 @@ mod tests {
         assert_eq!(picked(&root, cx), Some(ask.clone()));
         assert!(key(&root, cx, "l"), "l: its first item rung");
         assert!(key(&root, cx, "2"), "2: the ring on option 2");
-        let view = root.read_with(cx, |r, cx| r.keyed_side().map(|(_, s)| s.posts.clone())).expect("the side thread");
+        let view = root.read_with(cx, |r, _| r.keyed_side().map(|(_, s)| s.posts.clone())).expect("the side thread");
         assert_eq!(view.read_with(cx, |v, _| v.picked()), Some((ask.clone(), 2)));
         assert_eq!(view.read_with(cx, |v, _| v.ringed().map(|i| i.id)), Some(next_posts::ring::option_id(2)), "one ring: the number moved it");
         assert!(key(&root, cx, "enter"));
