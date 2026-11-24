@@ -166,11 +166,15 @@ def test_antigravity_installs_from_its_update_manifest():
                run={"args": ["-p", "{prompt}", "--output-format", "stream-json", "{session}"],
                     "resume": ["--conversation", "{value}"]},
                mcp={"via": "config-file", "file": ".gemini/config/mcp_config.json", "key": "mcpServers"},
-               sign_in={"how": "agy", "files": [".gemini/antigravity-cli/antigravity-oauth-token"]})
+               sign_in={"how": "agy", "files": [".gemini/antigravity-cli/antigravity-oauth-token"],
+                        "key": "token.refresh_token"})
     assert (c.install.from_, c.install.url, c.install.asset) == ("updater", UPDATER, "antigravity")
     assert c.sign_in.files == [".gemini/antigravity-cli/antigravity-oauth-token"]
+    assert c.sign_in.key == "token.refresh_token"
     with pytest.raises(ValueError, match="sign_in.files"):
         client(sign_in={"how": "agy", "files": ["../.ssh/id_ed25519"]})
+    with pytest.raises(ValueError, match="key"):
+        client(sign_in={"how": "agy", "files": ["t"], "key": "token[0]"})
 
 
 @pytest.mark.parametrize("install, error", [

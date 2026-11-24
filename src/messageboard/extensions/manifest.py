@@ -507,6 +507,10 @@ class ClientSignIn(_Strict):
                                                                    "none: it can't say")
     files: list[str] = Field(default=[], description="the machine's own sign-in files, by their path in its home: "
                                                      "each run copies them into the agent's home")
+    key: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$",
+                            max_length=128, description="the JSON field, dotted, in each of `files` that changes only "
+                            "when a person signs in again (token.refresh_token): the node shares a file with the "
+                            "client's other machines only when it changes. None: any change")
 
     @field_validator("files")
     @classmethod
