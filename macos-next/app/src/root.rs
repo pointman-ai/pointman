@@ -232,6 +232,10 @@ pub struct Root {
     pub folded: HashSet<String>,
     pub rows: Vec<Row>,
     pub cursor: usize,
+    /// the sidebar's rows' scroll, and the row it last kept in view: the sidebar draws keeping the keys' row in view each
+    /// time it moves (VEL-179, `reveal_side_row`)
+    pub sidebar_scroll: gpui::ScrollHandle,
+    side_shown: Cell<usize>,
     pub place: Place,
     pub items: Vec<Item>,
     pub item_ix: Option<usize>,
@@ -461,6 +465,8 @@ impl Root {
             folded: HashSet::new(),
             rows: vec![],
             cursor: 0,
+            sidebar_scroll: gpui::ScrollHandle::new(),
+            side_shown: Cell::new(0),
             place: Place::Today,
             items: vec![],
             item_ix: None,
@@ -2278,6 +2284,32 @@ impl Root {
         }
     }
 
+    /// Scrolls the sidebar so its row `ix` shows, with a row of context, by the least amount, and not while it shows
+    /// already (VEL-179: J past the bottom left the keys' row out of sight; Finder and Mail keep it in view). Where the
+    /// rows were last drawn, as the keys move it between draws; on the next draw's layout, without context, when the
+    /// rows have changed since (`scroll_to_item`).
+    fn reveal_side_row(&self, ix: usize) {
+        let h = &self.sidebar_scroll;
+        let Some(row) = h.bounds_for_item(ix).filter(|_| h.children_count() == self.rows.len()) else {
+            h.scroll_to_item(ix);
+            return;
+        };
+        let view = h.bounds();
+        let above = ix.checked_sub(1).and_then(|i| h.bounds_for_item(i)).unwrap_or(row);
+        let below = h.bounds_for_item(ix + 1).unwrap_or(row);
+        let offset = h.offset();
+        let y = sidebar::reveal(
+            (view.top().into(), view.bottom().into()),
+            (row.top().into(), row.bottom().into()),
+            (above.top().into(), below.bottom().into()),
+            offset.y.into(),
+            h.max_offset().height.into(),
+        );
+        if let Some(y) = y {
+            h.set_offset(gpui::point(offset.x, px(y)));
+        }
+    }
+
     /// the sidebar's element (the `Column` view draws it): a card on the window's sky, in from its top, left and bottom
     /// (macOS 26's sidebar, glass over the sky, its rim lit and a soft shadow under it: the Mac app's stills), with its
     /// part of the toolbar at its top round the traffic lights, New and the sidebar's switch, the rows, the foot on the
@@ -2287,6 +2319,9 @@ impl Root {
         forget(&self.rects, A_SIDE..A_THREADS);
         let p = palette(cx).clone();
         let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, key, cx)).collect();
+        if self.side_shown.replace(self.cursor) != self.cursor {
+            self.reveal_side_row(self.cursor);
+        }
         // New (+): its menu of New Thread, New Channel…, New Direct Message…; the sidebar's switch is the band's own
         let me = cx.entity().downgrade();
         let new = crate::columns::button("side-new", "plus", &p, move |_, cx| {
@@ -2329,7 +2364,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
-                    .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
+                    .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().track_scroll(&self.sidebar_scroll).pb(pt(Space::S)).children(side_rows))
                     // dd-calls (VEL-109): the call you're in, over the foot (CallCard.swift's callBarFoot; calls.rs)
                     .children(self.call_bar_element(false, cx))
                     .child(
@@ -5138,6 +5173,94 @@ mod tests {
         assert!(!v.read_with(cx, |v, _| v.sheet_up()), "put away");
         assert!(key(&root, cx, "alt-cmd-1"), "⌥⌘1 is the window's again");
         assert_eq!(root.read_with(cx, |r, _| r.area), Area::Sidebar);
+    }
+
+    /// VEL-179: the sidebar keeps the keys' row in view as they move, as Finder does. In a window too short for its rows,
+    /// at the default text size and the largest (200%): J from the top to the end scrolls it down with each row shown, K back
+    /// to the top scrolls it up to the very top, End and Home show their rows, a channel opened from elsewhere (⌘K, a
+    /// link) shows its row, and a move to a row in view doesn't scroll. Before, J past the bottom left the row out of
+    /// sight with the list where it was.
+    #[gpui::test]
+    fn the_sidebar_keeps_the_keys_row_in_view_as_they_move(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(420.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        let run = |cx: &mut gpui::VisualTestContext, id: &str| cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
+        // the keys' row, whole in the sidebar's view as drawn, and how far the sidebar is scrolled
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, _| {
+                let h = &r.sidebar_scroll;
+                let row = h.bounds_for_item(r.cursor).expect("the row is drawn");
+                let (view, y) = (h.bounds(), h.offset().y);
+                let whole = row.top() + y >= view.top() - px(0.5) && row.bottom() + y <= view.bottom() + px(0.5);
+                (r.cursor, whole, y)
+            })
+        };
+        for zoom in [None, Some(2.)] {
+            if let Some(z) = zoom {
+                cx.update(|window, cx| root.update(cx, |r, _| r.set_zoom(z, window, false)));
+            }
+            root.update(cx, |r, _| r.area = Area::Sidebar);
+            run(cx, "sidebar.first");
+            draw(cx);
+            assert_eq!(shown(cx).2, px(0.), "{zoom:?}: at the top");
+            assert!(root.read_with(cx, |r, _| r.sidebar_scroll.max_offset().height > px(64.)), "{zoom:?}: the rows are taller than the window");
+            run(cx, "sidebar.next");
+            draw(cx);
+            assert_eq!(shown(cx), (1, true, px(0.)), "{zoom:?}: a row in view doesn't scroll");
+            let mut down = false;
+            loop {
+                let was = shown(cx);
+                run(cx, "sidebar.next");
+                draw(cx);
+                let now = shown(cx);
+                assert!(now.1, "{zoom:?}: J to row {} left it out of sight (scrolled {:?})", now.0, now.2);
+                assert!(now.2 <= was.2, "{zoom:?}: J never scrolls up");
+                down |= now.2 < px(0.);
+                if now.0 == was.0 {
+                    break;
+                }
+            }
+            assert!(down, "{zoom:?}: J past the bottom scrolled down");
+            loop {
+                let was = shown(cx);
+                run(cx, "sidebar.previous");
+                draw(cx);
+                let now = shown(cx);
+                assert!(now.1, "{zoom:?}: K to row {} left it out of sight (scrolled {:?})", now.0, now.2);
+                assert!(now.2 >= was.2, "{zoom:?}: K never scrolls down");
+                if now.0 == was.0 {
+                    break;
+                }
+            }
+            assert_eq!(shown(cx).2, px(0.), "{zoom:?}: K to the first row is the very top again");
+            run(cx, "sidebar.last");
+            draw(cx);
+            assert!(shown(cx).1 && shown(cx).2 < px(0.), "{zoom:?}: End shows the last row");
+            run(cx, "sidebar.first");
+            draw(cx);
+            assert_eq!(shown(cx), (0, true, px(0.)), "{zoom:?}: Home shows the first");
+            // a channel at the sidebar's foot opened from elsewhere (⌘K, a link): its row comes into view
+            let id = root.read_with(cx, |r, _| {
+                r.rows.iter().rev().find_map(|x| match x.place() {
+                    Some(Place::Channel(id)) => Some(id.clone()),
+                    _ => None,
+                })
+            });
+            root.update(cx, |r, _| r.open_channel_by_id(&id.expect("a channel row")));
+            draw(cx);
+            assert!(shown(cx).1 && shown(cx).2 < px(0.), "{zoom:?}: an opened channel's row shows");
+            run(cx, "sidebar.first");
+            draw(cx);
+        }
     }
 
     /// dd-tasks (VEL-115): the keys' row and the open place's are two marks. A place opened from elsewhere (a link, ⌘K)
