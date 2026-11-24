@@ -197,7 +197,7 @@ impl ThreadView {
                 if let Some(v) = w3.upgrade() {
                     v.update(cx, |v, cx| {
                         if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
-                            l3.scroll_to_reveal_item(ix);
+                            reveal(&l3, ix);
                             // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038), with
                             // a jump's flash
                             v.selected = Some(ix);
@@ -440,7 +440,7 @@ impl ThreadView {
         if let Some(ix) = self.wanted.as_ref().and_then(|(w, _)| self.posts.iter().position(|p| p.id == *w)) {
             self.wanted = None;
             self.selected = Some(ix);
-            self.list.scroll_to_reveal_item(ix);
+            reveal(&self.list, ix);
         }
         // opened before its posts came: it lands now they're in
         if let Some((unread, asked)) = self.opening {
@@ -622,7 +622,7 @@ impl ThreadView {
             self.ctx.ring.borrow_mut().take();
         }
         if let Some(i) = self.selected {
-            self.list.scroll_to_reveal_item(i);
+            reveal(&self.list, i);
         }
         cx.notify();
     }
@@ -835,7 +835,7 @@ impl ThreadView {
             self.list.splice(ix..ix + 1, 1);
         }
         *self.ctx.ring.borrow_mut() = Some((post, item.id.clone()));
-        self.list.scroll_to_reveal_item(ix);
+        reveal(&self.list, ix);
         cx.notify();
         Ok(ring::said(&item, &all))
     }
@@ -1697,7 +1697,7 @@ impl Screen for ThreadView {
             return match ix.filter(|i| *i < self.posts.len()) {
                 Some(i) => {
                     if req.action == A11yAction::ScrollIntoView {
-                        self.list.scroll_to_reveal_item(i);
+                        reveal(&self.list, i);
                         cx.notify();
                     } else {
                         // a click or focus on a row selects it, which scrolls it into view
@@ -1786,6 +1786,19 @@ impl ThreadView {
             }
         }
         String::new()
+    }
+}
+
+/// Post `ix` scrolled into the posts, as `scroll_to_reveal_item` does: not at all when it's on screen, else by the
+/// least that shows it. That counts a row not drawn yet as no height, so going down past one (posts that came while
+/// you were up the thread, or that were never on screen since it opened) it stops short and the post stays below the
+/// posts (VEL-180). Then the post goes to the top, as a jump puts it (`land`).
+fn reveal(list: &ListState, ix: usize) {
+    let top = list.logical_scroll_top().item_ix;
+    if ix > top && (top..=ix).any(|i| list.bounds_for_item(i).is_none()) {
+        list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+    } else {
+        list.scroll_to_reveal_item(ix);
     }
 }
 
@@ -2365,6 +2378,111 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// VEL-180: far up a long thread (a link landed on an old post), selecting the newest (G) shows it, as selecting any
+    /// post does. `scroll_to_reveal_item` counts a row not drawn yet as no height, so past the rows between, never drawn
+    /// since the thread opened, it stopped short and the post stayed below the posts.
+    #[gpui::test]
+    fn far_up_a_long_thread_selecting_the_newest_shows_it(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let n = 300;
+        let board = next_board::bench_fixture(n);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        let shown = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            view.read_with(cx, |v, _| {
+                let viewport = v.list_viewport();
+                let r = v.ctx.rects.borrow().get(&post::base_of(ix)).copied();
+                (r.is_some_and(|r| r.intersects(&viewport)), r, viewport)
+            })
+        };
+        draw(cx);
+        // post 100: its rects' key (`post::base_of`, which wraps) isn't any of the newest posts'
+        view.update(cx, |v, cx| v.land(100, cx));
+        draw(cx);
+        draw(cx);
+        assert!(shown(cx, 100).0, "landed on post 100: {:?}", shown(cx, 100));
+        // and a post that came while you were up there, never drawn: G to it
+        board.borrow_mut().send("thr_28818", next_board::Outgoing { text: "the newest, never drawn".into(), ..Default::default() }).unwrap();
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.posts().len()), n + 1, "the new post in");
+        assert!(shown(cx, 100).0, "still on post 100 as it came: {:?}", shown(cx, 100));
+        for ix in [n, n - 1, 100] {
+            view.update(cx, |v, cx| v.select(Some(ix), cx));
+            draw(cx);
+            draw(cx);
+            assert_eq!(view.read_with(cx, |v, _| v.selected()), Some(ix));
+            let (whole, r, viewport) = shown(cx, ix);
+            assert!(whole, "post {ix} selected: on screen in the posts, drawn at {r:?}, posts at {viewport:?}");
+        }
+    }
+
+    /// VEL-180: j from the lowest post on screen creeps down one post, the new one at the foot of the posts, as it did
+    /// before `reveal` (the row below the screen is drawn in the list's overdraw, so it isn't "not drawn"); a jump far
+    /// down past rows never drawn (a quote's go-to) puts its post at the top, and G the newest at the foot.
+    #[gpui::test]
+    fn j_past_the_foot_creeps_down_a_post_and_a_far_jump_puts_it_at_the_top(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let n = 300;
+        let board = next_board::bench_fixture(n);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let rect = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            view.read_with(cx, |v, _| (v.ctx.rects.borrow().get(&post::base_of(ix)).copied(), v.list_viewport()))
+        };
+        let select = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            view.update(cx, |v, cx| v.select(Some(ix), cx));
+            draw(cx);
+            assert_eq!(view.read_with(cx, |v, _| v.selected()), Some(ix));
+        };
+        draw(cx);
+        view.update(cx, |v, cx| v.land(100, cx));
+        draw(cx);
+        // the lowest post wholly on screen, selected: nothing moves
+        let foot = (100..140)
+            .filter(|&ix| rect(cx, ix).0.is_some_and(|r| { let vp = rect(cx, ix).1; r.top() >= vp.top() && r.bottom() <= vp.bottom() }))
+            .max()
+            .expect("posts on screen after landing on 100");
+        select(cx, foot);
+        // j, five times: each new post comes up from below to the foot, the one before still on screen above it
+        for ix in foot + 1..foot + 6 {
+            let top_was = view.read_with(cx, |v, _| v.list.logical_scroll_top());
+            select(cx, ix);
+            let (r, vp) = rect(cx, ix);
+            let r = r.unwrap_or_else(|| panic!("post {ix} drawn"));
+            let top = view.read_with(cx, |v, _| v.list.logical_scroll_top());
+            // selected, a post's tasks and links line can stand up to 2 px taller than its name's (see
+            // at_the_newest_selecting_a_post_on_screen_leaves_the_list_where_it_is): the reveal measured it before
+            let chips = view.read_with(cx, |v, _| !v.posts()[ix].tasks.is_empty() || !v.posts()[ix].links.is_empty());
+            let grew = px(if chips { 2. } else { 0.5 });
+            assert!(r.top() > vp.top() && r.bottom() <= vp.bottom() + grew, "j to post {ix}: wholly on screen (chips: {chips}), not at the top: {r:?} in {vp:?}");
+            assert!(vp.bottom() - r.bottom() < px(24.), "j to post {ix}: at the foot of the posts: {r:?} in {vp:?}");
+            // the post you were on is still in view above it (the list's own bounds: rects keep where a post was last drawn)
+            let was = view.read_with(cx, |v, _| v.list.bounds_for_item(ix - 1));
+            assert!(was.is_some_and(|b| b.intersects(&vp) && b.bottom() <= r.top() + px(0.5)), "j to post {ix}: crept down, post {} still above it: {was:?} in {vp:?}, top {top_was:?} → {top:?}", ix - 1);
+        }
+        // a quote's go-to, far down past rows never drawn: its post at the top of the posts
+        select(cx, 250);
+        // its row at the top, as a link's jump (`land`) puts it: the row, as the list has it (a day line or the row's
+        // own spacing can stand above the post's card)
+        let (row, top, vp) = view.read_with(cx, |v, _| (v.list.bounds_for_item(250), v.list.logical_scroll_top(), v.list_viewport()));
+        assert_eq!((top.item_ix, top.offset_in_item), (250, px(0.)), "far jump to post 250: its row the list's top");
+        assert!(row.is_some_and(|b| (b.top() - vp.top()).abs() < px(1.)), "far jump to post 250: at the top of the posts: {row:?} in {vp:?}");
+        assert!(rect(cx, 250).0.is_some_and(|r| r.intersects(&vp)), "post 250 drawn in the posts");
+        // and back up far, then G: the newest wholly on screen at the foot (the list ends there)
+        select(cx, foot);
+        select(cx, n - 1);
+        let (r, vp) = rect(cx, n - 1);
+        let r = r.expect("the newest drawn");
+        assert!(r.top() >= vp.top() && r.bottom() <= vp.bottom() + px(0.5), "G: the newest wholly on screen: {r:?} in {vp:?}");
     }
 
     /// VEL-64: scrolled up in a thread, the board changing (anything: a live board reloads the thread on every event)
