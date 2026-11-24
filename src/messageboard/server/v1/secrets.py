@@ -715,7 +715,7 @@ def node_store_signin(body: NodeClientSignIn, p=Depends(node), c: sqlite3.Connec
     if it is not None and it["revoked_at"] is not None and it["created_by"] == owner:
         # their no holds: a node storing it again would undo the revoke. They share it again themselves:
         raise ApiError(403, "forbidden", f"{name} was revoked by its owner: they share it again with "
-                       f"`pointman secrets add {name} < <the file>`")
+                       f"`pointman secrets add {name} --file <the file>`")
     try:
         with core_db.transaction(c):
             sid = vault.store(c, name=name, member_id=owner, machine=machine, grant=[], hours=None,

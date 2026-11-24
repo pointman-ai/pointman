@@ -186,7 +186,11 @@ async fn sync_one(
             let id = got.get("secret").and_then(Value::as_i64).ok_or("core gave no secret id")?;
             let sealed = got.get("sealed").and_then(Value::as_str).ok_or("core gave no seal")?;
             let bytes = pointman_vault::unseal(sealed, &mk, id).map_err(|e| format!("opening it: {e}"))?;
-            let text = String::from_utf8(bytes).map_err(|_| "it isn't text".to_string())?;
+            // the vault's whole-file kind only: anything else (a value, as `secrets add` without --file keeps)
+            // would overwrite the sign-in with something no client reads
+            let (_, data) = pointman_vault::file_bytes(&bytes)
+                .map_err(|e| format!("the vault's isn't a whole file ({e}), so this machine's is left as it is"))?;
+            let text = String::from_utf8(data).map_err(|_| "it isn't text".to_string())?;
             Some((got.get("version").and_then(Value::as_i64).unwrap_or(0), text))
         }
         404 => None,
@@ -211,15 +215,23 @@ async fn sync_one(
         }
         Some(Step::Store) => {
             let text = local.unwrap();
-            let v = store(stream, machine, client, n, &text).await?;
+            let v = store(stream, machine, client, n, path, &text).await?;
             info!("sign-in {name}: this machine's, stored as version {v}");
             save(state, name, &Seen { version: v, key: key_of(&text, key) })
         }
     }
 }
 
+/// The vault's whole-file payload, as `secrets add --file` and store_secret make it.
+fn file_payload(path: &Path, text: &str) -> Vec<u8> {
+    use base64::Engine;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let data = base64::engine::general_purpose::STANDARD.encode(text);
+    json!({"kind": "file", "name": name, "data": data}).to_string().into_bytes()
+}
+
 /// This machine's sign-in file as the item's next version, sealed to each machine core names.
-async fn store(stream: &Stream, machine: &str, client: &str, n: usize, text: &str) -> Result<i64, String> {
+async fn store(stream: &Stream, machine: &str, client: &str, n: usize, path: &Path, text: &str) -> Result<i64, String> {
     let body = json!({"machine": machine, "client": client, "file": n});
     let (status, made) = core(stream, "POST", "/v1/node/signins", Map::new(), Some(body)).await?;
     if status >= 300 {
@@ -227,14 +239,13 @@ async fn store(stream: &Stream, machine: &str, client: &str, n: usize, text: &st
     }
     let id = made.get("id").and_then(Value::as_str).unwrap_or("").to_string();
     let number: i64 = id.rsplit('_').next().and_then(|n| n.parse().ok()).ok_or("core gave no secret id")?;
-    let mut seals = vec![];
+    let (payload, mut seals) = (file_payload(path, text), vec![]);
     for t in made.get("seal_to").and_then(Value::as_array).cloned().unwrap_or_default() {
         let (Some(m), Some(k)) = (t.get("machine").and_then(Value::as_str), t.get("key").and_then(Value::as_str))
         else {
             continue;
         };
-        let sealed =
-            pointman_vault::seal(text.as_bytes(), k, number, false).map_err(|e| format!("sealing for {m}: {e}"))?;
+        let sealed = pointman_vault::seal(&payload, k, number, false).map_err(|e| format!("sealing for {m}: {e}"))?;
         seals.push(json!({"machine": m, "sealed": sealed}));
     }
     let (status, _) =
@@ -356,17 +367,32 @@ mod tests {
         assert_eq!(sent[1], json!({"machine": "studio", "client": "antigravity", "file": 0}));
         let sealed = sent[2]["seals"][0]["sealed"].as_str().unwrap();
         assert_eq!(sent[2]["seals"][0]["machine"], "studio");
-        assert_eq!(pointman_vault::unseal(sealed, &mk, 5).unwrap(), AGY.as_bytes());
+        let opened = pointman_vault::unseal(sealed, &mk, 5).unwrap();
+        assert_eq!(pointman_vault::file_bytes(&opened).unwrap(), ("antigravity-oauth-token".into(), AGY.into()));
         assert_eq!(seen(), Some(Seen { version: 1, key: key_of(AGY, key) }));
         assert!(rx.try_recv().is_err());
 
-        // 200, signed in again on another machine: written here, owner-only
+        // 200, signed in again on another machine (or stored by hand with `secrets add --file`, whose payload
+        // pointman_vault::read makes): the same bytes written here, owner-only
         let newer = AGY.replace("r1", "r2");
-        let sealed = pointman_vault::seal(newer.as_bytes(), &mk.public_key(), 17, false).unwrap();
-        let there = json!({"name": "antigravity.signin", "secret": 17, "version": 2, "sealed": sealed});
+        let other = dir.join("other/antigravity-oauth-token");
+        replace(&other, &newer).unwrap();
+        let sealed_as = |payload: &[u8], id| pointman_vault::seal(payload, &mk.public_key(), id, false).unwrap();
+        let (payload, _) = pointman_vault::read(&other, &[], &dir).unwrap();
+        let there =
+            json!({"name": "antigravity.signin", "secret": 17, "version": 2, "sealed": sealed_as(&payload[..], 17)});
         let ((), _) = tokio::join!(wake!(), core_says(&mut rx, &stream, vec![("GET", get, 200, there)]));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(seen(), Some(Seen { version: 2, key: key_of(&newer, key) }));
+        assert!(rx.try_recv().is_err());
+
+        // a value, not a file (`secrets add` without --file): never written over the sign-in
+        let env = br#"{"kind":"env","vars":{"antigravity.signin":"x"}}"#;
+        let there =
+            json!({"name": "antigravity.signin", "secret": 18, "version": 3, "sealed": sealed_as(&env[..], 18)});
+        let ((), _) = tokio::join!(wake!(), core_says(&mut rx, &stream, vec![("GET", get, 200, there)]));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         assert_eq!(seen(), Some(Seen { version: 2, key: key_of(&newer, key) }));
         assert!(rx.try_recv().is_err());
 
