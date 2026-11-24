@@ -197,7 +197,7 @@ impl ThreadView {
                 if let Some(v) = w3.upgrade() {
                     v.update(cx, |v, cx| {
                         if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
-                            l3.scroll_to_reveal_item(ix);
+                            reveal(&l3, ix);
                             // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038), with
                             // a jump's flash
                             v.selected = Some(ix);
@@ -440,7 +440,7 @@ impl ThreadView {
         if let Some(ix) = self.wanted.as_ref().and_then(|(w, _)| self.posts.iter().position(|p| p.id == *w)) {
             self.wanted = None;
             self.selected = Some(ix);
-            self.list.scroll_to_reveal_item(ix);
+            reveal(&self.list, ix);
         }
         // opened before its posts came: it lands now they're in
         if let Some((unread, asked)) = self.opening {
@@ -622,7 +622,7 @@ impl ThreadView {
             self.ctx.ring.borrow_mut().take();
         }
         if let Some(i) = self.selected {
-            self.list.scroll_to_reveal_item(i);
+            reveal(&self.list, i);
         }
         cx.notify();
     }
@@ -835,7 +835,7 @@ impl ThreadView {
             self.list.splice(ix..ix + 1, 1);
         }
         *self.ctx.ring.borrow_mut() = Some((post, item.id.clone()));
-        self.list.scroll_to_reveal_item(ix);
+        reveal(&self.list, ix);
         cx.notify();
         Ok(ring::said(&item, &all))
     }
@@ -1697,7 +1697,7 @@ impl Screen for ThreadView {
             return match ix.filter(|i| *i < self.posts.len()) {
                 Some(i) => {
                     if req.action == A11yAction::ScrollIntoView {
-                        self.list.scroll_to_reveal_item(i);
+                        reveal(&self.list, i);
                         cx.notify();
                     } else {
                         // a click or focus on a row selects it, which scrolls it into view
@@ -1786,6 +1786,19 @@ impl ThreadView {
             }
         }
         String::new()
+    }
+}
+
+/// Post `ix` scrolled into the posts, as `scroll_to_reveal_item` does: not at all when it's on screen, else by the
+/// least that shows it. That counts a row not drawn yet as no height, so going down past one (posts that came while
+/// you were up the thread, or that were never on screen since it opened) it stops short and the post stays below the
+/// posts (VEL-180). Then the post goes to the top, as a jump puts it (`land`).
+fn reveal(list: &ListState, ix: usize) {
+    let top = list.logical_scroll_top().item_ix;
+    if ix > top && (top..=ix).any(|i| list.bounds_for_item(i).is_none()) {
+        list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+    } else {
+        list.scroll_to_reveal_item(ix);
     }
 }
 
