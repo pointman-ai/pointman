@@ -1563,6 +1563,14 @@ class NodeSecret(BaseModel):
     name: str = Field(min_length=1, max_length=128, description="the item the sign-in's start named")
 
 
+class NodeClientSignIn(BaseModel):
+    """A client's sign-in file, as its node found it changed in the machine's home (AGC-93): stored as a new
+    version of `<client>.signin` (its `n`th file: `<client>.signin.<n>`) for every machine the client is on."""
+    machine: str = Field(min_length=1, max_length=128)
+    client: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$", examples=["antigravity"])
+    file: int = Field(default=0, ge=0, le=15, description="which of its manifest's sign_in files")
+
+
 class NodeVaultHeld(BaseModel):
     """One item a node keeps (MB-730): its name, the version's `secret` id the seal is bound to, and the extension it
     was given for (none: an extension's own `<extension>.<label>` item, given for the node)."""

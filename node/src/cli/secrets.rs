@@ -21,6 +21,9 @@ pub struct AddArgs {
     pub name: String,
     /// Left out, it's asked for (not shown) or read from a pipe
     pub value: Option<String>,
+    /// A whole file instead of a value, kept as the file it is (a client's sign-in, say)
+    #[arg(long, conflicts_with = "value")]
+    pub file: Option<std::path::PathBuf>,
     /// An agent that may use it (again for more)
     #[arg(long, value_name = "@HANDLE")]
     pub access: Vec<String>,
@@ -40,10 +43,12 @@ pub struct AddArgs {
 /// in `--thread` if there's one.
 pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     let said = super::slash::secrets_add(&a.name, a.thread.as_deref())?;
-    let value = value(a.value)?;
-    if value.is_empty() {
-        bail!("pointman secrets add: no value, so nothing stored");
-    }
+    let value = if a.file.is_some() { Zeroizing::new(String::new()) } else { value(a.value)? };
+    let payload = match &a.file {
+        Some(f) => Zeroizing::new(pointman_vault::read(f, &[], &crate::config::home()).map_err(|e| anyhow!("{e}"))?.0),
+        None if value.is_empty() => bail!("pointman secrets add: no value, so nothing stored"),
+        None => env_payload(&a.name, &value)?,
+    };
     // core runs a card's /secrets add only when the card names it (`Run /secrets …`)
     let card = Card::new(format!("Run /secrets add {}: a new version of it, its value sealed here", a.name), 3)
         .route("POST", "/v1/workspaces/{ws}/secrets/{secret}/versions")
@@ -54,7 +59,8 @@ pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     let core = &core;
     let ws = api::workspace(core)?;
     let access: Vec<&str> = a.access.iter().map(|h| h.trim_start_matches('@')).collect();
-    println!("{}", store(core, &ws, &a.name, value, &access, a.note.as_deref())?);
+    drop(value);
+    println!("{}", store(core, &ws, &a.name, payload, &access, a.note.as_deref())?);
     let answer = super::slash::send(core, &said.text, said.thread.as_deref())
         .map_err(|e| anyhow!("it's stored, but `{}` wasn't taken: {e:#}", said.text))?;
     if said.thread.is_some() {
@@ -64,12 +70,12 @@ pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
 }
 
 /// `add`'s work, which `mcp-servers import` does too: a new version of `name` in workspace `ws`
-/// (CreateSecretVersion), sealed here (SealSecretVersion), and the line that says so (never the value).
+/// (CreateSecretVersion), its payload sealed here (SealSecretVersion), and the line that says so (never the value).
 pub fn store(
     core: &Core,
     ws: &str,
     name: &str,
-    value: Zeroizing<String>,
+    payload: Zeroizing<Vec<u8>>,
     access: &[&str],
     note: Option<&str>,
 ) -> Result<String> {
@@ -84,9 +90,6 @@ pub fn store(
     let Some(number) = id.rsplit('_').next().and_then(|n| n.parse::<i64>().ok()) else {
         bail!("core's answer has no version id to seal to ({id:?})")
     };
-    // the apps' payload: one variable, as a .env line holds it
-    let payload = env_payload(name, &value)?;
-    drop(value);
     let (mut seals, mut machines) = (vec![], vec![]);
     for t in made["sealTo"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let machine = t["machine"]["name"].as_str().unwrap_or_default();
@@ -126,7 +129,7 @@ fn value(given: Option<String>) -> Result<Zeroizing<String>> {
 }
 
 /// `{"kind":"env","vars":{NAME:value}}`, written straight into memory that's wiped when dropped.
-fn env_payload(name: &str, value: &str) -> Result<Zeroizing<Vec<u8>>> {
+pub fn env_payload(name: &str, value: &str) -> Result<Zeroizing<Vec<u8>>> {
     let mut out = Zeroizing::new(Vec::with_capacity(32 + 6 * (name.len() + value.len())));
     out.extend_from_slice(br#"{"kind":"env","vars":{"#);
     serde_json::to_writer(&mut *out, name)?;

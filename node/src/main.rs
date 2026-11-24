@@ -27,6 +27,7 @@ mod clients;
 mod clientmanifest;
 mod clientstream;
 mod clientspec;
+mod signin_share; // AGC-93: a client's sign-in, shared by every machine it's on, through the vault
 mod compat; // MB-359: what differs between Unix and Windows
 mod config;
 mod codex;

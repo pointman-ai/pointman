@@ -280,6 +280,12 @@ pub trait ClientSpec: Sync {
     /// How a person signs it in, and how health asks whether it is.
     fn sign_in(&self) -> SignIn;
 
+    /// The machine's sign-in files it shares with its other machines through the vault (AGC-93), by their path in the
+    /// home, and the JSON field whose change is a new sign-in: none for one that keeps its sign-in elsewhere.
+    fn shared_sign_in(&self) -> Option<(&[String], Option<&str>)> {
+        None
+    }
+
     /// What a run never takes from the node's own environment: its vendor's API keys (runs are on the client's own
     /// login), and what the node gives each agent's runs itself.
     fn not_inherited(&self) -> &'static [&'static str] {
