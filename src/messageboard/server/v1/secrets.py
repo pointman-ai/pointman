@@ -732,6 +732,17 @@ def node_store_signin(body: NodeClientSignIn, p=Depends(node), c: sqlite3.Connec
                       seal_to=[SealTarget(machine=m, key=k) for m, k in sorted(keys.items())])
 
 
+def _signin_info(c: sqlite3.Connection, item: str) -> dict:
+    """What a sign-in item holds: its client's file, named as in its manifest (the node seals the whole file)."""
+    client, _, n = item.partition(".signin")
+    it = vault.item(c, item)
+    entry = extension_releases.catalogue(c, workspace_id=it["workspace_id"] if it else None).get(client)
+    sign_in = entry.manifest.client.sign_in if entry and entry.manifest.client else None
+    files = sign_in.files if sign_in else []
+    i = int(n[1:]) if n else 0
+    return {"kind": "file", "name": files[i].rsplit("/", 1)[-1] if i < len(files) else item}
+
+
 @router.put("/node/signins/{secret}/seals", include_in_schema=False)
 def node_store_signin_seals(secret: str, body: Seals, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
     """The sealed copies of a client's sign-in version, from the node that stored it: kept, and it goes live. Once."""
@@ -743,7 +754,7 @@ def node_store_signin_seals(secret: str, body: Seals, p=Depends(node), c: sqlite
         raise ApiError(409, "conflict", "it's sealed already")
     try:
         with core_db.transaction(c):
-            vault.ready(c, v["id"], {x.machine: x.sealed for x in body.seals}, {"kind": "value", "name": v["item"]})
+            vault.ready(c, v["id"], {x.machine: x.sealed for x in body.seals}, _signin_info(c, v["item"]))
             vault.log(c, "stored", secret=vault.get(c, v["id"]), member_id=v["shared_by"], machine=machine,
                       detail=f"{machine}'s sign-in, sealed by its node")
     except board.BoardError as e:

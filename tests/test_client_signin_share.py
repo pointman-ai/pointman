@@ -49,6 +49,9 @@ def test_a_sign_in_found_on_one_machine_is_sealed_for_every_machine_the_client_i
     assert r.status_code == 200, r.text
     sid = int(made["id"].split("_")[1])
     assert vault.holders(conn, sid) == ["nixos", "studio"]
+    # it holds a file, the client's, so `use_secret` hands it over as one rather than as a variable
+    info = db.loads(conn.execute("SELECT info FROM secrets WHERE id = ?", (sid,)).fetchone()[0])
+    assert info == {"kind": "file", "name": "antigravity-oauth-token"}
     assert c.put(f"/v1/node/signins/{made['id']}/seals", json=seals, headers=mac).status_code == 409    # once
     # the machine owner's item, stored by the node, in the audit and the item's log
     it = conn.execute("SELECT i.created_by, m.handle FROM vault_items i JOIN members m ON m.id = i.created_by "
