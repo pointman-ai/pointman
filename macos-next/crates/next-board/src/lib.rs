@@ -2832,17 +2832,16 @@ impl FixtureBoard {
         id
     }
 
-    /// A permission prompt in `root`'s side thread in `thread`, as `add_permission_question`'s in the thread (VEL-177).
-    /// Its post's id.
-    pub fn add_side_permission(&mut self, thread: &str, root: &str, who: &str, text: &str, options: &[&str]) -> String {
+    /// A permission card in `root`'s side thread in `thread` (VEL-177): `who` asks for `rule`, open, Approve and Not now
+    /// on it. Its post's id.
+    pub fn add_side_permission(&mut self, thread: &str, root: &str, who: &str, rule: &str) -> String {
         self.next_post += 1;
         let id = format!("post_{}", self.next_post);
-        let opts: Vec<Value> = options.iter().enumerate().map(|(i, o)| json!({"key": (i + 1).to_string(), "label": o})).collect();
         let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
             "createdAt": "2026-11-24T01:30:00Z", "sideOf": {"id": root}, "blocks": [
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
-                    "question": {"text": text, "options": opts, "id": format!("q_{}", self.next_post), "kind": "KIND_PERMISSION",
-                        "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": format!("{who}-pane")}}}]}));
+                    "permission": {"id": format!("perm_{}", self.next_post), "rule": rule, "list": "permissions.allow",
+                        "machine": {"id": "machine_1", "name": "mac-m4"}, "file": "~/.claude/settings.json", "why": "to build"}}}]}));
         self.side_reply(thread, root, post);
         self.changes += 1;
         id

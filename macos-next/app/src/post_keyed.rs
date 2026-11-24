@@ -376,7 +376,7 @@ mod tests {
             let mut b = f.borrow_mut();
             b.add_side(t, d, 1, "james", |_| "Grafana: pointman://secret/GRAFANA_API_KEY".into());
             ids.0 = b.side_posts(t, d).last().unwrap().id.clone();
-            ids.1 = b.add_side_permission(t, d, "loupe", "Bash command\n ls\n Do you want to proceed?", &["Yes", "No"]);
+            ids.1 = b.add_side_permission(t, d, "loupe", "Bash(cargo build:*)");
         });
         let (secret, permission) = ids;
         assert_eq!(picked(&root, cx), Some(permission.clone()), "on the prompt, the newest");
