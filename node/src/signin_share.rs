@@ -53,11 +53,13 @@ pub fn key_of(text: &str, key: Option<&str>) -> String {
 
 /// `local`: this machine's sign-in's hash, if it has the file; `vault`: the newest version and its sign-in's hash;
 /// `seen`: what this machine last stored or wrote. A sign-in changed on both sides goes with this machine's: the
-/// person signing in here is the latest thing to happen to it.
+/// person signing in here is the latest thing to happen to it. One the vault no longer has (revoked) is stored again
+/// only once it's a new sign-in, and core refuses even that while its owner's revoke stands.
 pub fn decide(local: Option<&str>, vault: Option<(i64, &str)>, seen: Option<&Seen>) -> Option<Step> {
     match (local, vault) {
         (None, None) => None,
-        (Some(_), None) => Some(Step::Store),
+        // gone from the vault with the sign-in this machine last saw there: revoked, and the no holds here too
+        (Some(l), None) => (seen.is_none_or(|s| s.key != l)).then_some(Step::Store),
         (None, Some(_)) => Some(Step::Write),
         (Some(l), Some((v, k))) if l == k => {
             (seen.map(|s| (s.version, s.key.as_str())) != Some((v, k))).then_some(Step::Note)
@@ -181,8 +183,7 @@ async fn sync_one(
     let (status, got) = core(stream, "GET", &format!("/v1/node/vault/{name}"), q, None).await?;
     let there = match status {
         200 => {
-            let secret = got.get("secret").and_then(Value::as_str).unwrap_or("");
-            let id: i64 = secret.rsplit('_').next().and_then(|n| n.parse().ok()).ok_or("core gave no secret id")?;
+            let id = got.get("secret").and_then(Value::as_i64).ok_or("core gave no secret id")?;
             let sealed = got.get("sealed").and_then(Value::as_str).ok_or("core gave no seal")?;
             let bytes = pointman_vault::unseal(sealed, &mk, id).map_err(|e| format!("opening it: {e}"))?;
             let text = String::from_utf8(bytes).map_err(|_| "it isn't text".to_string())?;
@@ -279,6 +280,9 @@ mod tests {
         assert_eq!(decide(Some("c"), Some((2, "b")), seen(1, "a").as_ref()), Some(Step::Store));
         // a machine that never looked, with another sign-in than the vault's: its own
         assert_eq!(decide(Some("c"), Some((2, "b")), None), Some(Step::Store));
+        // revoked (gone from the vault) with the sign-in last seen there: left alone; a new sign-in goes to core
+        assert_eq!(decide(Some("a"), None, seen(1, "a").as_ref()), None);
+        assert_eq!(decide(Some("c"), None, seen(1, "a").as_ref()), Some(Step::Store));
     }
 
     #[test]
@@ -294,6 +298,87 @@ mod tests {
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1); // no temp file left
         assert_eq!(item("antigravity", 0), "antigravity.signin");
         assert_eq!(item("antigravity", 1), "antigravity.signin.1");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Core's stand-in: answers each call the node makes with the next of `answers` (its method and path checked).
+    /// The bodies it was sent.
+    async fn core_says(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+        stream: &Stream,
+        answers: Vec<(&str, &str, u16, Value)>,
+    ) -> Vec<Value> {
+        let mut sent = vec![];
+        for (method, path, status, body) in answers {
+            let wait = std::time::Duration::from_secs(2);
+            let raw = tokio::time::timeout(wait, rx.recv()).await.expect("a call to core").unwrap();
+            let f = Stream::today_for_test(&raw);
+            assert_eq!((f["method"].as_str().unwrap(), f["path"].as_str().unwrap()), (method, path));
+            assert!(stream.answer_for_test(f["id"].as_u64().unwrap(), status, &body));
+            sent.push(f["body"].clone());
+        }
+        sent
+    }
+
+    /// A wake's sign-in sync, through core: this machine's first sign-in goes up, sealed; another machine's newer one
+    /// comes down (core's `secret` is a number); a client core hasn't here does nothing; and once its owner revokes it
+    /// (gone from the vault, the same sign-in still here), nothing goes up again.
+    #[tokio::test]
+    async fn a_wake_stores_a_new_sign_in_takes_a_newer_one_and_keeps_to_a_revoke() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pm-signin-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (home, state) = (dir.join("home"), dir.join("state"));
+        let stream = Stream::with_wait(std::time::Duration::from_millis(50), Default::default());
+        let mut rx = stream.connect_for_test();
+        let vault = Vault::new(dir.join("k"), "studio".into(), dir.clone());
+        let mk = vault.key().unwrap();
+        let file = ".gemini/antigravity-cli/antigravity-oauth-token";
+        let (path, files, key) = (home.join(file), vec![file.to_string()], Some("token.refresh_token"));
+        let get = "/v1/node/vault/antigravity.signin";
+        macro_rules! wake {
+            () => {
+                sync(&stream, &vault, "studio", &home, &state, "antigravity", &files, key)
+            };
+        }
+        let seen = || load(&state, "antigravity.signin");
+
+        // 404, signed in here: stored, and sealed to each machine core names
+        replace(&path, AGY).unwrap();
+        let made = json!({"id": "sec_5", "item": "antigravity.signin", "version": 1,
+                          "seal_to": [{"machine": "studio", "key": mk.public_key()}]});
+        let calls = vec![
+            ("GET", get, 404, json!({"detail": "none"})),
+            ("POST", "/v1/node/signins", 201, made),
+            ("PUT", "/v1/node/signins/sec_5/seals", 200, json!({"item": "antigravity.signin", "version": 1})),
+        ];
+        let ((), sent) = tokio::join!(wake!(), core_says(&mut rx, &stream, calls));
+        assert_eq!(sent[1], json!({"machine": "studio", "client": "antigravity", "file": 0}));
+        let sealed = sent[2]["seals"][0]["sealed"].as_str().unwrap();
+        assert_eq!(sent[2]["seals"][0]["machine"], "studio");
+        assert_eq!(pointman_vault::unseal(sealed, &mk, 5).unwrap(), AGY.as_bytes());
+        assert_eq!(seen(), Some(Seen { version: 1, key: key_of(AGY, key) }));
+        assert!(rx.try_recv().is_err());
+
+        // 200, signed in again on another machine: written here, owner-only
+        let newer = AGY.replace("r1", "r2");
+        let sealed = pointman_vault::seal(newer.as_bytes(), &mk.public_key(), 17, false).unwrap();
+        let there = json!({"name": "antigravity.signin", "secret": 17, "version": 2, "sealed": sealed});
+        let ((), _) = tokio::join!(wake!(), core_says(&mut rx, &stream, vec![("GET", get, 200, there)]));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(seen(), Some(Seen { version: 2, key: key_of(&newer, key) }));
+        assert!(rx.try_recv().is_err());
+
+        // 403, core hasn't the client here: nothing
+        let ((), _) = tokio::join!(wake!(), core_says(&mut rx, &stream, vec![("GET", get, 403, json!({}))]));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        assert!(rx.try_recv().is_err());
+
+        // revoked: 404 with the sign-in last seen still here, so nothing goes up
+        let ((), _) = tokio::join!(wake!(), core_says(&mut rx, &stream, vec![("GET", get, 404, json!({}))]));
+        assert!(rx.try_recv().is_err(), "a revoked sign-in isn't stored again");
+        assert_eq!(seen(), Some(Seen { version: 2, key: key_of(&newer, key) }));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
