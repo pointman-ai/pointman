@@ -4245,6 +4245,48 @@ fn g_pinned_posts(cx: &mut TestAppContext) {
     assert_eq!((first.as_deref(), picked.as_deref()), (Some("post_37436"), Some("post_37436")), "gone from the list, the next one selected");
 }
 
+/// VEL-177: a key goes to the view that has the focus. With a pin's side thread open inside its thread's panel (and so
+/// still holding the keys there), Pinned given the keys back takes ⌫ itself: the pin is unpinned, and the side thread's
+/// selected post, your own, is neither deleted nor asked about. Before, the side thread's posts took ⌫ as Delete.
+#[gpui::test]
+fn g_pinned_backspace_not_the_side_threads(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 1, "james", |_| "My reply.".into());
+    let pinned = |s: &mut harness::Smoke, post: &str| s.read(|r| r.board.borrow().pinned(post));
+
+    // the side thread's root pinned with it (⌥⇧P), then Pinned's ↩: its side thread inside the thread's panel, with the
+    // keys, on its newest reply (yours)
+    s.press("opt+cmd+up g>g");
+    s.press("opt+shift+p");
+    assert_eq!(pinned(&mut s, "post_70001"), Some(true));
+    s.with_window(|r, window, cx| r.open_side_panel(pointman_next::sidebar::SidePanel::Pinned, window, cx));
+    s.draw();
+    let panel = s.read(|r| {
+        r.panels.held.values().find_map(|p| match p {
+            Panel::Pinned(v) => Some(v.clone()),
+            _ => None,
+        })
+    });
+    let panel = panel.expect("a Pinned panel");
+    s.cx.update(|window, cx| panel.update(cx, |v, cx| v.take_keys(window, cx)));
+    s.press("enter");
+    s.draw();
+    let side = s.read(|r| r.keyed_side().map(|(_, x)| x.posts.clone())).expect("the side thread has the keys");
+    let reply = s.cx.read_entity(&side, |v, _| v.selected().map(|i| v.posts()[i].clone())).expect("its reply selected");
+    assert!(s.read(|r| r.board.borrow().is_mine(&reply)), "the selected reply is yours, so Delete would ask");
+
+    // Pinned given the keys back: ⌫ is its Unpin, not the side thread's Delete
+    s.cx.update(|window, cx| panel.update(cx, |v, cx| v.take_keys(window, cx)));
+    s.press("backspace");
+    assert_eq!(pinned(&mut s, "post_70001"), None, "unpinned");
+    assert!(!s.cx.has_pending_prompt(), "no \"Delete this post?\"");
+    let on_board = s.read(|r| r.board.borrow().side_posts("thr_30003", "post_70001").iter().any(|p| p.id == reply.id));
+    assert!(on_board, "the side thread's reply is still on the board");
+    let shown = s.cx.read_entity(&side, |v, _| v.posts().iter().any(|p| p.id == reply.id));
+    assert!(shown, "and still in the side thread");
+}
+
 /// replies (F; main.swift:3494): F on a post follows its side thread at once (CreateFollow {post}) and says so; its
 /// side thread's header says Following; F there stops (DeleteFollow), the header's Follow follows again, and one core
 /// turns down goes back at the next poll, saying why. The rest of replies passes as g_replies_side_threads.
