@@ -422,24 +422,33 @@ mod tests {
         draw(cx);
     }
 
-    /// The ring painted round `sel`'s element, 3px out as `ring::mark` draws it, on the frame the key drew or the one after
-    /// (a new post's rows are painted a frame after they're measured). With the posts a cached view (as in the app),
-    /// gpui records a selector's bounds only on a frame that paints it, and the ring has never been there before: found,
-    /// the cached posts were painted again with the ring moved, as James sees it.
-    fn ring_painted_on(cx: &mut VisualTestContext, sel: &str) -> bool {
+    /// The ring painted round `sel`'s element as `ring::mark` draws it (3px out from inside its border: 2px from a
+    /// button's 1px border, 3px from Other…, which has none), on the frame the key drew or the one after (a new post's rows
+    /// are painted a frame after they're measured). With the posts a cached view (as in the app), gpui records a
+    /// selector's bounds only on a frame that paints it, and the ring has never been there before: found, the cached
+    /// posts were painted again with the ring moved, as James sees it. Err: where the ring and the element were.
+    fn ring_painted_on(cx: &mut VisualTestContext, sel: &str) -> Result<(), String> {
         let sel: &'static str = Box::leak(sel.to_string().into_boxed_str());
-        let around = |cx: &mut VisualTestContext| match (cx.debug_bounds("post-ring"), cx.debug_bounds(sel)) {
-            (Some(r), Some(b)) => {
-                let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
-                near(r.origin.x, b.origin.x - gpui::px(3.)) && near(r.origin.y, b.origin.y - gpui::px(3.)) && near(r.size.width, b.size.width + gpui::px(6.)) && near(r.size.height, b.size.height + gpui::px(6.))
-            }
-            _ => false,
+        let around = |cx: &mut VisualTestContext| {
+            let (r, b) = (cx.debug_bounds("post-ring"), cx.debug_bounds(sel));
+            let ok = match (r, b) {
+                (Some(r), Some(b)) => {
+                    let out = |x: gpui::Pixels| (1.0..=4.0).contains(&f32::from(x));
+                    out(b.origin.x - r.origin.x)
+                        && out(b.origin.y - r.origin.y)
+                        && out(r.origin.x + r.size.width - b.origin.x - b.size.width)
+                        && out(r.origin.y + r.size.height - b.origin.y - b.size.height)
+                }
+                _ => false,
+            };
+            if ok { Ok(()) } else { Err(format!("ring {r:?}, {sel} {b:?}")) }
         };
-        if around(cx) {
-            return true;
+        let first = around(cx);
+        if first.is_ok() {
+            return first;
         }
         cx.update(|window, cx| window.draw(cx).clear());
-        around(cx)
+        around(cx).map_err(|e| format!("{} / then {e}", first.unwrap_err()))
     }
 
     fn open_permission(fixture: &Fixture, thread: &str, side: Option<&str>, post: &str) -> bool {
@@ -488,10 +497,14 @@ mod tests {
         select_here(&root, cx, &fixture, &thread, &ask);
         assert!(key(&root, cx, "h"));
         assert!(status(&root, cx).starts_with("Other…"), "h: Other…, its last: {}", status(&root, cx));
-        assert!(ring_painted_on(cx, &format!("decision-other {ask}-b1")), "h: the ring painted round Other…, the posts' cache on");
+        if let Err(e) = ring_painted_on(cx, &format!("decision-other {ask}-b1")) {
+            panic!("h: the ring painted round Other…, the posts' cache on: {e}");
+        }
         assert!(key(&root, cx, "h"));
         assert!(status(&root, cx).starts_with("Option 2: No, "), "{}", status(&root, cx));
-        assert!(ring_painted_on(cx, &format!("ask-button {ask}-b1-o1")), "h again: the ring painted round option 2, moved from Other…");
+        if let Err(e) = ring_painted_on(cx, &format!("ask-button {ask}-b1-o1")) {
+            panic!("h again: the ring painted round option 2, moved from Other…: {e}");
+        }
         let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts");
         assert_eq!(view.read_with(cx, |v, _| v.picked()), Some((ask.clone(), 2)), "the ringed option is the pick");
         // read from two frames that agree, as decision_jumps' click_option does: the posts are a cached view, and gpui
