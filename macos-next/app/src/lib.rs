@@ -110,6 +110,8 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "profile-me" => PROFILE_ME,
         // VEL-154: Settings on Agents, Add MCP Server's form with an Authorization header and the question ⌫ on it asks
         "settings-mcp-header" => SETTINGS_MCP_HEADER,
+        // VEL-179: the sidebar with the keys, J pressed from its first row to its last: the sidebar scrolled to keep it in view
+        "sidebar-end" => SIDEBAR_END,
         _ => return None,
     })
 }
@@ -132,6 +134,8 @@ const SETTINGS_AWAKE: &str = "settings.open.awake_time";
 const SETTINGS_TERMINALS: &str = "settings.open.terminals";
 /// VEL-154: `settings-mcp-header`
 const SETTINGS_MCP_HEADER: &str = "settings.open.mcp_header";
+/// VEL-179: `sidebar-end`
+const SIDEBAR_END: &str = "sidebar.end.staged";
 /// VEL-105: `profile-agent`, `profile-agent-edit`, `profile-me`
 const PROFILE_AGENT: &str = "profile.agent.staged";
 const PROFILE_AGENT_EDIT: &str = "profile.agent_edit.staged";
@@ -178,6 +182,19 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         let done = root.run("settings.open", window, cx);
         cx.notify();
         return done;
+    }
+    if action == SIDEBAR_END {
+        root.area = root::Area::Sidebar;
+        root.run("sidebar.first", window, cx);
+        loop {
+            let was = root.cursor;
+            root.run("sidebar.next", window, cx);
+            if root.cursor == was {
+                break;
+            }
+        }
+        cx.notify();
+        return true;
     }
     if action == NEEDS_YOU_CARD {
         return root.pick_first_card(window, cx);
@@ -300,6 +317,17 @@ mod open_tests {
             assert_eq!(super::opens_at_launch(Some(v)), None, "{v:?}");
         }
         assert_eq!(super::opens_at_launch(Some(" jump ")), Some("go.jump"), "spaces around it are fine");
+    }
+
+    /// VEL-179: "sidebar-end" leaves the sidebar with the keys on its last row, J pressed from its first, for a still of
+    /// the sidebar scrolled to keep that row in view
+    #[gpui::test]
+    fn sidebar_end_has_the_keys_on_the_sidebars_last_row(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "sidebar-end");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.cursor, crate::sidebar::last(&r.rows), "the last row");
+            assert_eq!(r.area, crate::root::Area::Sidebar, "the sidebar has the keys");
+        });
     }
 
     /// Jump To is the ⌘K bar's (VEL-75 b): "jump" puts the keys in it, with nothing over the window

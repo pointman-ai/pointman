@@ -291,6 +291,27 @@ pub fn last(rows: &[Row]) -> usize {
     rows.iter().rposition(Row::selectable).unwrap_or(0)
 }
 
+/// The sidebar's new scroll offset that shows a row, or None while it shows whole already (VEL-179: J past the
+/// bottom left the selection out of sight). As Finder and Mail keep the selection in view: the least scroll that shows
+/// it, with the row past it as context (`context`: the top of the row above it and the bottom of the row below, or its
+/// own at the ends). All in the view's own unscrolled points: `view` its top and bottom, `row` the row's, `offset`
+/// the scroll now (0 at the top, more negative further down), `max` how far it can scroll. A view too short for the
+/// row and its context shows the row's top.
+pub fn reveal(view: (f32, f32), row: (f32, f32), context: (f32, f32), offset: f32, max: f32) -> Option<f32> {
+    let (top, bottom) = view;
+    if row.0 + offset >= top && row.1 + offset <= bottom {
+        return None;
+    }
+    let y = if context.1 - context.0 > bottom - top {
+        top - row.0
+    } else if row.0 + offset < top {
+        top - context.0
+    } else {
+        bottom - context.1
+    };
+    Some(y.clamp(-max.max(0.), 0.))
+}
+
 /// The channels in the sidebar's order (your groups first), for ⌘1–9 and next/previous channel.
 pub fn channel_order(rows: &[Row]) -> Vec<String> {
     rows.iter()
@@ -439,6 +460,26 @@ mod tests {
         assert_eq!(step(&r, 0, -1), 0);
         assert_eq!(step(&r, last(&r), 1), last(&r));
         assert_eq!(first(&r), 0);
+    }
+
+    /// VEL-179: rows of 32 in a view from 100 to 300, so rows 0–5 (0..192) show at the top: a row in view doesn't scroll,
+    /// one past the bottom scrolls just enough to show it and the row below it, one past the top just enough for it and
+    /// the row above, never past the ends; a view shorter than a row and its context shows the row's top.
+    #[test]
+    fn revealing_a_row_scrolls_the_least_with_a_row_of_context() {
+        let row = |i: f32| (100. + 32. * i, 132. + 32. * i);
+        let ctx = |i: f32| (row(i - 1.).0, row(i + 1.).1);
+        let max = 32. * 20. - 200.;
+        assert_eq!(reveal((100., 300.), row(5.), ctx(5.), 0., max), None, "in view");
+        assert_eq!(reveal((100., 300.), row(0.), (row(0.).0, row(1.).1), 0., max), None, "the first, at the top");
+        // row 6 (292..324) is cut by the bottom: show it and row 7 (to 356)
+        assert_eq!(reveal((100., 300.), row(6.), ctx(6.), 0., max), Some(-56.));
+        // scrolled down by 320, row 9 (388..420, shown at 68..100) is above the view: show it and row 8 (from 356)
+        assert_eq!(reveal((100., 300.), row(9.), ctx(9.), -320., max), Some(-256.));
+        // the last row and nothing below it: the end of the list, not past it
+        assert_eq!(reveal((100., 300.), row(19.), (row(18.).0, row(19.).1), 0., max), Some(-440.));
+        assert_eq!(reveal((100., 300.), row(10.), ctx(10.), 0., 10.), Some(-10.), "clamped to how far it scrolls");
+        assert_eq!(reveal((100., 150.), row(6.), ctx(6.), 0., max), Some(-192.), "too short: the row's top");
     }
 
     /// A DM's row is who it's with, by the board's name for them (SidebarChannelRow), so its face has their initials;
