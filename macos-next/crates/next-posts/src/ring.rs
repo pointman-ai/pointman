@@ -215,7 +215,8 @@ pub fn is_ringed(ctx: &PostCtx, post: &str, item: &str) -> bool {
 /// The ring round a face, a chip or a file: over its edge, taking no room, with the ringed node's bounds. Its parent is
 /// `relative`.
 pub fn mark(ctx: &PostCtx, p: &Palette, round: bool) -> impl IntoElement + use<> {
-    let d = div().absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).border_2().border_color(p.accent);
+    // `post-ring`: where it's painted, for tests (one ring at a time)
+    let d = div().debug_selector(|| "post-ring".to_string()).absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).border_2().border_color(p.accent);
     if round { d.rounded_full() } else { d.rounded(rems(0.6)) }.child(track(&ctx.rects, A_RING))
 }
 

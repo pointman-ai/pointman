@@ -422,6 +422,26 @@ mod tests {
         draw(cx);
     }
 
+    /// The ring painted round `sel`'s element, 3px out as `ring::mark` draws it, on the frame the key drew or the one after
+    /// (a new post's rows are painted a frame after they're measured). With the posts a cached view (as in the app),
+    /// gpui records a selector's bounds only on a frame that paints it, and the ring has never been there before: found,
+    /// the cached posts were painted again with the ring moved, as James sees it.
+    fn ring_painted_on(cx: &mut VisualTestContext, sel: &str) -> bool {
+        let sel: &'static str = Box::leak(sel.to_string().into_boxed_str());
+        let around = |cx: &mut VisualTestContext| match (cx.debug_bounds("post-ring"), cx.debug_bounds(sel)) {
+            (Some(r), Some(b)) => {
+                let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+                near(r.origin.x, b.origin.x - gpui::px(3.)) && near(r.origin.y, b.origin.y - gpui::px(3.)) && near(r.size.width, b.size.width + gpui::px(6.)) && near(r.size.height, b.size.height + gpui::px(6.))
+            }
+            _ => false,
+        };
+        if around(cx) {
+            return true;
+        }
+        cx.update(|window, cx| window.draw(cx).clear());
+        around(cx)
+    }
+
     fn open_permission(fixture: &Fixture, thread: &str, side: Option<&str>, post: &str) -> bool {
         let b = fixture.borrow();
         let posts = match side {
@@ -468,11 +488,22 @@ mod tests {
         select_here(&root, cx, &fixture, &thread, &ask);
         assert!(key(&root, cx, "h"));
         assert!(status(&root, cx).starts_with("Other…"), "h: Other…, its last: {}", status(&root, cx));
+        assert!(ring_painted_on(cx, &format!("decision-other {ask}-b1")), "h: the ring painted round Other…, the posts' cache on");
         assert!(key(&root, cx, "h"));
         assert!(status(&root, cx).starts_with("Option 2: No, "), "{}", status(&root, cx));
+        assert!(ring_painted_on(cx, &format!("ask-button {ask}-b1-o1")), "h again: the ring painted round option 2, moved from Other…");
         let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts");
         assert_eq!(view.read_with(cx, |v, _| v.picked()), Some((ask.clone(), 2)), "the ringed option is the pick");
-        let drawn = cx.debug_bounds(Box::leak(format!("ask-button {ask}-b1-o1").into_boxed_str()));
+        // read from two frames that agree, as decision_jumps' click_option does: the posts are a cached view, and gpui
+        // records a selector's bounds only on a frame that paints it, so one frame's read can be a frame that reused them
+        let sel: &'static str = Box::leak(format!("ask-button {ask}-b1-o1").into_boxed_str());
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            seen.push(cx.debug_bounds(sel));
+        }
+        assert_eq!(seen[0], seen[1], "option 2 drawn in the same place on two frames");
+        let drawn = seen[1];
         let viewport = view.read_with(cx, |v, _| v.list_viewport());
         assert!(drawn.is_some_and(|b| viewport.intersects(&b)), "option 2 drawn in the posts: {drawn:?}, posts at {viewport:?}");
         assert!(key(&root, cx, "enter"));
