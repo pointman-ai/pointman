@@ -321,6 +321,9 @@ mod tests {
         cx.simulate_prompt_answer("Delete");
         draw(cx);
         assert!(!fixture.borrow().side_posts(&thread, &ids[0]).iter().any(|p| p.id == reply), "deleted");
+        // the app looks at the board twice a second (main.rs), and the side thread shows what it holds then
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
         assert!(key(&root, cx, "shift-g"), "G: the newest reply left");
         assert_eq!(picked(&root, cx).as_ref(), Some(&ids[1]));
         assert!(key(&root, cx, "q"));
@@ -379,17 +382,22 @@ mod tests {
         let (root, cx, fixture, thread, posts) = side(cx, |f, t, d| {
             let mut b = f.borrow_mut();
             b.add_side(t, d, 1, "james", |_| "Grafana: pointman://secret/GRAFANA_API_KEY".into());
-            ids.0 = b.side_posts(t, d).last().unwrap().id.clone();
+            // by its words: it's made at the same minute as the first reply, so it needn't be the last
+            ids.0 = b.side_posts(t, d).iter().find(|p| next_board::post_text(p).contains("secret/")).unwrap().id.clone();
             ids.1 = b.add_side_permission(t, d, "loupe", "Bash(cargo build:*)");
         });
         let (secret, permission) = ids;
         assert_eq!(picked(&root, cx), Some(permission.clone()), "on the prompt, the newest");
+        let at = |id: &str| posts.iter().position(|p| p == id).expect("in the side thread");
+        let ups = at(&permission) - at(&secret);
         let open = |f: &Fixture| f.borrow().side_posts(&thread, &posts[0]).iter().find(|p| p.id == permission).and_then(|p| next_board::posts::open_permission(p).map(|_| ())).is_some();
         assert!(open(&fixture));
         assert!(key(&root, cx, "a"));
         assert!(!open(&fixture), "A: approved");
-        assert!(key(&root, cx, "k"));
-        assert_eq!(picked(&root, cx), Some(secret.clone()));
+        for _ in 0..ups {
+            assert!(key(&root, cx, "k"));
+        }
+        assert_eq!(picked(&root, cx), Some(secret.clone()), "k: up to the reply with the secret");
         assert!(key(&root, cx, "v"));
         assert!(matches!(fixture.borrow().secret_chip(&secret, "GRAFANA_API_KEY").phase, next_board::secrets::Phase::Shown { .. }), "V: shown");
     }
