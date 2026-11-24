@@ -1,6 +1,9 @@
 //! h and l on a selected post (the Mac's PostItems, MB-682): its items one at a time, ringed. Its author's face (where
 //! its row draws one), its chips (its tasks, then the pages it links), its files, then the links and @names in its words
-//! in the order written; each thing once. ↩ opens the ringed one as a click does, Esc lets it go (`ThreadView::ring_*`).
+//! in the order written; each thing once; then its card's buttons, as the card draws them (VEL-178: James, thread 1018
+//! [75334], "like they're part of the message"): an open decision's options and Other…, a permission's Approve and Not
+//! now, a question's options, while they wait on you. ↩ opens the ringed one as a click does, Esc lets it go
+//! (`ThreadView::ring_*`). A decision's number keys ring its option too (decide_keys.rs): one ring, not two.
 //!
 //! The ringed one has a ring drawn round it (`mark`, or `text::rich` for words) and a node of its own in the tree,
 //! `A_RING`, under its post's, saying what VoiceOver says of it on the Mac: "Task PFE-12, In progress: Ship the relay,
@@ -29,6 +32,53 @@ pub enum Kind {
     /// (tiles.rs `more_key`)
     More(String),
     Words,
+    /// a card's button (VEL-178): ↩ presses it as a click does
+    Button,
+}
+
+/// A card's button's item id: a decision's or a question's option `n` (from 1), its Other…, a permission's Approve or
+/// Not now.
+pub fn option_id(n: i32) -> String {
+    format!("button o{n}")
+}
+pub const OTHER_ID: &str = "button other";
+pub const APPROVE_ID: &str = "button approve";
+pub const DECLINE_ID: &str = "button decline";
+
+/// The buttons `post`'s card draws, while they work (open, and it waits on you), in the order drawn.
+fn buttons(post: &Post, ctx: &PostCtx) -> Vec<Item> {
+    use next_board::pb::__buffa::oneof::ask::Kind as A;
+    let mut out = vec![];
+    for b in &post.blocks {
+        let Some(Family::Ask(a)) = &b.family else { continue };
+        if a.state.to_i32() != 1 || !crate::blocks::decides_me(&a.decides, ctx) {
+            continue;
+        }
+        let id = post.id.clone();
+        let button = |item: String, label: String, opens: PostEvent| Item { id: item, kind: Kind::Button, opens, label };
+        match &a.kind {
+            Some(A::Choice(c)) => {
+                for (i, o) in c.options.iter().enumerate() {
+                    let n = i as i32 + 1;
+                    out.push(button(option_id(n), format!("Option {n}: {o}"), PostEvent::Answer { post: id.clone(), option: n }));
+                }
+                out.push(button(OTHER_ID.into(), "Other…: answer in your own words".into(), PostEvent::Other { post: id.clone() }));
+            }
+            // no key to sign with: the card says where to approve it instead, and draws no buttons
+            Some(A::Permission(_)) if ctx.board.borrow().signs() => {
+                out.push(button(APPROVE_ID.into(), "Approve".into(), PostEvent::Decide { post: id.clone(), approve: true }));
+                out.push(button(DECLINE_ID.into(), "Not now".into(), PostEvent::Decide { post: id.clone(), approve: false }));
+            }
+            Some(A::Question(q)) => {
+                for (i, o) in q.options.iter().enumerate() {
+                    let n = i as i32 + 1;
+                    out.push(button(option_id(n), format!("{}: {}", o.key, o.label), PostEvent::Answer { post: id.clone(), option: n }));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// One thing in a post that h/l can ring and ↩ opens.
@@ -111,6 +161,7 @@ pub fn items(post: &Post, face: bool, ctx: &PostCtx) -> Vec<Item> {
             }
         }
     }
+    out.extend(buttons(post, ctx));
     out
 }
 
@@ -164,7 +215,8 @@ pub fn is_ringed(ctx: &PostCtx, post: &str, item: &str) -> bool {
 /// The ring round a face, a chip or a file: over its edge, taking no room, with the ringed node's bounds. Its parent is
 /// `relative`.
 pub fn mark(ctx: &PostCtx, p: &Palette, round: bool) -> impl IntoElement + use<> {
-    let d = div().absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).border_2().border_color(p.accent);
+    // `post-ring`: where it's painted, for tests (one ring at a time)
+    let d = div().debug_selector(|| "post-ring".to_string()).absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).border_2().border_color(p.accent);
     if round { d.rounded_full() } else { d.rounded(rems(0.6)) }.child(track(&ctx.rects, A_RING))
 }
 
@@ -227,6 +279,45 @@ mod tests {
             ["James Briggs's profile", "File: screen_3711.png", "File: screen_3723.png", "File: screen_3753.png", "File: screen_4012.png", "File: render.jpg"]
         );
         assert_eq!(items(files, true, &ctx)[1].opens, PostEvent::OpenFile { file: "file_3711".into(), version: None });
+    }
+
+    /// VEL-178 (James [75334]: "h/l keys should allow us to select buttons in cards like this"): an open card's buttons
+    /// ring after the post's other items, in the order drawn, each pressing what its click does; a permission's Approve
+    /// and Not now, a decision's options and Other…. A closed card, or one waiting on someone else, rings none.
+    #[test]
+    fn an_open_cards_buttons_ring_after_its_other_items() {
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (thread, perm) = {
+            let b = fixture.borrow();
+            let (thread, _) = b.first_open_decision().expect("an open decision");
+            let perm = next_board::Board::posts(&*b, &thread).into_iter().find(|p| next_board::posts::open_permission(p).is_some()).expect("an open permission");
+            (thread, perm)
+        };
+        let ask = fixture.borrow_mut().add_ask(&thread, "loupe", "Ship it?", &["Yes", "No"]);
+        let ask = next_board::Board::posts(&*fixture.borrow(), &thread).into_iter().find(|p| p.id == ask).unwrap();
+        let board: next_board::SharedBoard = fixture.clone();
+        let ctx = PostCtx::new(board, &thread);
+        let buttons = |post: &Post| items(post, false, &ctx).into_iter().filter(|i| i.kind == Kind::Button).map(|i| (i.id, i.label, i.opens)).collect::<Vec<_>>();
+        assert_eq!(
+            buttons(&perm),
+            [
+                (APPROVE_ID.to_string(), "Approve".to_string(), PostEvent::Decide { post: perm.id.clone(), approve: true }),
+                (DECLINE_ID.to_string(), "Not now".to_string(), PostEvent::Decide { post: perm.id.clone(), approve: false }),
+            ]
+        );
+        assert_eq!(
+            buttons(&ask),
+            [
+                (option_id(1), "Option 1: Yes".to_string(), PostEvent::Answer { post: ask.id.clone(), option: 1 }),
+                (option_id(2), "Option 2: No".to_string(), PostEvent::Answer { post: ask.id.clone(), option: 2 }),
+                (OTHER_ID.to_string(), "Other…: answer in your own words".to_string(), PostEvent::Other { post: ask.id.clone() }),
+            ]
+        );
+        assert_eq!(items(&perm, true, &ctx).last().map(|i| i.id.clone()), Some(DECLINE_ID.to_string()), "after its face: last");
+        // answered: no buttons left to press
+        next_board::Board::answer_ask(&mut *fixture.borrow_mut(), &ask.id, Some(1), None).unwrap();
+        let ask = next_board::Board::posts(&*fixture.borrow(), &thread).into_iter().find(|p| p.id == ask.id).unwrap();
+        assert!(buttons(&ask).is_empty(), "closed: none");
     }
 
     /// VEL-121: a post's file links ring as the files' names (and "at" a moment), each opening at the version and moment

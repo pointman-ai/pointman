@@ -72,11 +72,15 @@ impl Root {
         }
     }
 
-    /// The keys a selected post takes before keys.toml's: ↩ and Esc on an item h/l ringed, a decision's 1–9 ↩ Esc
-    /// (VEL-158), a secret chip's V and C, a permission card's A and N; then, in a side thread's posts, Esc back to its
-    /// post in the thread. False: none of them.
+    /// The keys a selected post takes before keys.toml's: a decision's 1–9 ↩ Esc (VEL-158) and a permission card's A
+    /// and N first, so ↩ on a ringed option sends it and Esc lets go of it as the decision's own keys say (VEL-178: the
+    /// pick is the ring); then ↩ and Esc on any other item h/l ringed (a button presses as a click does), a secret
+    /// chip's V and C; then, in a side thread's posts, Esc back to its post in the thread. False: none of them.
     pub(super) fn post_first_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let plain = ks.modifiers.number_of_modifiers() == 0;
+        if self.card_key(ks, cx) {
+            return true;
+        }
         if plain
             && matches!(ks.key.as_str(), "enter" | "escape")
             && let Some(v) = self.keyed_view()
@@ -91,7 +95,7 @@ impl Root {
             };
             return true;
         }
-        if self.secret_key(ks, cx) || self.card_key(ks, cx) {
+        if self.secret_key(ks, cx) {
             return true;
         }
         plain && ks.key == "escape" && self.keyed_side().is_some() && self.go_side_root(window, cx)
@@ -396,5 +400,148 @@ mod tests {
         assert_eq!(picked(&root, cx), Some(secret.clone()), "k: up to the reply with the secret");
         assert!(key(&root, cx, "v"));
         assert!(matches!(fixture.borrow().secret_chip(&secret, "GRAFANA_API_KEY").phase, next_board::secrets::Phase::Shown { .. }), "V: shown");
+    }
+
+    // ---- VEL-178: a card's buttons in the h/l ring (James [75334]), in the thread and a side thread
+
+    /// The thread's post `post` selected, its view too, as j/k leave it.
+    fn select_here(root: &gpui::Entity<Root>, cx: &mut VisualTestContext, fixture: &Fixture, thread: &str, post: &str) {
+        let ix = fixture.borrow().posts(thread).iter().position(|p| p.id == post).expect("in the thread");
+        // on screen first, as a link to it puts it: `select`'s scroll counts the rows not drawn yet as no height, so
+        // from where the thread opened it can stop short of a post far down, and the card isn't drawn
+        let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts");
+        view.update(cx, |v, cx| v.land(ix, cx));
+        draw(cx);
+        // and the posts have the keys, as a click on them gives: without them each frame lets the ring go
+        // (`set_keys_here_in_draw`)
+        cx.update(|window, cx| root.update(cx, |r, cx| {
+            window.focus(&r.focus);
+            r.post_ix = Some(ix);
+            r.select_in_view(ix, cx);
+        }));
+        draw(cx);
+    }
+
+    /// The ring painted round `sel`'s element, 3px out as `ring::mark` draws it, on the frame the key drew or the one after
+    /// (a new post's rows are painted a frame after they're measured). With the posts a cached view (as in the app),
+    /// gpui records a selector's bounds only on a frame that paints it, and the ring has never been there before: found,
+    /// the cached posts were painted again with the ring moved, as James sees it.
+    fn ring_painted_on(cx: &mut VisualTestContext, sel: &str) -> bool {
+        let sel: &'static str = Box::leak(sel.to_string().into_boxed_str());
+        let around = |cx: &mut VisualTestContext| match (cx.debug_bounds("post-ring"), cx.debug_bounds(sel)) {
+            (Some(r), Some(b)) => {
+                let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+                near(r.origin.x, b.origin.x - gpui::px(3.)) && near(r.origin.y, b.origin.y - gpui::px(3.)) && near(r.size.width, b.size.width + gpui::px(6.)) && near(r.size.height, b.size.height + gpui::px(6.))
+            }
+            _ => false,
+        };
+        if around(cx) {
+            return true;
+        }
+        cx.update(|window, cx| window.draw(cx).clear());
+        around(cx)
+    }
+
+    fn open_permission(fixture: &Fixture, thread: &str, side: Option<&str>, post: &str) -> bool {
+        let b = fixture.borrow();
+        let posts = match side {
+            Some(r) => b.side_posts(thread, r),
+            None => b.posts(thread),
+        };
+        posts.iter().find(|p| p.id == post).is_some_and(|p| next_board::posts::open_permission(p).is_some())
+    }
+
+    fn answered(fixture: &Fixture, thread: &str, side: Option<&str>, post: &str) -> Option<i32> {
+        let b = fixture.borrow();
+        let posts = match side {
+            Some(r) => b.side_posts(thread, r),
+            None => b.posts(thread),
+        };
+        let p = posts.into_iter().find(|p| p.id == post)?;
+        next_board::posts::ask_of(&p)?.answer.as_option().and_then(|a| a.choice)
+    }
+
+    /// In the thread: h rings a permission card's Not now (its last item), h again its Approve, and ↩ presses it as a
+    /// click does: approved.
+    #[gpui::test]
+    fn h_rings_a_permission_cards_buttons_and_return_presses_one(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let perm = fixture.borrow().posts(&thread).iter().find(|p| next_board::posts::open_permission(p).is_some()).map(|p| p.id.clone()).expect("an open permission");
+        select_here(&root, cx, &fixture, &thread, &perm);
+        assert!(key(&root, cx, "h"));
+        assert!(status(&root, cx).starts_with("Not now, "), "h: Not now, its last: {}", status(&root, cx));
+        assert!(key(&root, cx, "h"));
+        assert!(status(&root, cx).starts_with("Approve, "), "h again: Approve: {}", status(&root, cx));
+        assert!(open_permission(&fixture, &thread, None, &perm), "nothing pressed yet");
+        assert!(key(&root, cx, "enter"));
+        assert!(!open_permission(&fixture, &thread, None, &perm), "↩: approved, as its click does");
+    }
+
+    /// In the thread: h rings a decision's Other…, then its option 2, drawn picked (VEL-158's pick is the ring), and ↩
+    /// sends it.
+    #[gpui::test]
+    fn h_rings_a_decisions_options_and_return_sends_one(cx: &mut gpui::TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let ask = fixture.borrow_mut().add_ask(&thread, "loupe", "Ship it?", &["Yes", "No"]);
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        select_here(&root, cx, &fixture, &thread, &ask);
+        assert!(key(&root, cx, "h"));
+        assert!(status(&root, cx).starts_with("Other…"), "h: Other…, its last: {}", status(&root, cx));
+        assert!(ring_painted_on(cx, &format!("decision-other {ask}-b1")), "h: the ring painted round Other…, the posts' cache on");
+        assert!(key(&root, cx, "h"));
+        assert!(status(&root, cx).starts_with("Option 2: No, "), "{}", status(&root, cx));
+        assert!(ring_painted_on(cx, &format!("ask-button {ask}-b1-o1")), "h again: the ring painted round option 2, moved from Other…");
+        let view = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts");
+        assert_eq!(view.read_with(cx, |v, _| v.picked()), Some((ask.clone(), 2)), "the ringed option is the pick");
+        // read from two frames that agree, as decision_jumps' click_option does: the posts are a cached view, and gpui
+        // records a selector's bounds only on a frame that paints it, so one frame's read can be a frame that reused them
+        let sel: &'static str = Box::leak(format!("ask-button {ask}-b1-o1").into_boxed_str());
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear());
+            seen.push(cx.debug_bounds(sel));
+        }
+        assert_eq!(seen[0], seen[1], "option 2 drawn in the same place on two frames");
+        let drawn = seen[1];
+        let viewport = view.read_with(cx, |v, _| v.list_viewport());
+        assert!(drawn.is_some_and(|b| viewport.intersects(&b)), "option 2 drawn in the posts: {drawn:?}, posts at {viewport:?}");
+        assert!(key(&root, cx, "enter"));
+        assert_eq!(answered(&fixture, &thread, None, &ask), Some(2), "↩: sent, as its click does");
+    }
+
+    /// In a side thread: the same, on a permission card (Not now pressed) and on a decision (2 then ↩, VEL-158's keys,
+    /// moving the same ring as h/l).
+    #[gpui::test]
+    fn a_side_threads_card_buttons_ring_and_press(cx: &mut gpui::TestAppContext) {
+        let mut perm = String::new();
+        let (root, cx, fixture, thread, ids) = side(cx, |f, t, d| {
+            perm = f.borrow_mut().add_side_permission(t, d, "loupe", "Bash(cargo build:*)");
+        });
+        let root_post = ids[0].clone();
+        assert!(key(&root, cx, "h"));
+        assert!(status(&root, cx).starts_with("Not now, "), "{}", status(&root, cx));
+        assert!(key(&root, cx, "enter"));
+        assert!(!open_permission(&fixture, &thread, Some(&root_post), &perm), "↩: Not now pressed");
+        let ask = fixture.borrow_mut().add_side_ask(&thread, &root_post, "loupe", "And the docs?", &["Now", "Later"]);
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        // made on the 16th, so before the prompt (the 24th): G, then k up to it
+        let at = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, id: &str| {
+            root.read_with(cx, |r, cx| r.keyed_side().and_then(|(_, s)| s.posts.read(cx).posts().iter().position(|p| p.id == id)))
+        };
+        assert!(key(&root, cx, "shift-g"));
+        let ups = at(&root, cx, &perm).unwrap() - at(&root, cx, &ask).expect("the ask in the side thread");
+        for _ in 0..ups {
+            assert!(key(&root, cx, "k"));
+        }
+        assert_eq!(picked(&root, cx), Some(ask.clone()));
+        assert!(key(&root, cx, "l"), "l: its first item rung");
+        assert!(key(&root, cx, "2"), "2: the ring on option 2");
+        let view = root.read_with(cx, |r, _| r.keyed_side().map(|(_, s)| s.posts.clone())).expect("the side thread");
+        assert_eq!(view.read_with(cx, |v, _| v.picked()), Some((ask.clone(), 2)));
+        assert_eq!(view.read_with(cx, |v, _| v.ringed().map(|i| i.id)), Some(next_posts::ring::option_id(2)), "one ring: the number moved it");
+        assert!(key(&root, cx, "enter"));
+        assert_eq!(answered(&fixture, &thread, Some(&root_post), &ask), Some(2));
     }
 }

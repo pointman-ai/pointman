@@ -1053,14 +1053,16 @@ pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
 
 // ---- asks
 
-fn button(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, label: String, on: bool, enabled: bool, primary: bool, f: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
-    button_of(p, id, node, label, on, enabled, primary, true, f)
+#[allow(clippy::too_many_arguments)]
+fn button(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, label: String, on: bool, enabled: bool, primary: bool, ringed: bool, f: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
+    button_of(p, id, node, label, on, enabled, primary, true, ringed, f)
 }
 
 /// `button`, or with `wraps` false one sized to its words on one line, for buttons side by side (a permission's Approve
 /// and Not now): a label that wraps has no width of its own, so a row of them would squeeze each to its padding.
+/// `ringed`: h/l have it (VEL-178), drawn with the ring round it as a chip or a file is.
 #[allow(clippy::too_many_arguments)]
-fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, label: String, on: bool, enabled: bool, primary: bool, wraps: bool, f: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
+fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, label: String, on: bool, enabled: bool, primary: bool, wraps: bool, ringed: bool, f: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
     let selector = format!("ask-button {id}");
     let (fg, bg, edge) = if primary {
         (p.ink, p.accent, p.accent)
@@ -1088,7 +1090,7 @@ fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, l
         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(!enabled, |d| d.opacity(0.55))
         .when(enabled, |d| d.cursor_pointer().on_click(move |_, _, cx| f(cx)))
-        .when_some(node, |d, (ctx, id)| d.child(track(&ctx.rects, id)))
+        .when_some(node, |d, (ctx, id)| d.child(track(&ctx.rects, id)).when(ringed, |d| d.child(crate::ring::mark(ctx, p, false))))
         // a long option wraps inside its row rather than running past the card
         .child(if wraps { div().flex_1().min_w_0().child(label) } else { div().whitespace_nowrap().child(label) })
         .into_any_element()
@@ -1134,8 +1136,9 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
     match &a.kind {
         Some(Kind::Choice(c)) => {
             let chosen = a.answer.as_option().and_then(|x| x.choice);
-            // VEL-158: the option a key picked, filled, until ↩ sends it or Esc lets go
-            let picked = ctx.state.borrow().picked.as_ref().filter(|(p, _)| p == bx.post && open && me_decides).map(|(_, n)| *n);
+            // VEL-158, VEL-178: the option ringed (by its number key, or h/l), filled, until ↩ sends it or Esc lets go
+            let ring_on = |id: &str| open && me_decides && crate::ring::is_ringed(ctx, bx.post, id);
+            let picked = (1..=c.options.len() as i32).find(|n| ring_on(&crate::ring::option_id(*n)));
             for (i, opt) in c.options.iter().enumerate() {
                 let n = i as i32 + 1;
                 let on = chosen == Some(n);
@@ -1151,6 +1154,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     on || rec,
                     open && me_decides,
                     pick,
+                    pick,
                     move |cx| c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx),
                 ));
             }
@@ -1161,9 +1165,12 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
             if open {
                 let (c3, post) = (ctx.clone(), bx.post.to_string());
                 let k = key.clone();
+                let ringed = ring_on(crate::ring::OTHER_ID);
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("{key}-other")))
+                        .relative()
+                        .when(ringed, |d| d.child(crate::ring::mark(ctx, p, false)))
                         .debug_selector(move || if me_decides { format!("decision-other {k}") } else { format!("decision-other-held {k}") })
                         .pl(pt(8.))
                         .text_size(rems(0.8125))
@@ -1208,10 +1215,10 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     div()
                         .flex()
                         .gap(rems(0.5))
-                        .child(button_of(p, SharedString::from(format!("{key}-ok")), Some((ctx, bx.base + OFF_APPROVE)), "Approve".into(), false, me_decides, true, false, move |cx| {
+                        .child(button_of(p, SharedString::from(format!("{key}-ok")), Some((ctx, bx.base + OFF_APPROVE)), "Approve".into(), false, me_decides, true, false, me_decides && crate::ring::is_ringed(ctx, bx.post, crate::ring::APPROVE_ID), move |cx| {
                             c1.emit(PostEvent::Decide { post: post.clone(), approve: true }, cx)
                         }))
-                        .child(button_of(p, SharedString::from(format!("{key}-no")), Some((ctx, bx.base + OFF_DECLINE)), "Not now".into(), false, me_decides, false, false, move |cx| {
+                        .child(button_of(p, SharedString::from(format!("{key}-no")), Some((ctx, bx.base + OFF_DECLINE)), "Not now".into(), false, me_decides, false, false, me_decides && crate::ring::is_ringed(ctx, bx.post, crate::ring::DECLINE_ID), move |cx| {
                             c2.emit(PostEvent::Decide { post: post2.clone(), approve: false }, cx)
                         })),
                 );
@@ -1228,7 +1235,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 let n = i as i32 + 1;
                 let on = chosen == Some(n);
                 let (c2, post) = (ctx.clone(), bx.post.to_string());
-                col = col.child(button(p, SharedString::from(format!("{key}-q{i}")), Some((ctx, bx.base + OFF_OPTION + (i.min(4)) as u64)), format!("{}  {}{}", o.key, o.label, if on { "  ✓" } else { "" }), on, open && me_decides, false, move |cx| {
+                col = col.child(button(p, SharedString::from(format!("{key}-q{i}")), Some((ctx, bx.base + OFF_OPTION + (i.min(4)) as u64)), format!("{}  {}{}", o.key, o.label, if on { "  ✓" } else { "" }), on, open && me_decides, false, open && me_decides && crate::ring::is_ringed(ctx, bx.post, &crate::ring::option_id(n)), move |cx| {
                     c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx)
                 }));
             }
