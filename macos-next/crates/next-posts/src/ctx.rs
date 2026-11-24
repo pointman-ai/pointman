@@ -98,8 +98,6 @@ pub struct UiState {
     pub expanded: HashSet<String>,
     /// how much of each spawn card's line fits its width, as it last measured itself (blocks.rs `SpawnLine::fit`)
     pub spawn_fit: HashMap<String, u8>,
-    /// VEL-158: the option a key picked on a decision (its post, the option from 1), drawn picked, sent with ↩
-    pub picked: Option<(String, i32)>,
 }
 
 /// What a file tile's accessibility node is, as it was last drawn (tiles.rs), so VoiceOver's press opens what's there.

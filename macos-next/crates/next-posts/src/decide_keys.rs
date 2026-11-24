@@ -1,5 +1,7 @@
 //! VEL-158: a decision answered from the keyboard, with the keys on its post (a thread's posts, or a side thread's): an
-//! option's number picks it, drawn picked on the card; ↩ sends the pick as a click on it does; Esc lets go of it. Only
+//! option's number picks it, drawn picked on the card; ↩ sends the pick as a click on it does; Esc lets go of it.
+//! VEL-178: the pick is the h/l ring on that option's button (ring.rs), so a number and h/l move one ring, and ↩ or Esc
+//! on it are the ring's. Only
 //! an open decision that waits on you takes them (blocks.rs's `decides_me`), only with no ⌘, ⌃, ⌥ or ⇧; a reply box
 //! that has the keys never sends them here. A permission card keeps A and N (the app's `card_key`).
 
@@ -29,10 +31,14 @@ fn open_choices(view: &ThreadView, post: &Post) -> Option<usize> {
 }
 
 impl ThreadView {
-    /// The option picked on the post selected now, if a key picked one there.
+    /// The option picked on the post selected now: its decision's option the ring is on (a number key put it there, or
+    /// h/l).
     pub fn picked(&self) -> Option<(String, i32)> {
         let post = self.selected.and_then(|i| self.posts.get(i))?;
-        self.ctx.state.borrow().picked.clone().filter(|(p, _)| *p == post.id)
+        open_choices(self, post)?;
+        let (p, item) = self.ctx.ring.borrow().clone()?;
+        let n = item.strip_prefix("button o")?.parse().ok()?;
+        (p == post.id).then_some((p, n))
     }
 
     /// A key on the selected post (`key` as gpui names it, with no modifiers): its decision's, or None. A digit from 1
@@ -44,17 +50,17 @@ impl ThreadView {
         let done = match key {
             "enter" => {
                 let (_, option) = self.picked()?;
-                self.ctx.state.borrow_mut().picked = None;
+                *self.ctx.ring.borrow_mut() = None;
                 DecisionKey::Send { post: post.id, option }
             }
             "escape" => {
                 self.picked()?;
-                self.ctx.state.borrow_mut().picked = None;
+                *self.ctx.ring.borrow_mut() = None;
                 DecisionKey::LetGo
             }
             _ => {
                 let n: usize = key.parse().ok().filter(|n| (1..=count.min(9)).contains(n))?;
-                self.ctx.state.borrow_mut().picked = Some((post.id.clone(), n as i32));
+                *self.ctx.ring.borrow_mut() = Some((post.id.clone(), crate::ring::option_id(n as i32)));
                 DecisionKey::Picked { post: post.id, option: n as i32 }
             }
         };
