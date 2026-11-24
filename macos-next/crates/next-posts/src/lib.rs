@@ -2367,6 +2367,47 @@ mod tests {
         }
     }
 
+    /// VEL-180: far up a long thread (a link landed on an old post), selecting the newest (G) shows it, as selecting any
+    /// post does. `scroll_to_reveal_item` counts a row not drawn yet as no height, so past the rows between, never drawn
+    /// since the thread opened, it stopped short and the post stayed below the posts.
+    #[gpui::test]
+    fn far_up_a_long_thread_selecting_the_newest_shows_it(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let n = 300;
+        let board = next_board::bench_fixture(n);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        let shown = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            view.read_with(cx, |v, _| {
+                let viewport = v.list_viewport();
+                let r = v.ctx.rects.borrow().get(&post::base_of(ix)).copied();
+                (r.is_some_and(|r| r.intersects(&viewport)), r, viewport)
+            })
+        };
+        draw(cx);
+        // post 100: its rects' key (`post::base_of`, which wraps) isn't any of the newest posts'
+        view.update(cx, |v, cx| v.land(100, cx));
+        draw(cx);
+        draw(cx);
+        assert!(shown(cx, 100).0, "landed on post 100: {:?}", shown(cx, 100));
+        // and a post that came while you were up there, never drawn: G to it
+        board.borrow_mut().send("thr_28818", next_board::Outgoing { text: "the newest, never drawn".into(), ..Default::default() }).unwrap();
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.posts().len()), n + 1, "the new post in");
+        assert!(shown(cx, 100).0, "still on post 100 as it came: {:?}", shown(cx, 100));
+        for ix in [n, n - 1, 100] {
+            view.update(cx, |v, cx| v.select(Some(ix), cx));
+            draw(cx);
+            draw(cx);
+            assert_eq!(view.read_with(cx, |v, _| v.selected()), Some(ix));
+            let (whole, r, viewport) = shown(cx, ix);
+            assert!(whole, "post {ix} selected: on screen in the posts, drawn at {r:?}, posts at {viewport:?}");
+        }
+    }
+
     /// VEL-64: scrolled up in a thread, the board changing (anything: a live board reloads the thread on every event)
     /// keeps the post at the top where it was, a new post below included; at the newest, a new post is followed. Every
     /// reload once put the list back at its newest, so scrolling up was pulled down again.
