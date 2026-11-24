@@ -312,10 +312,6 @@ class Connection:
                 self._pool.put(raw)
             self._held()
 
-    @property
-    def in_transaction(self) -> bool:
-        return self._tx is not None
-
     def copy(self, sql: str):
         """COPY ... FROM STDIN inside a transaction (pgcopy: a board's rows, fast)."""
         if self._tx is None:
