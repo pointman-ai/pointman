@@ -273,6 +273,12 @@ impl Root {
         if super::super::field_has_keys(window) {
             return None;
         }
+        // another panel's view has the focus (Pinned, given the keys after ↩ opened a pin's side thread in the thread's
+        // panel): its keys (⌫ unpins there) go on to it, not to the side thread's posts. The window's own handle counts
+        // as the side thread's, as it has the keys when kept sides open with the window, and so does no focus at all
+        if window.focused(cx).is_some() && !side.posts.focus_handle(cx).contains_focused(window, cx) && !self.focus.is_focused(window) {
+            return Some(false);
+        }
         // a ringed item's ↩ and Esc, a decision's keys (VEL-158), a secret chip's, a permission card's, then Esc
         if self.post_first_key(ks, window, cx) {
             cx.notify();
