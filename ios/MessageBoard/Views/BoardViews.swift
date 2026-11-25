@@ -1538,7 +1538,7 @@ struct InboxRow: View {
                 // one run of text, so a long name doesn't get squeezed into a column
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
                  + Text(m.body.isEmpty ? "" : "  ") + Text(TextMemo.attributed(m.body, me: model?.me?.handle)).foregroundStyle(.secondary))
-                    .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2).linksUntapped()
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary)

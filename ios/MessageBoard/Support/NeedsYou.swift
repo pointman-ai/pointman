@@ -143,7 +143,7 @@ struct NeedsYouRow: View {
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(face?.name ?? "Someone").fontWeight(.medium)
                  + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(text), me: model?.me?.handle)).foregroundStyle(.secondary))
-                    .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2).linksUntapped()
                 if let note {
                     Text(note)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -151,6 +151,7 @@ struct NeedsYouRow: View {
             }
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())                       // the words take no taps of their own, nor the gap by the time (MB-990)
         .accessibilityElement(children: .combine)
     }
 
