@@ -361,6 +361,15 @@ mod tests {
 
     /// `core`, whose GetWorkflowLayout answers 503 while `fails` is set.
     fn core_failing(deletes: bool, fails: std::sync::Arc<std::sync::atomic::AtomicBool>) -> (String, next_device::stand_in::Seen) {
+        core_like(deletes, fails, Default::default())
+    }
+
+    /// `core_failing`, whose ListWorkflows answers 403 while `refuses` is set.
+    fn core_like(
+        deletes: bool,
+        fails: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        refuses: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> (String, next_device::stand_in::Seen) {
         let on = std::sync::Arc::new(Mutex::new(true));
         let text = |on: bool| format!("name = \"canary\"\ntitle = \"Canary fired\"\non = {on}\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nkind = \"post\"");
         next_device::stand_in::core(move |method, path, body| {
@@ -368,6 +377,9 @@ mod tests {
             let canary = |on: bool, rev: i32| json!({"id": "flow_1", "name": "canary", "title": "Canary fired", "on": on, "revision": rev});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/workflows") if refuses.load(std::sync::atomic::Ordering::SeqCst) => {
+                    (403, json!({"error": {"code": "forbidden", "message": "You can't see this workspace's workflows"}}))
+                }
                 ("GET", "/v1/workspaces/ws_1/workflows") => (200, json!({"workflows": [canary(*on.lock().unwrap(), 12),
                     {"id": "flow_2", "name": "release-core", "title": "Release core", "on": true, "revision": 3}]})),
                 ("GET", r) if r.ends_with("/workflows:get") && path.contains("workflow=canary") => {
@@ -415,6 +427,24 @@ mod tests {
 
     fn on(b: &LiveBoard, name: &str) -> Option<bool> {
         b.workflows().iter().find(|w| w.name == name).map(|w| w.on)
+    }
+
+    /// VEL-191: a list core turns down is asked for once, however often a view reads it (each change of the board's, and a
+    /// failure is one), and once more when it's told to (`reload_workflows`): it comes then. Before, every read asked again.
+    #[test]
+    fn a_list_core_turns_down_is_asked_for_again_only_when_told_to() {
+        let refuses = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (url, seen) = core_like(true, Default::default(), refuses.clone());
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        let asked = || seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.split('?').next().unwrap().ends_with("/workflows")).count();
+        assert!(b.workflows().is_empty(), "asked for, not here yet");
+        until("the refusal", || asked() == 1);
+        for _ in 0..20 {
+            assert!(b.workflows().is_empty());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(asked(), 1, "read 20 times since, and asked for no more");
     }
 
     /// Where a workflow's nodes sit comes with its file, as Swift's editor reads both: canary's saved place, by its name
