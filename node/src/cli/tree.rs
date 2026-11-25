@@ -1,6 +1,6 @@
 //! The command tree as JSON (`pointman cli-tree`, hidden), for tests/cli_mirror.rs to check against the slash
 //! commands in docs/dev/commands.json (James, thread 7431 [13755]: "CLI and slash commands must always mirror each
-//! other"): each command by its path (`machine`, `core ext`), its verbs, whether it runs in a thread (`--thread`),
+//! other"): each command by its path (`machine`, `core ext`), its verbs, whether it runs in a channel (`--channel`),
 //! whether it's hidden (what Claude Code or the node runs, not a person), and whether it's a method's (typed.rs).
 
 use clap::Command;
@@ -20,7 +20,7 @@ fn walk(cmd: &Command, path: &str, out: &mut Vec<Value>) {
     for sub in cmd.get_subcommands().filter(|c| c.get_name() != "help") {
         let p = if path.is_empty() { sub.get_name().to_string() } else { format!("{path} {}", sub.get_name()) };
         let typed = !path.is_empty() && super::typed::is_method(path, sub.get_name());
-        out.push(json!({"path": p, "verbs": verbs(sub), "thread": thread(sub, &p), "hidden": sub.is_hide_set(),
+        out.push(json!({"path": p, "verbs": verbs(sub), "channel": channel(sub, &p), "hidden": sub.is_hide_set(),
                         "typed": typed}));
         walk(sub, &p, out);
     }
@@ -37,12 +37,12 @@ fn verbs(cmd: &Command) -> Vec<String> {
     choices.iter().filter(|v| !v.is_hide_set()).map(|v| v.get_name().to_string()).collect()
 }
 
-/// It needs `--thread` (an optional one, `secrets add --thread`, isn't running in one), or each of its own verbs does:
-/// a method's (`github get`, typed.rs) is the API's, and runs in no thread of its own.
-fn thread(cmd: &Command, path: &str) -> bool {
+/// It needs `--channel` (an optional one, `secrets add --channel`, isn't running in one), or each of its own verbs
+/// does: a method's (`github get`, typed.rs) is the API's, and runs in no channel of its own.
+fn channel(cmd: &Command, path: &str) -> bool {
     let subs: Vec<&Command> = shown(cmd).filter(|s| !super::typed::is_method(path, s.get_name())).collect();
-    cmd.get_arguments().any(|a| a.get_long() == Some("thread") && a.is_required_set())
-        || (!subs.is_empty() && subs.iter().all(|s| thread(s, &format!("{path} {}", s.get_name()))))
+    cmd.get_arguments().any(|a| a.get_long() == Some("channel") && a.is_required_set())
+        || (!subs.is_empty() && subs.iter().all(|s| channel(s, &format!("{path} {}", s.get_name()))))
 }
 
 #[cfg(test)]
@@ -51,12 +51,12 @@ mod tests {
     use clap::{Arg, Command};
 
     #[test]
-    fn paths_verbs_and_threads() {
+    fn paths_verbs_and_channels() {
         let cli = Command::new("pointman")
             .subcommand(
                 Command::new("github")
-                    .subcommand(Command::new("watch").arg(Arg::new("thread").long("thread").required(true)))
-                    .subcommand(Command::new("watching").arg(Arg::new("thread").long("thread").required(true))),
+                    .subcommand(Command::new("watch").arg(Arg::new("channel").long("channel").required(true)))
+                    .subcommand(Command::new("watching").arg(Arg::new("channel").long("channel").required(true))),
             )
             .subcommand(Command::new("health").arg(Arg::new("action").value_parser(["show", "check"])))
             .subcommand(Command::new("core").subcommand(Command::new("ext").subcommand(Command::new("list"))))
@@ -69,11 +69,11 @@ mod tests {
         );
         assert_eq!(
             t[0],
-            json!({"path": "github", "verbs": ["watch", "watching"], "thread": true, "hidden": false, "typed": false})
+            json!({"path": "github", "verbs": ["watch", "watching"], "channel": true, "hidden": false, "typed": false})
         );
         assert_eq!(
             t[3],
-            json!({"path": "health", "verbs": ["show", "check"], "thread": false, "hidden": false, "typed": false})
+            json!({"path": "health", "verbs": ["show", "check"], "channel": false, "hidden": false, "typed": false})
         );
         assert_eq!(t[5]["verbs"], json!(["list"]));
         assert_eq!(t[7]["hidden"], true);

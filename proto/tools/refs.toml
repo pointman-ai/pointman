@@ -10,19 +10,26 @@
 #   name          its name's pattern; left out, it has no name and its Ref has only `id`
 #   name_max_len  a length limit beside that pattern
 #   name_is       what its name is, in a few words: the comment on `name`
+#   reserved      fields its Ref had once, each name = its number: reserved there, never used again
 #   object        its field's number in ObjectRef, a link to any object: every kind has one (1-24 and url's 30 are
 #                 ObjectId's, live; the rest from 25, skipping 30, with no gaps)
 #
 # A name is never shaped like an id: refs.py gives every `name` a rule refusing ^[a-z]+_[0-9]+$, so an id is always
 # unmistakable.
+#
+# A kind that's gone leaves its ObjectRef number in `retired` (its name = its number): refs.py reserves both there, and
+# no kind may take that number again.
+
+retired = { thread = 3 }   # MB-822: a thread is a post's replies, named by its post (docs/dev/flatter-board.md)
 
 # ------------------------------------------------------------------ kinds with a name
 
 [member]
 about = "A member: a person or an agent."
 prefix = "mem"
-name = "^[a-z0-9][a-z0-9_-]{0,63}$"
-name_is = "its handle, with no @: scene"
+name = "^[A-Za-z0-9][A-Za-z0-9_.()\\[\\]-]*( [A-Za-z0-9_.()\\[\\]-]+)*$"
+name_max_len = 64
+name_is = "its handle, with no @: scene, or as shown: Atlas [Grokbot]"
 object = 5
 
 [workspace]
@@ -68,13 +75,6 @@ name = "^([A-Z][A-Z0-9]{1,9}|[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}|[a-z0-9][a-z0-9_
 name_is = "a project's key (MB), an epic's or task's ref (MB-12), or an initiative's slug (core-model)"
 object = 25
 
-[channel]
-about = "A channel."
-prefix = "ch"
-name = "^[a-z0-9][a-z0-9_-]{0,63}$"
-name_is = "its name, with no #: general; a past one finds it too"
-object = 2
-
 [workflow]
 about = "A workflow."
 prefix = "flow"
@@ -105,15 +105,21 @@ object = 27
 
 # ------------------------------------------------------------------ kinds with only an id
 
-[thread]
-about = "A thread."
-prefix = "thr"
-object = 3
+[channel]
+about = "A channel: a list of posts, each with its thread. By id only, since names repeat (MB-822)."
+prefix = "ch"
+reserved = { name = 2 }
+object = 2
 
 [post]
 about = "A post."
 prefix = "post"
 object = 4
+
+[group]
+about = "One of a person's groups of channels: theirs alone, seen by nobody else (MB-822)."
+prefix = "grp"
+object = 53
 
 [block]
 about = "One of a post's blocks."
@@ -252,12 +258,12 @@ prefix = "ghi"
 object = 45
 
 [github_watch]
-about = "A thread's watch of a PR's CI."
+about = "A channel's watch of a PR's CI."
 prefix = "ghw"
 object = 46
 
 [call]
-about = "A call in a thread, hosted by one machine's node (VOICE-16)."
+about = "A call in a channel, hosted by one machine's node (VOICE-16)."
 prefix = "call"
 object = 19
 

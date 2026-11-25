@@ -1,6 +1,6 @@
 """Blocks in posts (James, thread 649 [16405]; post_blocks.py): an agent's post carries display blocks v2 under its
 text, checked whole and refused saying where and why, kept as its block rows (TYPES-12); /next's posts and events and
-get_thread carry them; and a reply to one post goes in that post's side thread when it says side, from an agent
+list_posts carry them; and a reply to one post goes in that post's thread when it says in_thread, from an agent
 (create_post) as from people."""
 
 import json
@@ -10,7 +10,7 @@ from google.protobuf import json_format
 from messageboard.server import db, wake_prompts
 from messageboard.typed import blockrows
 from messageboard.typed.blocks import block_pb
-from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import call, channel_id, env, num  # noqa: F401  (env is a fixture)
 from tests.test_replies import W, first, n, plain as plain_id, say, start
 from tests.test_typed_mcp import line
 
@@ -63,16 +63,14 @@ def meta_of(env, mid: int) -> dict:
         conn.close()
 
 
-def post(c, env, thr, text="Release 18 is out", **kw):
-    """A reply with today's display blocks, as `pointman post --blocks` sends them: the node's route, their one way in
-    since the switch (TYPES-12: typed calls take Blocks, test_typed_post_blocks has those)."""
-    ch = channel_id(c, env["mac"], "general")
-    return c.post(f"/v1/node/channels/{ch}/messages", json={"body": text, "thread_id": n(thr), **kw},
-                  headers=env["mac"])
+def post(c, env, ch, text="Release 18 is out", **kw):
+    """A post in channel `ch` with today's display blocks, as `pointman post --blocks` sends them: the node's route,
+    their one way in since the switch (TYPES-12: typed calls take Blocks, test_typed_post_blocks has those)."""
+    return c.post(f"/v1/node/channels/{num(ch)}/messages", json={"body": text, **kw}, headers=env["mac"])
 
 
-def refused(c, env, thr, blocks, text="x") -> str:
-    r = post(c, env, thr, text, blocks=blocks)
+def refused(c, env, ch, blocks, text="x") -> str:
+    r = post(c, env, ch, text, blocks=blocks)
     assert r.status_code == 400, r.text
     assert r.json()["error"]["code"] == "invalid_request"
     return r.json()["error"]["message"]
@@ -91,11 +89,10 @@ def test_a_post_carries_every_display_block(env):
     chart = drawn[3]["spec"]
     assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"  # filled in, as board.chart_post's
     assert not set(meta_of(env, p["id"])) & {"blocks", "blocks_version", "chart"}   # none of it in meta
-    # a thread can start with them too
-    ch = channel_id(c, env["mac"], "general")
-    r = c.post(f"/v1/node/channels/{ch}/messages", json={"title": "Nightly", "body": "All green",
-                                                          "blocks": REPORT[:2]}, headers=env["mac"])
+    # a reply in a post's thread can have them too
+    r = post(c, env, t["id"], "All green", in_thread=n(first(t)), blocks=REPORT[:2])
     assert r.status_code == 200, r.text
+    assert r.json()["in_thread"] == n(first(t))
     assert [b["id"] for b in shown(env, f"post_{r.json()['id']}")] == ["h", "row"]
     # a post without them is its words alone
     plain = say(c, scene, t["id"], "no blocks")
@@ -117,50 +114,50 @@ def test_events_carry_them(env):
 def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    thr = t["id"]
+    ch = t["id"]
     stat = {"type": "stat", "id": "s", "label": "Tests", "value": 3}
-    assert refused(c, env, thr, [{**stat, "value": [3]}]) == "blocks[0].value: must be text or a number"
-    assert refused(c, env, thr, [{"type": "stat", "id": "s", "value": 3}]).startswith("blocks[0].label: missing")
-    assert refused(c, env, thr, [{**stat, "lable": "x"}]).startswith("blocks[0].lable: a stat block has no lable")
-    assert "tone" in refused(c, env, thr, [{**stat, "tone": "green"}])
-    assert refused(c, env, thr, [{"type": "stat", "label": "x", "value": 1}]).startswith("blocks[0].id: missing")
-    assert "is another block's id too" in refused(c, env, thr, [
+    assert refused(c, env, ch, [{**stat, "value": [3]}]) == "blocks[0].value: must be text or a number"
+    assert refused(c, env, ch, [{"type": "stat", "id": "s", "value": 3}]).startswith("blocks[0].label: missing")
+    assert refused(c, env, ch, [{**stat, "lable": "x"}]).startswith("blocks[0].lable: a stat block has no lable")
+    assert "tone" in refused(c, env, ch, [{**stat, "tone": "green"}])
+    assert refused(c, env, ch, [{"type": "stat", "label": "x", "value": 1}]).startswith("blocks[0].id: missing")
+    assert "is another block's id too" in refused(c, env, ch, [
         {"type": "stack", "id": "s", "children": [stat]}])                                # ids across the tree
-    assert refused(c, env, thr, [{"type": "stack", "id": "row", "children": [{**stat, "value": None}]}]) \
+    assert refused(c, env, ch, [{"type": "stack", "id": "row", "children": [{**stat, "value": None}]}]) \
         .startswith("blocks[0].children[0].value: missing")
-    assert "no 'gauge' block" in refused(c, env, thr, [{"type": "gauge", "id": "g"}])
+    assert "no 'gauge' block" in refused(c, env, ch, [{"type": "gauge", "id": "g"}])
     # nothing that takes input: no extension answers a post (loupe, [16416])
-    assert refused(c, env, thr, [{"type": "actions", "id": "a", "buttons": [{"id": "b", "title": "Go"}]}]) == \
+    assert refused(c, env, ch, [{"type": "actions", "id": "a", "buttons": [{"id": "b", "title": "Go"}]}]) == \
         "blocks[0]: a post's blocks can't have buttons: ask a decision (an Ask block with a choice) instead"
     for kind in ("tabs", "checklist", "form", "credential", "review", "waterfall"):
-        assert "a post's blocks can't" in refused(c, env, thr, [{"type": kind, "id": "x"}])
-    assert "open the review with /review" in refused(c, env, thr, [{"type": "review", "id": "rv"}])   # a pane's
-    assert "Open the trace with /trace" in refused(c, env, thr, [{"type": "waterfall", "id": "tr"}])   # EXT-54
-    assert "nothing answers a tap" in refused(c, env, thr, [
+        assert "a post's blocks can't" in refused(c, env, ch, [{"type": kind, "id": "x"}])
+    assert "open the review with /review" in refused(c, env, ch, [{"type": "review", "id": "rv"}])   # a pane's
+    assert "Open the trace with /trace" in refused(c, env, ch, [{"type": "waterfall", "id": "tr"}])   # EXT-54
+    assert "nothing answers a tap" in refused(c, env, ch, [
         {"type": "table", "id": "t", "columns": ["a"], "rows": [], "tap": True}])
-    assert refused(c, env, thr, [{"type": "list", "id": "l", "items": [
+    assert refused(c, env, ch, [{"type": "list", "id": "l", "items": [
         {"id": "a", "title": "x", "swipe": [{"id": "s", "title": "Done"}]}]}]).startswith("blocks[0].items[0].swipe")
     # tables: rows by cells or by column, ids unique
     table = {"type": "table", "id": "t", "columns": ["a", "b"]}
-    assert "not a column" in refused(c, env, thr, [{**table, "rows": [{"id": "r", "c": 1}]}])
-    assert "3 cells for 2 columns" in refused(c, env, thr, [{**table, "rows": [{"id": "r", "cells": [1, 2, 3]}]}])
-    assert "two rows with the id 'r'" in refused(c, env, thr, [{**table, "rows": [{"id": "r"}, {"id": "r"}]}])
+    assert "not a column" in refused(c, env, ch, [{**table, "rows": [{"id": "r", "c": 1}]}])
+    assert "3 cells for 2 columns" in refused(c, env, ch, [{**table, "rows": [{"id": "r", "cells": [1, 2, 3]}]}])
+    assert "two rows with the id 'r'" in refused(c, env, ch, [{**table, "rows": [{"id": "r"}, {"id": "r"}]}])
     # a chart's spec as board.chart_post's, with its path
     bad = json.loads(json.dumps(REPORT[3]))
     bad["spec"]["encoding"]["x"]["field"] = "suit"
-    why = refused(c, env, thr, [bad])
+    why = refused(c, env, ch, [bad])
     assert why.startswith("blocks[0].spec") and "suit" in why
-    assert "1 to 4096" in refused(c, env, thr, [{"type": "image", "id": "i", "file": "https://x/a.png", "width": 5e9}])
-    assert "an https:// link" in refused(c, env, thr, [{"type": "image", "id": "i", "file": "http://x/a.png"}])
+    assert "1 to 4096" in refused(c, env, ch, [{"type": "image", "id": "i", "file": "https://x/a.png", "width": 5e9}])
+    assert "an https:// link" in refused(c, env, ch, [{"type": "image", "id": "i", "file": "http://x/a.png"}])
     # the text stays: it's the summary
-    r = post(c, env, thr, " ", blocks=[stat])
+    r = post(c, env, ch, " ", blocks=[stat])
     assert r.status_code == 400 and "needs text" in r.json()["error"]["message"], r.text
     # 64 KB at most
     big = [{"type": "text", "id": f"t{i}", "markdown": "x" * 1000} for i in range(70)]
-    assert "over the 65,536" in refused(c, env, thr, big)
+    assert "over the 65,536" in refused(c, env, ch, big)
     # nothing was posted
-    posts = c.get(f"{W}/posts", params={"thread": plain_id(thr)}, headers=james).json()["posts"]
-    assert len(posts) == 1                                                     # the thread's own "Too blue?"
+    posts = c.get(f"{W}/posts", params={"channel": plain_id(ch)}, headers=james).json()["posts"]
+    assert len(posts) == 1                                                     # the channel's own "Too blue?"
 
 
 def test_an_image_is_a_file_in_the_posts_workspace(env):
@@ -189,7 +186,8 @@ def typed(block: dict) -> dict:
 def test_mcp_create_post_with_blocks(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
-    text, err = call(c, scene, "create_post", thread=plain_id(t["id"]), blocks=["Release 18: all green", *map(typed, REPORT)])
+    text, err = call(c, scene, "create_post", channel=plain_id(t["id"]),
+                     blocks=["Release 18: all green", *map(typed, REPORT)])
     assert not err, text
     pid = line(text, "id")
     # the answer has each block, after the words: the heading, the stack of three stats, the table, the chart
@@ -197,25 +195,26 @@ def test_mcp_create_post_with_blocks(env):
     assert said[:2] == ["Release 18: all green", "## Release 18"] and len(said) == 5, text
     assert said[2].startswith("layout: ") and said[2].count('"type":"TYPE_STAT"') == 3
     assert said[3].startswith("custom: ") and '"type":"table"' in said[3] and said[4].startswith('chart: {"type":"TYPE_BAR"')
-    # get_thread and get_post have them whole
-    text, _ = call(c, james, "get_thread", thread=plain_id(t["id"]), include_posts=True)
+    # list_posts and get_post have them whole
+    text, _ = call(c, james, "list_posts", channel=plain_id(t["id"]))
     assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584]]' in text
     text, _ = call(c, james, "get_post", post=pid)
     assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584]]' in text
     # refused, it says where and why, and nothing's posted
-    before = c.get(f"{W}/posts", params={"thread": plain_id(t["id"])}, headers=james).json()["posts"]
+    before = c.get(f"{W}/posts", params={"channel": plain_id(t["id"])}, headers=james).json()["posts"]
     bad = {"chart": {"type": "TYPE_STAT", "title": "x", "data": {"columns": ["value"], "rows": [[{"n": 1}]]}}}
-    text, err = call(c, scene, "create_post", thread=plain_id(t["id"]), blocks=["x", bad])
+    text, err = call(c, scene, "create_post", channel=plain_id(t["id"]), blocks=["x", bad])
     assert err and text.endswith("blocks[1].value: must be text or a number"), text
-    text, err = call(c, scene, "create_post", thread=plain_id(t["id"]), blocks=["x", {"input": {"actions": {}}}])
+    text, err = call(c, scene, "create_post", channel=plain_id(t["id"]), blocks=["x", {"input": {"actions": {}}}])
     assert err and "a post's blocks can't have buttons" in text, text
-    text, err = call(c, scene, "create_post", thread=plain_id(t["id"]), blocks=["/pin https://example.com", typed(REPORT[0])])
+    text, err = call(c, scene, "create_post", channel=plain_id(t["id"]),
+                     blocks=["/pin https://example.com", typed(REPORT[0])])
     assert err and "a /command runs as its words alone" in text, text          # (typesmovein/switch e0104ae4)
-    assert c.get(f"{W}/posts", params={"thread": plain_id(t["id"])}, headers=james).json()["posts"] == before
-    # a new thread with them
-    text, err = call(c, scene, "create_thread", channel="#general", title="Nightly", blocks=["green", typed(REPORT[0])])
+    assert c.get(f"{W}/posts", params={"channel": plain_id(t["id"])}, headers=james).json()["posts"] == before
+    # a new channel whose first post has them
+    text, err = call(c, scene, "create_channel", name="Nightly", blocks=["green", typed(REPORT[0])])
     assert not err, text
-    text, _ = call(c, james, "get_post", post=line(text, "id").replace("thr_", "post_"))
+    text, _ = call(c, james, "list_posts", channel=line(text, "id"))
     assert "] green\n" in text and "] ## Release 18" in text
 
 
@@ -232,53 +231,74 @@ def test_pointman_post_sends_blocks_through_the_nodes_route(env):
     assert r.status_code == 400 and r.json()["error"]["message"].startswith("blocks[0].type: no 'nope' block"), r.text
 
 
-def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
-    """James, thread 649 [16405]: agents never used side threads. reply_to with side puts an agent's answer in that
-    post's side thread (the wake line gives both), reply_to alone quotes it in the thread, and also_in_thread shows
-    it in both: create_post says where, as people's apps do (TYPES-12, typesmcp [20616])."""
+def test_an_agents_reply_to_one_post_goes_in_its_thread(env):
+    """James, thread 649 [16405]: agents never used threads. in_thread puts an agent's answer in that post's thread
+    (the wake line gives it), reply_to alone quotes it in the channel, and also_in_channel shows it in both:
+    create_post says where, as people's apps do (TYPES-12, typesmcp [20616])."""
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
     q = say(c, james, t["id"], "@scene is the loft too blue?")
 
     def post(words, **where) -> str:
-        text, err = call(c, scene, "create_post", thread=plain_id(t["id"]), blocks=[words], **where)
+        text, err = call(c, scene, "create_post", blocks=[words], **where)
         assert not err, text
         return text
 
-    text = post("a little: warming it", reply_to=n(q["id"]), side=True)
-    assert line(text, "side_of") == plain_id(q["id"]) and line(text, "reply_to") == plain_id(q["id"])
-    text = post("in the thread", reply_to=n(q["id"]))
-    assert line(text, "reply_to") == plain_id(q["id"]) and "side_of" not in text
-    text = post("for everyone", reply_to=n(q["id"]), side=True, also_in_thread=True)
-    assert line(text, "side_of") == plain_id(q["id"]) and line(text, "also_in_thread") == "true"
-    text = post("plain")
-    assert "side_of" not in text and "reply_to" not in text
-    # a person's reply through the API stays where it says: in the thread unless side or side_of
+    text = post("a little: warming it", in_thread=plain_id(q["id"]), reply_to=plain_id(q["id"]))
+    assert line(text, "in_thread") == plain_id(q["id"]) and line(text, "reply_to") == plain_id(q["id"])
+    text = post("in the channel", channel=plain_id(t["id"]), reply_to=plain_id(q["id"]))
+    assert line(text, "reply_to") == plain_id(q["id"]) and "in_thread" not in text
+    text = post("for everyone", in_thread=plain_id(q["id"]), also_in_channel=True)
+    assert line(text, "in_thread") == plain_id(q["id"]) and line(text, "also_in_channel") == "true"
+    text = post("plain", channel=plain_id(t["id"]))
+    assert "in_thread" not in text and "reply_to" not in text
+    # a person's reply through the API stays where it says: in the channel unless in_thread
     p = say(c, james, t["id"], "thanks", reply_to=q["id"])
-    assert "sideOf" not in p and p["replyTo"] == {"id": q["id"]}
+    assert "inThread" not in p and p["replyTo"] == {"id": q["id"]}
 
 
-def test_the_wake_prompt_steers_to_blocks_and_side_threads():
-    base = {"author": "james", "channel": "#board-eng", "title": "UI/UX", "body": "@scene numbers?", "why": "mention"}
-    lines = wake_prompts.prompt_v4("scene", [{**base, "id": 12, "thread_id": 7}])
-    assert "→ reply with create_post(thread=7, reply_to=12, side=true, blocks=[\"…\"]): it goes in this post's side " \
-        "thread" in lines
+def test_the_wake_prompt_steers_to_blocks_and_threads():
+    base = {"author": "james", "channel_id": 2800, "name": "UI/UX", "body": "@scene numbers?", "why": "mention"}
+    lines = wake_prompts.prompt_v4("scene", [{**base, "id": 12}])
+    assert '→ reply with create_post(in_thread="post_12", blocks=["…"]): it goes in this post\'s thread ' \
+        '(channel="ch_2800" instead: in the channel, for news all of it needs)' in lines
     assert "the first line is the answer (the result or decision, what you need), then numbers, status and " \
         "comparisons in create_post's blocks (at most 4 stats, the rest in one table), plain words." in lines
-    assert "Answering one post (its question, a review note, one of its items) goes in that post's side thread" \
-        in lines
-    # a thread's first post, a DM and a job's result: the thread
-    for item in ({**base, "id": 7, "thread_id": None}, {**base, "id": 12, "thread_id": 7, "channel": "a DM"},
-                 {**base, "id": 12, "thread_id": 7, "why": "job", "job": {"id": 3, "kind": "blender.render"}}):
-        assert '    → reply with create_post(thread=7, blocks=["…"])' in wake_prompts.prompt_v4("scene", [item])
-    # @board's wake-timer reminder, a DM: the update goes where the promise is (MB-796): the main stream for one
-    # made there (or a reminder from before `side_of` was kept), its side thread for one made in a side thread
-    for kept in ({"thread": 7, "post": 12, "side_of": None}, {"thread": 7, "post": 12}):
-        reminder = {**base, "author": "board", "id": 40, "thread_id": None, "channel": "a DM", "why": "dm",
-                    "reminder": kept}
-        assert ('    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, blocks=["…"]), '
-                'where your promise [12] is') in wake_prompts.prompt_v4("scene", [reminder])
-    side = {**base, "author": "board", "id": 40, "thread_id": None, "channel": "a DM", "why": "dm",
-            "reminder": {"thread": 7, "post": 12, "side_of": 9}}
-    assert ('    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, side=true, '
-            'blocks=["…"]), where your promise [12] is') in wake_prompts.prompt_v4("scene", [side])
+    assert "Answering one post (its question, a review note, one of its items) goes in that post's thread: " \
+        "in_thread=<its id>." in lines
+    # a reply in a thread: in that thread, by its own id
+    assert '→ reply with create_post(in_thread="post_14", blocks=["…"]): it goes in [12]\'s thread' in \
+        wake_prompts.prompt_v4("scene", [{**base, "id": 14, "in_thread": 12}])
+    # a DM's post and a job's result: the channel
+    for item in ({**base, "id": 12, "dm": True, "name": "", "why": "dm"},
+                 {**base, "id": 12, "why": "job", "job": {"id": 3, "kind": "blender.render"}}):
+        lines = wake_prompts.prompt_v4("scene", [item])
+        assert '    → reply with create_post(channel="ch_2800", blocks=["…"])' in lines
+    # @board's wake-timer reminder, a DM: the update goes where the promise is (MB-796): the channel itself for one
+    # made there, its thread for one made in a thread
+    reminder = {**base, "author": "board", "id": 40, "channel_id": 30210, "dm": True, "name": "", "why": "dm",
+                "reminder": {"channel": 2800, "post": 12, "in_thread": None}}
+    assert ('    → post your update in channel 2800, not this DM: create_post(channel="ch_2800", reply_to="post_12", '
+            'blocks=["…"]), where your promise [12] is') in wake_prompts.prompt_v4("scene", [reminder])
+    in_thread = {**reminder, "reminder": {"channel": 2800, "post": 12, "in_thread": 9}}
+    assert ('    → post your update in channel 2800, not this DM: create_post(in_thread="post_12", blocks=["…"]), '
+            'where your promise [12] is') in wake_prompts.prompt_v4("scene", [in_thread])
+
+
+def test_wake_headings_name_the_channel_by_name_and_id():
+    """docs/dev/flatter-board.md, "Agents' tools and wake headings": no group, since groups are each person's own."""
+    base = {"author": "airlane", "channel_id": 28894, "name": "Plannning", "body": "x", "why": "mention"}
+    assert wake_prompts.heading({**base, "id": 33052, "in_thread": 31069}) == \
+        "[33052] mention from @airlane in “Plannning” (channel 28894) › thread of [31069]"
+    assert wake_prompts.heading({**base, "id": 33052}) == "[33052] mention from @airlane in “Plannning” (channel 28894)"
+    dm = {**base, "author": "james", "channel_id": 30210, "name": "", "dm": True}
+    assert wake_prompts.heading({**dm, "id": 33060, "why": "dm"}) == "[33060] DM from @james (channel 30210)"
+    assert wake_prompts.heading({**dm, "id": 33061, "why": "thread", "in_thread": 33060}) == \
+        "[33061] thread from @james in a DM (channel 30210) › thread of [33060]"
+    job = {**base, "id": 33070, "why": "job", "job": {"id": 9, "kind": "release.push"}}
+    assert wake_prompts.heading(job) == \
+        "[33070] job 9 (release.push) done: its result, posted as you in “Plannning” (channel 28894)"
+    lines = wake_prompts.prompt_v4("scene", [{**base, "id": 33052, "in_thread": 31069,
+                                              "context": [{"id": 31069, "author": "james", "body": "the plan"}]}])
+    assert "    thread so far:\n      @james: the plan" in lines
+    assert "a forum: channels hold posts; a post's replies are its thread" in lines

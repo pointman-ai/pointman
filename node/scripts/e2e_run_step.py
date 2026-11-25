@@ -168,7 +168,7 @@ def main() -> None:
         public = conn.execute("SELECT public_key FROM machine_keys WHERE machine = 'studio'").fetchone()[0]
         with db.transaction(conn):
             sid = vault.store(conn, name=NAME, member_id=james_id, machine="studio", grant=[], hours=None, note="",
-                              channel_id=None, thread_id=None, title=None, text="")
+                              channel_id=None, text="")
             payload = json.dumps({"kind": "env", "vars": {NAME: VALUE}}).encode()
             vault.ready(conn, sid, {"studio": sealing.seal(payload, public, sid)}, {})
         r = http.patch(f"{W}/secrets/{NAME}", headers=james, json={"accessAdd": [{"handle": "gtm-refresh"}]})

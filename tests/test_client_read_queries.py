@@ -30,6 +30,7 @@ def test_member_summaries_reuse_the_joined_client_without_an_extra_query():
             (6, 'own', 'Own', 'agent', NULL, NULL, NULL, 1, 0, NULL),
             (7, 'unregistered', 'Unregistered', 'agent', NULL, NULL, NULL, NULL, 0, NULL);
         INSERT INTO agent_settings VALUES (1, 'grok'), (3, 'zcode'), (5, NULL), (6, 'zcode');
+        ALTER TABLE members ADD COLUMN shown INTEGER;
     """)
     statements = []
     c.set_trace_callback(statements.append)
@@ -45,7 +46,7 @@ def test_member_summaries_reuse_the_joined_client_without_an_extra_query():
             r['handle']: r['client_extension'] or '' for r in rows.values()}
         flags = workspaces.unlocked(c, [m.id for m in ids.values()])
         assert len(statements) == 2, "flags and client metadata share one member read"
-        assert flags['mem_2'] == (False, None, 'grok')
+        assert flags['mem_2'] == (False, None, 'grok', None)
         assert workspace('ws_1', p=SimpleNamespace(member_id=1), c=c).id == 1
         assert len(statements) == 3
         assert answer.rows().member(1, 1, set())['client_extension'] == 'grok'
@@ -103,12 +104,13 @@ def test_member_list_supplies_flags_and_client_for_launch_without_another_read()
         CREATE TABLE members (id INTEGER PRIMARY KEY, handle TEXT, name TEXT, kind TEXT,
             session_id TEXT, machine_id INTEGER, avatar_sha TEXT, parent_id INTEGER,
             unlock_all INTEGER, extension TEXT, last_seen REAL, description TEXT,
-            session_status TEXT, cwd TEXT, despawned_at REAL);
+            session_status TEXT, cwd TEXT, despawned_at REAL, shown INTEGER);
         CREATE TABLE workspace_members (member_id INTEGER, workspace_id INTEGER, role TEXT);
         CREATE TABLE agent_settings (member_id INTEGER PRIMARY KEY, client TEXT);
-        INSERT INTO members (id, handle, name, kind, unlock_all) VALUES
-            (1, 'human', 'Human', 'human', 1), (2, 'agent', 'Agent', 'agent', 0);
-        INSERT INTO workspace_members VALUES (1, 1, 'owner'), (2, 1, 'agent');
+        INSERT INTO members (id, handle, name, kind, unlock_all, shown) VALUES
+            (1, 'human', 'Human', 'human', 1, NULL), (2, 'agent', 'Agent', 'agent', 0, NULL),
+            (3, 'atlas-grokbot', 'Atlas [Grokbot]', 'agent', 0, 1);
+        INSERT INTO workspace_members VALUES (1, 1, 'owner'), (2, 1, 'agent'), (3, 1, 'agent');
         INSERT INTO agent_settings VALUES (2, 'zcode');
     """)
     queries = []
@@ -123,8 +125,9 @@ def test_member_list_supplies_flags_and_client_for_launch_without_another_read()
         human, agent = by_handle['human'], by_handle['agent']
         assert human.unlock_all and not human.HasField('client_extension')
         assert agent.client_extension.id == 'zcode'
+        assert by_handle['atlas-grokbot'].mention == 'Atlas [Grokbot]' and not human.mention, "shown from the same row"
         answer.forget({'agent_settings'})
-        assert workspaces.unlocked(c, ['mem_2']) == {'mem_2': (False, None, 'zcode')}
+        assert workspaces.unlocked(c, ['mem_2']) == {'mem_2': (False, None, 'zcode', None)}
         assert len(queries) == 2, "partial or invalidated cache still falls back to a joined read"
     finally:
         answer.ROWS.reset(token)

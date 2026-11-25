@@ -650,6 +650,77 @@ final class SignInWaitingTests: XCTestCase {
     }
 }
 
+/// The open form (MB-926) and Sign in yourself (EXT-156) as James sees them on the phone and iPad, light and dark:
+/// `/browser add spark` with its Sign-in page and rows, an agent's ask with fields, and the sign-in waiting for Save.
+@MainActor
+final class OpenFormRenderTests: XCTestCase {
+    static let browser = ExtensionForm(ext: "browser", machine: "mac-m4",
+                                       form: CredentialForm(id: "login", title: "Test login", item: "browser.{label}", signIn: true, open: true))
+
+    static func typed(_ start: [CredentialField] = []) -> OpenRows {
+        var rows = OpenRows(starting: start)
+        if start.isEmpty {
+            let first = rows.rows[0].id
+            rows.rename(first, "email")
+            rows.toggle(first)
+            rows.set(first, value: "demo@spark.example")
+            let pw = rows.add()!
+            rows.rename(pw, "password")
+            rows.set(pw, value: "correct horse")
+        } else {
+            rows.set(rows.rows[0].id, value: "https://admin.spark.example/login")
+            rows.set(rows.rows[1].id, value: "demo@spark.example")
+            rows.set(rows.rows[2].id, value: "correct horse")
+        }
+        let extra = rows.add()!
+        rows.rename(extra, "otp-secret")
+        return rows
+    }
+
+    func testRenderOpenForm() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SIGNIN_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SIGNIN_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let model = AppModel()
+        var browser = SecretDraft(form: Self.browser)
+        browser.label = "spark"
+        browser.rows = Self.typed()
+        let ask = SecretRequest(name: "browser.spark-prod-demo", why: "to sign in to Spark's admin", by: "browserlogin", status: "open",
+                                fields: [CredentialField(name: "URL", title: "Sign-in page", plain: true),
+                                         CredentialField(name: "EMAIL", title: "Email", plain: true),
+                                         CredentialField(name: "PASSWORD", title: "Password")])
+        var askDraft = SecretRequestCard.draft(for: ask, post: 56990, thread: 40337)
+        askDraft.rows = Self.typed(ask.fields ?? [])
+        for (name, draft) in [("browser", browser), ("ask", askDraft), ("pane", browser)] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let kept = KeptSecretForm(draft)
+                kept.start = "https://admin.spark.example/login"
+                if name == "pane" {                     // waiting for Save; the pane itself (its video) isn't drawn here
+                    kept.signIn = ExtensionSignIn.State(id: "sgn_9", state: "code", prompt: "Sign in to Spark in the browser above, then Save.",
+                                                        pane: .init(open: "signin", target: .object(["session": .string("s1")])))
+                    kept.opened = "pane:sgn_9"
+                }
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: SecretSheet(draft: draft, kept: kept).environment(model).lookScheme())
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(2))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                let url = dir.appendingPathComponent("\(device)-openform-\(name)-\(style == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+    }
+}
+
 /// `/grok add work` seals grok.key.work, the item `/secrets add grok.key.work` makes, through Grok's own form (EXT-115;
 /// James, thread 8028 [28661]); `/grok add` alone keeps grok.key.
 final class FixedItemLabelTests: XCTestCase {
@@ -672,5 +743,258 @@ final class FixedItemLabelTests: XCTestCase {
                                 verbs: [.init(name: "add", summary: "Set up Grok", form: "key")])
         XCTAssertEqual(ExtensionForms.label("/grok add Work", commands: [grok]), "work", "lowercased: a fixed form has no label field")
         XCTAssertNil(ExtensionForms.label("/grok add", commands: [grok]))
+        XCTAssertEqual(ExtensionForms.label(#"/grok add "Atlas [Grokbot]""#, commands: [grok]), "atlas-grokbot",
+                       "an agent's handle as shown, quoted, is its handle's label (MB-948)")
+        XCTAssertNil(ExtensionForms.label(#"/grok add "[]""#, commands: [grok]), "nothing left of it: no label")
+        XCTAssertNil(ExtensionForms.label("/grok add --", commands: [grok]))
+    }
+}
+
+/// A form that asks for each value in its own field (MB-912; James, thread 40337 [49859]): the node's keys decode, each field
+/// has its own full-match check, and what's sealed is one env record of the variables that were filled in.
+final class FormFieldsTests: XCTestCase {
+    static let json = #"""
+    {"id": "login", "title": "Test login", "item": "browser.login.{label}", "needed": 0, "have": 0, "fields": [
+      {"name": "URL", "title": "Sign-in page", "value": "https://[^ ]+", "placeholder": "https://…", "plain": true, "optional": false},
+      {"name": "PASSWORD", "title": "Password", "value": ".+", "placeholder": "", "plain": false, "optional": false},
+      {"name": "ACCESS_CLIENT_ID", "title": "Access client ID", "value": "[a-z0-9]+\\.access", "placeholder": "", "plain": true, "optional": true}]}
+    """#
+
+    func form() throws -> CredentialForm { try JSONDecoder().decode(CredentialForm.self, from: Data(Self.json.utf8)) }
+
+    func testExtensionForms() throws {
+        // decoding
+        let f = try form()
+        let rows = try XCTUnwrap(f.fields)
+        XCTAssertEqual(rows.map(\.name), ["URL", "PASSWORD", "ACCESS_CLIENT_ID"])
+        XCTAssertEqual(rows[0].title, "Sign-in page")
+        XCTAssertEqual(rows[0].placeholder, "https://…")
+        XCTAssertTrue(rows[0].plain)
+        XCTAssertFalse(rows[1].plain)
+        XCTAssertTrue(rows[2].optional && !rows[0].optional)
+        let bare = try JSONDecoder().decode(CredentialForm.self, from: Data(#"{"id":"a","title":"A","item":"a","fields":[{"name":"X","title":"X"}]}"#.utf8))
+        XCTAssertEqual(bare.fields?.first?.plain, false, "a missing plain reads as hidden")
+        XCTAssertNil(try JSONDecoder().decode(CredentialForm.self, from: Data(#"{"id":"a","title":"A","item":"a"}"#.utf8)).fields)
+
+        // each field's own check, all of the entry
+        XCTAssertTrue(rows[0].accepts("https://admin.spark.my.alaispark.app/"))
+        XCTAssertFalse(rows[0].accepts("admin.spark.my.alaispark.app"))
+        XCTAssertFalse(rows[0].accepts("see https://x.y"), "the whole entry, not a part")
+        XCTAssertFalse(rows[1].accepts(""))
+        XCTAssertTrue(rows[2].fine(""), "an optional field may be empty")
+        XCTAssertFalse(rows[2].fine("nope"), "but not wrong")
+        XCTAssertTrue(rows[2].fine("abc1.access"))
+
+        // ready: every required field fits, every optional one that isn't empty
+        let ok = ["URL": "https://a.b/", "PASSWORD": "pw"]
+        XCTAssertTrue(f.fieldsReady(ok))
+        XCTAssertFalse(f.fieldsReady(["URL": "https://a.b/"]), "a required field is missing")
+        XCTAssertFalse(f.fieldsReady(ok.merging(["URL": "a.b"]) { $1 }))
+        XCTAssertFalse(f.fieldsReady(ok.merging(["ACCESS_CLIENT_ID": "x"]) { $1 }), "a filled optional field must fit")
+        XCTAssertTrue(f.fieldsReady(ok.merging(["ACCESS_CLIENT_ID": "x1.access"]) { $1 }))
+
+        // sealed: one env record, an empty optional field left out, the shown ones' names in `plain` (MB-926)
+        func json(_ d: Data) throws -> String { String(decoding: d, as: UTF8.self) }
+        XCTAssertEqual(try json(VaultSeal.payload(vars: ["URL": "https://a.b/", "PASSWORD": "pw", "ACCESS_CLIENT_ID": ""])),
+                       #"{"kind":"env","plain":[],"vars":{"PASSWORD":"pw","URL":"https:\/\/a.b\/"}}"#)
+        XCTAssertEqual(try json(VaultSeal.payload(vars: ["URL": "https://a.b/", "PASSWORD": "pw", "ACCESS_CLIENT_ID": ""],
+                                                  plain: ["URL", "ACCESS_CLIENT_ID"])),
+                       #"{"kind":"env","plain":["URL"],"vars":{"PASSWORD":"pw","URL":"https:\/\/a.b\/"}}"#, "an empty shown one isn't in plain")
+        let all = try VaultSeal.payload(vars: ["URL": "u", "ACCESS_CLIENT_ID": "i"])
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: all) as? [String: Any])
+        XCTAssertEqual(parsed["kind"] as? String, "env")
+        XCTAssertEqual(parsed["vars"] as? [String: String], ["URL": "u", "ACCESS_CLIENT_ID": "i"])
+        // a form without fields works as before
+        let plain = CredentialForm(id: "key", title: "Key", item: "k", value: "[a-z]+")
+        XCTAssertNil(plain.rows)
+        XCTAssertTrue(plain.accepts("abc") && !plain.accepts("ab1"))
+        XCTAssertEqual(try json(VaultSeal.payload(name: "K", value: "v")), #"{"kind":"env","vars":{"K":"v"}}"#)
+    }
+
+    /// An open form (MB-926; James, thread 40337 [56910]): `open` decodes, its fields are only where its rows start (the
+    /// required ones fixed), names are normalised and unique, 1–24 of them, and the record carries `plain`, sorted.
+    func testOpenForms() throws {
+        let json = #"{"id":"login","title":"Test login","item":"browser.{label}","sign_in":true,"open":true,"fields":[{"name":"URL","title":"Sign-in page","plain":true},{"name":"OTP","title":"OTP","optional":true}]}"#
+        let f = try JSONDecoder().decode(CredentialForm.self, from: Data(json.utf8))
+        XCTAssertTrue(f.isOpen)
+        XCTAssertNil(f.rows, "an open form's fields aren't MB-912's fixed rows")
+        XCTAssertFalse(try JSONDecoder().decode(CredentialForm.self, from: Data(#"{"id":"a","title":"A","item":"a"}"#.utf8)).isOpen)
+
+        let draft = SecretDraft(form: ExtensionForm(ext: "browser", machine: "mac-m4", form: f))
+        var rows = try XCTUnwrap(draft.rows)
+        XCTAssertEqual(rows.rows.map(\.name), ["URL", "OTP"])
+        XCTAssertEqual(rows.rows.map(\.fixed), [true, false], "a required starting row stays; an optional one may go")
+        XCTAssertEqual(rows.rows.map(\.plain), [true, false])
+        XCTAssertEqual(rows.rows[0].title, "Sign-in page")
+        XCTAssertNil(rows.rows[1].title, "a title that's its name isn't said twice")
+        let url = rows.rows[0].id
+        rows.rename(url, "SITE")
+        XCTAssertEqual(rows.row(url)?.name, "URL", "a required row keeps its name")
+        XCTAssertFalse(rows.remove(url), "and stays")
+        XCTAssertTrue(rows.remove(rows.rows[1].id))
+        XCTAssertEqual(rows.rows.count, 1)
+
+        // names as typed: upper-cased, spaces and - made _
+        XCTAssertEqual(OpenRows.normalised("email address"), "EMAIL_ADDRESS")
+        XCTAssertEqual(OpenRows.normalised("api-key 2"), "API_KEY_2")
+        XCTAssertEqual(OpenRows.normalised(String(repeating: "a", count: 70)).count, 64)
+        XCTAssertTrue(OpenRows.validName("EMAIL_2"))
+        XCTAssertFalse(OpenRows.validName("2FA") || OpenRows.validName("_X") || OpenRows.validName("A.B") || OpenRows.validName(""))
+        let added = try XCTUnwrap(rows.add())
+        rows.rename(added, "user name")
+        XCTAssertEqual(rows.row(added)?.name, "USER_NAME")
+        XCTAssertFalse(try XCTUnwrap(rows.row(added)).plain, "hidden by default")
+
+        // ready: every named row filled in, each name once
+        rows.set(url, value: " https://a.b/\n")
+        XCTAssertFalse(rows.ready, "USER_NAME has no value yet")
+        XCTAssertNil(rows.problem(try XCTUnwrap(rows.row(added))), "not said while it's being typed")
+        rows.set(added, value: " me ")
+        XCTAssertTrue(rows.ready)
+        rows.rename(added, "url")
+        XCTAssertEqual(rows.problem(try XCTUnwrap(rows.row(added))), "URL is here twice: each name once.")
+        XCTAssertFalse(rows.ready)
+        rows.rename(added, "2fa")
+        XCTAssertNotNil(rows.problem(try XCTUnwrap(rows.row(added))))
+        rows.rename(added, "USER")
+        let blank = try XCTUnwrap(rows.add())
+        XCTAssertTrue(rows.ready, "a blank row is left out")
+        rows.set(blank, value: "x")
+        XCTAssertEqual(rows.problem(try XCTUnwrap(rows.row(blank))), "Name this value: it's kept by its name.")
+        XCTAssertTrue(rows.remove(blank))
+
+        // the record: the shown names, sorted; a shown value trimmed, a hidden one as typed
+        rows.toggle(added)
+        let more = try XCTUnwrap(rows.add())
+        rows.rename(more, "password")
+        rows.set(more, value: "p w")
+        XCTAssertEqual(rows.vars, ["URL": "https://a.b/", "USER": "me", "PASSWORD": "p w"])
+        XCTAssertEqual(rows.plain, ["URL", "USER"])
+        let record = String(decoding: try VaultSeal.payload(vars: rows.vars, plain: Set(rows.plain)), as: UTF8.self)
+        XCTAssertEqual(record, #"{"kind":"env","plain":["URL","USER"],"vars":{"PASSWORD":"p w","URL":"https:\/\/a.b\/","USER":"me"}}"#)
+
+        // 1–24 in all
+        var many = OpenRows()
+        XCTAssertEqual(many.rows.count, 1, "no fields: one row to name")
+        XCTAssertFalse(many.ready, "nothing to store")
+        while many.add() != nil {}
+        XCTAssertEqual(many.rows.count, OpenRows.most)
+        XCTAssertFalse(many.canAdd)
+        XCTAssertEqual(OpenRows(starting: (1...30).map { CredentialField(name: "V\($0)", title: "V\($0)") }).rows.count, 24)
+        XCTAssertEqual(OpenRows(starting: [CredentialField(name: "a-b", title: "x"), CredentialField(name: "A_B", title: "y")]).rows.map(\.name),
+                       ["A_B"], "starting names normalised, each once")
+    }
+
+    /// The node's typed form says it's open (Credential.open = 11): the sheet opens with rows to name.
+    func testTheNodesOpenFormMapsToTheForm() throws {
+        let json = #"{"name":"mac-m4","extensions":[{"id":"browser","credentials":[{"id":"login","title":"Test login","secret":{"id":"browser.{label}"},"signIn":true,"open":true}]}]}"#
+        let node = try BoardV1.decode(Components.Schemas.Node.self, from: Data(json.utf8))
+        let form = try XCTUnwrap(Nodes.node(node)?.extensions?.first?.credentials?.first)
+        XCTAssertTrue(form.isOpen)
+        XCTAssertEqual(form.signIn, true)
+        let rows = try XCTUnwrap(SecretDraft(form: ExtensionForm(ext: "browser", machine: "mac-m4", form: form)).rows)
+        XCTAssertEqual(rows.rows.map(\.name), [""], "one row to name")
+    }
+
+    /// An agent's ask with `fields` (MB-926 §3): the card's Add it opens the open form with those rows first, under the
+    /// name asked for, and what's stored is the one record.
+    func testAnAskWithFieldsOpensItsRows() throws {
+        let ask = try BoardV1.decode(Components.Schemas.Ask.self, from: Data(#"""
+        {"asker": {"id": "mem_4"}, "state": "STATE_OPEN", "secret": {"name": "browser.spark-prod-demo", "why": "to sign in to Spark",
+         "fields": [{"name": "URL", "title": "Sign-in page", "plain": true}, {"name": "EMAIL", "plain": true}, {"name": "PASSWORD"},
+                    {"title": "nameless"}, {"name": "OTP", "optional": true}]}}
+        """#.utf8))
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [Typed.member(4, "scene")]))))
+        let request = V1Models.secretRequest(try XCTUnwrap(ask.secret), ask, linked: linked)
+        XCTAssertEqual(request.fields?.map(\.name), ["URL", "EMAIL", "PASSWORD", "OTP"], "one with no name is skipped")
+        XCTAssertEqual(request.fields?.map(\.plain), [true, true, false, false], "a missing plain is hidden")
+        XCTAssertEqual(request.fields?.map(\.optional), [false, false, false, true])
+        XCTAssertEqual(request.fields?[0].title, "Sign-in page")
+        XCTAssertEqual(request.fields?[1].title, "EMAIL", "no title: its name")
+        let draft = SecretRequestCard.draft(for: request, post: 56990, thread: 40337)
+        XCTAssertEqual(draft.name, "browser.spark-prod-demo")
+        XCTAssertEqual(draft.request, 56990)
+        XCTAssertTrue(draft.needsForm)
+        var rows = try XCTUnwrap(draft.rows)
+        XCTAssertEqual(rows.rows.map(\.name), ["URL", "EMAIL", "PASSWORD", "OTP"])
+        XCTAssertEqual(rows.rows.map(\.fixed), [true, true, true, false])
+        XCTAssertNotNil(rows.add(), "and + Add a value")
+        // without fields, the card's form is the one value, as before
+        let plainAsk = SecretRequest(name: "GRAFANA_API_KEY", why: "w", by: "scene", status: "open")
+        XCTAssertNil(SecretRequestCard.draft(for: plainAsk, post: 1, thread: 2).rows)
+        // the request's fields survive the post's meta (Codable)
+        let back = try JSONDecoder().decode(SecretRequest.self, from: JSONEncoder().encode(request))
+        XCTAssertEqual(back.fields?.map(\.name), request.fields?.map(\.name))
+        _ = rows.remove(rows.rows[3].id)
+    }
+
+    /// Sign in yourself (EXT-156): a sign-in that answers with a pane opens that pane of the form's extension on the form's
+    /// machine, and waits for Save; the Sign-in page goes as `start` only when it's an https link.
+    func testASignInThatAnswersWithAPane() throws {
+        let json = #"{"signIn":{"id":"sgn_7","state":"STATE_CODE","prompt":"Sign in, then tap Save.","pane":{"open":"signin","target":{"session":"s-1f2e"}}}}"#
+        let got = try BoardV1.decode(Components.Schemas.GetSignInResponse.self, from: Data(json.utf8))
+        let s = try XCTUnwrap(ExtensionSignIn.State(got.signIn))
+        XCTAssertEqual(s.state, "code")
+        XCTAssertNil(s.url)
+        XCTAssertEqual(s.pane, .init(open: "signin", target: .object(["session": .string("s-1f2e")])))
+        XCTAssertTrue(s.inPane)
+        XCTAssertEqual(s.prompt, "Sign in, then tap Save.")
+        let form = ExtensionForm(ext: "browser", machine: "machine_1", form: CredentialForm(id: "login", title: "Test login", item: "browser.{label}",
+                                                                                         signIn: true, open: true))
+        let request = try XCTUnwrap(ExtensionSignIn.paneRequest(s, form: form))
+        XCTAssertEqual(request.ext, "browser")
+        XCTAssertEqual(request.open, "signin")
+        XCTAssertEqual(request.machine, "machine_1")
+        XCTAssertEqual(request.target, .object(["session": .string("s-1f2e")]))
+        // a spec made from it opens on that machine
+        XCTAssertEqual(PaneLayout.Spec.ext(request.ext, open: request.open, target: request.target, machine: request.machine).request()?.machine, "machine_1")
+        XCTAssertNil(PaneLayout.Spec.ext("browser", open: "signin", target: .object([:])).raw["machine"])
+
+        // a link's sign-in has no pane
+        let link = try XCTUnwrap(ExtensionSignIn.State(try BoardV1.decode(Components.Schemas.GetSignInResponse.self,
+            from: Data(#"{"signIn":{"id":"sgn_8","state":"STATE_CODE","url":"https://claude.ai/oauth"}}"#.utf8)).signIn))
+        XCTAssertNil(link.pane)
+        XCTAssertFalse(link.inPane)
+        XCTAssertNil(ExtensionSignIn.paneRequest(link, form: form))
+        let stored = ExtensionSignIn.State(id: "sgn_7", state: "storing", pane: s.pane)
+        XCTAssertFalse(stored.inPane, "only `code` waits for Save")
+        // a done sign-in's note, for the notice (EXT-156: only the site's cookies were kept, say)
+        let done = try XCTUnwrap(ExtensionSignIn.State(try BoardV1.decode(Components.Schemas.GetSignInResponse.self,
+            from: Data(#"{"signIn":{"id":"sgn_7","state":"STATE_DONE","version":2,"note":"Only spark.example's cookies were kept."}}"#.utf8)).signIn))
+        XCTAssertEqual(done.note, "Only spark.example's cookies were kept.")
+        XCTAssertEqual(done.version, 2)
+        XCTAssertEqual(ExtensionSignIn.save, "save")
+
+        XCTAssertEqual(ExtensionSignIn.start(" https://admin.spark.app/login \n"), "https://admin.spark.app/login")
+        XCTAssertNil(ExtensionSignIn.start("http://admin.spark.app"))
+        XCTAssertNil(ExtensionSignIn.start("admin.spark.app"))
+        XCTAssertNil(ExtensionSignIn.start("https://"))
+        XCTAssertNil(ExtensionSignIn.start("https://a.b/" + String(repeating: "x", count: 2048)))
+        let body = Components.Schemas.CreateSignInRequest(_extension: .init("browser"), form: "login", label: "spark", start: "https://a.b/")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
+        XCTAssertEqual(sent["start"] as? String, "https://a.b/")
+    }
+
+    /// A pasted URL's trailing space or newline doesn't fail a plain field; a hidden one is kept exactly as typed.
+    func testPlainFieldsAreTrimmedAndHiddenOnesAreNot() throws {
+        let f = try form()
+        XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/ \n", "PASSWORD": "pw"]), "a plain entry's whitespace is ignored")
+        XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/", "PASSWORD": " pw "]), "a hidden one is as typed")
+        XCTAssertFalse(f.fieldsReady(["URL": "  \n", "PASSWORD": "pw"]), "only whitespace is empty, and URL is required")
+        XCTAssertTrue(f.fieldsReady(["URL": "https://a.b/", "PASSWORD": "pw", "ACCESS_CLIENT_ID": " \n"]), "an optional plain one of spaces is empty")
+        let data = try VaultSeal.payload(vars: ["URL": " https://a.b/\n", "PASSWORD": " pw ", "ACCESS_CLIENT_ID": "  "], plain: ["URL", "ACCESS_CLIENT_ID"])
+        let vars = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["vars"] as? [String: String])
+        XCTAssertEqual(vars, ["URL": "https://a.b/", "PASSWORD": " pw "])
+    }
+
+    /// Core's typed node: a false bool is left out, so no `plain` is hidden and no `optional` is required; a field with no name is skipped.
+    func testTheNodesFieldsMapToTheForm() throws {
+        let json = #"{"name":"mac-m4","extensions":[{"id":"browser","credentials":[{"id":"login","title":"Test login","secret":{"id":"browser.login.{label}"},"fields":[{"name":"URL","title":"Sign-in page","plain":true},{"title":"nameless"},{"name":"PASSWORD","title":"Password","optional":true,"value":".+"}]}]}]}"#
+        let node = try BoardV1.decode(Components.Schemas.Node.self, from: Data(json.utf8))
+        let form = try XCTUnwrap(Nodes.node(node)?.extensions?.first?.credentials?.first)
+        XCTAssertEqual(form.fields?.map(\.name), ["URL", "PASSWORD"])
+        XCTAssertEqual(form.fields?.map(\.plain), [true, false])
+        XCTAssertEqual(form.fields?.map(\.optional), [false, true])
+        XCTAssertEqual(form.fields?[1].value, ".+")
     }
 }

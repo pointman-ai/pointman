@@ -25,10 +25,10 @@ message MemberRef {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$"
   ];
-  // Its handle, with no @: scene.
+  // Its handle, with no @: scene, or as shown: Atlas [Grokbot].
   string name = 2 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$",
+    (buf.validate.field).string = {max_len: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9_.()\\[\\]-]*( [A-Za-z0-9_.()\\[\\]-]+)*$"},
     (buf.validate.field).cel = {
       id: "ref.name_not_an_id"
       message: "a name is never shaped like an id"
@@ -186,31 +186,6 @@ message ItemRef {
   ];
 }
 
-// A channel.
-message ChannelRef {
-  option (pointman.v1.id_prefix) = "ch";
-  option (buf.validate.message).cel = {
-    id: "ref.id_or_name"
-    message: "give its id or its name"
-    expression: "this.id != '' || this.name != ''"
-  };
-  // Core's id: ch_412. It never changes.
-  string id = 1 [
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"
-  ];
-  // Its name, with no #: general; a past one finds it too.
-  string name = 2 [
-    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$",
-    (buf.validate.field).cel = {
-      id: "ref.name_not_an_id"
-      message: "a name is never shaped like an id"
-      expression: "!this.matches('^[a-z]+_[0-9]+$')"
-    }
-  ];
-}
-
 // A workflow.
 message WorkflowRef {
   option (pointman.v1.id_prefix) = "flow";
@@ -311,11 +286,13 @@ message DeviceRef {
   ];
 }
 
-// A thread.
-message ThreadRef {
-  option (pointman.v1.id_prefix) = "thr";
-  // Core's id: thr_412. It never changes.
-  string id = 1 [(buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"];
+// A channel: a list of posts, each with its thread. By id only, since names repeat (MB-822).
+message ChannelRef {
+  option (pointman.v1.id_prefix) = "ch";
+  reserved 2;
+  reserved "name";
+  // Core's id: ch_412. It never changes.
+  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];
 }
 
 // A post.
@@ -323,6 +300,13 @@ message PostRef {
   option (pointman.v1.id_prefix) = "post";
   // Core's id: post_412. It never changes.
   string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+}
+
+// One of a person's groups of channels: theirs alone, seen by nobody else (MB-822).
+message GroupRef {
+  option (pointman.v1.id_prefix) = "grp";
+  // Core's id: grp_412. It never changes.
+  string id = 1 [(buf.validate.field).string.pattern = "^grp_[1-9][0-9]*$"];
 }
 
 // One of a post's blocks.
@@ -514,14 +498,14 @@ message GithubInstallationRef {
   string id = 1 [(buf.validate.field).string.pattern = "^ghi_[1-9][0-9]*$"];
 }
 
-// A thread's watch of a PR's CI.
+// A channel's watch of a PR's CI.
 message GithubWatchRef {
   option (pointman.v1.id_prefix) = "ghw";
   // Core's id: ghw_412. It never changes.
   string id = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];
 }
 
-// A call in a thread, hosted by one machine's node (VOICE-16).
+// A call in a channel, hosted by one machine's node (VOICE-16).
 message CallRef {
   option (pointman.v1.id_prefix) = "call";
   // Core's id: call_412. It never changes.
@@ -586,10 +570,11 @@ message NeedRecordRef {
 
 // A link to any object: in text, "waiting on", search results. One of the kinds' Refs, or a url.
 message ObjectRef {
+  reserved 3;
+  reserved "thread";
   oneof kind {
     WorkspaceRef workspace = 1;
     ChannelRef channel = 2;
-    ThreadRef thread = 3;
     PostRef post = 4;
     MemberRef member = 5;
     FileRef file = 6;
@@ -639,5 +624,6 @@ message ObjectRef {
     SecretVersionRef secret_version = 50;
     CallShareRef call_share = 51;
     CommandRef command = 52;
+    GroupRef group = 53;
   }
 }

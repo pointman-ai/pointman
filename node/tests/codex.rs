@@ -74,7 +74,7 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
 }
 
 fn wake(dir: &Scratch, run: i64, prompt: &str) -> Value {
-    json!({"run_id": run, "handle": "astra", "thread": 2800, "client": "codex",
+    json!({"run_id": run, "handle": "astra", "channel": 2800, "client": "codex",
         "folder": dir.path("workspace"), "session": {"id": SESSION, "how": "resume"},
         "prompt": prompt, "resident": true, "model": "test-model",
         "mcp_records": [{"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none"}]})

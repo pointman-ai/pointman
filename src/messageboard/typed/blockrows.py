@@ -210,10 +210,10 @@ def stored(b: blocks_pb2.Block) -> str:
 
 def write(c, mid: int, blocks) -> None:
     """The post's rows made to match `blocks`: a block given with its id keeps that row and id, one without gets a
-    new row, and the rows not given go. Never in an archived thread (MB-638): board.writable refuses it."""
-    root = c.execute("SELECT COALESCE(thread_id, id) FROM messages WHERE id = ?", (mid,)).fetchone()
-    if root is not None:
-        board.writable(c, root[0])
+    new row, and the rows not given go. Never in an archived channel (MB-638): board.writable refuses it."""
+    row = c.execute("SELECT channel_id FROM messages WHERE id = ?", (mid,)).fetchone()
+    if row is not None:
+        board.writable(c, row[0])
     old = {r[0] for r in c.execute("SELECT id FROM post_blocks WHERE message_id = ?", (mid,))}
     given: set[int] = set()
     for b, where in walk(blocks):
@@ -548,6 +548,10 @@ def decision_ask(d, by_handle) -> blocks_pb2.Ask:
                 choice=B.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
     if (m := member_of(by_handle, d.asker)) is not None:
         out.asker.CopyFrom(m)
+    if d.sign_in:
+        out.choice.sign_in.extension.id = d.sign_in.extension
+        if d.sign_in.machine:
+            out.choice.sign_in.machine.name = d.sign_in.machine
     if d.answer:
         a = answered(out, by_handle, d.answer.by)
         a.text = d.answer.text
@@ -603,6 +607,10 @@ def secret_ask(sr: dict, by_handle) -> blocks_pb2.Ask:
     """/v1's secret_request as an Ask: answered once someone stored it."""
     out = B.Ask(state=SECRET.get(sr.get("status"), B.Ask.STATE_UNSPECIFIED),
                 secret=B.Ask.Secret(name=sr.get("name") or "", why=sr.get("why") or ""))
+    for f in sr.get("fields") or []:     # the values it asked for by name (MB-926): the form's first rows
+        field = out.secret.fields.add(name=f["name"], plain=f.get("plain") is True, optional=f.get("optional") is True)
+        if f.get("title"):
+            field.title = f["title"]
     if (m := member_of(by_handle, sr.get("by"))) is not None:
         out.asker.CopyFrom(m)
     if sr.get("stored_by"):

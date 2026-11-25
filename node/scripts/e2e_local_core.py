@@ -105,8 +105,7 @@ class Core:
         try:
             with db.transaction(conn):
                 member = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
-                trigger = conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?",
-                                       (message_id,)).fetchone()
+                trigger = conn.execute("SELECT id, channel_id FROM messages WHERE id = ?", (message_id,)).fetchone()
                 return waking.create_run(conn, member, dict(trigger), session_id, None)
         finally:
             conn.close()

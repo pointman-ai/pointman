@@ -4,8 +4,18 @@
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
 # (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/, keys/, settings/, the
 # extensions' SDK or the API's descriptors change; its dependencies only when node's Cargo.toml or Cargo.lock do.
-FROM rust:1.98-alpine AS chef
-RUN apk add --no-cache musl-dev && cargo install --locked cargo-chef@0.1.78
+# Compiled on the builder's own platform for the image's, with zig as its musl C compiler and linker, by Debian's
+# rustc: on an Apple silicon Mac, Alpine's rustc (musl's allocator) under Rosetta spent 3 h 28 min on the pointman
+# crate alone, mostly in the VM's kernel; the whole image takes 8-10 min on Actions' 4 cores (FLOW-93).
+FROM --platform=$BUILDPLATFORM rust:1.98 AS chef
+ARG TARGETARCH
+# zig's own build, checked against ziglang.org's sums for aarch64 and x86_64
+RUN cargo install --locked cargo-chef@0.1.78 cargo-zigbuild@0.24.1 \
+    && wget -qO /tmp/zig.tar.xz "https://ziglang.org/download/0.17.1/zig-$(uname -m)-linux-0.17.1.tar.xz" \
+    && sha256sum /tmp/zig.tar.xz | grep -qE '^(a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795|3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a) ' \
+    && tar -xf /tmp/zig.tar.xz -C /opt && rm /tmp/zig.tar.xz && ln -s /opt/zig-*/zig /usr/local/bin/zig \
+    && case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac \
+    && echo "$arch-unknown-linux-musl" > /target && rustup target add "$(cat /target)"
 WORKDIR /build
 
 # node's dependencies as a recipe (cargo-chef): the same while its manifests and lock are
@@ -19,11 +29,15 @@ FROM chef AS pointman
 # 17 min (boardsmith, thread 2800 [21390]); a few % slower for a daemon, which nobody notices. Set before the cook, as
 # the dependencies' fingerprints hold the profile. The Mac's node and every other build keep the profile as it is
 ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# static-pie, as gcc linked it (zig ignores rustc's `-static-pie` and takes `-pie`), and at most 8 jobs, so a Mac that
+# builds it keeps half its cores for whoever is working at it (FLOW-93)
+ENV RUSTFLAGS="-C link-arg=-pie" CARGO_BUILD_JOBS=8
 # every dependency built in a layer of its own, so a release that changes keys, settings, themes or node's code
 # finds it in the cache and builds only the pointman crate (MB-640: 33 min on Actions' 4 cores, rebuilding all 570)
 COPY crates ./crates
 COPY --from=planner /build/recipe.json /build/recipe.json
-RUN mkdir -p node && cd node && cargo chef cook --release --locked --recipe-path /build/recipe.json
+RUN mkdir -p node && cd node && cargo chef cook --release --locked --zigbuild --target "$(cat /target)" \
+    --recipe-path /build/recipe.json
 # the built-in themes and their schema, which the binary builds in (node/build.rs, node/src/themes.rs)
 COPY themes ./themes
 # the list of every app setting and the apps' keys, which the binary builds in and checks against
@@ -36,8 +50,8 @@ COPY src/messageboard/extensions/sdk ./src/messageboard/extensions/sdk
 # TYPES-4)
 COPY src/pointman/descriptors.pb ./src/pointman/descriptors.pb
 COPY node ./node
-RUN cd node && cargo build --release --locked \
-    && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"
+RUN cd node && cargo zigbuild --release --locked --target "$(cat /target)" \
+    && mkdir -p /out && cp "target/$(cat /target)/release/pointman" "/out/pointman-$(cut -d- -f1 /target)-linux"
 
 FROM python:3.12-slim
 # uv before 0.13.4 trusts emSign ECC Root CA - G3 in its own bundled roots (GHSA-hq85-5cpj-mr62)

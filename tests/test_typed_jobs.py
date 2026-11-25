@@ -67,34 +67,33 @@ def test_what_the_job_routes_refuse(env):  # noqa: F811
     assert c.get(f"{NEXT}/jobs/99", headers=james).status_code == 422
 
 
-def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
+def test_an_extension_command_posts_its_result_in_a_channel(env):  # noqa: F811
     from tests.test_board import channel_id
     c, james = env["client"], env["james"]
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Render it"},
-                  headers=james).json()
+    general = channel_id(c, james, "general")
     job = {"kind": "resolve_render", "params": {"extension": {"timeline": "Cut 2"}}}
-    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"id": f"thr_{root['id']}"}})
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "channel": {"id": f"ch_{general}"}})
     assert r.status_code == 201, r.text
-    assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
+    assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "channel_id": general}}
     taken = c.post("/v1/node/requests/claim", json={"kinds": ["resolve_render"]}, headers=env["mac"]).json()
     assert taken["id"] == int(r.json()["job"]["id"].removeprefix("job_"))
-    assert taken["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}         # as its node takes it
-    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"id": "thr_999999"}})
+    assert taken["params"] == {"timeline": "Cut 2", "channel_id": general}         # as its node takes it
+    r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "channel": {"id": "ch_999999"}})
     assert r.status_code == 404
     r = c.post(f"{NEXT}/jobs", headers=james,
-               json={"job": {"kind": "node_ping"}, "thread": {"id": f"thr_{root['id']}"}})
+               json={"job": {"kind": "node_ping"}, "channel": {"id": f"ch_{general}"}})
     assert r.status_code == 422 and "own params say where it posts" in r.text
 
 
-def test_a_thread_for_a_command_that_never_posts_says_so():
-    """EXT-110: a command that posts its result itself takes thread_id; one whose closed params have none never posts,
-    so a thread for it is refused with why, not only that thread_id wasn't expected (linear.create, before 0.7.1)."""
-    from messageboard.typed.jobs import no_thread
+def test_a_channel_for_a_command_that_never_posts_says_so():
+    """EXT-110: a command that posts its result itself takes channel_id; one whose closed params have none never posts,
+    so a channel for it is refused with why, not only that channel_id wasn't expected (linear.create, before 0.7.1)."""
+    from messageboard.typed.jobs import no_channel
     closed = {"type": "object", "properties": {"team": {"type": "string"}}, "additionalProperties": False}
-    assert no_thread("linear.create", closed) == \
-        "thread: linear.create doesn't post to a thread (its params have no thread_id): leave out thread"
-    assert no_thread("resolve.render", {**closed, "properties": {"thread_id": {"type": "integer"}}}) is None
-    assert no_thread("dailies.rescan", {"type": "object"}) is None           # open params: thread_id may be read
+    assert no_channel("linear.create", closed) == \
+        "channel: linear.create doesn't post to a channel (its params have no channel_id): leave out channel"
+    assert no_channel("resolve.render", {**closed, "properties": {"channel_id": {"type": "integer"}}}) is None
+    assert no_channel("dailies.rescan", {"type": "object"}) is None           # open params: channel_id may be read
 
 
 def test_a_render_split_across_machines(env):  # noqa: F811
@@ -105,13 +104,12 @@ def test_a_render_split_across_machines(env):  # noqa: F811
     for headers, host in ((env["mac"], "studio"), (nixos, "nixos")):
         hb = {"hostname": host, "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
         assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=headers).status_code == 200
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Loft"},
-                  headers=james).json()
+    general = channel_id(c, james, "general")
 
     def split(who=scene, **more):
         job = {"kind": "blender.render", "params": {"extension": {"file": "messageboard://asset/5", "frames": "1-50"}},
                **more.pop("job", {})}
-        return c.post(f"{NEXT}/jobs", headers=who, json={"job": job, "thread": {"id": f"thr_{root['id']}"},
+        return c.post(f"{NEXT}/jobs", headers=who, json={"job": job, "channel": {"id": f"ch_{general}"},
                                                          "split": True, **more})
 
     r = split(requestId="loft-1")

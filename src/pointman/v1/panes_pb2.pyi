@@ -105,8 +105,7 @@ class PaneSummary(_message.Message):
     def __init__(self, id: _Optional[str] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[Pane.State, str]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class PaneContext(_message.Message):
-    __slots__ = ("thread", "item", "agent", "post", "file", "path", "line", "end")
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("item", "agent", "post", "file", "path", "line", "end", "channel")
     ITEM_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
@@ -114,7 +113,7 @@ class PaneContext(_message.Message):
     PATH_FIELD_NUMBER: _ClassVar[int]
     LINE_FIELD_NUMBER: _ClassVar[int]
     END_FIELD_NUMBER: _ClassVar[int]
-    thread: _refs_pb2.ThreadRef
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     item: _refs_pb2.ItemRef
     agent: _refs_pb2.MemberRef
     post: _refs_pb2.PostRef
@@ -122,7 +121,8 @@ class PaneContext(_message.Message):
     path: str
     line: int
     end: int
-    def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., item: _Optional[_Union[_refs_pb2.ItemRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., end: _Optional[int] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, item: _Optional[_Union[_refs_pb2.ItemRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., end: _Optional[int] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class PaneDevice(_message.Message):
     __slots__ = ("id", "name", "shares")

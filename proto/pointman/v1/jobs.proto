@@ -18,6 +18,7 @@ import "pointman/v1/node_settings.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
+import "pointman/v1/secrets.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -307,8 +308,8 @@ message AgentWakeParams {
     (pointman.v1.v1_key) = "run_id"
   ];
   MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
-  // The thread the posts are in: its first post.
-  ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  reserved 3;
+  reserved "thread";
   optional string folder = 4 [(buf.validate.field).string.max_len = 500];
   // Its client: claude, codex, or one a manifest adds (client.install).
   optional string client = 5 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
@@ -335,6 +336,8 @@ message AgentWakeParams {
   optional PostRef eyes = 20 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The person whose post started the run (the node's MB_RUN_PERSON); unset when no person's post did.
   optional MemberRef person = 21;
+  // The channel the posts are in.
+  ChannelRef channel = 22 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 
   message Session {
     // A UUID.
@@ -363,13 +366,15 @@ message AgentPromptParams {
   optional RunRef run = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "run_id"];
   MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   string text = 3 [(buf.validate.field).string.max_len = 20000];
-  // The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
-  optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  reserved 4;
+  reserved "thread";
   // After it ends (as agent.wake's).
   optional PostRef eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the
   // session's environment can't change after it starts. Unset when no person's did.
   optional MemberRef person = 6;
+  // The channel of the post that woke it (as agent.wake's): the agent's latest channel on its node from now on.
+  optional ChannelRef channel = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 }
 message AgentPromptResult {
   optional string state = 1;
@@ -391,7 +396,9 @@ message SpawnParams {
   optional string type = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
   // Its folder: ~ or absolute.
   string dir = 3 [(buf.validate.field).string.min_len = 1];
-  optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+  reserved 4;
+  reserved "thread";
+  // The channel it was spawned in.
   optional ChannelRef channel = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
   optional MemberRef spawned_by = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The spawn card.
@@ -594,7 +601,7 @@ message TerminalDriveResult {
   optional bool matched = 3;
 }
 
-// pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).
+// pane.open: an extension's pane opened for a person, beside a channel, or a call's (VOICE-16).
 message PaneOpenParams {
   // an extension's pane, or a call's, which the node that hosts the call answers itself
   option (buf.validate.message).oneof = {fields: ["extension", "call"], required: true};
@@ -619,7 +626,8 @@ message PaneOpenParams {
 
   // Where it was opened from, as the caller named it.
   message Context {
-    optional ThreadRef thread = 1;
+    reserved 1;
+    reserved "thread";
     optional ItemRef item = 2;
     optional MemberRef agent = 3;
     optional PostRef post = 4;
@@ -627,6 +635,7 @@ message PaneOpenParams {
     optional string path = 6 [(buf.validate.field).string.max_len = 1024];
     optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
     optional int32 end = 8 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
+    optional ChannelRef channel = 9;
   }
   message Viewer {
     // The person viewing.
@@ -654,10 +663,13 @@ message PermissionAddParams {
   // permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
   string list = 3 [(buf.validate.field).string = {in: ["permissions.allow", "permissions.ask", "permissions.deny", "autoMode.allow", "autoMode.environment"]}];
   string file = 4 [(buf.validate.field).string.const = "~/.claude/settings.json"];
-  ThreadRef thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  reserved 5;
+  reserved "thread";
   // Who asked for it.
   MemberRef asked_by = 6 [(pointman.v1.v1_key) = "handle"];
   optional Signed signed = 7;
+  // The channel it was asked in.
+  ChannelRef channel = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 }
 message PermissionAddResult {
   PermissionRef request = 1;
@@ -807,6 +819,8 @@ message CredentialSignInParams {
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
   MemberRef person = 4;
   SignInRef sign_in = 5 [(buf.validate.field).required = true];
+  // The https page it starts at, as the person typed it (EXT-156).
+  optional string start = 6 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
 }
 message CredentialSignInResult {
   string url = 1;
@@ -822,6 +836,8 @@ message CredentialSignInResult {
   optional string state = 7;
   // The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
   optional string provider_url = 8;
+  // Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
+  optional SignIn.Pane pane = 9;
 }
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
@@ -834,6 +850,8 @@ message CredentialCodeParams {
 message CredentialCodeResult {
   SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
+  // The extension's line for the person about what it kept (EXT-156).
+  optional string note = 3 [(buf.validate.field).string.max_len = 300];
 }
 
 // credential.wait: wait for the extension's page to say yes, then finish the sign-in.
@@ -865,11 +883,12 @@ message Published {
 message PublishParams {
   // The file or folder, relative to the watched folder (or absolute).
   string path = 1 [(buf.validate.field).string.min_len = 1];
+  // The channel to post it in.
   optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
-  optional ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+  // Before MB-822: a thread, or a new one's title.
+  reserved 3, 5;
+  reserved "thread", "title";
   optional string text = 4;
-  // A new thread's title.
-  optional string title = 5;
   optional string caption = 6;
   // Posted as it is, not converted.
   optional bool as_is = 7;
@@ -877,6 +896,8 @@ message PublishParams {
   optional Link link = 8;
   optional JobRef job = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
   optional MemberRef by = 10;
+  // A thread in that channel, by its first post: it's posted as a reply there.
+  optional PostRef in_thread = 11 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 
   message Link {
     string url = 1 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
@@ -945,8 +966,11 @@ message RenderJoinParams {
   // Its file: an asset link.
   optional string file = 3;
   optional string name = 4;
-  optional ThreadRef thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+  reserved 5;
+  reserved "thread";
   repeated Part parts = 6 [(buf.validate.field).repeated.min_items = 1];
+  // The channel it's posted in.
+  optional ChannelRef channel = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
 
   message Part {
     // Its frames: 1-20.
@@ -983,15 +1007,18 @@ message Delivery {
   optional JobRef first_job = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "id"];
   optional OfferedFile file = 9;
 
-  // Where it's posted once it lands: a thread, or a new one in a channel.
+  // Where it's posted once it lands: a channel, or a thread in it.
   message Post {
-    optional ThreadRef thread = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+    // Before MB-822: a thread, or a new one's title.
+    reserved 1, 3;
+    reserved "thread", "title";
     optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
-    optional string title = 3;
-    // A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and
+    // A file shared into a channel from the sender's own machine (share_file, no `to`): what it says with it, and
     // what the card's button opens.
     optional string text = 4;
     optional PublishParams.Link link = 5;
+    // A thread in that channel, by its first post.
+    optional PostRef in_thread = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   }
 }
 // A file a node offered: what it is and where it was.
@@ -1084,7 +1111,7 @@ message FileFetchResult {
 }
 
 // file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into
-// a thread from that machine (then it's the first job, and no fetch follows).
+// a channel from that machine (then it's the first job, and no fetch follows).
 message FileUploadParams {
   string path = 1 [(buf.validate.field).string.min_len = 1];
   optional string sha256 = 2;
@@ -1108,7 +1135,8 @@ message CallStartParams {
   CallRef call = 1 [(buf.validate.field).required = true];
   // Its workspace: the node's calls about it go there.
   WorkspaceRef workspace = 5 [(buf.validate.field).required = true];
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  reserved 2;
+  reserved "thread";
   // The agents to bring in.
   repeated MemberRef agents = 3;
   // Who started it.
@@ -1116,6 +1144,8 @@ message CallStartParams {
   // How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it,
   // 10 minutes when an agent did (VOICE-25). Unset: 60 s.
   optional google.protobuf.Duration wait_for_people = 6;
+  // Its channel.
+  ChannelRef channel = 7 [(buf.validate.field).required = true];
 }
 
 // call.invite: bring more agents into a call it hosts.
@@ -1127,7 +1157,7 @@ message CallInviteParams {
 // call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
 message CallShowParams {
   CallRef call = 1 [(buf.validate.field).required = true];
-  // The post it made in the call's thread.
+  // The post it made in the call's channel.
   PostRef post = 2;
   repeated Block blocks = 3;
   // Who showed it.

@@ -1,6 +1,6 @@
 """An agent's own extensions (James, thread 2484 [3458]; grants for every kind, thread 10562 [10785]):
 GrantAgentExtension and RevokeAgentExtension (`pm grant`, `pm revoke`), or `/agent <name> add|remove <extension>` in a
-thread, put a behaviour on its list, it on one of the workspace's MCP servers, or a claude.ai connector on its list.
+channel, put a behaviour on its list, it on one of the workspace's MCP servers, or a claude.ai connector on its list.
 Owners and admins only; anything for a whole node is pointed at `pm add`."""
 
 import pytest
@@ -10,7 +10,8 @@ from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_integrations import SHEEP, listed
 from tests.test_mcp_access import linear
 from tests.test_server import make_token
-from tests.test_v1 import app_token, new_thread, ok, text_of
+from tests.fake_waker import channel
+from tests.test_v1 import app_token, ok, text_of
 
 WS = "/v1/workspaces/ws_1"
 
@@ -40,17 +41,17 @@ def commands(c, who) -> dict:
     return {x["name"]: x for x in ok(c.get(f"{WS}/commands", headers=who))["commands"]}     # ListCommands
 
 
-def side_of(c, who, thr, post) -> list[dict]:
-    """The posts in `post`'s side thread (ListPosts, side_of)."""
-    return ok(c.get(f"{WS}/posts", params={"thread": thr, "side_of": post["id"]}, headers=who))["posts"][1:]
+def thread_of(c, who, post) -> list[dict]:
+    """The replies in `post`'s thread (ListPosts, in_thread)."""
+    return ok(c.get(f"{WS}/posts", params={"in_thread": post["id"]}, headers=who))["posts"][1:]
 
 
-def test_in_a_thread(catalogue):
+def test_in_a_channel(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    thr = new_thread(c, james, "Scene", "hi")["id"]
+    ch = f"ch_{channel(catalogue['data'], 'Scene', 'james', 'hi')}"
 
     def post(text, who=james):
-        return c.post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
+        return c.post(f"{WS}/posts", json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": text}}]},
                       headers=who)
 
     def said(text) -> str:
@@ -62,7 +63,7 @@ def test_in_a_thread(catalogue):
     assert "@scene" not in text_of(r.json()["post"])              # a note, not a mention: nothing wakes
     # an `[mcp]` extension serves every agent on its node: not one agent's to add
     r = post("/agent scene add sheep")
-    assert r.status_code == 201 and "pm add sheep" in text_of(side_of(c, james, thr, r.json()["post"])[0])
+    assert r.status_code == 201 and "pm add sheep" in text_of(thread_of(c, james, r.json()["post"])[0])
     # one of the workspace's MCP servers: the agent goes on its agents, as Allow does
     linear(c, james)
     assert said("/agent scene add linear").startswith("🧩 **scene** has the linear MCP server now")
@@ -76,13 +77,13 @@ def test_in_a_thread(catalogue):
     assert said("/agent scene remove linear").startswith("🧩 **scene** no longer has linear")
     assert agents_of(c, james, "linear") == []
     # for a whole node, not one agent; unknown; bad usage; nobody's agent
-    # a refused command stays in the thread, as written, with @board's "Didn't run: …" under it (MB-718)
+    # a refused command stays in the channel, as written, with @board's "Didn't run: …" in its thread (MB-718)
     refusals = {}
     for text in ("/agent scene add blender", "/agent scene add nope", "/agent scene frob terse",
                  "/agent ghost add terse"):
         r = post(text)
         assert r.status_code == 201 and text_of(r.json()["post"]) == text, r.text
-        refusals[text] = side_of(c, james, thr, r.json()["post"])
+        refusals[text] = thread_of(c, james, r.json()["post"])
     assert "pm add blender" in text_of(refusals["/agent scene add blender"][0])
     assert "there's no agent" in text_of(refusals["/agent ghost add terse"][0])
     assert all(text_of(r[0]).startswith("Didn't run: ") and r[0]["author"]["name"].lower() == "board"
@@ -116,8 +117,8 @@ def test_a_registered_sessions_agent_takes_the_command_too(catalogue):
         assert "scene" in mcp_servers.agents_of(conn, 1) and "drift" not in mcp_servers.agents_of(conn, 1)
     finally:
         conn.close()
-    thr = new_thread(c, james, "Bosun", "hi")["id"]
-    r = ok(c.post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": "/agent scene profile none"}}]},
+    ch = f"ch_{channel(catalogue['data'], 'Bosun', 'james', 'hi')}"
+    r = ok(c.post(f"{WS}/posts", json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": "/agent scene profile none"}}]},
                   headers=james), 201)
     assert text_of(r["post"]).startswith("🧩 **scene** isn't from a profile now"), text_of(r["post"])
 

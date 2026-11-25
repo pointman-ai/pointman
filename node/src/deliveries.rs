@@ -10,9 +10,11 @@
 //!   from the sender's node (or [`HTTP_RANGES`] range requests on core's link, `url`), each written where it goes
 //!   in `<inbox>/.pointman/<sha256>.part`. The chunks that have landed are listed beside it (`<sha256>.json`, once
 //!   their bytes are synced), so a drop, a restarted node, or the relay after a direct try, carries on from there.
-//!   It's hashed in order as it comes, checked against the sha256 once it's all in, and put in
-//!   `<inbox>/<into>/<name>`, never over another file.
-//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a thread): the file up to core as
+//!   A fetch that ends with none of it here leaves neither, and ones untouched for [`STALE`] are swept. It's hashed
+//!   in order as it comes, checked against the sha256 once it's all in, and put in `<inbox>/<into>/<name>`, never
+//!   over another file. A sender it can't reach directly within [`DIRECT_WITHIN`] (no direct path, or no way to it
+//!   at all) is left to the board, which brings it in seconds.
+//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a channel): the file up to core as
 //!   push sends it (files.rs), from the same folders as an offer.
 //!
 //! A failed fetch says whether the relay could still bring it: `result.relay` is false when it's this node that
@@ -20,7 +22,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -401,6 +403,14 @@ impl Deliveries {
         };
         let work = inbox.join(WORK);
         std::fs::create_dir_all(&work).map_err(|e| here(format!("{}: {e}", work.display())))?;
+        let busy: Vec<String> = {
+            let fetching = self.fetching.lock().unwrap();
+            fetching.iter().filter(|(_, one)| one.try_lock().is_err()).map(|(s, _)| s.clone()).collect()
+        };
+        let swept = sweep(&work, STALE, &busy);
+        if swept > 0 {
+            info!("files: {swept} partial files and lists untouched for 2 days swept from {}", work.display());
+        }
         let source = Arc::new(source);
         let started = Instant::now();
         let tuning = Tuning::default();
@@ -529,6 +539,62 @@ fn part_of(work: &Path, sha: &str) -> PathBuf {
     work.join(format!("{sha}.part"))
 }
 
+/// A fetch's partial file and its list, removed when the fetch ends with none of it here, a failure or a cancelled
+/// job alike: what's kept is only ever something to carry on from (MB-908: parts of zeros at full size, left by
+/// fetches that never got a byte, and by ones refused for room).
+struct Leftovers {
+    run: Arc<Run>,
+    part: PathBuf,
+    /// Handed on whole: it's the caller's to put in place.
+    kept: bool,
+}
+
+impl Leftovers {
+    /// Whether any of its chunks are here, from this fetch or one before.
+    fn landed(&self) -> bool {
+        !self.run.done.lock().unwrap().0.is_empty()
+    }
+}
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        if !self.kept && !self.landed() {
+            let _ = std::fs::remove_file(&self.part);
+            let _ = std::fs::remove_file(&self.run.record);
+        }
+    }
+}
+
+/// How long a partial file and its list are kept untouched before a fetch sweeps them away: past an offer's day
+/// ([`fileoffer::KEPT`]) the fetch they were for won't be carried on (MB-908: halves of 100 MB cutouts from
+/// cancelled fetches, kept 11 days).
+const STALE: Duration = Duration::from_secs(2 * 24 * 3600);
+
+/// The inbox work folder's partial files and lists (`<sha256>.part`, `.json`, `.json.new`) untouched for `stale`,
+/// removed, but for the sha256s in `busy` (being fetched now, an old part carried on from included); nothing else
+/// in it is. How many went.
+fn sweep(work: &Path, stale: Duration, busy: &[String]) -> usize {
+    let Ok(entries) = std::fs::read_dir(work) else { return 0 };
+    let ours = |name: &str| {
+        let sha = [".part", ".json", ".json.new"].iter().find_map(|ext| name.strip_suffix(ext));
+        sha.is_some_and(|s| {
+            s.len() == 64
+                && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && !busy.iter().any(|b| b == s)
+        })
+    };
+    let mut gone = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = e.metadata() else { continue };
+        let idle = meta.modified().ok().and_then(|m| m.elapsed().ok());
+        if meta.is_file() && ours(&name) && idle.is_some_and(|i| i >= stale) && std::fs::remove_file(e.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
+}
+
 fn runs(set: &BTreeSet<u64>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     for &i in set {
@@ -557,6 +623,8 @@ struct Run {
     ranges: AtomicU64,
     saving: tokio::sync::Mutex<()>,
     way: Mutex<Option<String>>,
+    /// Whether a round has had a connection to the sender's node.
+    reached: AtomicBool,
 }
 
 impl Run {
@@ -640,6 +708,9 @@ pub async fn fetch(
         .iter()
         .flat_map(|r| r.done.iter().flat_map(|&(a, b)| a..b.min(chunks)))
         .collect();
+    let have: u64 = done.iter().map(|&i| chunk.min(size - i * chunk)).sum();
+    // before the partial file is made: a fetch refused for room leaves none (MB-908)
+    room(work, size - have, min_free_gb)?;
     let part = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -648,8 +719,6 @@ pub async fn fetch(
         .open(&part_path)
         .map_err(|e| here(format!("{}: {e}", part_path.display())))?;
     part.set_len(size).map_err(|e| here(format!("{}: {e}", part_path.display())))?;
-    let have: u64 = done.iter().map(|&i| chunk.min(size - i * chunk)).sum();
-    room(work, size - have, min_free_gb)?;
 
     let part = Arc::new(part);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -675,7 +744,9 @@ pub async fn fetch(
         ranges: AtomicU64::new(0),
         saving: tokio::sync::Mutex::new(()),
         way: Mutex::default(),
+        reached: AtomicBool::new(false),
     });
+    let mut leftovers = Leftovers { run: run.clone(), part: part_path.clone(), kept: false };
     if have > 0 {
         info!("files: {} of {} here already; carrying on", gb(have), gb(size));
     }
@@ -701,7 +772,9 @@ pub async fn fetch(
     let drops = match ended {
         Ok(drops) => drops,
         Err(f) => {
-            let _ = run.save().await;
+            if leftovers.landed() {
+                let _ = run.save().await;
+            }
             return Err(f);
         }
     };
@@ -716,6 +789,7 @@ pub async fn fetch(
         return Err(there(format!("its sha256 is {}…, not {}…", &got[..12], &sha256[..12])));
     }
     let way = run.way.lock().unwrap().clone();
+    leftovers.kept = true;
     Ok(Fetched {
         part: part_path,
         fetched: run.fetched.load(Ordering::Relaxed),
@@ -760,7 +834,12 @@ async fn rounds(run: &Arc<Run>, source: &Arc<Source>) -> Result<u32, Failure> {
 async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     let (lanes, each) = match &**source {
         Source::Iroh { endpoint, offer, .. } => {
-            let dials = (0..run.tuning.lanes).map(|_| fileoffer::dial(endpoint, offer));
+            // Its first contact waits no longer than a direct path would take: an offer of addresses on another
+            // network, with no relay to punch through, never answers (MB-908: 8 dials of 30 s each, then the
+            // board's in 1-4 s). Once it's been reached, a drop is dialled again as before.
+            let first_contact = run.tuning.direct_within.filter(|_| !run.reached.load(Ordering::Relaxed));
+            let within = first_contact.map_or(IDLE, |w| w.min(IDLE));
+            let dials = (0..run.tuning.lanes).map(|_| fileoffer::dial_within(endpoint, offer, within));
             let mut lanes = Vec::new();
             let mut why = None;
             for d in futures_util::future::join_all(dials).await {
@@ -770,8 +849,14 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
                 }
             }
             if lanes.is_empty() {
-                return Err(why.unwrap_or(RangeError::Lost("no way to it".into())));
+                return Err(match why.unwrap_or(RangeError::Lost("no way to it".into())) {
+                    RangeError::Lost(e) if first_contact.is_some() => {
+                        RangeError::Indirect(format!("couldn't reach it directly ({e})"))
+                    }
+                    e => e,
+                });
             }
+            run.reached.store(true, Ordering::Relaxed);
             if let (Some(within), Lane::Iroh(first)) = (run.tuning.direct_within, &lanes[0]) {
                 if !direct_soon(first, within).await {
                     for lane in &lanes {
@@ -1291,9 +1376,13 @@ mod tests {
 
     impl Scratch {
         fn new(what: &str) -> Scratch {
+            // a count as well as the time: tests start at once, and macOS's clock moves in microseconds, so two
+            // folders of one name were one, and a test's files went with the other's
+            static MADE: AtomicU64 = AtomicU64::new(0);
             let p = std::env::temp_dir().join(format!(
-                "pointman-deliveries-{what}-{}-{}",
+                "pointman-deliveries-{what}-{}-{}-{}",
                 std::process::id(),
+                MADE.fetch_add(1, Ordering::Relaxed),
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
             ));
             std::fs::create_dir_all(&p).unwrap();
@@ -1552,6 +1641,8 @@ mod tests {
 
         let e = fetch(via(&offered, &de), &sha, size, &d.0, 1e9, tuning(), |_, _| {}).await.unwrap_err();
         assert!(!e.relay && e.message.starts_with("no room here"), "{e:?}");
+        // MB-908: neither refusal leaves a partial file of zeros behind
+        assert!(!part_of(&d.0, &sha).exists() && !record_of(&d.0, &sha).exists(), "nothing of it kept");
 
         std::fs::write(&s.file, noise(4 << 20).iter().map(|b| b ^ 1).collect::<Vec<u8>>()).unwrap();
         let later = std::time::SystemTime::now() + Duration::from_secs(5);
@@ -1563,12 +1654,9 @@ mod tests {
         de.close().await;
     }
 
-    /// The relay: ranges on core's link, 206s, 4 at once, as from the sender's node.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ranges_come_from_core_over_http() {
+    /// The board's link to `bytes`, as the relay hands it to a fetch: 206s for each range asked, and how many were.
+    async fn board(bytes: Arc<Vec<u8>>) -> (Arc<Source>, Arc<AtomicU64>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let bytes = Arc::new(noise((5 << 20) + 123));
-        let sha = sha_of(&bytes);
         let listener = tokio::net::TcpListener::bind(localhost()).await.unwrap();
         let at = listener.local_addr().unwrap();
         let asked = Arc::new(AtomicU64::new(0));
@@ -1605,8 +1693,16 @@ mod tests {
                 }
             });
         }
+        (Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") }), asked)
+    }
+
+    /// The relay: ranges on core's link, 206s, 4 at once, as from the sender's node.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ranges_come_from_core_over_http() {
+        let bytes = Arc::new(noise((5 << 20) + 123));
+        let sha = sha_of(&bytes);
+        let (source, asked) = board(bytes.clone()).await;
         let d = Scratch::new("http");
-        let source = Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") });
         let got = fetch(source, &sha, bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
         assert_eq!(asked.load(Ordering::Relaxed), 6, "a range a chunk");
         assert!(std::fs::read(&got.part).unwrap() == *bytes);
@@ -1699,6 +1795,136 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(30), "within a few IDLEs: {:?}", t.elapsed());
         s.close().await;
         de.close().await;
+    }
+
+    /// MB-908, PFE-94: the Air's offers named only its LAN address and no relay, from another network than mac-m4's,
+    /// so nothing ever answered; the fetch dialled 8 times, 30 s each, before the board brought the file in 1-4 s.
+    /// A sender that can't be reached at all is left to the board within `direct_within`, as a failure the board
+    /// may mend, with nothing of it kept; the board then brings it whole. A fetch cancelled while it's still
+    /// dialling keeps nothing either.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_it_cant_reach_is_left_to_the_board_at_once() {
+        // an address that takes the packets and never answers, as one on another network
+        let silent = std::net::UdpSocket::bind(localhost()).unwrap();
+        let offer = json!({"iroh": iroh::SecretKey::generate().public().to_string(), "relay": null,
+                           "addrs": [silent.local_addr().unwrap().to_string()], "key": "aa".repeat(32)});
+        let (d, de) = receiver().await;
+        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32) });
+        let bytes = Arc::new(noise((3 << 20) + 5));
+        let (sha, size) = (sha_of(&bytes), bytes.len() as u64);
+
+        let t = Instant::now();
+        let e = fetch(source.clone(), &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
+        let took = t.elapsed();
+        assert!(e.relay && e.message.starts_with("couldn't reach it directly (no way to it within 2 s)"), "{e:?}");
+        assert!(took < Duration::from_secs(4), "one dial of direct_within (2 s), not 8 tries: {took:?}");
+        assert!(!part_of(&d.0, &sha).exists() && !record_of(&d.0, &sha).exists(), "nothing of it kept");
+
+        // the board's way, as core chains it after that failure: all of it, checked
+        let (relay, asked) = board(bytes.clone()).await;
+        let got = fetch(relay, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        assert_eq!((got.fetched, asked.load(Ordering::Relaxed)), (size, 4));
+        assert!(std::fs::read(&got.part).unwrap() == *bytes, "through the board, the same bytes");
+
+        // cancelled while it dials (its job stopped): its partial file goes with it
+        let other = sha_of(b"another file");
+        let any = Tuning { direct_within: None, ..tuning() };
+        let dialling = {
+            let (source, work, other) = (source.clone(), d.0.clone(), other.clone());
+            tokio::spawn(async move { fetch(source, &other, size, &work, 0.0, any, |_, _| {}).await })
+        };
+        let t = Instant::now();
+        while !part_of(&d.0, &other).exists() {
+            assert!(t.elapsed() < Duration::from_secs(5), "it never made its partial file");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        dialling.abort();
+        assert!(dialling.await.unwrap_err().is_cancelled());
+        assert!(!part_of(&d.0, &other).exists() && !record_of(&d.0, &other).exists(), "nothing of it kept");
+        drop(silent);
+        de.close().await;
+    }
+
+    /// MB-908: a sender that stops mid-transfer for good (its node gone, the job's machine asleep): the fetch keeps
+    /// the chunks that landed, listed, and fails as one the board may mend; the board's fetch then carries on from
+    /// them, fetching only the rest, and the bytes check.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_that_stops_mid_transfer_is_finished_by_the_board() {
+        let s = Sender::new(48 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let offered = s.offered(&sha);
+        s.offers.pace.store(40, Ordering::Relaxed);
+        let (d, de) = receiver().await;
+        let size = s.bytes.len() as u64;
+        let have = Arc::new(AtomicU64::new(0));
+        let fetching = {
+            let (source, work, sha, have) = (via(&offered, &de), d.0.clone(), sha.clone(), have.clone());
+            let quick = Tuning { tries: 2, ..tuning() };
+            tokio::spawn(async move {
+                fetch(source, &sha, size, &work, 0.0, quick, move |h, _| have.store(h, Ordering::Relaxed)).await
+            })
+        };
+        let t = Instant::now();
+        while have.load(Ordering::Relaxed) < 8 << 20 {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never got going");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.iroh.close().await;
+        let e = tokio::time::timeout(Duration::from_secs(60), fetching).await.unwrap().unwrap().unwrap_err();
+        assert!(e.relay && e.message.contains("stopped coming"), "{e:?}");
+        let listed: u64 = serde_json::from_slice::<Record>(&std::fs::read(record_of(&d.0, &sha)).unwrap())
+            .unwrap()
+            .done
+            .iter()
+            .map(|(a, b)| b - a)
+            .sum();
+        assert!((8..48).contains(&listed), "the chunks that landed kept, listed: {listed}");
+
+        let (relay, asked) = board(Arc::new(s.bytes.clone())).await;
+        let got = fetch(relay, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        assert_eq!((got.fetched, asked.load(Ordering::Relaxed)), (size - (listed << 20), 48 - listed), "only the rest");
+        assert!(std::fs::read(&got.part).unwrap() == s.bytes, "the same bytes, finished by the board");
+        de.close().await;
+    }
+
+    /// MB-908: partial files and lists nobody has touched for two days are swept; a fresh one, one being fetched,
+    /// and anything not a fetch's own (not a sha256's name, or another ending) are left.
+    #[test]
+    fn stale_partial_files_are_swept() {
+        let d = Scratch::new("sweep");
+        let (old, fresh, busy) = (sha_of(b"old"), sha_of(b"fresh"), sha_of(b"busy"));
+        let long_ago = std::time::SystemTime::now() - STALE - Duration::from_secs(60);
+        let names = [
+            (format!("{old}.part"), true),
+            (format!("{old}.json"), true),
+            (format!("{old}.json.new"), true),
+            (format!("{fresh}.part"), false),
+            (format!("{busy}.part"), true),
+            ("notes.txt".to_string(), true),
+            (format!("{}.part", &old[..40]), true),
+            (format!("{old}.mov"), true),
+        ];
+        for (name, stale) in &names {
+            let f = d.0.join(name);
+            std::fs::write(&f, b"\0\0\0").unwrap();
+            if *stale {
+                std::fs::File::options().write(true).open(&f).unwrap().set_modified(long_ago).unwrap();
+            }
+        }
+        assert_eq!(sweep(&d.0, STALE, std::slice::from_ref(&busy)), 3);
+        let left: BTreeSet<String> =
+            std::fs::read_dir(&d.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let want: BTreeSet<String> = [
+            format!("{fresh}.part"),
+            format!("{busy}.part"),
+            "notes.txt".into(),
+            format!("{}.part", &old[..40]),
+            format!("{old}.mov"),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(left, want);
+        assert_eq!(sweep(&d.0.join("none"), STALE, &[]), 0, "no work folder yet");
     }
 
     #[cfg(unix)]

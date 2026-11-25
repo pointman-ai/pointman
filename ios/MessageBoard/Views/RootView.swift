@@ -62,6 +62,7 @@ struct RootView: View {
             }
         }
         .animation(.default, value: model.notice)
+        .saveProgress()                               // a file being saved to the phone, and how it went (MB-915)
         .lookScheme()                                 // inside the app's tint: a theme's own shade wins
         .tint(Color("AccentColor"))
         // links inside messages (messageboard://asset/…) open in the app, in the current tab; web links too

@@ -7,9 +7,10 @@
 //!
 //! - **Which events:** SessionStart (idle), UserPromptSubmit (working), PermissionRequest (blocked: the moment
 //!   Claude Code asks), Notification (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`,
-//!   `agent_needs_input`: blocked; `idle_prompt`: idle; `quota_auto_resume_*`), PostToolUse and
-//!   PostToolUseFailure (a tool ran, so whatever it asked was answered; async, so they never slow a tool down),
-//!   Stop (idle), StopFailure (a usage limit, a sign-in, billing …) and SessionEnd.
+//!   `agent_needs_input`: blocked; `idle_prompt`: idle; `quota_auto_resume_*`), PreToolUse (a tool started: a
+//!   working session that's quiet then isn't hung, MB-941), PostToolUse and PostToolUseFailure (a tool ran, so
+//!   whatever it asked was answered), the three async, so they never slow a tool down, Stop (idle), StopFailure (a
+//!   usage limit, a sign-in, billing …) and SessionEnd.
 //! - **What's sent:** the event, the session's id, its folder, the notification's type and Claude Code's own
 //!   words for it, the error's type and text, the tool's name, a subagent's id, the node's pane it runs in
 //!   (`POINTMAN_PANE`, for its resident sessions), Claude Code's pid, and when the hook started (the node orders
@@ -32,9 +33,10 @@ use crate::socketwire;
 use crate::types::pointman::node::v1::SocketSessionReportRequest;
 
 /// The events hooked, in the order Claude Code meets them.
-pub const EVENTS: [&str; 9] = [
+pub const EVENTS: [&str; 10] = [
     "SessionStart",
     "UserPromptSubmit",
+    "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
@@ -45,7 +47,7 @@ pub const EVENTS: [&str; 9] = [
 ];
 
 /// Events hooked in the background: they fire on every tool call.
-pub const ASYNC_EVENTS: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
+pub const ASYNC_EVENTS: [&str; 3] = ["PreToolUse", "PostToolUse", "PostToolUseFailure"];
 
 /// Seconds Claude Code gives a hook before it gives up on it (the hook itself takes well under one).
 pub const TIMEOUT_SECS: u64 = 3;
@@ -435,7 +437,9 @@ mod tests {
             (stop["type"].as_str(), stop["timeout"].as_u64(), stop.get("async")),
             (Some("command"), Some(3), None)
         );
-        assert_eq!(s["PostToolUse"][0]["hooks"][0]["async"], true);
+        for event in ["PreToolUse", "PostToolUse"] {
+            assert_eq!(s[event][0]["hooks"][0]["async"], true, "{event}");
+        }
         assert!(s["Notification"][0].get("matcher").is_none(), "every notification type");
         for event in EVENTS {
             assert!(is_ours(s[event][0]["hooks"][0]["command"].as_str().unwrap()));

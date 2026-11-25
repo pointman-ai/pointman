@@ -119,7 +119,8 @@ message Run {
   State state = 3;
   // Where it was woken.
   ChannelRef channel = 4;
-  optional ThreadRef thread = 5;
+  reserved 5;
+  reserved "thread";
   // The post that woke it.
   optional PostRef trigger = 6;
   google.protobuf.Timestamp started_at = 7;
@@ -152,11 +153,13 @@ message RunSummary {
   ];
   MemberRef agent = 2;
   Run.State state = 3;
-  optional ThreadRef thread = 4;
+  reserved 4;
+  reserved "thread";
   // What it's doing now, while it runs.
   optional string activity = 5;
   google.protobuf.Timestamp started_at = 6;
   optional google.protobuf.Timestamp finished_at = 7;
+  optional ChannelRef channel = 8;
 }
 
 // The project item a run or session is on, and how core knows (its summary is in the answer's linked).
@@ -165,8 +168,9 @@ message RunItem {
   How how = 2;
 
   enum How {
+    reserved "HOW_THREAD";  // before MB-822: 1's name
     HOW_UNSPECIFIED = 0;
-    HOW_THREAD = 1;     // it's in the item's own thread
+    HOW_CHANNEL = 1;    // it's in a channel for the item
     HOW_CHANGED = 2;    // it changed the item
     HOW_MENTIONED = 3;  // the post that woke it names it
   }
@@ -191,8 +195,9 @@ message AtWork {
   // A run's: GetRun has the rest.
   optional RunRef run = 5;
   optional ChannelRef channel = 6;
-  optional ThreadRef thread = 7;
-  // What it's doing now: a run's activity, else its newest doing in that thread.
+  reserved 7;
+  reserved "thread";
+  // What it's doing now: a run's activity, else its newest doing in that channel.
   optional string activity = 8;
   // When this run or session started.
   optional google.protobuf.Timestamp since = 9;
@@ -233,11 +238,11 @@ message Available {
   // An agent session's machine.
   optional MachineRef machine = 6;
   optional google.protobuf.Timestamp last_active_at = 7;
-  // When they last posted in the thread you asked about.
-  optional google.protobuf.Timestamp in_thread_at = 8;
+  reserved 8;
+  reserved "in_thread_at";
   // When they last posted in the channel you asked about.
   optional google.protobuf.Timestamp in_channel_at = 9;
-  // Where they last posted in a channel.
+  // Where they last posted.
   optional LastPost last_post = 10;
   // How good a suggestion they are here; the list is best first.
   double score = 11;
@@ -246,6 +251,8 @@ message Available {
   optional bool out_of_usage = 12;
   // When that limit resets, as its node said; unset while out of usage: it didn't say when.
   optional google.protobuf.Timestamp out_of_usage_until = 13;
+  // What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+  optional string mention = 14;
 
   enum Status {
     STATUS_UNSPECIFIED = 0;  // away
@@ -255,7 +262,8 @@ message Available {
   }
   message LastPost {
     ChannelRef channel = 1;
-    ThreadRef thread = 2;
+    reserved 2;
+    reserved "thread";
     google.protobuf.Timestamp at = 3;
   }
 }

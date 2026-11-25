@@ -24,7 +24,7 @@ def no_cooldown(monkeypatch):
 
 
 def board(c, who, env, key="MB", owner=None, auto=False) -> list[str]:  # noqa: F811
-    """A project with two tasks, the first with a post about it in its thread; the tasks' refs."""
+    """A project with two tasks, the first with a post about it in its own channel; the tasks' refs."""
     r = c.post(f"{BASE}/projects", headers=who, json={"project": {
         "key": key, "auto": auto, "work": {"title": "Message Board",
                                           **({"owner": {"id": member(env, owner)}} if owner else {})}}})
@@ -88,8 +88,6 @@ def test_a_board_is_archived_restored_and_archived_again(env):  # noqa: F811
         tasks(c, james, query="1") == ["PFE-1"]
     text, err = call(c, env["scene"], "list_tasks", query="archive")
     assert not err and "PFE-1" in text and "MB-1" not in text
-    text, err = call(c, env["scene"], "search_threads", query="archive", kinds=["item"])
-    assert not err and "PFE-1" in text and "MB-1" not in text
     reply = ok(c.post(f"{BASE}/commands/tasks:run", headers=james, json={"args": "list --query archive"}))["reply"]
     assert "PFE-1" in reply and "MB-1" not in reply
     # read by its key, as it was
@@ -116,7 +114,7 @@ def test_a_board_is_archived_restored_and_archived_again(env):  # noqa: F811
     # each in the activity log, with the project and the live list, and audited
     events = project_events(c, james, after)
     assert [k for k, _ in events] == ["projectArchived", "projectRestored", "projectArchived"]
-    assert all(e[k]["project"]["key"] == "MB" and "thread" not in e for k, e in events)
+    assert all(e[k]["project"]["key"] == "MB" and "channel" not in e for k, e in events)
     # (each with the list as it is when read, as project.updated has it)
     assert all([(p["key"], p["work"]["title"], "source" in p, "archivedAt" in p) for p in e[k]["projects"]] ==
                [("PFE", "Message Board", False, False)] for k, e in events)

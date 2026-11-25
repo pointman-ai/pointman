@@ -14,11 +14,11 @@ and runs until its next message. Its tokens are its events' (the same on each: i
 the cache, cached what it read back). A turn's cost is its TURN_END's, which its node worked out from the session's
 running total.
 
-**Which thread a call is for:** the one the turn is working in when it starts. A turn starts in the thread that woke
-its run; a board call that names another thread (run_events.thread_id) moves it there, with the model call that made
-it. So a run that works on several threads shows each thread's part in that thread's trace.
+**Which channel a call is for:** the one the turn is working in when it starts. A turn starts in the channel that
+woke its run; a board call that names another channel (run_events.channel_id) moves it there, with the model call that
+made it. So a run that works in several channels shows each channel's part in that channel's trace.
 
-What differs from the extension: who a run is, its thread and when it began and ended come from agent_runs, and its
+What differs from the extension: who a run is, its channel and when it began and ended come from agent_runs, and its
 agents' spawners from members.spawned_by, not from its log's meta and prompt. Its text was masked by its node, so it
 isn't masked again here. A waterfall goes whole every time (GetTrace): no patches."""
 
@@ -79,7 +79,7 @@ def friendly(name: str, inp) -> tuple[str, str]:
     """A tool call's row name and its dim detail."""
     inp = inp if isinstance(inp, dict) else {}
     if name.startswith("mcp__"):
-        what = inp.get("thread_id") or inp.get("message_id") or inp.get("ref") or inp.get("query") or ""
+        what = inp.get("channel") or inp.get("in_thread") or inp.get("post") or inp.get("ref") or inp.get("query") or ""
         return name.split("__")[-1], str(what)
     if name == "Bash":
         return "Bash", inp.get("description") or inp.get("command") or ""
@@ -99,21 +99,20 @@ def tool_input(text: str | None):
     return got if isinstance(got, dict) else {}
 
 
-def thread_named(tool: str | None, text: str | None) -> int | None:
-    """The thread a board call's input names (`thread`, or the older `thread_id`): 23172, "23172" or "thr_23172"."""
+def channel_named(tool: str | None, text: str | None) -> int | None:
+    """The channel a board call's input names (`channel`): 23172, "23172" or "ch_23172". An @handle (a DM) isn't
+    read here: it names no id until the call opens it."""
     if not tool or not board_tool(tool):
         return None
-    inp = tool_input(text)
-    for key in ("thread", "thread_id"):
-        v = inp.get(key)
-        if isinstance(v, bool):
-            continue
-        if isinstance(v, int) and v > 0:
-            return v
-        if isinstance(v, str):
-            v = v.removeprefix("thr_")
-            if v.isdigit() and int(v) > 0:
-                return int(v)
+    v = tool_input(text).get("channel")
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int) and v > 0:
+        return v
+    if isinstance(v, str):
+        v = v.removeprefix("ch_")
+        if v.isdigit() and int(v) > 0:
+            return int(v)
     return None
 
 
@@ -128,9 +127,9 @@ class Turn:
         self.end: int | None = None           # its TURN_END, or its run's end
         self.error = False
         self.paid: float | None = None        # its TURN_END's cost
-        self.first: int | None = None         # the thread it started in, and the one it's in at its end
+        self.first: int | None = None         # the channel it started in, and the one it's in at its end
         self.final: int | None = None
-        self.untagged: list[dict] = []        # calls made before it named a thread
+        self.untagged: list[dict] = []        # calls made before it named a channel
         self.detail = ""
         self.prompt: str | None = None
         self.spans: list[dict] = []
@@ -146,43 +145,43 @@ class Turn:
         return self.end is None
 
     @property
-    def threads(self) -> set[int]:
-        return {s["_thread"] for s in self.spans if s.get("_thread")} | ({self.first} if self.first else set())
+    def channels(self) -> set[int]:
+        return {s["_channel"] for s in self.spans if s.get("_channel")} | ({self.first} if self.first else set())
 
     @property
     def now(self) -> int | None:
-        """The thread it's working in now, or was at its end."""
+        """The channel it's working in now, or was at its end."""
         return self.run.cur if self.end is None else self.final
 
-    def mine(self, thread: int | None) -> list[dict]:
-        return self.spans if thread is None else [s for s in self.spans if s.get("_thread") == thread]
+    def mine(self, channel: int | None) -> list[dict]:
+        return self.spans if channel is None else [s for s in self.spans if s.get("_channel") == channel]
 
-    def running_for(self, thread: int | None) -> bool:
-        return self.end is None and (thread is None or self.now == thread)
+    def running_for(self, channel: int | None) -> bool:
+        return self.end is None and (channel is None or self.now == channel)
 
-    def last_for(self, thread: int | None) -> int:
-        if thread is None or self.now == thread:
+    def last_for(self, channel: int | None) -> int:
+        if channel is None or self.now == channel:
             return self.end or self.last
-        return max((s["end_ms"] or s["start_ms"] for s in self.mine(thread)), default=self.start)
+        return max((s["end_ms"] or s["start_ms"] for s in self.mine(channel)), default=self.start)
 
     @property
     def cost(self) -> float | None:
         return self.paid
 
-    def span(self, thread: int | None = None) -> dict:
-        """Its run span; for a thread, only its part there: from its first call in it to its last, and its cost
+    def span(self, channel: int | None = None) -> dict:
+        """Its run span; for a channel, only its part there: from its first call in it to its last, and its cost
         shared out by model calls."""
-        own = self.mine(thread)
-        start = self.start if thread is None or self.first == thread else min(
+        own = self.mine(channel)
+        start = self.start if channel is None or self.first == channel else min(
             (s["start_ms"] for s in own), default=self.start)
-        if self.running_for(thread):
+        if self.running_for(channel):
             end = None
-        elif thread is None or self.now == thread:
+        elif channel is None or self.now == channel:
             end = self.end
         else:
-            end = self.last_for(thread)
+            end = self.last_for(channel)
         cost = self.cost
-        if cost is not None and thread is not None:
+        if cost is not None and channel is not None:
             calls = sum(s["kind"] == "llm" for s in self.spans)
             cost = cost * sum(s["kind"] == "llm" for s in own) / calls if calls else cost
         models = Counter(s.get("model") for s in own if s["kind"] == "llm" and s.get("model")) or self.models
@@ -190,18 +189,18 @@ class Turn:
                 "name": f"Run {self.run.rid}" + (f" · wake {self.k + 1}" if self.k else ""),
                 "detail": self.detail, "model": models.most_common(1)[0][0] if models else None,
                 "start_ms": start, "end_ms": end, "cost_usd": round(cost, 4) if cost is not None else None,
-                "state": "running" if end is None else "error" if self.error and self.now == thread else "ok"}
+                "state": "running" if end is None else "error" if self.error and self.now == channel else "ok"}
 
 
 class Run:
     """One run, read from its events in seq order (`take`), then `close`d: still going, or ended at its finish.
 
-    `handle`: its agent's; `thread`: the thread that woke it; `started`, `ended`: epoch ms, `ended` None while it
+    `handle`: its agent's; `channel`: the channel that woke it; `started`, `ended`: epoch ms, `ended` None while it
     runs. `texts`: keep calls' input and output (for someone who may read its words), not only their shape."""
 
-    def __init__(self, rid: int, handle: str | None, thread: int | None, started: int | None,
+    def __init__(self, rid: int, handle: str | None, channel: int | None, started: int | None,
                  ended: int | None = None, texts: bool = True):
-        self.rid, self.handle, self.thread = rid, handle, thread
+        self.rid, self.handle, self.channel = rid, handle, channel
         self.started, self.finished = started, ended
         self.texts = texts
         self.turns: list[Turn] = []
@@ -209,7 +208,7 @@ class Run:
         self.ctx: dict = {}                  # None, or a task's call id → its model calls' state
         self.uses: dict[str, tuple] = {}     # an open call's id → (turn, span, context)
         self.n = 0                           # model calls so far, for their ids
-        self.cur: int | None = None          # the thread its open turn is working in
+        self.cur: int | None = None          # the channel its open turn is working in
         self.ended = False
 
     # ------------------------------------------------------------------ reading
@@ -248,7 +247,7 @@ class Run:
         turn = Turn(self, k, start)
         self.cur = None
         if k == 0:
-            self.cur = turn.first = self.thread
+            self.cur = turn.first = self.channel
         self.turns.append(turn)
         self.open = turn
         self.ctx = {c: cx for c, cx in self.ctx.items() if cx["open"]}    # a background task's calls go on
@@ -273,21 +272,21 @@ class Run:
         return span
 
     def _tag(self, turn: Turn, span: dict) -> None:
-        span["_turn"], span["_thread"] = turn, self.cur
+        span["_turn"], span["_channel"] = turn, self.cur
         turn.spans.append(span)
         if self.cur is None:
             turn.untagged.append(span)
 
-    def _move(self, turn: Turn, thread: int, llm: dict | None) -> None:
-        """It's working in another thread now: so is the model call that named it, and what waited for one."""
-        self.cur = thread
+    def _move(self, turn: Turn, channel: int, llm: dict | None) -> None:
+        """It's working in another channel now: so is the model call that named it, and what waited for one."""
+        self.cur = channel
         if turn.first is None:
-            turn.first = thread
+            turn.first = channel
         for s in turn.untagged:
-            s["_thread"] = thread
+            s["_channel"] = channel
         turn.untagged.clear()
         if llm is not None:
-            llm["_thread"] = thread
+            llm["_channel"] = channel
 
     def _close(self, cx: dict, state: str = "ok") -> None:
         llm = cx.get("llm")
@@ -334,7 +333,7 @@ class Run:
             llm["tokens_out"] = int(r["tokens_out"] or 0)
             llm["tokens_cached"] = int(r["tokens_cached"] or 0)
         if r["kind"] == "tool_call" and r["call"]:
-            n = r["thread_id"]
+            n = r["channel_id"]
             if n is not None and n != self.cur and c is None:
                 self._move(llm["_turn"], n, llm)
             inp = tool_input(r["text"])
@@ -454,13 +453,13 @@ def size(v) -> int:
     return len(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode())
 
 
-def tally(turns, thread: int | None) -> dict:
-    """A waterfall's totals but its time, for these turns' work in a thread (all of it, for None): the traces list's
+def tally(turns, channel: int | None) -> dict:
+    """A waterfall's totals but its time, for these turns' work in a channel (all of it, for None): the traces list's
     rows add up the same."""
     llm = tools = errors = tokens = cached = 0
     cost = 0.0
     for t in turns:
-        for s in t.mine(thread):
+        for s in t.mine(channel):
             if s["kind"] == "llm":
                 llm += 1
                 tokens += s["tokens_in"] + s["tokens_out"]
@@ -468,18 +467,18 @@ def tally(turns, thread: int | None) -> dict:
             else:
                 tools += 1
                 errors += s["state"] == "error"
-        cost += t.span(thread)["cost_usd"] or 0.0
+        cost += t.span(channel)["cost_usd"] or 0.0
     return {"cost_usd": cost, "tokens": tokens, "tokens_cached": cached, "llm_calls": llm, "tool_calls": tools,
             "errors": errors}
 
 
 class Waterfall:
-    """A waterfall: a thread's turns (every turn's, for None), its agents above them. `compact` keeps only the agents
+    """A waterfall: a channel's turns (every turn's, for None), its agents above them. `compact` keeps only the agents
     and their runs (the Live pane's). `spawner`: an agent's handle → the one that spawned it."""
 
-    def __init__(self, title: str, turns, *, thread: int | None = None, compact: bool = False,
+    def __init__(self, title: str, turns, *, channel: int | None = None, compact: bool = False,
                  spawner: dict[str, str] | None = None):
-        self.title, self.thread, self.compact = title, thread, compact
+        self.title, self.channel, self.compact = title, channel, compact
         self.turns: dict[str, Turn] = {t.id: t for t in turns}
         self.spawner = spawner or {}
         self.started = self.first
@@ -487,20 +486,20 @@ class Waterfall:
 
     @property
     def running(self) -> bool:
-        return any(t.running_for(self.thread) for t in self.turns.values())
+        return any(t.running_for(self.channel) for t in self.turns.values())
 
     @property
     def last(self) -> int:
-        return max((t.last_for(self.thread) for t in self.turns.values()), default=0)
+        return max((t.last_for(self.channel) for t in self.turns.values()), default=0)
 
     @property
     def first(self) -> int:
-        return min((t.span(self.thread)["start_ms"] for t in self.turns.values()), default=0)
+        return min((t.span(self.channel)["start_ms"] for t in self.turns.values()), default=0)
 
     def _spans(self, texts: bool) -> list[dict]:
         """Every span now, epoch ms: agents, then each turn and its calls; with their input and output when `texts`
         and their run keeps them."""
-        runs = sorted(((t, t.span(self.thread)) for t in self.turns.values()), key=lambda x: (x[1]["start_ms"], x[0].id))
+        runs = sorted(((t, t.span(self.channel)) for t in self.turns.values()), key=lambda x: (x[1]["start_ms"], x[0].id))
         agents: dict[str, list[dict]] = {}
         withheld: set[str] = set()      # agents whose runs' words are kept from this reader (the same for all theirs)
         for t, run in runs:
@@ -529,7 +528,7 @@ class Waterfall:
             out.append(run)
             if self.compact or t.id in self.folded:
                 continue
-            calls = t.mine(self.thread)
+            calls = t.mine(self.channel)
             mine = {t.id, *(s["id"] for s in calls)}
             for s in calls:
                 sid = s["id"]
@@ -545,7 +544,7 @@ class Waterfall:
         return out
 
     def totals(self) -> dict:
-        got = tally(self.turns.values(), self.thread)
+        got = tally(self.turns.values(), self.channel)
         return {"ms": max(0, self.last - self.first), **got, "cost_usd": round(got["cost_usd"], 2)}
 
     def _rel(self, s: dict) -> dict:
@@ -570,7 +569,7 @@ class Waterfall:
         return out
 
     def view(self, texts: bool = False) -> dict:
-        """All of it: {title, state, started (epoch ms), totals, compact, thread, spans}, its oldest finished runs
+        """All of it: {title, state, started (epoch ms), totals, compact, channel, spans}, its oldest finished runs
         folded until it fits. Spans' input and output with `texts`, for runs that keep them."""
         self.folded.clear()
         self.started = self.first
@@ -584,22 +583,22 @@ class Waterfall:
                 s["parent"] = None
             seen.add(s["id"])
         return {"title": self.title, "state": "live" if self.running else "done", "started": self.started,
-                "totals": self.totals(), "compact": self.compact, "thread": self.thread, "spans": sent}
+                "totals": self.totals(), "compact": self.compact, "channel": self.channel, "spans": sent}
 
     def _fold(self, spans: list[dict], texts: bool) -> list[dict]:
-        finished = sorted((t for t in self.turns.values() if not t.running_for(self.thread)),
-                          key=lambda t: t.last_for(self.thread))
+        finished = sorted((t for t in self.turns.values() if not t.running_for(self.channel)),
+                          key=lambda t: t.last_for(self.channel))
         count, used = len(spans), sum(size(s) for s in spans)
         for t in finished:
             if count <= KEEP and used <= MAX_BYTES * 0.8:
                 break
             self.folded.add(t.id)
-            count -= len(t.mine(self.thread))
-            used -= (250 + (600 if texts else 0)) * len(t.mine(self.thread))
+            count -= len(t.mine(self.channel))
+            used -= (250 + (600 if texts else 0)) * len(t.mine(self.channel))
         spans = self._spans(texts)
         for s in spans:
             if s["kind"] == "run" and s["id"] in self.folded:
-                n = len(self.turns[s["id"]].mine(self.thread))
+                n = len(self.turns[s["id"]].mine(self.channel))
                 s["detail"] = f"{n} calls folded" + (f" · {s['detail']}" if s.get("detail") else "")
         return spans
 
@@ -637,31 +636,31 @@ def order(spans: list[dict], placed: set[str]) -> list[dict]:
 
 
 def summarize(run: Run) -> dict:
-    """A run's summary: for each thread it worked in, when, and the waterfall's totals there."""
-    threads: dict[int, dict] = {}
+    """A run's summary: for each channel it worked in, when, and the waterfall's totals there."""
+    channels: dict[int, dict] = {}
     for t in run.turns:
-        for n in t.threads:
+        for n in t.channels:
             start = t.span(n)["start_ms"]
-            r = threads.get(n)
+            r = channels.get(n)
             if r is None:
-                r = threads[n] = {"start": start, "end": 0, "running": False, **tally([], n)}
+                r = channels[n] = {"start": start, "end": 0, "running": False, **tally([], n)}
             r["start"] = min(r["start"], start)
             r["end"] = max(r["end"], t.last_for(n))
             r["running"] = r["running"] or t.running_for(n)
             for k, v in tally([t], n).items():
                 r[k] += v
-    return threads
+    return channels
 
 
 def rows(summaries, now_ms: int, days: float) -> list[dict]:
-    """The list: a row per thread worked in within `days`, from runs' (handle, machine, summary), oldest run first.
+    """The list: a row per channel worked in within `days`, from runs' (handle, machine, summary), oldest run first.
     Running first, newest started first; then by last activity, newest first. Times in epoch ms."""
     merged: dict[int, dict] = {}
-    for handle, machine, threads in summaries:
-        for n, r in threads.items():
+    for handle, machine, channels in summaries:
+        for n, r in channels.items():
             m = merged.get(n)
             if m is None:
-                m = merged[n] = {"thread": n, "start": r["start"], "end": r["end"], "running": False, "agents": {},
+                m = merged[n] = {"channel": n, "start": r["start"], "end": r["end"], "running": False, "agents": {},
                                  "machines": set(), **tally([], n)}
             m["start"] = min(m["start"], r["start"])
             m["end"] = max(m["end"], r["end"])
@@ -674,7 +673,7 @@ def rows(summaries, now_ms: int, days: float) -> list[dict]:
     cutoff = now_ms - days * 86_400_000
     live = sorted((m for m in merged.values() if m["running"]), key=lambda m: -m["start"])
     done = sorted((m for m in merged.values() if not m["running"] and m["end"] >= cutoff), key=lambda m: -m["end"])
-    return [{"thread": m["thread"], "state": "live" if m["running"] else "done", "start": m["start"],
+    return [{"channel": m["channel"], "state": "live" if m["running"] else "done", "start": m["start"],
              "end": None if m["running"] else m["end"],
              "agents": sorted(m["agents"], key=lambda h, m=m: (m["agents"][h], h)), "machines": sorted(m["machines"]),
              "totals": {"ms": max(0, m["end"] - m["start"]), "cost_usd": round(m["cost_usd"], 2),

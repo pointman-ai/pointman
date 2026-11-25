@@ -323,8 +323,8 @@ def list_my_nodes(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 @router.delete("/me/nodes/{machine}", status_code=204, tags=["you"])
 def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Take a machine you added away, as you would a device: its node's token stops working at once, and core
-    forgets what that token made the machine's (its binding, its key for secrets, its own device key with every
-    join that hangs from it, and the devices it pinned). Its name stays yours, to add it again. 404 for one that
+    forgets what that token made the machine's (its binding, its key for secrets, its own device key, and the
+    devices it pinned). Its name stays yours, to add it again. 404 for one that
     isn't yours. A device's app; audited as `node.token.revoke`."""
     if not pairing.is_device(c, p.token_id):
         raise ApiError(403, "forbidden", "only an app paired as a device adds or removes machines")
@@ -332,8 +332,7 @@ def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends
         m = machines.remove(c, p.member_id, machine)
         if m is None:
             raise not_found("machine")
-        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name,
-                                                       **({"left": m["left"]} if m["left"] else {})},
+        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name},
                  m["workspace_id"])
     return Response(status_code=204)
 
@@ -350,7 +349,7 @@ def get_workspace(w: Workspace = Depends(workspace)):
 
 MEMBER_SELECT = f"""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
                           m.session_id, m.session_status, m.cwd, {names.machine_named('m.machine_id')},
-                          pm.handle AS parent_handle, m.unlock_all, m.extension,
+                          pm.handle AS parent_handle, m.unlock_all, m.extension, m.shown,
                           {agent_registry.member_client_columns()}
                    FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                    {agent_registry.member_client_joins()}
@@ -577,13 +576,30 @@ def refresh_nodes_at(db_path, x, workspace_ids: list[int] | None = None) -> int:
 
 
 CREDENTIAL_KEYS = {"id": 64, "title": 120, "help": 500, "item": 128, "value": 300, "placeholder": 120}
+FIELD_KEYS = {"name": 64, "title": 120, "value": 300, "placeholder": 120}
+
+
+def _fields(raw) -> list[dict]:
+    """A form's fields (MB-912): {name, title, value, placeholder, plain, optional}, every key there. `plain` is true
+    only when the node said so, so a field nobody marked plain stays hidden."""
+    out = []
+    for f in raw[:12] if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not f["name"]:
+            continue
+        field = {k: str(f[k])[:n] if isinstance(f.get(k), str) else "" for k, n in FIELD_KEYS.items()}
+        field["plain"] = f.get("plain") is True
+        field["optional"] = f.get("optional") is True
+        out.append(field)
+    return out
 
 
 def _credentials(raw) -> list[dict]:
     """An extension's credential forms as its node reported them (MB-154; patchbay, thread 2255 [2807]):
-    {id, title, help, item, value, placeholder, needed, have, sign_in}, only those keys, sizes capped. The
-    apps draw the sheet from them; `have` counts the items this machine holds a seal of, and `sign_in` says
-    the extension signs the person in itself, so the sheet offers Sign in (MB-216)."""
+    {id, title, help, item, value, placeholder, needed, have, sign_in, open, fields}, only those keys, sizes capped.
+    The apps draw the sheet from them; `have` counts the items this machine holds a seal of, `sign_in` says the
+    extension signs the person in itself, so the sheet offers Sign in (MB-216), `fields` are the values a form
+    asks for one by one (MB-912), each with its own pattern, and `open` says the person names the values, `fields`
+    being only the rows it starts with (MB-926): true only when the node said so."""
     out = []
     for c in raw[:10] if isinstance(raw, list) else []:
         if not isinstance(c, dict) or not isinstance(c.get("id"), str):
@@ -592,6 +608,9 @@ def _credentials(raw) -> list[dict]:
         for k in ("needed", "have"):
             form[k] = c[k] if isinstance(c.get(k), int) and 0 <= c[k] <= 1000 else 0
         form["sign_in"] = c.get("sign_in") is True
+        form["open"] = c.get("open") is True
+        if fields := _fields(c.get("fields")):
+            form["fields"] = fields
         out.append(form)
     return out
 

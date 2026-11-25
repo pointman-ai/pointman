@@ -17,18 +17,18 @@ Every job's params carry `delivery`, core's own context, which nodes pass over: 
 caption, by, path}`, and from job 2 on `id` (job 1's) and `file` (what job 1 offered).
 
 **The record,** when the last fetch is done: a version of the asset at the offer's `rel` (or
-`deliveries/<into>/<name>`), and a post, as the sender, in the thread asked for (else the receiving agent's DM with the
-sender; a delivery to a machine with neither posts nothing) that names the agent, which wakes it (PFE-21). Sent
+`deliveries/<into>/<name>`), and a post, as the sender, in the channel or thread asked for (else the receiving agent's
+DM with the sender; a delivery to a machine with neither posts nothing) that names the agent, which wakes it (PFE-21). Sent
 directly, the bytes aren't on the board: the blob's row says where they are (`held_on`), /media answers 404 with that,
 and an upload of the same bytes later stores them and clears it. A delivery that fails posts one line saying why, with
 no mention, so nobody's woken for it, unless share_file is still waiting on it: then the tool tells its caller, and
 nothing is posted (`follow`; MB-593).
 
-**Shared into a thread** from the sender's own machine (share_file with a path outside the Mac's watched folder,
-MB-873; `share`): one job, `file.upload` on S, `{path, delivery: {by, path, post: {thread_id | channel_id + title,
+**Shared into a channel** from the sender's own machine (share_file with a path outside the Mac's watched folder,
+MB-873; `share`): one job, `file.upload` on S, `{path, delivery: {by, path, post: {channel_id, in_thread,
 text, link}}}`, with no `to_machine`. S's node sends from its own folders and from the agent `by`'s own there (its
 folder, private home and scratch, as S's registry has them). Once it's done, core has the bytes: the record is a
-version of `shared/<by>/<name>` and a post as the sender in that thread, with its text (`_shared`), and no fetch.
+version of `shared/<by>/<name>` and a post as the sender there, with its text (`_shared`), and no fetch.
 """
 
 from __future__ import annotations
@@ -101,17 +101,17 @@ def resolve_to(conn, to: str, workspace_id: int) -> tuple[str, str | None]:
 
 
 def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace_id: int, path: str, to: str,
-          into: str | None = None, thread_id: int | None = None, channel_id: int | None = None,
-          title: str | None = None, text: str | None = None, by: str | None = None) -> dict:
+          into: str | None = None, channel_id: int | None = None, in_thread: int | None = None,
+          text: str | None = None, by: str | None = None) -> dict:
     """Inside a transaction: a delivery of `path` on `machine` (S), as the member asking, to `to`. Job 1 queued on S;
-    `{id, from, to_machine, to_agent}`. Refused when `to` or `into` doesn't hold, the thread isn't theirs to post in,
+    `{id, from, to_machine, to_agent}`. Refused when `to` or `into` doesn't hold, the channel isn't theirs to post in,
     or either node isn't on the stream taking its kind."""
     path = (path or "").strip()
     if not path or "\0" in path:
         raise Refused(400, "path: the file on the sending machine")
     into = clean_into(into)
     dest, agent = resolve_to(conn, to, workspace_id)
-    post = where(conn, member_id, thread_id, channel_id, title)
+    post = where(conn, member_id, channel_id, in_thread)
     for m, kind in ((machine, OFFER), (dest, FETCH)):
         if not streams.takes(m, kind, workspace_id):
             raise Refused(409, f"{m}'s node isn't connected, or doesn't take {kind}: update it (`pointman upgrade` "
@@ -128,19 +128,19 @@ def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace
 
 
 def share(conn, streams, *, member_id: int, handle: str, machine: str, workspace_id: int, path: str,
-          thread_id: int | None = None, channel_id: int | None = None, title: str | None = None,
-          text: str | None = None, link: dict | None = None) -> int:
-    """Inside a transaction: a file shared into a thread from the sender's own machine (S), as it is (share_file with a
-    path outside the Mac's watched folder, MB-873). One job, `file.upload` on S, by `handle`: S's node sends only from
-    its own folders and that agent's own there (its folder, private home and scratch, as S's registry has them). Its
-    end is the record (`_shared`), not a fetch. Its id; refused when the path isn't a full one, there's nowhere to
-    post, the thread isn't theirs to post in, or S's node doesn't take uploads."""
+          channel_id: int | None = None, text: str | None = None, link: dict | None = None,
+          in_thread: int | None = None) -> int:
+    """Inside a transaction: a file shared into a channel (or a thread in it) from the sender's own machine (S), as it
+    is (share_file with a path outside the Mac's watched folder, MB-873). One job, `file.upload` on S, by `handle`:
+    S's node sends only from its own folders and that agent's own there (its folder, private home and scratch, as S's
+    registry has them). Its end is the record (`_shared`), not a fetch. Its id; refused when the path isn't a full
+    one, there's nowhere to post, the channel isn't theirs to post in, or S's node doesn't take uploads."""
     path = (path or "").strip()
     if not path.startswith("/") or "\0" in path:
         raise Refused(400, f"path: {path!r} isn't a full path on {machine} (/…)")
-    post = where(conn, member_id, thread_id, channel_id, title)
+    post = where(conn, member_id, channel_id, in_thread)
     if post is None:
-        raise Refused(400, "say where: a thread, or a channel and a title for a new thread")
+        raise Refused(400, "say where: a channel, or a thread in it")
     if not streams.takes(machine, UPLOAD, workspace_id):
         raise Refused(409, f"{machine}'s node isn't connected, or doesn't take {UPLOAD}: update it (`pointman upgrade` "
                            "there)")
@@ -154,21 +154,20 @@ def share(conn, streams, *, member_id: int, handle: str, machine: str, workspace
                          names.known_machine(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
-def where(conn, member_id: int, thread_id: int | None, channel_id: int | None, title: str | None) -> dict | None:
-    """Where the delivery's post goes, as the sender may post: a thread, or a new one in a channel (with a title).
-    None: the receiving agent's DM with the sender, or nowhere for a machine."""
+def where(conn, member_id: int, channel_id: int | None, in_thread: int | None) -> dict | None:
+    """Where the delivery's post goes, as the sender may post: a channel, or a post's thread in it (by its first
+    post: a reply's own id means the thread it's in). None: the receiving agent's DM with the sender, or nowhere for a
+    machine."""
     try:
-        if thread_id is not None:
-            root = board.message(conn, thread_id)
-            if not board.can_see(conn, board.channel(conn, root["channel_id"]), member_id):
-                raise Refused(403, f"thread {thread_id}: not one you can post in")
-            return {"thread_id": root["thread_id"] or root["id"]}
+        if in_thread is not None:
+            first = board.message(conn, board.thread_of(conn, in_thread))
+            if channel_id is not None and first["channel_id"] != channel_id:
+                raise Refused(400, f"in_thread: post {in_thread} isn't in channel {channel_id}")
+            channel_id, in_thread = first["channel_id"], first["id"]
         if channel_id is not None:
-            if not (title or "").strip():
-                raise Refused(400, "a new thread needs a title (or give thread_id)")
             if not board.can_see(conn, board.channel(conn, channel_id), member_id):
                 raise Refused(403, f"channel {channel_id}: not one you can post in")
-            return {"channel_id": channel_id, "title": " ".join(title.split())[:200]}
+            return {"channel_id": channel_id, **({"in_thread": in_thread} if in_thread is not None else {})}
     except board.BoardError as e:
         raise Refused(404, str(e)) from None
     return None
@@ -224,7 +223,7 @@ def ended(conn, job_id: int, ctx) -> None:
         if blob is None or blob["held_on"] is not None:
             return _fail(conn, job, delivery, f"core hasn't got {str(sha)[:12]}… (its upload didn't finish)")
         if delivery.get("post") and not delivery.get("to_machine"):
-            return _shared(conn, job, params, delivery, result, sha, blob, ctx)    # into a thread: no fetch follows
+            return _shared(conn, job, params, delivery, result, sha, blob, ctx)    # into a channel: no fetch follows
         file = {**(delivery.get("file") or {}), "sha256": sha, "size": blob["size"]}   # what was uploaded
         name = file.get("name") or "file"
         nxt = {"sha256": sha, "size": blob["size"], "name": name, "into": delivery.get("into"),
@@ -323,7 +322,7 @@ def _failed(conn, job, delivery: dict, why: str, path: str | None = None) -> Non
     name = (delivery.get("file") or {}).get("name") or PurePosixPath(path or delivery.get("path") or "file").name
     agent, machine = _agent(delivery), delivery.get("to_machine")
     line = f"couldn't deliver {name} to {f'{agent} on {machine}' if agent else machine}: {why}" if machine else \
-        f"couldn't share {name} from {job['machine']}: {why}"         # a share into a thread (_shared)
+        f"couldn't share {name} from {job['machine']}: {why}"         # a share into a channel (_shared)
     _post(conn, job, delivery, line)
 
 
@@ -344,15 +343,13 @@ def _post(conn, job, delivery: dict, text: str, attachment: tuple[int, int] | No
         log.warning("delivery %s: posted already (post %s), not again", delivery.get("id") or job["id"], earlier[0])
         return earlier[0]
     try:
-        if post.get("thread_id"):
-            cid, thread, title = board.message(conn, post["thread_id"])["channel_id"], post["thread_id"], None
-        elif post.get("channel_id"):
-            cid, thread, title = post["channel_id"], None, post.get("title")
+        if post.get("channel_id"):
+            cid, thread = post["channel_id"], post.get("in_thread")
         elif agent and (m := board.member_by_handle(conn, agent)) and m["id"] != job["member_id"]:
-            cid, thread, title = board.dm(conn, [job["member_id"], m["id"]]), None, None
+            cid, thread = board.open_dm(conn, job["workspace_id"], [job["member_id"], m["id"]]), None
         else:
             return None
-        return board.post(conn, cid, job["member_id"], text, thread_id=thread, title=title,
+        return board.post(conn, cid, job["member_id"], text, in_thread=thread,
                           attachments=[attachment] if attachment else None,
                           meta={"delivery": delivery.get("id") or job["id"], **({"shared": shared} if shared else {})})
     except ValueError as e:     # board.BoardError, replies.Misplaced: the thread's gone, say; the record stands
@@ -412,9 +409,9 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
 
 
 def _shared(conn, job, params: dict, delivery: dict, result: dict, sha: str, blob, ctx) -> None:
-    """A file shared into a thread from S is on the board (`share`): a version of `shared/<handle>/<name>`, by the
-    sender, as it is (kind other; an image stays an image), and the post, as the sender, in the thread, with what they
-    said. Shared again at the same path, it's that asset's next version (MB-873)."""
+    """A file shared into a channel from S is on the board (`share`): a version of `shared/<handle>/<name>`, by the
+    sender, as it is (kind other; an image stays an image), and the post, as the sender, where they shared it, with what
+    they said. Shared again at the same path, it's that asset's next version (MB-873)."""
     from fastapi import HTTPException
 
     by = delivery.get("by") or job["created_by"]

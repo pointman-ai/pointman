@@ -45,7 +45,10 @@ mod tests {
     fn post_request() -> CreatePostRequest {
         CreatePostRequest {
             workspace: WorkspaceRef { id: "ws_1".into(), ..Default::default() }.into(),
-            thread: ThreadRef { id: "thr_868".into(), ..Default::default() }.into(),
+            r#where: Some(create_post_request::Where::Channel(Box::new(ChannelRef {
+                id: "ch_868".into(),
+                ..Default::default()
+            }))),
             blocks: vec![Block {
                 family: Some(block::Family::Text(Box::new(Text {
                     markdown: "Release 50 is live.".into(),
@@ -58,7 +61,7 @@ mod tests {
         }
     }
 
-    const WIRE: &str = r#"{"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"},
+    const WIRE: &str = r#"{"workspace": {"id": "ws_1"}, "channel": {"id": "ch_868"},
         "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"id": "post_19443"}}"#;
 
     #[test]
@@ -76,7 +79,7 @@ mod tests {
     fn what_core_answers_reads_as_its_message() {
         // ids, a time, an optional id left out, a page; and an unknown field skipped (rule 4: skip the unknown)
         let wire = json!({
-            "posts": [{"id": "post_19443", "thread": {"id": "thr_5918"}, "author": {"id": "mem_7"},
+            "posts": [{"id": "post_19443", "channel": {"id": "ch_5918"}, "author": {"id": "mem_7"},
                        "createdAt": "2026-10-23T10:11:00Z", "blocks": [{"text": {"markdown": "On it."}}]}],
             "linked": {},
             "page": {"next": "c2"},
@@ -150,8 +153,8 @@ mod tests {
         let idx = pool.message_index("pointman.v1.CreatePostRequest").unwrap();
         let dynamic = DynamicMessage::from_json(pool.clone(), idx, WIRE).unwrap();
         assert_eq!(dynamic.to_message::<CreatePostRequest>().unwrap(), req);
-        let thread = pool.message(idx).field_by_name("thread").unwrap();
-        assert!(req.reflect().has(thread));
+        let channel = pool.message(idx).field_by_name("channel").unwrap();
+        assert!(req.reflect().has(channel));
 
         let post_id = pool.message_by_name("pointman.v1.PostRef").unwrap();
         let prefix = post_id.options().and_then(|o| o.extension(&__buffa::ext::ID_PREFIX));

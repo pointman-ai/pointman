@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::proto::TodaySection;
@@ -97,6 +97,9 @@ pub struct Permissions {
     /// It may post text in a thread as this machine (`board.post`).
     #[serde(default)]
     pub post: bool,
+    /// It reads the board's posts, as its robot member sees them (`core.call` GET `/v1/node/ext/…`; EXT-151).
+    #[serde(default)]
+    pub read: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -212,6 +215,32 @@ pub struct Credential {
     /// back to the shared client's redirect_uri when core has one.
     #[serde(default)]
     pub shared_client: Option<String>,
+    /// The values it asks for one by one, in place of one `value` (MB-912): the apps seal them together as the item's
+    /// record, `{"kind":"env","vars":{name: value}}`.
+    #[serde(default)]
+    pub fields: Vec<CredentialField>,
+    /// An open form (MB-926): the person names each value, shown or hidden; `fields` are only the rows it starts with.
+    /// The apps seal `{"kind":"env","vars":{name: value},"plain":[shown names]}`.
+    #[serde(default)]
+    pub open: bool,
+}
+
+/// One value of a form that asks for several (MB-912), as manifest.py's CredentialField.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct CredentialField {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "any_value")]
+    pub value: String,
+    #[serde(default)]
+    pub placeholder: String,
+    /// shown as it's typed (a URL, an email); hidden otherwise
+    #[serde(default)]
+    pub plain: bool,
+    /// may be left empty, and an empty one isn't stored
+    #[serde(default)]
+    pub optional: bool,
 }
 
 impl Credential {
@@ -452,7 +481,8 @@ impl Manifest {
             .iter()
             .map(|c| {
                 serde_json::json!({"id": c.id, "title": c.title, "help": c.help, "item": c.item, "value": c.value,
-                                   "placeholder": c.placeholder, "needed": c.needed, "sign_in": c.sign_in})
+                                   "placeholder": c.placeholder, "needed": c.needed, "sign_in": c.sign_in,
+                                   "fields": c.fields, "open": c.open})
             })
             .collect()
     }
@@ -494,6 +524,57 @@ mod tests {
     }
 
     #[test]
+    fn a_forms_fields_go_to_the_heartbeat_with_every_key() {
+        let m = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Test login\"\nitem = \"browser.{label}\"\nneeded = 0\n\
+             [[credentials.fields]]\nname = \"URL\"\ntitle = \"Sign-in page\"\nvalue = \"https://\\\\S+\"\nplain = true\n\
+             [[credentials.fields]]\nname = \"PASSWORD\"\ntitle = \"Password\"\n\
+             [[credentials.fields]]\nname = \"ACCESS_CLIENT_ID\"\ntitle = \"Access client ID\"\nplain = true\n\
+             optional = true\n",
+        );
+        let forms = m.credential_forms();
+        // MB-912: each field with all its keys, so a missing `plain` is never read as shown
+        assert_eq!(
+            forms[0]["fields"],
+            serde_json::json!([
+                {"name": "URL", "title": "Sign-in page", "value": "https://\\S+", "placeholder": "", "plain": true,
+                 "optional": false},
+                {"name": "PASSWORD", "title": "Password", "value": ".+", "placeholder": "", "plain": false,
+                 "optional": false},
+                {"name": "ACCESS_CLIENT_ID", "title": "Access client ID", "value": ".+", "placeholder": "",
+                 "plain": true, "optional": true},
+            ])
+        );
+        // a form without fields sends an empty list, as before otherwise
+        let plain = manifest("[[credentials]]\nid = \"account\"\ntitle = \"x\"\nitem = \"rota.{label}\"\n");
+        assert_eq!(plain.credential_forms()[0]["fields"], serde_json::json!([]));
+        assert_eq!(plain.credential_forms()[0]["value"], ".+");
+        // MB-926: the heartbeat always says whether a form is open, false unless the manifest says so
+        assert_eq!(plain.credential_forms()[0]["open"], false);
+        assert_eq!(forms[0]["open"], false);
+    }
+
+    #[test]
+    fn an_open_form_says_so_in_the_heartbeat_with_its_first_rows() {
+        let m = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Test login\"\nitem = \"browser.{label}\"\nneeded = 0\n\
+             open = true\nsign_in = true\n",
+        );
+        let form = &m.credential_forms()[0];
+        assert_eq!(
+            (&form["open"], &form["sign_in"], &form["fields"]),
+            (&serde_json::json!(true), &serde_json::json!(true), &serde_json::json!([]))
+        );
+        let rows = manifest(
+            "[[credentials]]\nid = \"login\"\ntitle = \"Login\"\nitem = \"browser.{label}\"\nopen = true\n\
+             [[credentials.fields]]\nname = \"URL\"\ntitle = \"Sign-in page\"\nplain = true\n",
+        );
+        let form = &rows.credential_forms()[0];
+        assert_eq!(form["open"], true);
+        assert_eq!(form["fields"][0]["name"], "URL");
+    }
+
+    #[test]
     fn a_fixed_item_takes_a_label_for_another_one() {
         let form = |item: &str| Credential {
             id: "key".into(),
@@ -505,6 +586,8 @@ mod tests {
             needed: 1,
             sign_in: false,
             shared_client: None,
+            fields: vec![],
+            open: false,
         };
         let (grok, rota) = (form("grok.key"), form("rota.{label}"));
         assert_eq!(grok.name(""), Ok("grok.key".into()));

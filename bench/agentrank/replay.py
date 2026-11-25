@@ -1,17 +1,18 @@
 """How well @ suggestions predict who a post mentions (agentrank.py; James, thread 9495 [9528]).
 
 Replays the board's posts in order. At each post that @mentions someone, it ranks everyone seen so far
-(less the author) as the author would see them at that moment in that thread, using only what came
-before, and records where each mentioned member came. Then the post's own edges go in, as on_post
-makes them. Reports MRR and hits@1/3/5 for the old tiers and for the score, and with --grid the best
-WEIGHTS found.
+(less the author) as the author would see them at that moment in that conversation (the post's thread,
+else its channel, as board.available_members has it), using only what came before, and records where
+each mentioned member came. Then the post's own edges go in, as on_post makes them. Reports MRR and
+hits@1/3/5 for the old tiers and for the score, and with --grid the best WEIGHTS found.
 
     python bench/agentrank/replay.py posts.json [--grid]
     python bench/agentrank/replay.py --snapshot <board data folder> posts.json   # writes posts.json first
     python bench/agentrank/replay.py --csv <folder of messages.csv, members.csv> posts.json   # the same, from
         the CSV snapshot bench/search uses (mentions read from each post's text, as board.post finds them)
 
-posts.json: [{"id", "thread", "channel", "author", "at" (unix seconds or ISO), "mentions": [handles]}],
+posts.json: [{"id", "in_thread" (its thread's first post, or null), "channel", "author", "at" (unix seconds or
+ISO), "mentions": [handles]}],
 board content: keep it out of git. "Would answer now" isn't in the history: a member counts as
 available within LIVE seconds of their last post.
 """
@@ -48,10 +49,10 @@ def snapshot(folder: str, out: str) -> None:
     mentions = defaultdict(list)
     for mid, h in conn.execute("SELECT x.message_id, m.handle FROM mentions x JOIN members m ON m.id = x.member_id"):
         mentions[mid].append(h)
-    rows = conn.execute("""SELECT m.id, COALESCE(m.thread_id, m.id), m.channel_id, a.handle, m.created_at
+    rows = conn.execute("""SELECT m.id, m.in_thread, m.channel_id, a.handle, m.created_at
                            FROM messages m JOIN members a ON a.id = m.author_id JOIN channels c ON c.id = m.channel_id
                            WHERE m.deleted = 0 AND c.kind = 'channel' ORDER BY m.id""").fetchall()
-    json.dump([{"id": i, "thread": t, "channel": c, "author": a, "at": at, "mentions": mentions.get(i, [])}
+    json.dump([{"id": i, "in_thread": t, "channel": c, "author": a, "at": at, "mentions": mentions.get(i, [])}
                for i, t, c, a, at in rows], open(out, "w"))
 
 
@@ -71,23 +72,37 @@ def from_csv(folder: str, out: str) -> None:
         author = handles.get(r["author_id"])
         if r["kind"] not in agentrank.POST_KINDS or author in LEFT_OUT or (names[r["author_id"]] or "").lower().startswith("board @"):
             continue
-        posts.append({"id": int(r["id"]), "thread": int(r["thread_id"] or r["id"]), "channel": int(r["channel_id"]),
+        posts.append({"id": int(r["id"]), "in_thread": int(r["in_thread"]) if r["in_thread"] else None,
+                      "channel": int(r["channel_id"]),
                       "author": author, "at": float(r["created_at"]),
                       "mentions": sorted(h for h in board.mentioned_handles(r["body"]) if h in known and h != author)})
     json.dump(posts, open(out, "w"))
 
 
 class State:
-    """What the board knew before a post: edges, who posted where, and when each last posted."""
+    """What the board knew before a post: edges, who posted where, and when each last posted. "Thread" here is a
+    post's conversation: its thread (the first post and its replies) when it's a reply, else its channel."""
 
     def __init__(self):
         self.edges: dict[tuple[str, str, str], tuple[float, float]] = {}
         self.in_thread, self.in_channel = defaultdict(set), defaultdict(set)
         self.last_post: dict[str, float] = {}
-        self.last_author: dict[int, str] = {}
-        self.thread_at: dict[tuple[int, str], float] = {}
+        self.last_author: dict[tuple[str, int], str] = {}
+        self.thread_at: dict[tuple[tuple[str, int], str], float] = {}
         self.channel_at: dict[tuple[int, str], float] = {}
+        self.posted: dict[int, tuple[str, float]] = {}      # each post's author and time, for a thread's first post
         self.seen: set[str] = set()
+
+    def conversation(self, p) -> tuple[str, int]:
+        """A post's thread, its first post's author in it from the start, else its channel."""
+        if not p.get("in_thread"):
+            return ("channel", p["channel"])
+        key = ("thread", p["in_thread"])
+        if key not in self.last_author and (first := self.posted.get(p["in_thread"])):
+            self.last_author[key] = first[0]
+            self.in_thread[key].add(first[0])
+            self.thread_at[(key, first[0])] = first[1]
+        return key
 
     def bump(self, src, dst, kind, at):
         if src != dst:
@@ -98,12 +113,14 @@ class State:
         for m in p["mentions"]:
             self.bump(p["author"], m, "mention", p["at"])
             self.seen.add(m)
-        if p["thread"] in self.last_author:
-            self.bump(self.last_author[p["thread"]], p["author"], "follows", p["at"])
-        self.last_author[p["thread"]] = p["author"]
-        self.in_thread[p["thread"]].add(p["author"])
+        here = self.conversation(p)
+        if here in self.last_author:
+            self.bump(self.last_author[here], p["author"], "follows", p["at"])
+        self.last_author[here] = p["author"]
+        self.in_thread[here].add(p["author"])
         self.in_channel[p["channel"]].add(p["author"])
-        self.thread_at[(p["thread"], p["author"])] = self.channel_at[(p["channel"], p["author"])] = p["at"]
+        self.thread_at[(here, p["author"])] = self.channel_at[(p["channel"], p["author"])] = p["at"]
+        self.posted[p["id"]] = (p["author"], p["at"])
         self.last_post[p["author"]] = p["at"]
         self.seen.add(p["author"])
 
@@ -121,14 +138,15 @@ class State:
 
     def rows(self, p):
         now = p["at"]
-        posters = {m: self.thread_at[(p["thread"], m)] for m in self.in_thread[p["thread"]]}
+        here = self.conversation(p)
+        posters = {m: self.thread_at[(here, m)] for m in self.in_thread[here]}
         turn = agentrank.turns(posters)
         channel_turn = agentrank.turns({m: self.channel_at[(p["channel"], m)] for m in self.in_channel[p["channel"]]})
         for b in sorted(self.seen - {p["author"]}):
             last = self.last_post.get(b)
             yield {"id": b, "handle": b, "last_post_at": last,
                    "status": "live" if last and now - last < LIVE else None,
-                   "last_in_thread": self.thread_at.get((p["thread"], b)), "turn": turn.get(b), "channel_turn": channel_turn.get(b),
+                   "last_in_thread": self.thread_at.get((here, b)), "turn": turn.get(b), "channel_turn": channel_turn.get(b),
                    "last_in_channel": self.channel_at.get((p["channel"], b))}
 
 

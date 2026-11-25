@@ -7,7 +7,7 @@ was given (the post_tasks table, EXT-83: CreatePost's `tasks`) and those its wor
 and unlinking change the first two (cairn, MB-535 rev 6):
 - `link` makes the task its own when it has none, or with `own` (the one it had moves to its others); else it's one of
   its others. A task it has already, any of the three, changes nothing (with `own`, unless it isn't its own yet).
-- `unlink` takes it off, own or other. Unlinked, a post stays unlinked: a thread's own task applies only when a post
+- `unlink` takes it off, own or other. Unlinked, a post stays unlinked: a channel's item applies only when a post
   is written (board.post). A task its words name can't be taken off (409): editing the post drops it.
 - Neither touches auto mode's alert posts (meta `ready`, project_auto.py), which say who has heard about a ready task:
   a 409 (shipwright, thread 2141 [16124]).
@@ -16,14 +16,14 @@ already apply, so its chips change with no "edited" mark (cairn, thread 2141 [15
 
 `suggest` ranks the workspace's tasks for a post. Each thing known about one adds to its score (0 to 1), and its
 `why` is the one that added most:
-- its ref written in the post (NAMED, an old one too: MB-625), the thread being its own (OWN), other posts in the
-  thread having it (LINKED, a little more for each), its ref written in the thread (IN_THREAD);
+- its ref written in the post (NAMED, an old one too: MB-625), the channel being its (OWN), other posts in the
+  channel having it (LINKED, a little more for each), its ref written in the channel (IN_CHANNEL);
 - the post's words (TEXT): BM25 over tasks (db.words_search, the index the task search reads), and with the search
-  service, nearness in meaning, half each; the thread's title and nearby posts by words (CONTEXT);
+  service, nearness in meaning, half each; the channel's name and nearby posts by words (CONTEXT);
 - in progress or in review (ACTIVE), a little.
 The tasks the post has already are left out, and so are those in an archived project (projects.LIVE). Open ones come
-first; a closed one is suggested only on a strong match: something names it (the post, the thread, a post there having
-it, the thread being its own), or the post has most of its title's words (COVERED). The text's scores are relative
+first; a closed one is suggested only on a strong match: something names it (the post, the channel, a post there having
+it, the channel being its), or the post has most of its title's words (COVERED). The text's scores are relative
 (the best match has the most), so they can't say that alone. The service gets MEANING_WAIT at most, so the menu stays
 quick (aim: under 300 ms on the real board); without it, words alone.
 """
@@ -41,10 +41,10 @@ from .search import Service
 log = logging.getLogger("messageboard.projects")
 
 GIVEN_MAX = 10             # tasks a post is given besides its own, as CreatePost's `tasks` allows
-NAMED, OWN, LINKED, MORE_LINKS, IN_THREAD = 0.6, 0.5, 0.3, 0.05, 0.25
+NAMED, OWN, LINKED, MORE_LINKS, IN_CHANNEL = 0.6, 0.5, 0.3, 0.05, 0.25
 TEXT, CONTEXT, ACTIVE = 0.45, 0.2, 0.05
 COVERED = 0.75             # of a closed task's title words in the post, for a strong match on words alone
-NEARBY = 8                 # the thread's posts before this one read as its context (and NEARBY // 4 after)
+NEARBY = 8                 # the channel's posts before this one read as its context (and NEARBY // 4 after)
 TEXT_MAX = 2000            # characters of a post, or of its context, searched
 CANDIDATES = 30            # from each search
 MEANING_WAIT = 0.2         # seconds the search service may take
@@ -66,8 +66,8 @@ def has(conn, post) -> tuple[list[int], list[int]]:
 
 
 def changeable(conn, post) -> None:
-    """Refuse a change to an archived thread's post (board.writable) or to auto mode's alerts (409)."""
-    board.writable(conn, post["thread_id"] or post["id"])
+    """Refuse a change to an archived channel's post (board.writable) or to auto mode's alerts (409)."""
+    board.writable(conn, post["channel_id"])
     if (db.loads(post["meta"], {}) or {}).get("ready"):
         raise conflict("this is @board's alert that a task is ready: its task says who has heard about it, so it "
                        "can't change")
@@ -134,17 +134,19 @@ def refs(text: str) -> list[str]:
 def suggest(conn, workspace_id: int, post, limit: int = 6, service: Service | None = None) -> list[dict]:
     """The tasks `post` (a messages row) is likeliest about, best first: [{item_id, score, why}], open ones first.
     The tasks it has already aren't among them."""
-    root_id = post["thread_id"] or post["id"]
-    root = conn.execute("SELECT title, body FROM messages WHERE id = ?", (root_id,)).fetchone()
+    cid = post["channel_id"]
+    ch = board.channel(conn, cid)
     text = (post["body"] or "")[:TEXT_MAX]
     near = [r["body"] or "" for r in conn.execute(
-        """(SELECT id, body FROM messages WHERE thread_id = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?)
+        """(SELECT id, body FROM messages WHERE channel_id = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?)
            UNION ALL
-           (SELECT id, body FROM messages WHERE thread_id = ? AND id > ? AND deleted = 0 ORDER BY id LIMIT ?)""",
-        (root_id, post["id"], NEARBY, root_id, post["id"], NEARBY // 4))]
-    if root_id != post["id"]:
-        near.append(root["body"] or "")
-    context = "\n".join([root["title"] or "", *near])[:TEXT_MAX]
+           (SELECT id, body FROM messages WHERE channel_id = ? AND id > ? AND deleted = 0 ORDER BY id LIMIT ?)""",
+        (cid, post["id"], NEARBY, cid, post["id"], NEARBY // 4))]
+    if post["in_thread"] is not None:       # a reply: its thread's first post too
+        first = conn.execute("SELECT body FROM messages WHERE id = ? AND deleted = 0", (post["in_thread"],)).fetchone()
+        if first:
+            near.append(first["body"] or "")
+    context = "\n".join([ch["name"] or "", *near])[:TEXT_MAX]
 
     score: dict[int, dict[str, float]] = {}       # item -> what added how much
     named_by: set[int] = set()                     # the ones something names: a strong match
@@ -161,19 +163,22 @@ def suggest(conn, workspace_id: int, post, limit: int = 6, service: Service | No
         add(projects.ref_item(conn, workspace_id, r), "named in the post", NAMED, True)
     for r in refs(context):
         if r not in named:
-            add(projects.ref_item(conn, workspace_id, r), "named in this thread", IN_THREAD, True)
-    for (i,) in conn.execute("SELECT id FROM items WHERE thread_id = ? AND workspace_id = ?", (root_id, workspace_id)):
-        add(i, "this thread's task", OWN, True)
-    # the tasks other posts in the thread have, their own or given (EXT-83)
+            add(projects.ref_item(conn, workspace_id, r), "named in this channel", IN_CHANNEL, True)
+    # the item it's for (channels.item_id), and the one whose own channel it is (items.channel_id)
+    for (i,) in conn.execute("""SELECT id FROM items WHERE channel_id = ? AND workspace_id = ?
+                                UNION SELECT item_id FROM channels WHERE id = ? AND item_id IS NOT NULL""",
+                             (cid, workspace_id, cid)):
+        add(i, "this channel's task", OWN, True)
+    # the tasks other posts in the channel have, their own or given (EXT-83)
     for i, n in conn.execute("""SELECT item_id, COUNT(DISTINCT post_id) FROM (
                                     SELECT item_id, id AS post_id FROM messages
-                                    WHERE (id = ? OR thread_id = ?) AND id <> ? AND deleted = 0 AND item_id IS NOT NULL
+                                    WHERE channel_id = ? AND id <> ? AND deleted = 0 AND item_id IS NOT NULL
                                     UNION ALL
                                     SELECT t.item_id, t.post_id FROM post_tasks t JOIN messages m ON m.id = t.post_id
-                                    WHERE (m.id = ? OR m.thread_id = ?) AND m.id <> ? AND m.deleted = 0) AS had
+                                    WHERE m.channel_id = ? AND m.id <> ? AND m.deleted = 0) AS had
                                 GROUP BY item_id""",
-                             (root_id, root_id, post["id"], root_id, root_id, post["id"])):
-        add(i, "linked in this thread" if n == 1 else f"linked {n}× in this thread",
+                             (cid, post["id"], cid, post["id"])):
+        add(i, "linked in this channel" if n == 1 else f"linked {n}× in this channel",
             LINKED + MORE_LINKS * min(n - 1, 3), True)
 
     words = _words(conn, workspace_id, text)
@@ -191,7 +196,7 @@ def suggest(conn, workspace_id: int, post, limit: int = 6, service: Service | No
     ctx = _words(conn, workspace_id, context)
     top = max(ctx.values(), default=0.0)
     for i, rel in ctx.items():
-        add(i, "matches this thread", CONTEXT * rel / top)
+        add(i, "matches this channel", CONTEXT * rel / top)
 
     given, said = has(conn, post)
     for i in (post["item_id"], *given, *said):

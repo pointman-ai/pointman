@@ -181,10 +181,15 @@ fn relay_of(addr: &EndpointAddr) -> Option<String> {
 }
 
 /// Puts each change of core's relay list to the endpoint (relays.rs): relays gone are removed, new or changed ones
-/// inserted, with no restart. The endpoint picks its home relay among them itself.
-fn follow_relays(endpoint: &Endpoint, mut list: tokio::sync::watch::Receiver<Vec<Relay>>) -> tokio::task::JoinHandle<()> {
+/// inserted, with no restart. The endpoint picks its home relay among them itself. `had` is the map the endpoint was
+/// built with, not the list as it is now: a list that came while the endpoint came up is a change it hasn't had
+/// (PFE-93: taken as the endpoint's own, it never reached it, so iroh had no relays and picked no home relay).
+fn follow_relays(
+    endpoint: &Endpoint,
+    mut had: iroh::RelayMap,
+    mut list: tokio::sync::watch::Receiver<Vec<Relay>>,
+) -> tokio::task::JoinHandle<()> {
     let endpoint = endpoint.clone();
-    let mut had = Relays::map(&list.borrow());
     tokio::spawn(async move {
         while list.changed().await.is_ok() {
             let now = Relays::map(&list.borrow_and_update());
@@ -462,11 +467,12 @@ impl Iroh {
             // the answer (shipwright's review, 13661 [14330]); with none by then, relays listed later are taken up
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), l.changed()).await;
         }
+        // the list the endpoint is built with: any change after it is followed (follow_relays)
+        let built = list.as_mut().map(|l| l.borrow_and_update().clone()).unwrap_or_default();
         let builder = match mode {
             Mode::Off => return Err("iroh is off".into()),
             Mode::Relays(_) => {
-                let now = list.as_mut().map(|l| l.borrow_and_update().clone()).unwrap_or_default();
-                let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(Relays::map(&now)));
+                let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(Relays::map(&built)));
                 // iroh's test relays have certificates of their own
                 #[cfg(test)]
                 let builder = builder.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
@@ -494,7 +500,7 @@ impl Iroh {
         info!("iroh: up as {} on {:?}", endpoint.id(), endpoint.bound_sockets());
         // the apps hear of a relay found later, so one away from home tries again at once
         let relaying = watch_relay(&endpoint, moved);
-        let following = list.map(|l| follow_relays(&endpoint, l));
+        let following = list.map(|l| follow_relays(&endpoint, Relays::map(&built), l));
         let ep = endpoint.clone();
         let connections = Arc::new(AtomicUsize::new(0));
         let accepting = tokio::spawn(async move {
@@ -784,6 +790,44 @@ mod tests {
         list.set(vec![]);
         until("no part with none listed", secs(2), || watch.part().is_none()).await;
         keeping.abort();
+        iroh.close().await;
+    }
+
+    /// PFE-93: core's first list can come after the endpoint was built with none but before its changes are
+    /// followed (mac-m4's POST /v1/node/relays took 3.9-5.6 s on each of its 6 restarts since 6 Nov that picked no
+    /// relay, 2.5-3.7 s on those that did). The list then has to reach the endpoint all the same: it was taken as the
+    /// endpoint's already, so iroh had no relay map, ran no net report and picked no home relay until a restart.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_list_that_comes_while_the_endpoint_comes_up_is_taken() {
+        let relay = relay_at(0).await;
+        let url: iroh::RelayUrl = format!("https://127.0.0.1:{}", relay.https_addr().unwrap().port()).parse().unwrap();
+        let list = Relays::new(vec![]);
+        // after start's 3 s wait for a first list (the endpoint is built with none) and within its 3 s wait to be
+        // online, so before the list is followed
+        let late = list.clone();
+        let relays = vec![Relay { url: url.to_string(), quic_port: None }];
+        let setting = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(4500)).await;
+            late.set(relays);
+        });
+        let on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync> = Arc::new(|_, _, _, _| {});
+        let iroh = Iroh::start(
+            &Mode::Relays(list.clone()),
+            SecretKey::generate(),
+            Arc::default(),
+            on,
+            Arc::new(|| {}),
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert!(!list.watch().borrow().is_empty(), "the list came after start returned: not the race");
+        setting.await.unwrap();
+        let endpoint = iroh.endpoint.clone();
+        until("a home relay from the late list", std::time::Duration::from_secs(10), || {
+            relay_of(&endpoint.addr()) == Some(url.to_string())
+        })
+        .await;
         iroh.close().await;
     }
 

@@ -21,7 +21,7 @@ from pointman.v1 import (
     workspaces_service_pb2,
 )
 
-from ..server import audit
+from ..server import audit, board
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1 import people as v1_people
@@ -123,23 +123,24 @@ def handle_ids(c, handles: list[str]) -> dict[str, str]:
                                                              handles)}
 
 
-def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None, str | None]]:
-    """Each of these members (mem_7): whether everything the apps unlock is open to them, and the extension a robot
-    is the own account of (EXT-83), and an agent's client extension."""
+def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None, str | None, str | None]]:
+    """Each of these members (mem_7): whether everything the apps unlock is open to them, the extension a robot
+    is the own account of (EXT-83), an agent's client extension, and its handle as shown (board.mention_of)."""
     if not ids:
         return {}
     numbers = [int(i.split("_", 1)[1]) for i in ids]
     from ..server import agent_registry, answer
     have = answer.rows()
     known = {n: r for n in numbers if have is not None and (r := have.members.get(n)) is not None
-             and {"unlock_all", "extension", "client_extension"} <= r.keys()}
+             and {"unlock_all", "extension", "client_extension", "handle", "name", "shown"} <= r.keys()}
     rest = [n for n in numbers if n not in known]
     marks = ",".join("?" * len(rest))
     rows = [*known.values(), *(c.execute(
-        f"SELECT m.id, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
+        f"SELECT m.id, m.handle, m.name, m.shown, m.unlock_all, m.extension, {agent_registry.member_client_columns()} "
         f"FROM members m {agent_registry.member_client_joins()} WHERE m.id IN ({marks})", rest).fetchall()
         if rest else [])]
-    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"]) for r in rows}
+    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"], r["client_extension"], board.mention_of(r))
+            for r in rows}
 
 
 def members(x: Call, rows) -> list[people_pb2.Member]:
@@ -149,8 +150,10 @@ def members(x: Call, rows) -> list[people_pb2.Member]:
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
     out = []
     for m in rows:
-        unlock_all, extension, client = flags.get(m.id, (False, None, None))
-        out.append(member_pb(m, unlock_all, parents, extension, client))
+        unlock_all, extension, client, mention = flags.get(m.id, (False, None, None, None))
+        out.append(pb := member_pb(m, unlock_all, parents, extension, client))
+        if mention:
+            pb.mention = mention
     return out
 
 
@@ -331,7 +334,8 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     got = v1_conv.get_profile(handle_of(x, req.member), req.page.after if req.page.HasField("after") else None,
                          req.page.limit if req.page.HasField("limit") else 30, w=x.w, p=x.p, c=x.c, x=x.ctx)
     s = got.stats
-    profile = workspaces_pb2.Profile(member=refs_pb2.MemberRef(id=got.member.id), posts=s.posts, threads=s.threads)
+    profile = workspaces_pb2.Profile(member=refs_pb2.MemberRef(id=got.member.id), posts=s.posts,
+                                     channels_made=s.channels_made)
     if s.first_post_at:
         profile.first_post_at.CopyFrom(stamp(s.first_post_at))
     if s.last_post_at:

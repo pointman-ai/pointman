@@ -68,7 +68,7 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "controlled", "until": None, "by": None,
                                             "reason": "stopped"}
         app.send_json({"t": "pane", "id": pid, "seq": 3, "op": "input", "event": {**pointer, "phase": "up"}})
-        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"thread": "thr_1"}})
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"channel": "ch_1"}})
         assert next_of(node, "pane", "pane_ctl")["op"] == "context"            # the input after the stop: dropped
         eventually(lambda: [x.get("until") for x in controls(c, james, since)][-1:] == [None])
     [audited] = rows(core, "SELECT target, detail FROM audit WHERE action = 'pane.control'")
@@ -100,7 +100,7 @@ def test_a_grant_is_the_persons_own_signed_for_this_pane_and_an_hour_at_most(cor
         scene = make_token(data, "scene", "member", "agent")
         assert c.post(f"{URL}/{pid}:control", headers=scene, json={"signed": None}).status_code in (403, 404)
         # nothing reached the node
-        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"thread": "thr_1"}})
+        app.send_json({"t": "pane_ctl", "id": pid, "op": "context", "context": {"channel": "ch_1"}})
         assert next_of(node, "pane_ctl")["op"] == "context"
     assert not rows(core, "SELECT 1 FROM audit WHERE action = 'pane.control'")
 

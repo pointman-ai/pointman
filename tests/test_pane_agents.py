@@ -13,7 +13,7 @@ from messageboard.typed.panes import Layout, windows_dict
 from tests.test_board import call, channel_id, env, line  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
-T = lambda n: {"pane": {"kind": "thread", "thread": n}}   # noqa: E731
+T = lambda n: {"pane": {"kind": "channel", "channel": n}}   # noqa: E731
 
 
 def layout(*tabs, front=0):
@@ -21,8 +21,8 @@ def layout(*tabs, front=0):
 
 
 def test_addresses_name_window_tab_and_pane_in_reading_order():
-    lay = layout({"split": "h", "children": [T("thr_1"), {"split": "v", "children": [T("thr_2"), T("thr_3")]}]},
-                 T("thr_9"), front=1)
+    lay = layout({"split": "h", "children": [T("ch_1"), {"split": "v", "children": [T("ch_2"), T("ch_3")]}]},
+                 T("ch_9"), front=1)
     assert pane_agents.resolve(lay, "w1:t1:p3") == (0, 0, "1.1")
     assert pane_agents.resolve(lay, "t1:p2") == (0, 0, "1.0")
     assert pane_agents.resolve(lay, "p1") == (0, 1, "")              # the front tab
@@ -34,20 +34,20 @@ def test_addresses_name_window_tab_and_pane_in_reading_order():
 
 
 def test_panes_go_beside_one_another_and_splits_tidy_themselves():
-    root = {"split": "h", "children": [T("thr_1"), T("thr_2")]}
+    root = {"split": "h", "children": [T("ch_1"), T("ch_2")]}
     beside = pane_agents.insert(root, {"kind": "project", "project": "MB"}, "0", split="h")       # same way: joins the split
-    assert [p.get("thread") or p["kind"] for _, p in pane_agents.tree_panes(beside)] == ["thr_1", "project", "thr_2"]
+    assert [p.get("channel") or p["kind"] for _, p in pane_agents.tree_panes(beside)] == ["ch_1", "project", "ch_2"]
     under = pane_agents.insert(root, {"kind": "project", "project": "MB"}, "1", split="v")        # across: a new split there
-    assert under["children"][1] == {"split": "v", "children": [T("thr_2"), {"pane": {"kind": "project", "project": "MB"}}]}
+    assert under["children"][1] == {"split": "v", "children": [T("ch_2"), {"pane": {"kind": "project", "project": "MB"}}]}
     left, taken = pane_agents.remove(under, "1.1")
     assert taken == {"kind": "project", "project": "MB"} and left == root                         # the one-pane split went
-    only, taken = pane_agents.remove(T("thr_1"), "")
-    assert only is None and taken["thread"] == "thr_1"
+    only, taken = pane_agents.remove(T("ch_1"), "")
+    assert only is None and taken["channel"] == "ch_1"
 
 
 @pytest.fixture
 def woken(env):
-    """@scene at work for James: a run his post woke, in a thread; his project MB, whose board it opens."""
+    """@scene at work for James: a run his post woke, in a channel; his project MB, whose board it opens."""
     c, james = env["client"], env["james"]
     r = c.post("/v1/workspaces/ws_1/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}})
     assert r.status_code == 201, r.text
@@ -55,9 +55,9 @@ def woken(env):
     ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
     general = int(channel_id(c, james, "general"))
     root = board.post(conn, general, ids["james"], "@scene show me PR 42")
-    conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status, started_at)
-                    VALUES (?, ?, ?, ?, 'running', ?)""", (ids["scene"], general, root, root, db.now()))
-    return {**env, "conn": conn, "ids": ids, "root": root}
+    conn.execute("""INSERT INTO agent_runs (member_id, channel_id, trigger_message_id, status, started_at)
+                    VALUES (?, ?, ?, 'running', ?)""", (ids["scene"], general, root, db.now()))
+    return {**env, "conn": conn, "ids": ids, "root": root, "general": general}
 
 
 def saved(env):
@@ -94,11 +94,11 @@ def kept(windows: list[dict]) -> dict:
 
 def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
-    thread = f"thr_{woken['root']}"
-    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
     text, err = call(c, scene, "open_pane", extension="github", open="view",
                      target={"url": "https://github.com/pointman-ai/pointman/pull/42"})
-    assert not err and line(text, "address") == "w1:t1:p2", text           # beside the thread it works in
+    assert not err and line(text, "address") == "w1:t1:p2", text           # beside the channel it works in
     assert line(text, "person").startswith("@james ("), text
     version, windows = saved(woken)
     gh = windows[0]["tabs"][0]["root"]["split"]["children"][1]["pane"]
@@ -112,7 +112,7 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     assert not err, text
     panes = placed(text)
     assert list(panes) == ["w1:t1:p1", "w1:t1:p2", "w1:t1:p3", "w1:t2:p1"], text
-    assert panes["w1:t1:p1"]["pane"] == {"kind": "thread", "thread": thread}
+    assert panes["w1:t1:p1"]["pane"] == {"kind": "channel", "channel": ch}
     assert panes["w1:t1:p2"]["pane"] == {"extension": "github", "open": "view",
                                          "target": {"url": "https://github.com/pointman-ai/pointman/pull/42"}}
     assert panes["w1:t1:p3"]["pane"] == {"kind": "terminal", "terminal": {"kind": "session", "handle": "scene"}}
@@ -124,11 +124,11 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     assert not err, text
     _, windows = saved(woken)
     assert [x["address"] + " " + (x.get("kind") or x.get("extension")) for x in pane_agents.places(kept(windows))] \
-        == ["w1:t1:p1 thread", "w1:t1:p2 github", "w1:t2:p1 project", "w1:t2:p2 terminal"]
+        == ["w1:t1:p1 channel", "w1:t1:p2 github", "w1:t2:p1 project", "w1:t2:p2 terminal"]
     text, err = call(c, scene, "close_pane", address="w1:t1:p2")
     assert not err, text
     _, windows = saved(woken)
-    assert windows[0]["tabs"][0]["root"] == T(thread)
+    assert windows[0]["tabs"][0]["root"] == T(ch)
     text, err = call(c, scene, "close_pane", address="w1:t1:p9")
     assert err and "no pane 9" in text
     audit = [r[0] for r in woken["conn"].execute("SELECT action FROM audit WHERE action LIKE 'layout.%' ORDER BY id")]
@@ -148,10 +148,10 @@ def test_read_pane_layout_names_the_roadmap(woken):
 
 
 def test_an_agent_opens_one_of_the_apps_lists(woken):
-    """The workflows (FLOW-6), your pins, Needs you…: an inbox pane's list, beside the thread; the Inbox has none."""
+    """The workflows (FLOW-6), your pins, Needs you…: an inbox pane's list, beside the channel; the Inbox has none."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]
-    thread = f"thr_{woken['root']}"
-    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
     text, err = call(c, scene, "open_pane", list="workflows")
     assert not err and line(text, "address") == "w1:t1:p2", text
     _, windows = saved(woken)
@@ -175,15 +175,15 @@ def test_an_agent_opens_one_of_the_apps_lists(woken):
 
 
 def test_an_agent_opens_a_web_page_by_its_link(woken):
-    """A page an agent made (a Spacesheep page), beside the thread, as the apps' own page pane (thread 6914)."""
+    """A page an agent made (a Spacesheep page), beside the channel, as the apps' own page pane (thread 6914)."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]
-    thread = f"thr_{woken['root']}"
-    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    ch = f"ch_{woken['general']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(ch))["windows"]})
     text, err = call(c, scene, "open_pane", page="https://spacesheep.dev/@james/explainer")
     assert not err and line(text, "address") == "w1:t1:p2", text
     _, windows = saved(woken)
     assert windows[0]["tabs"][0]["root"]["split"]["children"][1]["pane"] == {
-        "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "thread": thread, "opened_by": "scene"}
+        "kind": "page", "url": "https://spacesheep.dev/@james/explainer", "channel": ch, "opened_by": "scene"}
     text, err = call(c, scene, "open_pane", page="http://spacesheep.dev/@james/explainer")
     assert err and "https://" in text, text
     # James opens links in his browser (app.links.open, thread 5404 [7152]): no page, the link instead

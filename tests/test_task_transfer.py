@@ -31,7 +31,7 @@ def new(c, who, level, project=None, epic=None, **work) -> dict:
 
 
 def boards(c, who, env) -> dict:  # noqa: F811
-    """MB with an epic, a task under it (people, labels, a link, a milestone, a post in its thread) and a task that
+    """MB with an epic, a task under it (people, labels, a link, a milestone, a post in its channel) and a task that
     needs it; VOICE with an epic of its own."""
     new(c, who, "project", "MB", title="Message Board")
     new(c, who, "project", "VOICE", title="Voice")

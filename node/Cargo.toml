@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.17"    # A client's vault key reaches its run as the key, not the vault's whole record (AGC-80)
+version = "0.4.25"    # Antigravity CLI (agy) runs as an extension client (AGC-35)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

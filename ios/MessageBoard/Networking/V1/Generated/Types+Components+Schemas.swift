@@ -2421,21 +2421,54 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AskChoice/pick`.
             internal var pick: Swift.Int32?
+            /// An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskChoice/signIn`.
+            internal var signIn: Components.Schemas.AskChoiceSignIn?
             /// Creates a new `AskChoice`.
             ///
             /// - Parameters:
             ///   - options:
             ///   - pick: the asker's recommendation, from 1
+            ///   - signIn: An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
             internal init(
                 options: [Swift.String]? = nil,
-                pick: Swift.Int32? = nil
+                pick: Swift.Int32? = nil,
+                signIn: Components.Schemas.AskChoiceSignIn? = nil
             ) {
                 self.options = options
                 self.pick = pick
+                self.signIn = signIn
             }
             internal enum CodingKeys: String, CodingKey {
                 case options
                 case pick
+                case signIn
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AskChoiceSignIn`.
+        internal struct AskChoiceSignIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AskChoiceSignIn/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef?
+            /// where the agent installs it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskChoiceSignIn/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// Creates a new `AskChoiceSignIn`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - machine: where the agent installs it
+            internal init(
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil
+            ) {
+                self._extension = _extension
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case machine
             }
         }
         /// A permission rule for a machine's settings, approved signed.
@@ -2593,6 +2626,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskSecret`.
         internal struct AskSecret: Codable, Hashable, Sendable {
+            /// The values it asked for by name (MB-926): the form's first rows.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecret/fields`.
+            internal var fields: [Components.Schemas.SecretField]?
             /// - Remark: Generated from `#/components/schemas/AskSecret/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskSecret/why`.
@@ -2600,16 +2637,20 @@ extension Components {
             /// Creates a new `AskSecret`.
             ///
             /// - Parameters:
+            ///   - fields: The values it asked for by name (MB-926): the form's first rows.
             ///   - name:
             ///   - why:
             internal init(
+                fields: [Components.Schemas.SecretField]? = nil,
                 name: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
+                self.fields = fields
                 self.name = name
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
+                case fields
                 case name
                 case why
             }
@@ -2809,6 +2850,10 @@ extension Components {
             internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Available/member`.
             internal var member: Components.Schemas.MemberRef?
+            /// What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Available/mention`.
+            internal var mention: Swift.String?
             /// An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///
             /// - Remark: Generated from `#/components/schemas/Available/outOfUsage`.
@@ -2838,6 +2883,7 @@ extension Components {
             ///   - lastPost: Where they last posted in a channel.
             ///   - machine: An agent session's machine.
             ///   - member:
+            ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
             ///   - outOfUsage: An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///   - outOfUsageUntil: When that limit resets, as its node said; unset while out of usage: it didn't say when.
             ///   - registered: An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
@@ -2852,6 +2898,7 @@ extension Components {
                 lastPost: Components.Schemas.AvailableLastPost? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
                 member: Components.Schemas.MemberRef? = nil,
+                mention: Swift.String? = nil,
                 outOfUsage: Swift.Bool? = nil,
                 outOfUsageUntil: Foundation.Date? = nil,
                 registered: Swift.Bool? = nil,
@@ -2866,6 +2913,7 @@ extension Components {
                 self.lastPost = lastPost
                 self.machine = machine
                 self.member = member
+                self.mention = mention
                 self.outOfUsage = outOfUsage
                 self.outOfUsageUntil = outOfUsageUntil
                 self.registered = registered
@@ -2881,6 +2929,7 @@ extension Components {
                 case lastPost
                 case machine
                 case member
+                case mention
                 case outOfUsage
                 case outOfUsageUntil
                 case registered
@@ -7104,7 +7153,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/asExtension`.
             internal var asExtension: Components.Schemas.ExtensionRef?
-            /// What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
+            /// What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://) or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]
@@ -7159,7 +7208,7 @@ extension Components {
             /// - Parameters:
             ///   - alsoInThread: With a side thread: shown in the main stream too.
             ///   - asExtension: The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it.
-            ///   - blocks: What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
+            ///   - blocks: What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://) or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.
             ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
             ///   - links: Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
             ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.
@@ -7522,6 +7571,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/nodes`.
             internal var nodes: [Components.Schemas.MachineRef]?
+            /// Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/start`.
+            internal var start: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSignInRequest`.
@@ -7531,18 +7584,21 @@ extension Components {
             ///   - form: One of its accounts: the credential form's id.
             ///   - label: For a form whose item has {label}: which account.
             ///   - nodes: The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
+            ///   - start: Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.
             ///   - workspace:
             internal init(
                 _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
                 nodes: [Components.Schemas.MachineRef]? = nil,
+                start: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self._extension = _extension
                 self.form = form
                 self.label = label
                 self.nodes = nodes
+                self.start = start
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -7550,6 +7606,7 @@ extension Components {
                 case form
                 case label
                 case nodes
+                case start
                 case workspace
             }
         }
@@ -8011,6 +8068,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CredentialCodeResult`.
         internal struct CredentialCodeResult: Codable, Hashable, Sendable {
+            /// The extension's line for the person about what it kept (EXT-156).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/note`.
+            internal var note: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/secret`.
             internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/version`.
@@ -8018,16 +8079,20 @@ extension Components {
             /// Creates a new `CredentialCodeResult`.
             ///
             /// - Parameters:
+            ///   - note: The extension's line for the person about what it kept (EXT-156).
             ///   - secret:
             ///   - version:
             internal init(
+                note: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 version: Swift.String? = nil
             ) {
+                self.note = note
                 self.secret = secret
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case note
                 case secret
                 case version
             }
@@ -8046,6 +8111,10 @@ extension Components {
             internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/signIn`.
             internal var signIn: Components.Schemas.SignInRef
+            /// The https page it starts at, as the person typed it (EXT-156).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/start`.
+            internal var start: Swift.String?
             /// Creates a new `CredentialSignInParams`.
             ///
             /// - Parameters:
@@ -8054,18 +8123,21 @@ extension Components {
             ///   - label:
             ///   - person:
             ///   - signIn:
+            ///   - start: The https page it starts at, as the person typed it (EXT-156).
             internal init(
                 _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
                 person: Components.Schemas.MemberRef? = nil,
-                signIn: Components.Schemas.SignInRef
+                signIn: Components.Schemas.SignInRef,
+                start: Swift.String? = nil
             ) {
                 self._extension = _extension
                 self.form = form
                 self.label = label
                 self.person = person
                 self.signIn = signIn
+                self.start = start
             }
             internal enum CodingKeys: String, CodingKey {
                 case _extension = "extension"
@@ -8073,6 +8145,7 @@ extension Components {
                 case label
                 case person
                 case signIn
+                case start
             }
         }
         /// - Remark: Generated from `#/components/schemas/CredentialSignInResult`.
@@ -8081,6 +8154,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/code`.
             internal var code: Swift.String?
+            /// Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/pane`.
+            internal var pane: Components.Schemas.SignInPane?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
             internal var prompt: Swift.String?
             /// The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
@@ -8107,6 +8184,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - code: A code to show while it waits.
+            ///   - pane: Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form.
             ///   - prompt:
             ///   - providerUrl: The provider's link, when `url` is core's go link (MB-820): core takes it out with the state, never in the job.
             ///   - redirects: It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
@@ -8116,6 +8194,7 @@ extension Components {
             ///   - waits:
             internal init(
                 code: Swift.String? = nil,
+                pane: Components.Schemas.SignInPane? = nil,
                 prompt: Swift.String? = nil,
                 providerUrl: Swift.String? = nil,
                 redirects: Swift.Bool? = nil,
@@ -8125,6 +8204,7 @@ extension Components {
                 waits: Swift.Bool? = nil
             ) {
                 self.code = code
+                self.pane = pane
                 self.prompt = prompt
                 self.providerUrl = providerUrl
                 self.redirects = redirects
@@ -8135,6 +8215,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case code
+                case pane
                 case prompt
                 case providerUrl
                 case redirects
@@ -19776,7 +19857,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Me/description`.
             internal var description: Swift.String?
-            /// Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it.
+            /// Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).
             ///
             /// - Remark: Generated from `#/components/schemas/Me/handle`.
             internal var handle: Swift.String?
@@ -19796,7 +19877,7 @@ extension Components {
             ///   - app: The app this request came from, when it's an app.
             ///   - avatarUrl: Your picture, a 512 px square WebP, signed; unset: your initials.
             ///   - description: Your profile: what you work on, what you're good at. Empty clears it.
-            ///   - handle: Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it.
+            ///   - handle: Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).
             ///   - id:
             ///   - kind:
             ///   - name: Your display name.
@@ -19867,6 +19948,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Member/machine`.
             internal var machine: Components.Schemas.MachineRef?
+            /// What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/mention`.
+            internal var mention: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/name`.
             internal var name: Swift.String?
             /// A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
@@ -19898,6 +19983,7 @@ extension Components {
             ///   - kind:
             ///   - lastSeenAt:
             ///   - machine: An agent's: the machine its node runs it on.
+            ///   - mention: What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).
             ///   - name:
             ///   - online: A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
             ///   - role: Their role in this workspace.
@@ -19914,6 +20000,7 @@ extension Components {
                 kind: Components.Schemas.MemberKind? = nil,
                 lastSeenAt: Foundation.Date? = nil,
                 machine: Components.Schemas.MachineRef? = nil,
+                mention: Swift.String? = nil,
                 name: Swift.String? = nil,
                 online: Swift.Bool? = nil,
                 role: Components.Schemas.MemberRole? = nil,
@@ -19930,6 +20017,7 @@ extension Components {
                 self.kind = kind
                 self.lastSeenAt = lastSeenAt
                 self.machine = machine
+                self.mention = mention
                 self.name = name
                 self.online = online
                 self.role = role
@@ -19947,6 +20035,7 @@ extension Components {
                 case kind
                 case lastSeenAt
                 case machine
+                case mention
                 case name
                 case online
                 case role
@@ -19966,7 +20055,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/id`.
             internal var id: Swift.String?
-            /// Its handle, with no @: scene.
+            /// Its handle, with no @: scene, or as shown: Atlas [Grokbot].
             ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/name`.
             internal var name: Swift.String?
@@ -19974,7 +20063,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - id: Core's id: mem_412. It never changes.
-            ///   - name: Its handle, with no @: scene.
+            ///   - name: Its handle, with no @: scene, or as shown: Atlas [Grokbot].
             internal init(
                 id: Swift.String? = nil,
                 name: Swift.String? = nil
@@ -21061,6 +21150,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NodeCredential`.
         internal struct NodeCredential: Codable, Hashable, Sendable {
+            /// The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {"kind":"env","vars":{name: value}}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredential/fields`.
+            internal var fields: [Components.Schemas.NodeCredentialField]?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/have`.
             internal var have: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/help`.
@@ -21071,6 +21164,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeCredential/needed`.
             internal var needed: Swift.Int32?
+            /// An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {"kind":"env","vars":{name: value},"plain":[shown names]}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredential/open`.
+            internal var open: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/placeholder`.
             internal var placeholder: Swift.String?
             /// The vault item it stores, like rota.work.
@@ -21088,30 +21185,36 @@ extension Components {
             /// Creates a new `NodeCredential`.
             ///
             /// - Parameters:
+            ///   - fields: The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {"kind":"env","vars":{name: value}}.
             ///   - have:
             ///   - help:
             ///   - id:
             ///   - needed: How many machines need it, and how many have a seal of it.
+            ///   - open: An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {"kind":"env","vars":{name: value},"plain":[shown names]}.
             ///   - placeholder:
             ///   - secret: The vault item it stores, like rota.work.
             ///   - signIn: The extension signs the person in itself: the sheet offers Sign in.
             ///   - title:
             ///   - value:
             internal init(
+                fields: [Components.Schemas.NodeCredentialField]? = nil,
                 have: Swift.Int32? = nil,
                 help: Swift.String? = nil,
                 id: Swift.String? = nil,
                 needed: Swift.Int32? = nil,
+                open: Swift.Bool? = nil,
                 placeholder: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 signIn: Swift.Bool? = nil,
                 title: Swift.String? = nil,
                 value: Swift.String? = nil
             ) {
+                self.fields = fields
                 self.have = have
                 self.help = help
                 self.id = id
                 self.needed = needed
+                self.open = open
                 self.placeholder = placeholder
                 self.secret = secret
                 self.signIn = signIn
@@ -21119,13 +21222,70 @@ extension Components {
                 self.value = value
             }
             internal enum CodingKeys: String, CodingKey {
+                case fields
                 case have
                 case help
                 case id
                 case needed
+                case open
                 case placeholder
                 case secret
                 case signIn
+                case title
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodeCredentialField`.
+        internal struct NodeCredentialField: Codable, Hashable, Sendable {
+            /// The variable it's kept as in the record: URL.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/name`.
+            internal var name: Swift.String?
+            /// May be left empty, and an empty one isn't stored.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/optional`.
+            internal var optional: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/placeholder`.
+            internal var placeholder: Swift.String?
+            /// Shown as it's typed (a URL, an email); hidden otherwise.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/plain`.
+            internal var plain: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/title`.
+            internal var title: Swift.String?
+            /// The pattern the whole entry must match.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredentialField/value`.
+            internal var value: Swift.String?
+            /// Creates a new `NodeCredentialField`.
+            ///
+            /// - Parameters:
+            ///   - name: The variable it's kept as in the record: URL.
+            ///   - optional: May be left empty, and an empty one isn't stored.
+            ///   - placeholder:
+            ///   - plain: Shown as it's typed (a URL, an email); hidden otherwise.
+            ///   - title:
+            ///   - value: The pattern the whole entry must match.
+            internal init(
+                name: Swift.String? = nil,
+                optional: Swift.Bool? = nil,
+                placeholder: Swift.String? = nil,
+                plain: Swift.Bool? = nil,
+                title: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.name = name
+                self.optional = optional
+                self.placeholder = placeholder
+                self.plain = plain
+                self.title = title
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case optional
+                case placeholder
+                case plain
                 case title
                 case value
             }
@@ -23560,6 +23720,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/call`.
             internal var call: Components.Schemas.PaneCtlFrameOpenedCall?
+            /// A video pane its extension lets people control (EXT-156): the apps offer Control from this.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/control`.
+            internal var control: Swift.Bool?
             /// A video or call pane's: where the app reaches the node for them.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameOpened/direct`.
@@ -23580,6 +23744,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - call: A call pane's sound, each way (docs/dev/call.md).
+            ///   - control: A video pane its extension lets people control (EXT-156): the apps offer Control from this.
             ///   - direct: A video or call pane's: where the app reaches the node for them.
             ///   - format:
             ///   - path: A page's: which of its files the app loads.
@@ -23587,6 +23752,7 @@ extension Components {
             ///   - video: A video pane's frames (docs/dev/video.md).
             internal init(
                 call: Components.Schemas.PaneCtlFrameOpenedCall? = nil,
+                control: Swift.Bool? = nil,
                 direct: Components.Schemas.DirectPath? = nil,
                 format: Components.Schemas.PaneFormat? = nil,
                 path: Swift.String? = nil,
@@ -23594,6 +23760,7 @@ extension Components {
                 video: Components.Schemas.PaneCtlFrameOpenedVideo? = nil
             ) {
                 self.call = call
+                self.control = control
                 self.direct = direct
                 self.format = format
                 self.path = path
@@ -23602,6 +23769,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case call
+                case control
                 case direct
                 case format
                 case path
@@ -28454,6 +28622,51 @@ extension Components {
                 case versions
             }
         }
+        /// One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a row, and the item is sealed as one record, {"kind":"env","vars":{name: value},"plain":[shown names]}.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretField`.
+        internal struct SecretField: Codable, Hashable, Sendable {
+            /// The variable it's kept as in the record: URL, EMAIL, PASSWORD.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/name`.
+            internal var name: Swift.String?
+            /// May be left empty, and an empty one isn't stored.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/optional`.
+            internal var optional: Swift.Bool?
+            /// Shown as it's typed (a URL, an email); hidden otherwise.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/plain`.
+            internal var plain: Swift.Bool?
+            /// What the form calls it: Sign-in page; unset: its name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretField/title`.
+            internal var title: Swift.String?
+            /// Creates a new `SecretField`.
+            ///
+            /// - Parameters:
+            ///   - name: The variable it's kept as in the record: URL, EMAIL, PASSWORD.
+            ///   - optional: May be left empty, and an empty one isn't stored.
+            ///   - plain: Shown as it's typed (a URL, an email); hidden otherwise.
+            ///   - title: What the form calls it: Sign-in page; unset: its name.
+            internal init(
+                name: Swift.String? = nil,
+                optional: Swift.Bool? = nil,
+                plain: Swift.Bool? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.name = name
+                self.optional = optional
+                self.plain = plain
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case optional
+                case plain
+                case title
+            }
+        }
         /// Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE
         ///
         /// - Remark: Generated from `#/components/schemas/SecretKind`.
@@ -29298,6 +29511,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/job`.
             internal var job: Components.Schemas.JobRef?
+            /// Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignIn/note`.
+            internal var note: Swift.String?
+            /// Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code "save".
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignIn/pane`.
+            internal var pane: Components.Schemas.SignInPane?
             /// What to tell the person about the code.
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/prompt`.
@@ -29327,6 +29548,8 @@ extension Components {
             ///   - error:
             ///   - id:
             ///   - job: The node's job that starts it.
+            ///   - note: Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).
+            ///   - pane: Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code "save".
             ///   - prompt: What to tell the person about the code.
             ///   - secret: The vault item it stores, like rota.work.
             ///   - state:
@@ -29338,6 +29561,8 @@ extension Components {
                 error: Swift.String? = nil,
                 id: Swift.String? = nil,
                 job: Components.Schemas.JobRef? = nil,
+                note: Swift.String? = nil,
+                pane: Components.Schemas.SignInPane? = nil,
                 prompt: Swift.String? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
                 state: Components.Schemas.SignInState? = nil,
@@ -29349,6 +29574,8 @@ extension Components {
                 self.error = error
                 self.id = id
                 self.job = job
+                self.note = note
+                self.pane = pane
                 self.prompt = prompt
                 self.secret = secret
                 self.state = state
@@ -29361,12 +29588,39 @@ extension Components {
                 case error
                 case id
                 case job
+                case note
+                case pane
                 case prompt
                 case secret
                 case state
                 case url
                 case version
                 case waits
+            }
+        }
+        /// Which of the extension's [[panes]] to open, and on what.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SignInPane`.
+        internal struct SignInPane: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SignInPane/open`.
+            internal var open: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SignInPane/target`.
+            internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `SignInPane`.
+            ///
+            /// - Parameters:
+            ///   - open:
+            ///   - target:
+            internal init(
+                open: Swift.String? = nil,
+                target: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.open = open
+                self.target = target
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case open
+                case target
             }
         }
         /// A sign-in waiting for its account.

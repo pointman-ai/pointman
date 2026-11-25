@@ -1,10 +1,12 @@
 """Syncs' calls from syncs_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes: a folder
-on a machine published into a thread whenever it changes, and the machine's watched folder to pick one from."""
+on a machine published into a channel (or a thread in it) whenever it changes, and the machine's watched folder to
+pick one from."""
 
 import gzip
 import json
 
 from messageboard.server import db
+from tests.fake_waker import channel, post
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 
 NEXT = "/v1/workspaces/ws_1"
@@ -14,17 +16,24 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     general = channel_id(c, james, "general")
     r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders/loft", "channel": {"id": f"ch_{general}"},
-                                                      "title": "Loft renders", "includeExisting": True})
+                                                      "includeExisting": True})
     assert r.status_code == 201, r.text
     sync = r.json()["sync"]
     assert sync["id"].startswith("sync_") and sync["path"] == "renders/loft" and sync["includeExisting"]
-    assert sync["channel"] == {"id": f"ch_{general}", "name": "general"} and sync["thread"]["id"].startswith("thr_")
+    assert sync["channel"] == {"id": f"ch_{general}"} and "thread" not in sync       # it makes no channel
     assert sync["createdBy"]["id"].startswith("mem_") and sync["createdAt"].endswith("Z")
-    assert r.json()["linked"]["threads"] == [{"id": sync["thread"]["id"], "title": "Loft renders",
-                                              "channel": {"id": f"ch_{general}", "name": "general"}}]
-    # into a thread there is already
-    again = c.post(f"{NEXT}/syncs", headers=scene, json={"path": "renders/b.mov", "thread": sync["thread"]})
-    assert again.status_code == 201 and again.json()["sync"]["thread"] == sync["thread"], again.text
+    assert [(x["id"], x["name"]) for x in r.json()["linked"]["channels"]] == [(f"ch_{general}", "general")]
+    # into a thread in it: replies there
+    root = post(c, james, general, "Loft renders go here")["id"]
+    again = c.post(f"{NEXT}/syncs", headers=scene, json={"path": "renders/b.mov", "channel": {"id": f"ch_{general}"},
+                                                          "inThread": {"id": f"post_{root}"}})
+    assert again.status_code == 201 and again.json()["sync"]["channel"] == sync["channel"], again.text
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        kept = dict(conn.execute("SELECT path, in_thread FROM syncs").fetchall())
+    finally:
+        conn.close()
+    assert kept == {"renders/loft": None, "renders/b.mov": root}
 
     listed = c.get(f"{NEXT}/syncs", headers=james).json()
     assert [s["id"] for s in listed["syncs"]] == [again.json()["sync"]["id"], sync["id"]]   # the newest first
@@ -41,12 +50,18 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
 def test_what_the_sync_routes_refuse(env):  # noqa: F811
     c, james = env["client"], env["james"]
     r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders"})
-    assert r.status_code == 400 and "say where" in r.text               # /v1's: a thread or a channel
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "channel"    # it makes none
+    general = channel_id(c, james, "general")
+    elsewhere = post(c, james, channel(env["data"], "Elsewhere", "james"), "a post in another channel")["id"]
+    r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "renders", "channel": {"id": f"ch_{general}"},
+                                                      "inThread": {"id": f"post_{elsewhere}"}})
+    assert r.status_code == 422 and "isn't in this channel" in r.text
     r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "", "channel": {"id": "ch_1"}})
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "path"
     r = c.post(f"{NEXT}/syncs", headers=james, json={"path": "x", "channel": {"id": "general"}})
     assert r.status_code == 422 and "channel" in r.text
-    assert c.post(f"{NEXT}/syncs", headers=env["mac"], json={"path": "x"}).status_code == 403   # a node
+    assert c.post(f"{NEXT}/syncs", headers=env["mac"],
+                  json={"path": "x", "channel": {"id": f"ch_{general}"}}).status_code == 403   # a node
     assert c.delete(f"{NEXT}/syncs/sync_99999", headers=james).status_code == 404
 
 

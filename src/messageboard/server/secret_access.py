@@ -9,10 +9,10 @@ admin of its workspace.
 
 A value is never posted (James, thread 7431 [13773]): it's sealed where it's typed (the apps' form, `pointman secrets
 add`), and `/secrets add NAME pointman://secret/NAME` is what's sent in its place, kept as the poster's post, a pointer
-to it in the thread. Any other value is refused, and never repeated back. The typed verbs (`/secrets list`, `get`…)
+to it in the channel. Any other value is refused, and never repeated back. The typed verbs (`/secrets list`, `get`…)
 are run, not posted (v1/commands.py).
 
-`/secrets share NAME` in a thread posts that pointer again, as `/secrets share NAME pointman://secret/NAME`, for one
+`/secrets share NAME` in a channel posts that pointer again, as `/secrets share NAME pointman://secret/NAME`, for one
 that's stored already (James, thread 649 [15747]): the apps draw it as the chip a tap reveals and copies, for whoever
 may use it. As with add, only if the poster may use it, and the value is never touched. It was `/secrets get` until
 the typed get took that name (TYPES-8).
@@ -27,7 +27,7 @@ POINTER = "pointman://secret/"
 # what a value typed into a /secrets add is told: nothing of what was typed is in it
 NOT_A_POST = ("a secret's value goes in the vault, not a post: the apps' form, or `pointman secrets add NAME` in a "
               "terminal, seals it on your device and sends `/secrets add NAME pointman://secret/NAME` in its place")
-IN_A_THREAD = "/secrets goes in a thread: reply with it there, so whoever it's for sees it"
+IN_A_CHANNEL = "/secrets share goes in a channel: send it there, so whoever it's for sees it"
 
 
 def parse(text: str) -> tuple[str, str | None, list[str]] | None:
@@ -78,22 +78,15 @@ def allow(conn, name: str, handle: str, p, how: str) -> bool:
     return added
 
 
-def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
-    """A post by principal `p` that's /secrets add with its pointer is posted as written, and share as `/secrets share
-    NAME pointman://secret/NAME`, once NAME is in the vault for them. Returns the post's id, or None if the text is an
-    ordinary post. Inside the caller's transaction."""
+def run(conn, p, text: str, *, channel_id: int, in_thread: int | None = None) -> int | None:
+    """A post by principal `p` in a channel (in_thread: a reply in that post's thread) that's /secrets add with its
+    pointer is posted as written, and share as `/secrets share NAME pointman://secret/NAME`, once NAME is in the vault
+    for them. Returns the post's id, or None if the text is an ordinary post. Inside the caller's transaction."""
     parsed = parse(text)
     if parsed is None:
         return None
     action, name, _ = parsed
-    if thread_id is None:
-        raise board.BoardError(IN_A_THREAD)
-    root = board.message(conn, thread_id)
-    cur = pointed(conn, root_workspace(conn, root), name, p.member_id)
+    cur = pointed(conn, board.channel(conn, channel_id)["workspace_id"], name, p.member_id)
     body = text.strip() if action == "add" else f"/secrets share {name} {POINTER}{name}"
-    return board.post(conn, root["channel_id"], p.member_id, body, thread_id=root["thread_id"] or root["id"],
+    return board.post(conn, channel_id, p.member_id, body, in_thread=in_thread,
                       meta={"secret_pointer": {"name": name, "version": cur["version"]}})
-
-
-def root_workspace(conn, root) -> int:
-    return conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (root["channel_id"],)).fetchone()[0]

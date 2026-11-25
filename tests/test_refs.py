@@ -3,8 +3,7 @@ the reader in a few queries, with done, missing and no_access told apart."""
 
 from messageboard.server import db, refs
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_replies import general as general_id, ok, say, start
-from tests.test_text_refs import project as new_project, task
+from tests.test_text_refs import first, ok, project as new_project, say, start, task
 
 W = "/v1/workspaces/ws_1"
 
@@ -68,46 +67,80 @@ def test_links_say_what_they_are():
     assert lab["url"] == "pointman://project/MB?label=needs%20design" and lab["id"] == "MB/needs design"
 
 
-def test_a_projects_threads_are_its_channels_and_its_items_own(env):  # noqa: F811
-    """EXT-70 (loupe, thread 17979 [19193]): the trace navigator filters by project, so core lists a project's
-    threads as Refs: its channel's and each of its items' own, the latest activity first, only those the reader can
-    read."""
+def test_channels_posts_and_replies_are_refs_with_the_new_links(env):  # noqa: F811
+    """docs/dev/flatter-board.md, "Links and refs": a channel's Ref is its bare name as stored (no `#`) and channel/N,
+    a DM's the names of who it's with, as the sidebar has them; a post's opens it in its channel, and a reply's in its
+    thread (board_links.py)."""
+    c, james = env["client"], env["james"]
+    ch = ok(c.post(f"{W}/channels", json={"name": "Planning · board-eng"}, headers=james), 201)["channel"]["id"]
+    top = ok(c.post(f"{W}/posts", json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": "the plan"}}]},
+                    headers=james), 201)["post"]["id"]
+    reply = ok(c.post(f"{W}/posts", json={"inThread": {"id": top}, "blocks": [{"text": {"markdown": "ok"}}]},
+                      headers=james), 201)["post"]["id"]
+    dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
+    said = ok(c.post(f"{W}/posts", json={"channel": {"id": dm}, "blocks": [{"text": {"markdown": "hi"}}]},
+                     headers=james), 201)["post"]["id"]
+    cid, tid, rid, did, sid = (int(x.split("_")[1]) for x in (ch, top, reply, dm, said))
+    [(me, )] = sql(env, "SELECT id FROM members WHERE handle = 'james'")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        r = refs.Refs(conn, 1, me)
+        for x in (cid, did):
+            r.want_channel(x)
+        for x in (tid, rid, sid):
+            r.want_post(x)
+        r.resolve()
+        assert r.channel(cid) == {"kind": "channel", "id": ch, "label": "Planning · board-eng",
+                                  "url": f"pointman://channel/{cid}", "state": "open", "image": None}
+        # james reads it: the DM is named by who else is in it
+        assert (r.channel(did)["label"], r.channel(did)["url"]) == ("Scene", f"pointman://channel/{did}")
+        assert r.post(sid)["label"] == f"[{sid}] in Scene"
+        assert (r.post(tid)["label"], r.post(tid)["url"]) == \
+            (f"[{tid}] in Planning · board-eng", f"pointman://channel/{cid}?post={tid}")
+        assert r.post(rid)["url"] == f"pointman://channel/{cid}?thread={tid}&post={rid}"
+        assert r.named("channel", str(cid), "x")["url"] == f"pointman://channel/{cid}"
+    finally:
+        conn.close()
+    assert refs.link(f"pointman://channel/{cid}?post={tid}")["kind"] == "channel"
+    assert refs.link("pointman://thread/5")["kind"] == "link"           # no thread/ address: an outside link
+
+
+def test_an_items_channels_are_its_own_its_childrens_and_where_its_work_is(env):  # noqa: F811
+    """EXT-70 (loupe, thread 17979 [19193]): the trace navigator filters by project. ListChannels(item) gives an item's
+    whole set: the channels linked to it or to any item under it, and those with a post that carries or names one of
+    them, the newest post first, only those the reader can read (shipwright, 2800 [33594])."""
     c, james, editor = env["client"], env["james"], env["editor"]
     new_project(c, james)
     voice = task(c, james, "Voice picker")
-    own = ok(c.post(f"{W}/tasks/{voice['ref']}:discuss", json={}, headers=james))["task"]["work"]["thread"]["id"]
-    mb = ok(c.post(f"{W}/channels", json={"name": "mb"}, headers=james), 201)["channel"]["id"]
-    ok(c.patch(f"{W}/projects/MB", json={"changes": {"channel": {"id": mb}}}, headers=james))
-    general = general_id(c, james)
+    own = ok(c.post(f"{W}/tasks/{voice['ref']}:discuss", json={}, headers=james))["task"]["work"]["channel"]["id"]
 
-    def thread(ch, title):
-        return start(c, james, title, "start", channel=ch)["id"]
+    def channel(name, item=None):
+        made = {"name": name, "blocks": [{"text": {"markdown": "start"}}], **({"item": {"name": item}} if item else {})}
+        return ok(c.post(f"{W}/channels", json=made, headers=james), 201)["channel"]["id"]
 
-    def project_threads(who, key="MB"):
-        return c.get(f"{W}/threads", params={"project": key}, headers=who)
+    def item_channels(who, item="MB") -> list[str]:
+        return [x["id"] for x in ok(c.get(f"{W}/channels", params={"item": item}, headers=who)).get("channels", [])]
 
-    first, second, other = thread(mb, "First"), thread(mb, "Second"), thread(general, "Elsewhere")
-    named, carried = thread(general, f"About {voice['ref']}"), thread(general, "Carries it")
+    first_, second, other = channel("First", "MB"), channel("Second", "MB"), channel("Elsewhere")
+    named, carried = channel(f"About {voice['ref']}"), channel("Carries it")
     say(c, james, named, f"{voice['ref']} is next")
-    ok(c.post(f"{W}/posts", json={"thread": {"id": carried}, "blocks": [{"text": {"markdown": "on it"}}],
-                                  "task": {"name": voice["ref"]}}, headers=james), 201)
-    say(c, james, first, "newest now")
-    got = ok(project_threads(james))
-    threads = got["threads"]
+    say(c, james, carried, "on it", task={"name": voice["ref"]})
+    say(c, james, first_, "newest now")
     # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
-    assert [t["id"] for t in threads] == [first, carried, named, second, own] and other not in str(got)
-    assert (threads[0]["title"], threads[0]["channel"]) == ("First", {"id": mb, "name": "mb"})
-    # an item's thread in a DM the reader isn't in: not theirs to see
+    assert item_channels(james) == [first_, carried, named, second, own] and other not in item_channels(james)
+    # a DM that carries one of its tasks: only its people see it there
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
-    secret = thread(dm, "Salary talk")
-    conn = db.connect(env["data"] / "board.db")
-    try:
-        conn.execute("UPDATE items SET thread_id = ? WHERE id = ?", (int(secret[4:]), int(voice["id"][5:])))
-    finally:
-        conn.close()
-    assert secret in [t["id"] for t in ok(project_threads(james))["threads"]]
-    assert secret not in str(ok(project_threads(editor)))
-    assert project_threads(james, voice["ref"]).status_code == 422     # a task's ref isn't a project's key
+    say(c, james, dm, "salary talk", task={"name": voice["ref"]})
+    assert dm in item_channels(james) and dm not in item_channels(editor)
+    # a task's set: its own channel and those with a post about it, not its project's
+    assert item_channels(james, voice["ref"]) == [dm, carried, named, own]
+    # an epic's set: the channels of the tasks under it too
+    epic = ok(c.post(f"{W}/epics", headers=james, json={"project": {"name": "MB"}, "epic": {"work": {"title": "Voices"}}}),
+              201)["epic"]
+    under = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {
+        "epic": {"id": epic["id"]}, "work": {"title": "Voice list"}}}), 201)["task"]
+    its = ok(c.post(f"{W}/tasks/{under['ref']}:discuss", json={}, headers=james))["task"]["work"]["channel"]["id"]
+    assert item_channels(james, epic["ref"]) == [its] and its in item_channels(james)
 
 
 def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
@@ -117,12 +150,14 @@ def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
     from messageboard.server import workflows as wf
     from tests.test_text_refs import SAY
     from tests.test_typed_workflows import save
+    from tests.test_workflows import made_channels
 
     c, james = env["client"], env["james"]
     flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"][5:])
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
+            made_channels(conn, conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
             run = wf.saw(conn, wf.get(conn, 1, "say"), {})
         r = refs.Refs(conn, 1)
         r.want("workflow", str(flow))
@@ -169,7 +204,7 @@ def test_workflow_refs_stored_by_name_become_their_ids_once(env):  # noqa: F811
 
     c, james = env["client"], env["james"]
     flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"][5:])
-    pid = int(start(c, james, "Old links", "see the workflows")["id"][4:])
+    pid = first(start(c, james, "Old links", "see the workflows"))
     conn = db.connect(env["data"] / "board.db")
     try:
         for at, target in enumerate(("say", f"flow_{flow}", "nothing")):

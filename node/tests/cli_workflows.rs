@@ -119,7 +119,7 @@ fn me(handle: &str) -> (u16, Value) {
 }
 
 const CANARY: &str = "name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nid = \"say\"\n\
-                      post = { channel = \"#security\", text = \"Decoy {{ event.memo }}\" }\n";
+                      post = { channel = \"ch_101\", text = \"Decoy {{ event.memo }}\" }\n";
 
 /// canary, on and running revision 4, with an agent's draft (revision 5) beside it: GetWorkflow's answer.
 fn canary_file() -> Value {
@@ -199,7 +199,7 @@ fn problems_and_a_change_since_stop_it_keeping_the_edit() {
         (
             422,
             json!({"error": {"code": "invalid_request", "message": "…", "problems": [
-            {"at": "step[1].post.channel", "message": "a channel: #name"},
+            {"at": "step[1].post.channel", "message": "a channel: ch_N, or @handle"},
             {"message": "Expected ']' at the end of a table declaration (at line 6, column 7)"}]}}),
         ),
         me("james"),
@@ -215,7 +215,7 @@ fn problems_and_a_change_since_stop_it_keeping_the_edit() {
     assert_eq!(
         text(&out.stderr),
         format!(
-            "Error: {f}: step[1].post.channel: a channel: #name\n\
+            "Error: {f}: step[1].post.channel: a channel: ch_N, or @handle\n\
              {f}: Expected ']' at the end of a table declaration (at line 7, column 7)\n\
              Nothing was saved. Your edit is in {f}: `pointman workflows edit canary {f}` sends it again.\n"
         )

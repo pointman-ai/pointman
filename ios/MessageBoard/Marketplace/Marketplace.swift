@@ -224,8 +224,10 @@ enum Marketplace {
             var agents = false
             /// it may post text in a thread as its machine
             var post = false
+            /// it reads the board's posts, as its robot member sees them (EXT-151)
+            var read = false
 
-            enum CodingKeys: String, CodingKey { case network, secrets, rules, folders, gpu, agents, post, drivesApps = "drives_apps" }
+            enum CodingKeys: String, CodingKey { case network, secrets, rules, folders, gpu, agents, post, read, drivesApps = "drives_apps" }
 
             init() {}
 
@@ -239,11 +241,12 @@ enum Marketplace {
                 gpu = try c.decodeIfPresent(Bool.self, forKey: .gpu) ?? false
                 agents = try c.decodeIfPresent(Bool.self, forKey: .agents) ?? false
                 post = try c.decodeIfPresent(Bool.self, forKey: .post) ?? false
+                read = try c.decodeIfPresent(Bool.self, forKey: .read) ?? false
             }
 
             /// Whether it asks for anything past its own folder.
             var asksForNothing: Bool {
-                !network && !gpu && !agents && !post && secrets.isEmpty && rules.isEmpty && folders.isEmpty && drivesApps.isEmpty
+                !network && !gpu && !agents && !post && !read && secrets.isEmpty && rules.isEmpty && folders.isEmpty && drivesApps.isEmpty
             }
         }
 

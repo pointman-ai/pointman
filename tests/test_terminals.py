@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from messageboard.server import db, names, pairing, terminals
 from messageboard.server.app import create_app
 from tests import sealing
-from tests.fake_waker import open_run
+from tests.fake_waker import channel, kept, open_run
 from tests.test_server import make_token
 from tests import stream_wire
 from tests.stream_wire import opened
@@ -40,24 +40,19 @@ def core(tmp_path, monkeypatch):
         device(tmp_path, "james")                                 # his phone: a device (pairing.py)
         editor = make_token(tmp_path, "editor", "member", "human")
         scene = make_token(tmp_path, "scene", "member", "agent")
-        thread = new_thread(c, james, "Loft", "@scene relight the loft")
-        n = int(thread[4:])
+        n = channel(tmp_path, "Loft", "james", "@scene relight the loft")
+        post = first_post(tmp_path, n)
         # scene's one session on studio, as the node reports it, working on the post in Loft
         assert c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
             {"handle": "scene", "state": "blocked"}]}).status_code == 200
-        open_run(tmp_path, "scene", n)
-        yield {"c": c, "mac": mac, "james": james, "editor": editor, "scene": scene, "thread": thread, "n": n,
-               "data": tmp_path}
+        open_run(tmp_path, "scene", post)
+        yield {"c": c, "mac": mac, "james": james, "editor": editor, "scene": scene, "channel": f"ch_{n}", "n": n,
+               "post": post, "data": tmp_path}
 
 
-def new_thread(c, who, title, text) -> str:
-    """A thread in #general, started with these words: its id (thr_12)."""
-    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=who).json()["channels"]
-                   if ch.get("name") == "general")
-    r = c.post("/v1/workspaces/ws_1/threads", headers=who,
-               json={"channel": {"id": general}, "title": title, "blocks": [{"text": {"markdown": text}}]})
-    assert r.status_code == 201, r.text
-    return r.json()["thread"]["id"]
+def first_post(data, channel_id: int) -> int:
+    """A channel's first post: its id."""
+    return kept(data, "SELECT MIN(id) FROM messages WHERE channel_id = ?", channel_id)
 
 
 def device(data, name):
@@ -201,7 +196,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
             "kind": "KIND_PERMISSION", "options": OPTIONS, "pane": "w1:p2"}
         assert "mentions" not in card                      # the pane's words mention no one
         assert ask(core).json()["id"] == made["id"]        # the same again (a reconnect): the same card
-        posts = c.get(f"{W}/posts", params={"thread": core["thread"]}, headers=james).json()["posts"]
+        posts = c.get(f"{W}/posts", params={"channel": core["channel"]}, headers=james).json()["posts"]
         assert [b["ask"]["question"]["id"] for p in posts for b in p.get("blocks", [])
                 if "question" in b.get("ask", {})] == [made["id"]]
         assert question(core, made["id"])["state"] == "STATE_OPEN"
@@ -221,7 +216,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         e = event(app, "question.updated")["event"]
         updated = e["questionUpdated"]
         assert updated["question"]["state"] == "STATE_ANSWERED" and updated["post"]["id"] == made["post"]
-        assert e["thread"]["id"] == core["thread"] and updated["question"]["answer"] == "1"
+        assert e["channel"]["id"] == core["channel"] and updated["question"]["answer"] == "1"
         assert c.post(url, headers=james, json={"key": "1"}).status_code == 409       # once
         # the pane moves on once the key's typed: it stays answered
         r = c.patch(f"/v1/node/questions/{made['id']}", headers=core["mac"], json={"state": "gone"})
@@ -273,24 +268,24 @@ def test_a_countdown_ticking_in_the_question_is_the_same_card(core):
     assert ask(core, text="Bash command\n  ls\nDo you want to proceed?").json()["id"] != first["id"]
 
 
-def test_a_question_goes_in_the_thread_the_agent_is_working_in(core):
+def test_a_question_goes_in_the_channel_the_agent_is_working_in(core):
     """One agent is one session (James, thread 1018 [5655]): the node names only the agent, and its card goes
-    in the thread of the agent's running run, else of its latest."""
-    c, james, mac = core["c"], core["james"], core["mac"]
-    kerning = new_thread(c, james, "Kerning", "@scene tighten it")
+    in the channel of the agent's running run, else of its latest."""
+    c, mac = core["c"], core["mac"]
+    kerning = channel(core["data"], "Kerning", "james", "@scene tighten it")
     loft = rows(core, "SELECT id FROM agent_runs")[0]["id"]                     # the fixture's run, in Loft
-    later = open_run(core["data"], "scene", int(kerning[4:]))
+    later = open_run(core["data"], "scene", first_post(core["data"], kerning))
     c.patch(f"/api/runs/{later}", headers=mac, json={"status": "done"})
-    card = lambda qid: rows(core, "SELECT thread FROM questions WHERE id = ?", (int(qid[2:]),))[0]["thread"]
+    card = lambda qid: rows(core, "SELECT channel_id FROM questions WHERE id = ?", (int(qid[2:]),))[0]["channel_id"]
     assert card(ask(core).json()["id"]) == core["n"]                          # Loft's run is still going
     c.patch(f"/api/runs/{loft}", headers=mac, json={"status": "done"})
-    assert card(ask(core, text="Another?").json()["id"]) == int(kerning[4:])   # none going: its latest
+    assert card(ask(core, text="Another?").json()["id"]) == kerning           # none going: its latest
 
 
 def test_a_question_is_checked_against_the_node_and_its_machine(core):
     c = core["c"]
     assert ask(core, handle="nobody").status_code == 404
-    # one that has had no run has no thread to ask in
+    # one that has had no run has no channel to ask in
     make_token(core["data"], "kerning", "member", "agent")
     c.post("/api/agent/resident", headers=core["mac"], json={"machine": "studio", "sessions": [
         {"handle": "scene", "state": "blocked"}, {"handle": "kerning", "state": "blocked"}]})
@@ -408,10 +403,10 @@ def test_a_session_opens_read_only_until_the_keys_are_taken(core):
         term = terminal(r)
         (scene,) = r.json()["linked"]["members"]
         assert scene["handle"] == "scene" and term["agent"] == {"id": scene["id"], "name": "scene"}
-        assert "thread" not in term and "folder" not in term                                     # its one session
+        assert "channel" not in term and "folder" not in term                                    # its one session
         cmd = next_of(node, "command")
         assert cmd["params"]["keys"] is False and cmd["params"]["handle"] == "scene"
-        assert "thread" not in cmd["params"] and cmd["params"]["kind"] == "session"
+        assert "channel" not in cmd["params"] and cmd["params"]["kind"] == "session"
         app.send_text(stream_wire.text_with({"t": "term_ctl", "id": term["id"], "op": "keys", "on": False},
                                             "termCtl.keys.on", "yes"))                  # not a bool: no Frame
         app.send_json({"t": "term_ctl", "id": term["id"], "op": "keys", "on": True})
@@ -881,7 +876,7 @@ def test_a_device_registers_its_key_and_nodes_list_them(core):
     listed = c.get("/v1/node/devices", headers=core["mac"]).json()
     assert listed == {"ws": "ws_1", "devices": [{"id": d["id"], "fingerprint": d["fingerprint"], "key": public,
                                                   "name": "James's iPhone", "handle": "james", "kind": "mobile",
-                                                  "state": "waiting", "approved_by": None, "roots_on": []}]}
+                                                  "state": "joined", "approved_by": None, "roots_on": []}]}
     assert c.get("/v1/node/devices", headers=james).status_code == 403
     assert c.delete(f"/v1/me/devices/{d['id']}", headers=james).status_code == 200
     assert c.get("/v1/me/devices", headers=james).json().get("devices", []) == []

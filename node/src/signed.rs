@@ -4,8 +4,8 @@
 //! says only when:
 //!
 //! 1. the device is one pinned on this machine (node-allow.toml's `devices`, added at the machine with
-//!    `pointman init`, never by core), or one that joined, with a
-//!    chain of signed joins back to a pinned one (joined.rs; "One check per device");
+//!    `pointman init`, never by core), or one core gives the key of, as a signed-in device of a person in this
+//!    workspace, whose key is the fingerprint's (joined.rs; "One check per device", VEL-100);
 //! 2. the signature verifies: ECDSA P-256 with SHA-256, over `"pointman-sig-v1\n" + payload`, raw r‖s;
 //! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock (a permission
 //!    rule's approval that core kept while this node was away: up to a day old, [`verify_queued`]), and its
@@ -131,16 +131,15 @@ pub struct Here<'a> {
     pub devices: &'a [Device],
 }
 
-/// Why a device isn't trusted here, and what would make it so: letting it in from a device that's in
-/// (named), once, for every machine ("One check per device", terminals-signing.md); or, on a machine
-/// with no device pinned yet, `pointman init` there.
+/// Why a device isn't trusted here, and what would make it so: signing in on it (a device is in once it's
+/// signed in, VEL-100), or letting it in again from one that's in, for one that was removed ("One check per
+/// device", terminals-signing.md); or, on a machine with no workspace pinned yet, `pointman init` there.
 pub fn untrusted(here: &Here, fp: &str) -> String {
     let m = here.machine;
-    if here.devices.is_empty() {
+    if here.workspace.is_none() {
         return format!("{m} has no device pinned yet: run `pointman init` on {m}");
     }
-    let names: Vec<&str> = here.devices.iter().map(|d| d.name.as_str()).collect();
-    format!("this device ({fp}) hasn't joined: let it in from {} (Settings › Devices)", names.join(" or "))
+    format!("this device ({fp}) isn't in: sign in on it, or let it in from a device that's in (Settings › Devices)")
 }
 
 /// Whether `signature` (base64 of r‖s) is `key`'s (base64, X9.63) over [`PREFIX`] + `payload`.
@@ -313,7 +312,7 @@ pub mod tests {
         // the same again: its nonce was used
         assert!(refused(sign(&sk, &d.fingerprint, &payload(at, &nonce(1))), at).contains("used before"));
         // a device that isn't pinned here, even with a good signature
-        assert!(refused(sign(&other_sk, &other.fingerprint, &payload(at, &nonce(2))), at).contains("hasn't joined"));
+        assert!(refused(sign(&other_sk, &other.fingerprint, &payload(at, &nonce(2))), at).contains("isn't in"));
         // another key's signature under the pinned device's name
         assert!(refused(sign(&other_sk, &d.fingerprint, &payload(at, &nonce(3))), at).contains("doesn't verify"));
         // a payload changed after signing

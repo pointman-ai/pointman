@@ -26,7 +26,7 @@ enum WorkflowTriggerKind {
 // A kind of step: its key in the file (`needs_you = { … }`).
 enum WorkflowStepKind {
   WORKFLOW_STEP_KIND_UNSPECIFIED = 0;
-  WORKFLOW_STEP_KIND_POST = 1;       // post in a channel or thread
+  WORKFLOW_STEP_KIND_POST = 1;       // post in a channel, or reply in a thread
   WORKFLOW_STEP_KIND_WAKE = 2;       // wake an agent with instructions
   WORKFLOW_STEP_KIND_PANEL = 3;      // open a pane on a person's device
   WORKFLOW_STEP_KIND_NEEDS_YOU = 4;  // put something in a person's Needs you

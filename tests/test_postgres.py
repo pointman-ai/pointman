@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from messageboard.server import board, db, engage, pg, pgcopy
+from messageboard.server import board, db, engage, pg, pgcopy, replies
 
 
 def sqlite_board(path, monkeypatch=None, fill=None):
@@ -35,18 +35,18 @@ def sqlite_board(path, monkeypatch=None, fill=None):
 def fill(conn):
     ids = {h: db.ensure_member(conn, h, h.title(), kind, None)
            for h, kind in (("james", "human"), ("scene", "agent"), ("editor", "agent"))}
-    eng = board.create_channel(conn, "board-eng", "the board", ids["james"])
-    root = board.post(conn, eng, ids["james"], "Shall we move to Postgres? @scene", title="Postgres everywhere")
-    reply = board.post(conn, eng, ids["scene"], "Deployed the router to the server", thread_id=root,
+    eng = board.create_channel(conn, 1, "Postgres everywhere", ids["james"], topic="the board")
+    root = board.post(conn, eng, ids["james"], "Shall we move to Postgres? @scene")
+    reply = board.post(conn, eng, ids["scene"], "Deployed the router to the server", in_thread=root,
                        meta={"decision": {"status": "open", "for": [ids["james"]]}})
     board.toggle_reaction(conn, reply, ids["james"], "👍")
-    board.mark_thread_read(conn, root, ids["editor"])
-    dm = board.dm(conn, [ids["james"], ids["editor"]])
+    replies.read(conn, ids["editor"], root)
+    dm = board.open_dm(conn, 1, [ids["james"], ids["editor"]])
     board.post(conn, dm, ids["editor"], "a private word")
     board.edit(conn, reply, ids["scene"], "Deployed the router to the new server")
     conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) VALUES (?, 1.5, '/x', ?)",
                  (ids["scene"], b"\x00\x01"))
-    engage.close(conn, ids["james"], engage.open_(conn, 1, ids["james"], "thread", root, "search", "postgres"), 30, True)
+    engage.close(conn, ids["james"], engage.open_(conn, 1, ids["james"], "channel", eng, "search", "postgres"), 30, True)
 
 
 def test_a_sqlite_board_copies_into_postgres_whole(tmp_path, monkeypatch):
@@ -63,11 +63,11 @@ def test_a_sqlite_board_copies_into_postgres_whole(tmp_path, monkeypatch):
 
     conn = db.connect(tmp_path / "p" / "board.db")
     james = board.member_by_handle(conn, "james")["id"]
-    eng = conn.execute("SELECT id FROM channels WHERE name = 'board-eng'").fetchone()[0]
-    # the search index was built: word forms, the title
+    eng = conn.execute("SELECT id FROM channels WHERE name = 'Postgres everywhere'").fetchone()[0]
+    # the search index was built: word forms, the channel's name
     found = [r["body"] for r in board.search(conn, james, "deploys")]
     assert found == ["Deployed the router to the new server"]
-    assert board.search(conn, james, "postgres")[0]["title"] == "Postgres everywhere"
+    assert board.search(conn, james, "everywhere")[0]["channel_id"] == eng
     # new rows carry on after the copied ids
     last = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
     assert board.post(conn, eng, james, "and the next one") == last + 1

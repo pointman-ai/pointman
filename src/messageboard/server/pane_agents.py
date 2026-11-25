@@ -239,8 +239,9 @@ def places(layout: dict | None, device: dict | None = None) -> list[dict]:
     for wi, win in enumerate((layout or {}).get("windows") or []):
         for ti, tab in enumerate(win.get("tabs") or []):
             for n, (_, pane) in enumerate(tree_panes(tab.get("root"))):
-                what = {k: pane[k] for k in ("kind", "extension", "open", "target", "machine", "thread", "terminal", "project",
-                                             "roadmap", "list", "title", "opened_by", "ref", "state") if k in pane}
+                what = {k: pane[k] for k in ("kind", "extension", "open", "target", "machine", "channel", "thread",
+                                             "terminal", "project", "roadmap", "list", "title", "opened_by", "ref",
+                                             "state") if k in pane}
                 out.append({"address": f"{on}w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
                             "front": win.get("tab", 0) == ti, **what})
     return out
@@ -330,10 +331,10 @@ def workspace_for(conn, agent_id: int, person: int) -> int | None:
 
 
 def working_in(conn, agent_id: int) -> str | None:
-    """The thread of the agent's newest run going, as layouts name threads."""
-    row = conn.execute("""SELECT thread_id FROM agent_runs WHERE member_id = ? AND status IN ('running', 'cancelling')
-                          AND thread_id IS NOT NULL ORDER BY id DESC LIMIT 1""", (agent_id,)).fetchone()
-    return f"thr_{row[0]}" if row else None
+    """The channel of the agent's newest run going, as layouts name channels."""
+    row = conn.execute("""SELECT channel_id FROM agent_runs WHERE member_id = ? AND status IN ('running', 'cancelling')
+                          AND channel_id IS NOT NULL ORDER BY id DESC LIMIT 1""", (agent_id,)).fetchone()
+    return f"ch_{row[0]}" if row else None
 
 
 def current(conn, person: int, workspace_id: int, device: dict | None = None) -> tuple[int, dict]:
@@ -362,24 +363,30 @@ def _save(conn, person: int, workspace_id: int, version: int, layout: dict, agen
     return new
 
 
-def _thread_place(layout: dict, thread: str | None) -> tuple[int, int, str] | None:
-    if not thread:
+def _channel_place(layout: dict, channel: str | None) -> tuple[int, int, str] | None:
+    if not channel:
         return None
     for wi, win in enumerate(layout["windows"]):
         for ti, tab in enumerate(win["tabs"]):
             for path, pane in tree_panes(tab.get("root")):
-                # (a thread panel on a side thread has its `root`: the thread itself is the one without)
-                if pane.get("kind") == "thread" and pane.get("thread") == thread and "root" not in pane:
+                # (a channel panel with a thread open has its `thread`: the channel itself is the one without)
+                if pane.get("kind") == "channel" and _channel_ref(pane.get("channel")) == channel \
+                        and "thread" not in pane:
                     return wi, ti, path
     return None
 
 
+def _channel_ref(value) -> str | None:
+    """A channel pane's `channel` as ch_N: the apps write ch_N; a layout moved from before MB-821 may have N."""
+    return f"ch_{value}" if type(value) is int else value if isinstance(value, str) else None
+
+
 def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: str | None = None,
-              thread: str | None = None, split: str = "h", tab: str | None = None,
+              channel: str | None = None, split: str = "h", tab: str | None = None,
               device: dict | None = None) -> tuple[int, str]:
     """Puts a pane in the person's layout on `device`: in a new tab called `tab`; else beside `at` (a pane,
-    or into a whole tab); else beside the thread the agent is working in; else beside everything in the
-    front tab. (new version, its address)."""
+    or into a whole tab); else beside `channel` (ch_N), the one the agent is working in; else beside everything in
+    the front tab. (new version, its address)."""
     pane = {**pane, "opened_by": agent.handle}
     if pane.get("kind") == "terminal" and (pane.get("terminal") or {}).get("kind") == "shell":
         # the app opens it at once, signed by its device, with the agent let type in it (agent-terminals.md;
@@ -396,7 +403,7 @@ def open_pane(conn, agent, person: int, workspace_id: int, *, pane: dict, at: st
     else:
         if at:
             wi, ti, beside = resolve(layout, at)
-        elif (found := _thread_place(layout, thread)) is not None:
+        elif (found := _channel_place(layout, channel)) is not None:
             wi, ti, beside = found
         else:
             wi, ti, beside = 0, layout["windows"][0].get("tab", 0), None

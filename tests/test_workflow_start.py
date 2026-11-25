@@ -29,7 +29,7 @@ starters = ["scene", "@rose"]
 id = "say"
 kind = "post"
 [node.with]
-channel = "#general"
+channel = "ch_9102"
 text = "{{ start.by }} started it at {{ start.sha }}, ask {{ start.ask }}"
 
 [[edge]]
@@ -43,7 +43,7 @@ kind = "webhook"
 verify = "secret-url"
 [[step]]
 id = "say"
-post = { channel = "#general", text = "Came" }
+post = { channel = "ch_9102", text = "Came" }
 '''
 
 

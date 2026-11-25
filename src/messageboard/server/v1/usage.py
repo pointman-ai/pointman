@@ -57,7 +57,7 @@ class TelemetryEventOut(BaseModel):
     how: str | None = Field(None, examples=["session", "/spawn", "member add"])
     machine: str | None = None
     folder: str | None = None
-    thread: str | None = Field(None, description="where it was spawned")
+    channel: str | None = Field(None, description="where it was spawned")
     old: str | None = Field(None, description="renamed: its handle before")
 
 
@@ -74,10 +74,10 @@ def telemetry_events(events: str = Query(..., examples=["agents"]),
         raise ApiError(400, "invalid_request", str(e)) from None
     out = []
     for e in rows:
-        thread = e.get("thread")
+        channel = e.get("channel")
         out.append(TelemetryEventOut(at=iso(e["at"]), what=e["what"], agent=e["agent"], by=e["by"], how=e["how"],
                                      machine=e["machine"], folder=e["folder"], old=e["old"],
-                                     thread=encode("thread", int(thread)) if str(thread or "").isdigit() else None))
+                                     channel=encode("channel", int(channel)) if str(channel or "").isdigit() else None))
     return out
 
 
@@ -99,16 +99,16 @@ class TimingsIn(BaseModel):
     app: Literal["ios", "mac"]
     build: str = Field(max_length=200, examples=["1.4 (212)"])
     items: list[Any] = Field(max_length=timings.MAX_ITEMS, description=(
-        "each {name, ms, from, detail, at}: name thread | launch | send | inbox | channel | needs-you | today; "
-        "from (a thread's) cache | prefetched | cold | disk; at in ISO 8601. One that doesn't make sense is "
+        "each {name, ms, from, detail, at}: name channel | launch | send | inbox | needs-you | today; "
+        "from (a channel's) cache | prefetched | cold | disk; at in ISO 8601. One that doesn't make sense is "
         "dropped, not refused, so the rest are kept"))
 
 
 class TimingOut(BaseModel):
     id: str = Field(examples=["tim_42"])
-    name: str = Field(examples=["thread"])
+    name: str = Field(examples=["channel"])
     ms: int
-    from_: str | None = Field(None, alias="from", description="a thread's: cache | prefetched | cold | disk")
+    from_: str | None = Field(None, alias="from", description="a channel's: cache | prefetched | cold | disk")
     detail: str = Field(examples=["50 posts"])
     at: str = Field(description="when the app timed it, by its clock")
     device: str
@@ -122,7 +122,7 @@ class TimingOut(BaseModel):
 @router.post("/workspaces/{ws}/timings", status_code=204, tags=["usage"])
 def add_timings(body: TimingsIn, w: Workspace = Depends(workspace), p=Depends(person),
                 c: sqlite3.Connection = Depends(conn)):
-    """What an app timed: how long you waited for a thread, the first screen, a post to send. Any
+    """What an app timed: how long you waited for a channel, the first screen, a post to send. Any
     person's app in the workspace sends them; the latency bench reads them back (MB-245)."""
     with core_db.transaction(c):
         timings.record(c, w.id, p.member_id, body.device, body.app, body.build, body.items)
@@ -131,7 +131,7 @@ def add_timings(body: TimingsIn, w: Workspace = Depends(workspace), p=Depends(pe
 
 @router.get("/workspaces/{ws}/timings", response_model=Page[TimingOut], response_model_by_alias=True,
             tags=["usage"])
-def list_timings(name: str | None = Query(None, examples=["thread"]),
+def list_timings(name: str | None = Query(None, examples=["channel"]),
                  since: str | None = Query(None, description="ISO 8601: only those timed at or after it"),
                  after: str | None = None, limit: int = Query(500, ge=1, le=5000),
                  w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):

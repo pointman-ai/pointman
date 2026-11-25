@@ -1,5 +1,5 @@
 """Posts you pinned (post_pins.py, docs/dev/pins.md, MB-624): yours alone, like a bookmark. Pin one you can see (with
-its side thread, `side`), unpin it, and list yours, newest first. Each change is a `pin.added` or `pin.removed` to
+its thread, `with_thread`), unpin it, and list yours, newest first. Each change is a `pin.added` or `pin.removed` to
 your other apps, and moves Pinned in Today."""
 
 from __future__ import annotations
@@ -37,11 +37,11 @@ def list_post_pins(after: str | None = None, limit: int = Query(50, ge=1, le=200
 @router.put("/workspaces/{ws}/pins/{post}", response_model=PostPinOut, tags=["pins"])
 def pin_post(post: str, body: NewPostPin | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
              c: sqlite3.Connection = Depends(conn)):
-    """Pin a post you can see, with its side thread if `side`. Again: only `side` changes. 404 for one you can't
+    """Pin a post you can see, with its thread if `with_thread`. Again: only `with_thread` changes. 404 for one you can't
     see."""
     row = post_row(c, w, p, post)
     with core_db.transaction(c):
-        post_pins.pin(c, p.member_id, row["id"], w.id, (body or NewPostPin()).side)
+        post_pins.pin(c, p.member_id, row["id"], w.id, (body or NewPostPin()).with_thread)
     return post_pins_out(c, w.id, p.member_id, [post_pins.one(c, p.member_id, w.id, row["id"])])[0]
 
 

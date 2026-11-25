@@ -70,28 +70,28 @@ def promise(conn, post_id: int, *, expect: str | None, waiting_on: list[str] | N
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post_id))
 
 
-def status(conn, thread_id: int) -> list[dict]:
+def status(conn, channel_id: int) -> list[dict]:
     """The thread's lines, most urgent first: {member_id, handle, state, doing, since, last_active_at,
     waiting_on (member ids), expect_by, run, thread (where, for an item's people at work elsewhere)}."""
     now = db.now()
     lines: dict[int, dict] = {}
-    for r in conn.execute("""SELECT id, member_id, thread_id, started_at, activity, activity_at FROM agent_runs
-                             WHERE thread_id = ? AND status IN ('running', 'cancelling') ORDER BY id""",
-                          (thread_id,)):
+    for r in conn.execute("""SELECT id, member_id, channel_id, started_at, activity, activity_at FROM agent_runs
+                             WHERE channel_id = ? AND status IN ('running', 'cancelling') ORDER BY id""",
+                          (channel_id,)):
         lines[r["member_id"]] = _run_line(r, now)
     running = set(lines)
     spawned: dict[int, list[int]] = {}        # who each agent spawned that has a run going here
     for r in conn.execute("""SELECT DISTINCT m.spawned_by, r.member_id FROM agent_runs r JOIN members m ON m.id = r.member_id
-                             WHERE r.thread_id = ? AND r.status IN ('running', 'cancelling')
-                             AND m.spawned_by IS NOT NULL""", (thread_id,)):
+                             WHERE r.channel_id = ? AND r.status IN ('running', 'cancelling')
+                             AND m.spawned_by IS NOT NULL""", (channel_id,)):
         spawned.setdefault(r[0], []).append(r[1])
-    latest = dict(conn.execute("""SELECT author_id, MAX(created_at) FROM messages WHERE (thread_id = ? OR id = ?)
-                                  AND deleted = 0 GROUP BY author_id""", (thread_id, thread_id)).fetchall())
+    latest = dict(conn.execute("""SELECT author_id, MAX(created_at) FROM messages WHERE channel_id = ?
+                                  AND deleted = 0 GROUP BY author_id""", (channel_id,)).fetchall())
     for p in conn.execute("""SELECT m.id, m.author_id, m.created_at, m.meta FROM messages m
                              JOIN members a ON a.id = m.author_id
-                             WHERE m.id IN (SELECT MAX(id) FROM messages WHERE (thread_id = ? OR id = ?)
+                             WHERE m.id IN (SELECT MAX(id) FROM messages WHERE channel_id = ?
                                             AND deleted = 0 GROUP BY author_id)
-                               AND a.kind = 'agent' AND m.created_at > ?""", (thread_id, thread_id, now - RECENT)):
+                               AND a.kind = 'agent' AND m.created_at > ?""", (channel_id, now - RECENT)):
         meta = db.loads(p["meta"], {}) or {}
         aid, at = p["author_id"], p["created_at"]
         if aid in running:
@@ -102,12 +102,12 @@ def status(conn, thread_id: int) -> list[dict]:
         expect_by = meta.get("expect_by")
         line = {"member_id": aid, "doing": None, "since": at, "last_active_at": at,
                 "waiting_on": list(dict.fromkeys(waiting + helpers)), "expect_by": expect_by, "run": None,
-                "thread": thread_id}
+                "channel": channel_id}
         if expect_by and now > expect_by and not helpers:
             lines[aid] = {**line, "state": "overdue", "since": expect_by}
         elif line["waiting_on"]:
             lines[aid] = {**line, "state": "waiting"}
-    _item_people(conn, thread_id, lines, now)
+    _item_people(conn, channel_id, lines, now)
     if not lines:
         return []
     marks = ",".join("?" * len(lines))
@@ -132,20 +132,20 @@ def _run_line(r, now: float) -> dict:
     return {"member_id": r["member_id"], "state": "quiet" if quiet else "working",
             "doing": board.short_activity(r["activity"]),
             "since": last if quiet else r["started_at"], "last_active_at": last, "waiting_on": [], "expect_by": None,
-            "run": r["id"], "thread": r["thread_id"]}
+            "run": r["id"], "channel": r["channel_id"]}
 
 
-def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
+def _item_people(conn, channel_id: int, lines: dict, now: float) -> None:
     """For an open item's thread: its owner and doers at work elsewhere (their newest run), or waiting
     on helpers they spawned, and those helpers, each line saying which thread it's in."""
-    item = conn.execute("""SELECT id, owner_id FROM items WHERE thread_id = ?
-                           AND category NOT IN ('done', 'dropped')""", (thread_id,)).fetchone()
+    item = conn.execute("""SELECT id, owner_id FROM items WHERE channel_id = ?
+                           AND category NOT IN ('done', 'dropped')""", (channel_id,)).fetchone()
     if item is None:
         return
     people = [item["owner_id"], *(r[0] for r in conn.execute(
         "SELECT member_id FROM item_people WHERE item_id = ? AND role = 'doer'", (item["id"],)))]
     runs = {r["member_id"]: r for r in conn.execute(
-        """SELECT r.id, r.member_id, r.thread_id, r.started_at, r.activity, r.activity_at FROM agent_runs r
+        """SELECT r.id, r.member_id, r.channel_id, r.started_at, r.activity, r.activity_at FROM agent_runs r
            WHERE r.status IN ('running', 'cancelling') AND (r.member_id IN (SELECT member_id FROM item_people
                  WHERE item_id = ? AND role = 'doer') OR r.member_id = ?
                  OR r.id IN (SELECT run_id FROM item_runs WHERE item_id = ?))
@@ -156,7 +156,7 @@ def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
     by_spawner: dict[int, list] = {}
     if idle:
         for r in conn.execute(
-                f"""SELECT r.id, r.member_id, r.thread_id, r.started_at, r.activity, r.activity_at, m.spawned_by
+                f"""SELECT r.id, r.member_id, r.channel_id, r.started_at, r.activity, r.activity_at, m.spawned_by
                     FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.spawned_by IN
                     ({','.join('?' * len(idle))}) AND r.status IN ('running', 'cancelling') ORDER BY r.id""", idle):
             by_spawner.setdefault(r["spawned_by"], []).append(r)
@@ -169,7 +169,7 @@ def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
         first = min(h["started_at"] for h in helpers)
         lines[aid] = {"member_id": aid, "state": "waiting", "doing": None, "since": first, "last_active_at": None,
                       "waiting_on": list(dict.fromkeys(h["member_id"] for h in helpers)), "expect_by": None,
-                      "run": None, "thread": helpers[0]["thread_id"]}
+                      "run": None, "channel": helpers[0]["channel_id"]}
 
 
 def machines_seen(conn, machines: set) -> dict[str, float]:
@@ -203,40 +203,40 @@ def stuck_runs(conn) -> list[tuple[int, str]]:
     return out
 
 
-def _live_threads(conn) -> list[int]:
-    """Threads that might have lines: a run going, a recent promise or wait, or lines last time."""
+def _live_channels(conn) -> list[int]:
+    """Channels that might have lines: a run going, a recent promise or wait, or lines last time."""
     now = db.now()
     return [r[0] for r in conn.execute(
-        """SELECT thread_id FROM agent_runs WHERE status IN ('running', 'cancelling') AND thread_id IS NOT NULL
-           UNION SELECT COALESCE(thread_id, id) FROM messages
+        """SELECT channel_id FROM agent_runs WHERE status IN ('running', 'cancelling') AND channel_id IS NOT NULL
+           UNION SELECT channel_id FROM messages
                  WHERE created_at > ? AND deleted = 0 AND (meta LIKE '%"expect_by"%' OR meta LIKE '%"waiting_on"%')
-           UNION SELECT i.thread_id FROM items i WHERE i.thread_id IS NOT NULL AND i.category NOT IN ('done', 'dropped')
+           UNION SELECT i.channel_id FROM items i WHERE i.channel_id IS NOT NULL AND i.category NOT IN ('done', 'dropped')
                  AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.status IN ('running', 'cancelling')
                              AND (r.member_id = i.owner_id OR r.member_id IN (SELECT member_id FROM item_people
                                   WHERE item_id = i.id AND role = 'doer')
                                   OR r.member_id IN (SELECT id FROM members WHERE spawned_by = i.owner_id)))
-           UNION SELECT thread_id FROM thread_status WHERE fingerprint <> ''""", (now - RECENT,))]
+           UNION SELECT channel_id FROM channel_status WHERE fingerprint <> ''""", (now - RECENT,))]
 
 
 def _fingerprint(lines: list[dict]) -> str:
     """What a line shows, without the clock (last_active_at moves with every step)."""
-    keep = [(x["member_id"], x["state"], x["doing"], x["waiting_on"], x["expect_by"], x.get("thread"))
+    keep = [(x["member_id"], x["state"], x["doing"], x["waiting_on"], x["expect_by"], x.get("channel"))
             for x in lines]
     return hashlib.sha256(json.dumps(keep, default=str).encode()).hexdigest()[:16]
 
 
 def refresh(conn) -> int:
-    """Each live thread's lines, kept in thread_status: a change there makes a thread.status event (its
-    trigger). Returns how many threads changed."""
+    """Each live channel's lines, kept in channel_status: a change there makes a channel.status event (its
+    trigger). Returns how many channels changed."""
     changed = 0
-    for tid in _live_threads(conn):
-        lines = status(conn, tid)
+    for cid in _live_channels(conn):
+        lines = status(conn, cid)
         with db.transaction(conn):
             changed += conn.execute(
-                """INSERT INTO thread_status (thread_id, fingerprint, updated_at) VALUES (?, ?, ?)
-                   ON CONFLICT (thread_id) DO UPDATE SET fingerprint = excluded.fingerprint, updated_at = excluded.updated_at
-                   WHERE thread_status.fingerprint IS DISTINCT FROM excluded.fingerprint""",
-                (tid, _fingerprint(lines) if lines else "", db.now())).rowcount
+                """INSERT INTO channel_status (channel_id, fingerprint, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT (channel_id) DO UPDATE SET fingerprint = excluded.fingerprint, updated_at = excluded.updated_at
+                   WHERE channel_status.fingerprint IS DISTINCT FROM excluded.fingerprint""",
+                (cid, _fingerprint(lines) if lines else "", db.now())).rowcount
     return changed
 
 
@@ -251,18 +251,18 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the thread and
-    the post that promised: no reply in the thread itself, in its main stream or a side thread, where people read and
-    a side thread's followers would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these
-    update messages?"; cairn [31084]). A despawned agent gets none: nothing would wake. One out of usage is left
-    be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once).
-    Returns the posts made."""
-    from . import unheard
+    post from @board, @mentioning it, which wakes it. It comes in @board's DM with the agent, linking the channel and
+    the post that promised: no reply in the channel itself or a thread, where people read and a thread's followers
+    would get it in their Inbox (MB-795; James, thread 26805 [31071]: "can we stop these update messages?"; cairn
+    [31084]). A despawned agent gets none: nothing would wake. Nor does one in an archived channel, which takes no
+    posts. One out of usage is left be until its limit resets (unheard.py; thread 11406: sr-nixos's reminders woke
+    runs that failed at once). Returns the posts made."""
+    from . import board_links, unheard
 
     made = []
     held = None
-    for tid in _live_threads(conn):
-        for line in status(conn, tid):
+    for cid in _live_channels(conn):
+        for line in status(conn, cid):
             if line["state"] != "overdue":
                 continue
             if held is None:
@@ -271,29 +271,31 @@ def remind(conn) -> list[int]:
                 continue
             if conn.execute("SELECT despawned_at FROM members WHERE id = ?", (line["member_id"],)).fetchone()[0]:
                 continue            # despawned: nothing would wake
-            post = conn.execute("""SELECT id, side_of, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
-                                   AND deleted = 0 ORDER BY id DESC LIMIT 1""",
-                                (tid, tid, line["member_id"])).fetchone()
+            # its newest post there, replies in the channel's threads included (the post that set `expect`)
+            post = conn.execute("""SELECT id, in_thread, meta FROM messages WHERE channel_id = ? AND author_id = ?
+                                   AND deleted = 0 ORDER BY id DESC LIMIT 1""", (cid, line["member_id"])).fetchone()
+            if post is None:
+                continue
             meta = db.loads(post["meta"], {}) or {}
             if meta.get("reminded_at"):
                 continue
-            root = board.message(conn, tid)
-            if board.channel(conn, root["channel_id"])["deleted_at"] is not None:
-                continue            # a deleted channel's thread: nobody's there to ask
+            ch = board.channel(conn, cid)
+            if ch["archived_at"] is not None:
+                continue            # read-only: nobody can post the update there
             with db.transaction(conn):
                 me = board_member(conn)
                 if me is None:
                     return made
                 late = max(1, round((db.now() - line["expect_by"]) / 60))
                 said = meta.get("expect") or "a time"
-                title = (root["title"] or "").strip() or f"thread {tid}"
-                mid = board.post(conn, board.dm(conn, [me, line["member_id"]]), me,
-                                 f"⏰ @{line['handle']} you said you'd report in “{title}” within {said}, and that was "
-                                 f"{late} min ago: pointman://thread/{tid}?post={post['id']}. Post an update there "
-                                 f"(with a new `expect` if it needs longer), or say there if it's stuck.",
-                                 # where the promise is, so the update goes there too: its side thread, or the
-                                 # main stream (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
-                                 meta={"reminder": {"thread": tid, "post": post["id"], "side_of": post["side_of"]}})
+                where = "a DM" if ch["kind"] == "dm" else f"“{(ch['name'] or '').strip() or f'channel {cid}'}”"
+                mid = board.post(conn, board.open_dm(conn, ch["workspace_id"], [me, line["member_id"]]), me,
+                                 f"⏰ @{line['handle']} you said you'd report in {where} within {said}, and that was "
+                                 f"{late} min ago: {board_links.post_link(cid, post['id'], post['in_thread'])}. Post an "
+                                 f"update there (with a new `expect` if it needs longer), or say there if it's stuck.",
+                                 # where the promise is, so the update goes there too: its thread, or the channel
+                                 # itself (wake_prompts.answer_line, MB-796; cairn, 2800 [31135])
+                                 meta={"reminder": {"channel": cid, "post": post["id"], "in_thread": post["in_thread"]}})
                 meta["reminded_at"] = db.now()
                 conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post["id"]))
             made.append(mid)

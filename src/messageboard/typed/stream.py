@@ -51,7 +51,7 @@ FORMATS = {"blocks": panes_pb2.PANE_FORMAT_BLOCKS, "board": panes_pb2.PANE_FORMA
 FORMAT_WORDS = {v: k for k, v in FORMATS.items()}
 MODES = {"read": terminals_pb2.Terminal.DRIVER_MODE_READ, "type": terminals_pb2.Terminal.DRIVER_MODE_TYPE}
 MODE_WORDS = {v: k for k, v in MODES.items()}
-CONTEXT_IDS = {"thread": refs_pb2.ThreadRef, "post": refs_pb2.PostRef, "file": refs_pb2.FileRef}
+CONTEXT_IDS = {"channel": refs_pb2.ChannelRef, "post": refs_pb2.PostRef, "file": refs_pb2.FileRef}
 
 
 class Bad(Exception):
@@ -456,6 +456,8 @@ def _pane_ctl(d: dict) -> Frame | None:
             o.call.up.CopyFrom(_audio(d["call"]["up"]))
         if d.get("direct") is not None:
             o.direct.CopyFrom(_direct(d["direct"]))
+        if d.get("control") is not None:      # a pane people may control (EXT-156)
+            o.control = _bool(d["control"], "control")
     elif op == "title":
         out.title.title = _str(d.get("title") or "", "title")
     elif op == "context":
@@ -636,7 +638,7 @@ _IN = {
         ids=[refs_pb2.PaneRef(id=_str(i, "ids")) for i in _list(d.get("ids"), "ids")])),
     "traces_held": lambda d: Frame(traces_held=S.TracesHeldFrame(
         runs=[refs_pb2.RunRef(id=_str(i, "runs")) for i in _list(d.get("runs"), "runs")],
-        threads=[refs_pb2.ThreadRef(id=_str(i, "threads")) for i in _list(d.get("threads"), "threads")])),
+        channels=[refs_pb2.ChannelRef(id=_str(i, "channels")) for i in _list(d.get("channels"), "channels")])),
     "call_relay": _call_relay,
 }
 
@@ -823,12 +825,14 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             out["call"] = {"down": _audio_out(x.call.down), "up": _audio_out(x.call.up)}
         if x.HasField("direct"):
             out["direct"] = _direct_out(x.direct)
+        if x.HasField("control"):
+            out["control"] = x.control
         out["title"] = x.title
     elif op == "title":
         out["title"] = x.title
     elif op == "context":
         c, ctx = x.context, {}
-        for k in ("thread", "item", "agent", "post", "file"):
+        for k in ("channel", "item", "agent", "post", "file"):
             if c.HasField(k):
                 v = getattr(c, k)
                 ctx[k] = _word(v) if k in ("item", "agent") else v.id
@@ -944,7 +948,7 @@ _OUT = {
     "pane_ctl": _pane_ctl_out,
     "panes_held": lambda p: {"t": "panes_held", "ids": [i.id for i in p.ids]},
     "traces_held": lambda p: {"t": "traces_held", "runs": [i.id for i in p.runs],
-                              "threads": [i.id for i in p.threads]},
+                              "channels": [i.id for i in p.channels]},
     "call_relay": _call_relay_out,
 }
 

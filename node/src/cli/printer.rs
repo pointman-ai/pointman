@@ -189,11 +189,14 @@ fn names(linked: &Value) -> HashMap<String, String> {
     for m in each("members") {
         out.insert(id(&m), format!("@{} ({})", s(&m, "handle"), id(&m)));
     }
-    for c in each("channels").into_iter().filter(|c| !s(c, "name").is_empty()) {
-        out.insert(id(&c), format!("#{} ({})", s(&c, "name"), id(&c)));
-    }
-    for t in each("threads") {
-        out.insert(id(&t), format!("“{}” ({})", s(&t, "title"), id(&t)));
+    // a channel's name in quotes, since names repeat; a DM is named by its members, so it's just a DM
+    for c in each("channels") {
+        if c["kind"] == "KIND_DM" {
+            out.insert(id(&c), format!("a DM ({})", id(&c)));
+        } else if !s(&c, "name").is_empty() {
+            let name = s(&c, "name").split_whitespace().collect::<Vec<_>>().join(" ");
+            out.insert(id(&c), format!("“{name}” ({})", id(&c)));
+        }
     }
     for f in each("files") {
         out.insert(id(&f), format!("{} ({})", s(&f, "name"), id(&f)));
@@ -374,8 +377,8 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// One value: a reference as Linked's summary of it, else its name and id (`@scene (mem_7)`, `#general (ch_2)`,
-    /// `MB-12 (task_412)`), else its id; a link to any object as its member's; a date as YYYY-MM-DD, a time or duration
+    /// One value: a reference as Linked's summary of it (`“Planning” (ch_2800)`, `a DM (ch_30210)`), else its name and
+    /// id (`@scene (mem_7)`, `MB-12 (task_412)`), else its id; a link to any object as its member's; a date as YYYY-MM-DD, a time or duration
     /// as its JSON, an enum as the word inputs take, a number as the shortest that reads back.
     fn value(&self, k: SingularKind, v: &Value, own_id: bool) -> String {
         match k {
@@ -390,11 +393,7 @@ impl<'a> Printer<'a> {
                         return linked.clone();
                     }
                     let name = v["name"].as_str().unwrap_or("");
-                    let mark = match short(m.full_name()) {
-                        "MemberRef" => "@",
-                        "ChannelRef" => "#",
-                        _ => "",
-                    };
+                    let mark = if short(m.full_name()) == "MemberRef" { "@" } else { "" };
                     return match (name, id.as_str()) {
                         ("", _) => id,
                         (name, "") => format!("{mark}{name}"),
@@ -489,7 +488,7 @@ mod tests {
             ),
             (
                 "pointman.v1.GetPostResponse",
-                json!({"post": {"id": "post_1", "thread": {"id": "thr_868"},
+                json!({"post": {"id": "post_1", "channel": {"id": "ch_868"},
                                 "author": {"id": "mem_7"}, "createdAt": "2026-10-23T10:11:00Z",
                                 "blocks": [
                                     {"id": "block_101", "text": {"markdown": "Release 50 is live.\n\nNotes."}},
@@ -497,16 +496,17 @@ mod tests {
                                     {"id": "block_103", "chart": {"type": "TYPE_STAT", "title": "Tests"}}
                                 ]},
                        "linked": {"members": [{"id": "mem_7", "handle": "loupe"}],
-                                  "threads": [{"id": "thr_868", "title": "Architecture",
-                                               "channel": {"id": "ch_2"}}]}}),
+                                  "channels": [{"id": "ch_868", "kind": "KIND_CHANNEL", "name": "Architecture"}]}}),
             ),
             (
                 "pointman.v1.ListGithubFollowsResponse",
                 json!({"follows": [
                           {"id": "ghf_1", "repo": "pointman-ai/pointman", "channel": {"id": "ch_2"},
                            "createdAt": "2026-10-23T10:11:00Z"},
-                          {"id": "ghf_2", "repo": "odd|name", "channel": {"id": "ch_9", "name": "random"}}],
-                       "linked": {"channels": [{"id": "ch_2", "name": "general"}]}}),
+                          {"id": "ghf_2", "repo": "odd|name", "channel": {"id": "ch_9"}},
+                          {"id": "ghf_3", "repo": "pointman-ai/notes", "channel": {"id": "ch_30"}}],
+                       "linked": {"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "github:  pointman"},
+                                               {"id": "ch_30", "kind": "KIND_DM"}]}}),
             ),
             (
                 "pointman.v1.ListGithubInstallationsResponse",
@@ -519,7 +519,7 @@ mod tests {
             ("pointman.v1.RenameGithubRepoResponse", json!({"moved": {"github_follows": 2}})),
             ("pointman.v1.DeletePostResponse", json!({})),
             ("pointman.v1.ListPostsResponse", json!({"linked": {}})),
-            ("pointman.v1.ListThreadsResponse", json!({"threads": [], "page": {}})),
+            ("pointman.v1.ListChannelsResponse", json!({"channels": [], "page": {}})),
         ]
     }
 
@@ -555,9 +555,11 @@ mod tests {
         let text = readable(response, &answer).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "| id | repo | channel | created_at |", "{text}");
-        assert_eq!(lines[2], "| ghf_1 | pointman-ai/pointman | #general (ch_2) | 2026-10-23T10:11:00Z |", "{text}");
-        // (a reference the answer doesn't link: its name and id)
-        assert_eq!(lines[3], "| ghf_2 | odd\\|name | #random (ch_9) |  |", "{text}");
+        assert_eq!(lines[2], "| ghf_1 | pointman-ai/pointman | “github: pointman” (ch_2) | 2026-10-23T10:11:00Z |", "{text}");
+        // (a reference the answer doesn't link: its id)
+        assert_eq!(lines[3], "| ghf_2 | odd\\|name | ch_9 |  |", "{text}");
+        // a DM, named by its members, so just a DM
+        assert_eq!(lines[4], "| ghf_3 | pointman-ai/notes | a DM (ch_30) |  |", "{text}");
     }
 
     #[test]

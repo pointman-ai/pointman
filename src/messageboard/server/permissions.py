@@ -5,7 +5,7 @@ rule: an agent's own rules (agent_registry's `permissions`) are only set by peop
 
 **Request.** An agent (create_permission: its own machine's unless it names one; without a `list`, list_for
 picks permissions.allow or autoMode.allow by the rule's form) or anyone (`pointman permissions create`)
-asks for one rule in one list on one machine. Core posts a card by them in the thread, mentioning the
+asks for one rule in one list on one machine. Core posts a card by them in the channel, mentioning the
 workspace's owners: the post's `permission`. Nothing changes yet.
 
 **Approve.** An owner taps Approve in an app paired as a device, which signs `permission.add` with its
@@ -14,7 +14,7 @@ signature unchanged: the node's own check, against the devices pinned there, is 
 **Not now** declines it, unsigned.
 
 **The job's end.** The node's `done` makes the card `added`, `failed` makes it `failed` with the node's
-words; either way the owner who approved replies in the thread, mentioning whoever asked, so an agent
+words; either way the owner who approved replies in the channel, mentioning whoever asked, so an agent
 wakes and carries on: an agent that asked for its own machine's in a session that starts again with it. Each change of state is a `permission.updated` event (pg.SCHEMA's trigger).
 """
 
@@ -120,10 +120,10 @@ def card_text(who: list[dict], machine: str, rule: str, list_: str, why: str) ->
             "agent there has it from its next run.")
 
 
-def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule: str, list_: str,
+def request(conn, *, workspace_id: int, asker_id: int, channel_id: int, machine: str, rule: str, list_: str,
             why: str) -> tuple[int, bool]:
-    """The card for a rule: (its request's id, whether it's new). The same rule asked again by the same
-    member, for the same list and machine, while the first is still open or being added, is that one."""
+    """The card for a rule, in the channel itself: (its request's id, whether it's new). The same rule asked again
+    by the same member, for the same list and machine, while the first is still open or being added, is that one."""
     rule = clean_rule(rule, list_)
     if list_ == "permissions.allow" and board.member(conn, asker_id)["kind"] == "agent" and (broad := too_broad(rule)):
         raise board.BoardError(f"rule: {broad}")
@@ -140,13 +140,12 @@ def request(conn, *, workspace_id: int, asker_id: int, root, machine: str, rule:
     who = owners(conn, workspace_id)
     t = db.now()
     with db.transaction(conn):
-        thread = root["thread_id"] or root["id"]
-        mid = board.post(conn, root["channel_id"], asker_id, card_text(who, machine, rule, list_, why),
-                         thread_id=thread, kind="permission", meta={"needs": sorted(o["id"] for o in who)})
-        pid = conn.execute("""INSERT INTO permission_requests (workspace_id, channel_id, message_id, thread, asked_by,
+        mid = board.post(conn, channel_id, asker_id, card_text(who, machine, rule, list_, why),
+                         kind="permission", meta={"needs": sorted(o["id"] for o in who)})
+        pid = conn.execute("""INSERT INTO permission_requests (workspace_id, channel_id, message_id, asked_by,
                                                               machine_id, rule, list, file, why, created_at, updated_at)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, thread, asker_id, number, rule, list_, FILE, why,
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (workspace_id, channel_id, mid, asker_id, number, rule, list_, FILE, why,
                             t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "permission")
@@ -163,13 +162,13 @@ def _live(conn, r) -> None:
 
 
 def _under(conn, r) -> dict:
-    """Where an answer to the request's card goes: in the card's side thread, as a reply to it (its own side thread
-    when it's in the main stream; James, 649 [35011], MB-866). The main stream only if the card has gone."""
-    card = conn.execute("SELECT id, thread_id, side_of, deleted FROM messages WHERE id = ?",
+    """Where an answer to the request's card goes: in the card's thread, as a reply to it (its own thread when it's in
+    the channel itself; James, 649 [35011], MB-866). The channel itself only if the card has gone."""
+    card = conn.execute("SELECT id, channel_id, in_thread, deleted FROM messages WHERE id = ?",
                         (r["message_id"],)).fetchone()
-    if card is None or card["deleted"] or (card["thread_id"] or card["id"]) != r["thread"]:
+    if card is None or card["deleted"] or card["channel_id"] != r["channel_id"]:
         return {}
-    return {"reply_to": card["id"], "side_of": card["side_of"] or card["id"]}
+    return {"reply_to": card["id"], "in_thread": card["in_thread"] or card["id"]}
 
 
 def _settled(conn, r) -> None:
@@ -190,7 +189,7 @@ def approve(conn, r, p, workspace_id: int, signed: dict, device: str) -> int:
                             (p.member_id, t, device, t, r["id"])).rowcount:
             raise terminals.Refused(409, "conflict", "that request isn't open any more")
         rid = terminals.queue(conn, KIND, {"request": ref(r["id"]), "rule": r["rule"], "list": r["list"],
-                                           "file": r["file"], "thread": r["thread"], "handle": asker["handle"],
+                                           "file": r["file"], "channel": r["channel_id"], "handle": asker["handle"],
                                            "signed": signed}, r["machine"], p, workspace_id)
         conn.execute("UPDATE permission_requests SET request_id = ? WHERE id = ?", (rid, r["id"]))
         _settled(conn, r)
@@ -216,12 +215,12 @@ def decline(conn, r, p, workspace_id: int) -> None:
                   "asked_by": f"@{asker['handle']}"}, workspace_id)
         board.post(conn, r["channel_id"], p.member_id,
                    f"@{asker['handle']} not now: {code(r['rule'])} isn't added to {r['list']} on {r['machine']}.",
-                   thread_id=r["thread"], **_under(conn, r))
+                   **_under(conn, r))
 
 
 def job_ended(conn, req, status: str, message: str | None) -> None:
     """Its node answered permission.add: done makes the card `added`, failed (or cancelled) `failed` with
-    the node's words. Either way the owner who approved it replies in the thread, mentioning whoever asked."""
+    the node's words. Either way the owner who approved it replies in the channel, mentioning whoever asked."""
     r = conn.execute("""SELECT r.*, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id
                         WHERE r.request_id = ? AND r.state = 'approved'""", (req["id"],)).fetchone()
     if r is None:
@@ -242,7 +241,7 @@ def job_ended(conn, req, status: str, message: str | None) -> None:
         else:
             text = (f"@{asker['handle']} {r['machine']} couldn't add {code(r['rule'])} to {r['list']}: "
                     f"{code(said)}")
-        board.post(conn, r["channel_id"], r["decided_by"], text, thread_id=r["thread"], **_under(conn, r))
+        board.post(conn, r["channel_id"], r["decided_by"], text, **_under(conn, r))
         if again:
             from . import waking
 

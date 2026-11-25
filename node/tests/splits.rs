@@ -399,6 +399,33 @@ async fn a_commands_marked_params_get_every_board_file_with_the_requesters_acces
     assert_eq!(asked(&core, 921), ["41", "42", "43"], "each through the job");
     assert!(messages(&core, 921).contains(&"fetching 3 files from the board".to_string()));
 
+    // a marked param takes board links only: any path is refused before anything is fetched or the extension runs,
+    // the cached file's own path, one through `..` or a link, one elsewhere, and one to no file yet (which another job
+    // could fetch before the extension opened it)
+    let around = dir.path("around");
+    std::fs::create_dir_all(&around).unwrap();
+    std::os::unix::fs::symlink(&pdf_at, around.join("link.pdf")).unwrap();
+    std::fs::write(around.join("mine.pdf"), b"%PDF").unwrap();
+    let dotted = files.join(&pdf).join("..").join(&pdf).join("invoice.pdf");
+    let absent = files.join("f".repeat(64)).join("later.pdf");
+    let paths = [pdf_at.clone(), dotted, around.join("link.pdf"), around.join("mine.pdf"), absent];
+    for (id, path) in (930..).zip(paths) {
+        let params = json!({"attachments": ["pointman://asset/43", path]});
+        let end = job(&mut core, &ctl, &node, id, "blender.mail", params).await;
+        assert_eq!(end["body"]["status"], "failed", "{end}");
+        let said = end["body"]["message"].as_str().unwrap();
+        let refused = "isn't a board link: attachments/1 takes board files only (pointman://asset/<id>)";
+        assert!(said.ends_with(refused), "{end}");
+        assert!(end["body"]["result"].is_null(), "the extension never ran: {end}");
+        assert!(asked(&core, id).is_empty(), "refused before anything is fetched");
+    }
+    // an unmarked `file` may be a path (a .blend on the machine), but not to a file fetched for another job
+    let end = job(&mut core, &ctl, &node, 936, "blender.preview", json!({"file": around.join("mine.pdf")})).await;
+    assert_eq!(end["body"]["result"]["got"]["file"], json!(around.join("mine.pdf")), "{end}");
+    let end = job(&mut core, &ctl, &node, 937, "blender.preview", json!({"file": around.join("link.pdf")})).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    assert!(end["body"]["message"].as_str().unwrap().contains("fetched for another job"), "{end}");
+
     // one its member can't see fails the job, saying which, though the node has it already
     refusals.lock().unwrap().insert("922/41".into(), (404, "no such asset that the job's member can see".into()));
     let params = json!({"attachments": ["pointman://asset/43", "pointman://asset/41"]});
@@ -570,7 +597,7 @@ async fn a_join_publishes_the_parts_as_one_video() {
         parts.push(json!({"frames": frames, "machine": machine, "folder": format!("/renders/{i}"), "url": url}));
     }
     let params = json!({"render": 900, "kind": "blender.render", "file": "pointman://asset/31", "name": "scene.blend",
-                        "thread_id": 5, "parts": parts});
+                        "channel_id": 5, "parts": parts});
     let mut core = Mock::start(opts).await;
     let node = start(&dir, &core);
     let (ctl, _) = running(&mut core, &node).await;

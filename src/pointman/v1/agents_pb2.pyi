@@ -110,7 +110,7 @@ class UnregisteredAgent(_message.Message):
     def __init__(self, id: _Optional[str] = ..., handle: _Optional[str] = ..., session: _Optional[bool] = ..., open: _Optional[bool] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., renamed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Run(_message.Message):
-    __slots__ = ("id", "agent", "state", "channel", "thread", "trigger", "started_at", "finished_at", "activity", "steps", "summary", "error", "cost_usd", "item")
+    __slots__ = ("id", "agent", "state", "channel", "trigger", "started_at", "finished_at", "activity", "steps", "summary", "error", "cost_usd", "item")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[Run.State]
@@ -129,7 +129,6 @@ class Run(_message.Message):
     AGENT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     TRIGGER_FIELD_NUMBER: _ClassVar[int]
     STARTED_AT_FIELD_NUMBER: _ClassVar[int]
     FINISHED_AT_FIELD_NUMBER: _ClassVar[int]
@@ -143,7 +142,6 @@ class Run(_message.Message):
     agent: _refs_pb2.MemberRef
     state: Run.State
     channel: _refs_pb2.ChannelRef
-    thread: _refs_pb2.ThreadRef
     trigger: _refs_pb2.PostRef
     started_at: _timestamp_pb2.Timestamp
     finished_at: _timestamp_pb2.Timestamp
@@ -153,36 +151,36 @@ class Run(_message.Message):
     error: str
     cost_usd: float
     item: RunItem
-    def __init__(self, id: _Optional[str] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Run.State, str]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., trigger: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., activity: _Optional[str] = ..., steps: _Optional[int] = ..., summary: _Optional[str] = ..., error: _Optional[str] = ..., cost_usd: _Optional[float] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Run.State, str]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., trigger: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., activity: _Optional[str] = ..., steps: _Optional[int] = ..., summary: _Optional[str] = ..., error: _Optional[str] = ..., cost_usd: _Optional[float] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ...) -> None: ...
 
 class RunSummary(_message.Message):
-    __slots__ = ("id", "agent", "state", "thread", "activity", "started_at", "finished_at")
+    __slots__ = ("id", "agent", "state", "activity", "started_at", "finished_at", "channel")
     ID_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     STARTED_AT_FIELD_NUMBER: _ClassVar[int]
     FINISHED_AT_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     id: str
     agent: _refs_pb2.MemberRef
     state: Run.State
-    thread: _refs_pb2.ThreadRef
     activity: str
     started_at: _timestamp_pb2.Timestamp
     finished_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Run.State, str]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., activity: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, id: _Optional[str] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Run.State, str]] = ..., activity: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class RunItem(_message.Message):
     __slots__ = ("item", "how")
     class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         HOW_UNSPECIFIED: _ClassVar[RunItem.How]
-        HOW_THREAD: _ClassVar[RunItem.How]
+        HOW_CHANNEL: _ClassVar[RunItem.How]
         HOW_CHANGED: _ClassVar[RunItem.How]
         HOW_MENTIONED: _ClassVar[RunItem.How]
     HOW_UNSPECIFIED: RunItem.How
-    HOW_THREAD: RunItem.How
+    HOW_CHANNEL: RunItem.How
     HOW_CHANGED: RunItem.How
     HOW_MENTIONED: RunItem.How
     ITEM_FIELD_NUMBER: _ClassVar[int]
@@ -202,7 +200,7 @@ class RunActivity(_message.Message):
     def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., activity: _Optional[str] = ..., steps: _Optional[int] = ...) -> None: ...
 
 class AtWork(_message.Message):
-    __slots__ = ("agent", "machine", "how", "state", "run", "channel", "thread", "activity", "since", "active_at", "item", "recent")
+    __slots__ = ("agent", "machine", "how", "state", "run", "channel", "activity", "since", "active_at", "item", "recent")
     class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         HOW_UNSPECIFIED: _ClassVar[AtWork.How]
@@ -234,7 +232,6 @@ class AtWork(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
     ACTIVE_AT_FIELD_NUMBER: _ClassVar[int]
@@ -246,16 +243,15 @@ class AtWork(_message.Message):
     state: AtWork.State
     run: _refs_pb2.RunRef
     channel: _refs_pb2.ChannelRef
-    thread: _refs_pb2.ThreadRef
     activity: str
     since: _timestamp_pb2.Timestamp
     active_at: _timestamp_pb2.Timestamp
     item: RunItem
     recent: _containers.RepeatedCompositeFieldContainer[AtWork.Recent]
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., how: _Optional[_Union[AtWork.How, str]] = ..., state: _Optional[_Union[AtWork.State, str]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., activity: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ..., recent: _Optional[_Iterable[_Union[AtWork.Recent, _Mapping]]] = ...) -> None: ...
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., how: _Optional[_Union[AtWork.How, str]] = ..., state: _Optional[_Union[AtWork.State, str]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., activity: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ..., recent: _Optional[_Iterable[_Union[AtWork.Recent, _Mapping]]] = ...) -> None: ...
 
 class Available(_message.Message):
-    __slots__ = ("member", "status", "registered", "activity", "description", "machine", "last_active_at", "in_thread_at", "in_channel_at", "last_post", "score", "out_of_usage", "out_of_usage_until")
+    __slots__ = ("member", "status", "registered", "activity", "description", "machine", "last_active_at", "in_channel_at", "last_post", "score", "out_of_usage", "out_of_usage_until", "mention")
     class Status(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATUS_UNSPECIFIED: _ClassVar[Available.Status]
@@ -267,14 +263,12 @@ class Available(_message.Message):
     STATUS_LIVE: Available.Status
     STATUS_WAKES: Available.Status
     class LastPost(_message.Message):
-        __slots__ = ("channel", "thread", "at")
+        __slots__ = ("channel", "at")
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
-        THREAD_FIELD_NUMBER: _ClassVar[int]
         AT_FIELD_NUMBER: _ClassVar[int]
         channel: _refs_pb2.ChannelRef
-        thread: _refs_pb2.ThreadRef
         at: _timestamp_pb2.Timestamp
-        def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+        def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     REGISTERED_FIELD_NUMBER: _ClassVar[int]
@@ -282,12 +276,12 @@ class Available(_message.Message):
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     LAST_ACTIVE_AT_FIELD_NUMBER: _ClassVar[int]
-    IN_THREAD_AT_FIELD_NUMBER: _ClassVar[int]
     IN_CHANNEL_AT_FIELD_NUMBER: _ClassVar[int]
     LAST_POST_FIELD_NUMBER: _ClassVar[int]
     SCORE_FIELD_NUMBER: _ClassVar[int]
     OUT_OF_USAGE_FIELD_NUMBER: _ClassVar[int]
     OUT_OF_USAGE_UNTIL_FIELD_NUMBER: _ClassVar[int]
+    MENTION_FIELD_NUMBER: _ClassVar[int]
     member: _refs_pb2.MemberRef
     status: Available.Status
     registered: bool
@@ -295,10 +289,10 @@ class Available(_message.Message):
     description: str
     machine: _refs_pb2.MachineRef
     last_active_at: _timestamp_pb2.Timestamp
-    in_thread_at: _timestamp_pb2.Timestamp
     in_channel_at: _timestamp_pb2.Timestamp
     last_post: Available.LastPost
     score: float
     out_of_usage: bool
     out_of_usage_until: _timestamp_pb2.Timestamp
-    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., status: _Optional[_Union[Available.Status, str]] = ..., registered: _Optional[bool] = ..., activity: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_thread_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_channel_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post: _Optional[_Union[Available.LastPost, _Mapping]] = ..., score: _Optional[float] = ..., out_of_usage: _Optional[bool] = ..., out_of_usage_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    mention: str
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., status: _Optional[_Union[Available.Status, str]] = ..., registered: _Optional[bool] = ..., activity: _Optional[str] = ..., description: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., in_channel_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post: _Optional[_Union[Available.LastPost, _Mapping]] = ..., score: _Optional[float] = ..., out_of_usage: _Optional[bool] = ..., out_of_usage_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., mention: _Optional[str] = ...) -> None: ...

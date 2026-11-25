@@ -49,6 +49,10 @@ use crate::types::pointman::v1::{OauthCodeParams, OauthCodeResult, OauthStartPar
 /// Core's jobs for these: signing in.
 pub const KINDS: &[&str] = &["oauth_start", "oauth_code"];
 
+/// The server a session's hello names for the gateway (EXT-174, `pointman mcp --gateway`): each call then names its
+/// server, any of the workspace's the session's agent is given, so one granted mid-turn is there at once.
+pub const GATEWAY: &str = "*";
+
 /// How long a session's person is remembered (WHO_SECONDS).
 const WHO_FOR: Duration = Duration::from_secs(600);
 /// A tool call's longest wait (CALL_SECONDS).
@@ -56,29 +60,58 @@ const CALL_WAIT: Duration = Duration::from_secs(660);
 /// How long a call waits for its extension to be running (one starting again).
 const START_WAIT: Duration = Duration::from_secs(30);
 
-/// A workspace MCP server that signs in with OAuth, as the node runs it: its URL, and the agents on this machine
-/// it answers tools for.
+/// A workspace MCP server as the node runs it: its URL (http) or command and args (stdio), what it signs in with, and
+/// the agents on this machine it answers tools for (EXT-174: every transport, so the gateway reaches each the same way).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RecordServer {
     pub url: String,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    /// http and stdio: the headers and env the node opened from its secrets, `{"headers": {…}, "env": {…}}`; None: it
+    /// signs in with OAuth
+    pub opened: Option<Opened>,
     pub agents: Vec<String>,
+}
+
+impl RecordServer {
+    /// Whether `other` runs as the same process: anything but its agents the same.
+    fn same_run(&self, other: &RecordServer) -> bool {
+        (&self.url, &self.command, &self.args, &self.opened) == (&other.url, &other.command, &other.args, &other.opened)
+    }
+}
+
+/// Secrets' values, opened: given to the server's process only, never shown (its Debug says so and no more).
+#[derive(Clone, PartialEq, Default)]
+pub struct Opened(pub zeroize::Zeroizing<String>);
+
+impl std::fmt::Debug for Opened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Opened(…)")
+    }
 }
 
 /// What its made-up extension is written from: its packages, and the module it runs.
 const RECORD_PYPROJECT: &str = include_str!("record/pyproject.toml");
 const RECORD_LOCK: &str = include_str!("record/uv.lock");
 const RECORD_MAIN: &str = "\"\"\"A workspace MCP server through the node: its extension, made up from core's record (node/src/extensions/mcp.rs).\"\"\"\n\nfrom pointman_mcp_remote import main\n\nmain()\n";
+/// One with a key or none (EXT-174): the SDK's client, given what the node opened
+const RECORD_CLIENT_MAIN: &str = "\"\"\"A workspace MCP server through the node: its extension, made up from core's record (node/src/extensions/mcp.rs).\"\"\"\n\nfrom pointman_mcp_client import main\n\nmain()\n";
 /// What every made-up one's manifest says of its version.
 const RECORD_VERSION: &str = "1.0.0";
 
 /// A record's package in `dir`, each file written only when it isn't already as it should be, and its manifest.
-fn record_package(dir: &Path, name: &str, url: &str) -> Result<Manifest, String> {
+fn record_package(dir: &Path, name: &str, server: &RecordServer) -> Result<Manifest, String> {
+    let mcp = match &server.command {
+        Some(command) => json!({"command": command, "args": server.args}),
+        None => json!({"url": server.url}),
+    };
+    let main = if server.opened.is_some() { RECORD_CLIENT_MAIN } else { RECORD_MAIN };
     let manifest = json!({
         "extension": {"id": name, "name": name, "version": RECORD_VERSION, "publisher": "pointman",
                       "summary": format!("The workspace's MCP server {name}, through the node")},
         "run": {"command": ["python", "-m", "pointman_mcp_record"], "runtime": "python3.12"},
         "permissions": {"network": true},
-        "mcp": {"url": url},
+        "mcp": mcp,
     });
     let text = toml::Value::try_from(&manifest).and_then(|v| toml::to_string(&v)).map_err(|e| e.to_string())?;
     let files: [(&str, &str); 5] = [
@@ -86,7 +119,7 @@ fn record_package(dir: &Path, name: &str, url: &str) -> Result<Manifest, String>
         ("pyproject.toml", RECORD_PYPROJECT),
         ("uv.lock", RECORD_LOCK),
         ("pointman_mcp_record/__init__.py", ""),
-        ("pointman_mcp_record/__main__.py", RECORD_MAIN),
+        ("pointman_mcp_record/__main__.py", main),
     ];
     for (file, body) in files {
         let path = dir.join(file);
@@ -236,14 +269,16 @@ impl Extensions {
     }
 
     /// A made-up extension's host, from its package in `root`.
-    fn record_host(self: &Arc<Self>, root: PathBuf, manifest: Manifest) -> Arc<Host> {
+    fn record_host(self: &Arc<Self>, root: PathBuf, manifest: Manifest, server: &RecordServer) -> Arc<Host> {
+        // what it signs in with, opened, in its environment only (pointman_mcp_client reads it once and drops it)
+        let env = server.opened.iter().map(|o| ("POINTMAN_MCP_SECRETS".to_string(), o.0.to_string())).collect();
         let launch = Launch {
             node: self.opts.node.clone(),
             machine: self.opts.machine.clone(),
             settings: json!({}),
             config_dir: self.opts.config_dir.join(manifest.id()),
             roots: vec![],
-            env: vec![],
+            env,
             python: self.opts.python.clone(),
             sdk: self.opts.sdk.clone(),
             uv: self.opts.uv.clone(),
@@ -253,7 +288,7 @@ impl Extensions {
         Host::new(root, manifest, &self.ext_state(), launch, methods, events)
     }
 
-    /// The workspace's OAuth servers on this machine (core's list, mcp_records.rs), each run as a made-up `[mcp]`
+    /// The workspace's servers on this machine (core's list, mcp_records.rs), each run as a made-up `[mcp]`
     /// extension: one new or with a new URL started (its package written first), one gone stopped and its package
     /// and environment removed, one whose agents changed only told. One with an installed extension's id is left to
     /// that (core refuses those names). What it did.
@@ -284,12 +319,12 @@ impl Extensions {
             }
             let running = self.hosts.lock().unwrap().contains_key(id);
             self.mcp.records.lock().unwrap().insert(id.clone(), server.clone());
-            if running && had.get(id).is_some_and(|h| h.url == server.url) {
+            if running && had.get(id).is_some_and(|h| h.same_run(server)) {
                 continue;
             }
             let dir = self.records_dir().join(id);
-            let (d, i, u) = (dir.clone(), id.clone(), server.url.clone());
-            let manifest = match tokio::task::spawn_blocking(move || record_package(&d, &i, &u)).await {
+            let (d, i, w) = (dir.clone(), id.clone(), server.clone());
+            let manifest = match tokio::task::spawn_blocking(move || record_package(&d, &i, &w)).await {
                 Ok(Ok(m)) => m,
                 Ok(Err(e)) => {
                     warn!("MCP server {id} can't start: {e}");
@@ -304,7 +339,7 @@ impl Extensions {
             if let Some(old) = old {
                 stop_and_wait(&old).await;
             }
-            let host = self.record_host(dir, manifest);
+            let host = self.record_host(dir, manifest, server);
             host.start();
             self.hosts.lock().unwrap().insert(id.clone(), host);
             done.push(format!("started MCP server {id}"));
@@ -322,8 +357,8 @@ impl Extensions {
         let _moving = self.moving.lock().await;
         let Some(server) = self.mcp.records.lock().unwrap().get(id).cloned() else { return vec![] };
         let dir = self.records_dir().join(id);
-        let (d, i, u) = (dir.clone(), id.to_string(), server.url.clone());
-        let manifest = match tokio::task::spawn_blocking(move || record_package(&d, &i, &u)).await {
+        let (d, i, w) = (dir.clone(), id.to_string(), server.clone());
+        let manifest = match tokio::task::spawn_blocking(move || record_package(&d, &i, &w)).await {
             Ok(Ok(m)) => m,
             Ok(Err(e)) => return vec![format!("MCP server {id} can't start: {e}")],
             Err(e) => return vec![format!("MCP server {id} can't start: {e}")],
@@ -332,7 +367,7 @@ impl Extensions {
         if let Some(old) = old {
             stop_and_wait(&old).await;
         }
-        let host = self.record_host(dir, manifest);
+        let host = self.record_host(dir, manifest, &server);
         host.start();
         self.hosts.lock().unwrap().insert(id.to_string(), host);
         self.offer();
@@ -751,6 +786,17 @@ impl Extensions {
     async fn mcp_hello(&self, hello: &Value) -> Result<(String, Who, wire::McpInfoResponse), String> {
         let h = hello.get("hello").cloned().unwrap_or(Value::Null);
         let server = str_of(&h, "server").to_string();
+        if server == GATEWAY {
+            let who = self.whose(str_of(&h, "token")).await?;
+            let info = wire::McpInfoResponse {
+                name: "Pointman tools".into(),
+                instructions: Some("The workspace's MCP servers you're given, by name: list_tools, then call_tool. \
+                                    One an owner gives you while you work is here at once."
+                    .into()),
+                ..Default::default()
+            };
+            return Ok((server, who, info));
+        }
         let Some(host) = self.mcp_host(&server) else {
             let ids = self.mcp_ids();
             return Err(format!(
@@ -798,6 +844,9 @@ impl Extensions {
     /// One call from a session, for its person. The extension is looked up each time, so a session
     /// carries on after it starts again or moves to a newer version.
     async fn mcp_answer(&self, server: &str, who: &Who, msg: &Value) -> Result<Value, String> {
+        if server == GATEWAY {
+            return self.gateway_answer(who, msg).await;
+        }
         let host =
             self.mcp_host(server).ok_or_else(|| format!("{} doesn't have {server} on any more", self.opts.machine))?;
         let p = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -842,6 +891,28 @@ impl Extensions {
             "sign_in" => {
                 let got = self.start_sign_in(&host, person, Some(&who.member)).await?;
                 Ok(json!({"signed_in": got.signed_in, "url": got.url, "state": got.state, "expires_in": got.expires_in}))
+            }
+            other => Err(format!("no method {other}")),
+        }
+    }
+
+    /// A gateway session's call (EXT-174): `servers`, the workspace's ones its agent is given here, as they are now;
+    /// else `tools/list` or `tools/call` for the server its params name, as that server's own session would ask.
+    async fn gateway_answer(&self, who: &Who, msg: &Value) -> Result<Value, String> {
+        let p = msg.get("params").cloned().unwrap_or(Value::Null);
+        match str_of(msg, "method") {
+            "servers" => {
+                let records = self.mcp.records.lock().unwrap();
+                let mine = records.iter().filter(|(_, s)| s.agents.contains(&who.member)).map(|(id, _)| id.clone());
+                Ok(json!(mine.collect::<Vec<_>>()))
+            }
+            method @ ("tools/list" | "tools/call") => {
+                let server = str_of(&p, "server").to_string();
+                // only the workspace's own, which core gives agents one by one: not another gateway, not an installed one
+                if server == GATEWAY || !self.mcp.records.lock().unwrap().contains_key(&server) {
+                    return Err(format!("@{} has no MCP server {server:?} here: list_tools says which", who.member));
+                }
+                Box::pin(self.mcp_answer(&server, who, &json!({"method": method, "params": p}))).await
             }
             other => Err(format!("no method {other}")),
         }

@@ -62,16 +62,14 @@ class TakeInboxResponse(_message.Message):
     def __init__(self, items: _Optional[_Iterable[_Union[_attention_pb2.InboxItem, _Mapping]]] = ..., unread: _Optional[int] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ListUnreadMentionsRequest(_message.Message):
-    __slots__ = ("workspace", "channel", "thread", "page")
+    __slots__ = ("workspace", "channel", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     channel: _refs_pb2.ChannelRef
-    thread: _refs_pb2.ThreadRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListUnreadMentionsResponse(_message.Message):
     __slots__ = ("unread_mentions", "page")
@@ -96,28 +94,28 @@ class UpdateInboxReadStateResponse(_message.Message):
     def __init__(self, read_state: _Optional[_Union[_attention_pb2.InboxReadState, _Mapping]] = ...) -> None: ...
 
 class UpdateThreadReadStateRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "through")
+    __slots__ = ("workspace", "post", "through")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
     THROUGH_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
+    post: _refs_pb2.PostRef
     through: _refs_pb2.PostRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class UpdateThreadReadStateResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
 class UpdateChannelReadStateRequest(_message.Message):
-    __slots__ = ("workspace", "channel", "through")
+    __slots__ = ("workspace", "channel", "read_through")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THROUGH_FIELD_NUMBER: _ClassVar[int]
+    READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     channel: _refs_pb2.ChannelRef
-    through: _refs_pb2.ThreadRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., through: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
+    read_through: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class UpdateChannelReadStateResponse(_message.Message):
     __slots__ = ()
@@ -324,18 +322,18 @@ class CompleteFollowResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class CreateEngagementRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "task", "source", "query")
+    __slots__ = ("workspace", "channel", "task", "source", "query")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     QUERY_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     task: _refs_pb2.TaskRef
     source: _attention_pb2.Engagement.Source
     query: str
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., source: _Optional[_Union[_attention_pb2.Engagement.Source, str]] = ..., query: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., source: _Optional[_Union[_attention_pb2.Engagement.Source, str]] = ..., query: _Optional[str] = ...) -> None: ...
 
 class CreateEngagementResponse(_message.Message):
     __slots__ = ("engagement",)

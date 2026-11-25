@@ -454,7 +454,7 @@ async fn an_agents_secret_in_a_post_goes_into_the_vault_from_here() {
     let mut c = Client::connect(&node.socket).await;
     let headers = json!({"Authorization": "Bearer agent-token", "X-MB-Session": "sess-1", "Mcp-Session-Id": "m-1"});
     let post = |id: i64, text: &str| {
-        let args = json!({"thread": 812, "blocks": [text]});
+        let args = json!({"channel": "ch_812", "blocks": [text]});
         json!({"id": id, "headers": headers, "body": rpc(json!(id), "tools/call", json!({"name": "create_post", "arguments": args}))})
     };
     c.send(post(1, &format!("/secrets add GRAFANA_API_KEY {VALUE} --access @scene\nFor the dashboards."))).await;

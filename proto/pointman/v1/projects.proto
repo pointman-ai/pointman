@@ -119,7 +119,8 @@ message Work {
   google.protobuf.Timestamp created_at = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp updated_at = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp closed_at = 20 [(google.api.field_behavior) = OUTPUT_ONLY];
-  optional ThreadRef thread = 21 [(google.api.field_behavior) = OUTPUT_ONLY];  // its own thread
+  reserved 21;
+  reserved "thread";
   int32 revision = 22 [(google.api.field_behavior) = OUTPUT_ONLY];           // send back as If-Match
   // Paused on purpose, and why: nothing wakes anyone about it until it's cleared.
   optional string held = 23;
@@ -135,14 +136,16 @@ message Work {
   repeated Attention attention = 28 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Open, not held, and nothing it needs is open.
   bool ready = 29 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Agents at work on it now: a live run in its thread, or one that changed it.
+  // Agents at work on it now: a live run in its channel, or one that changed it.
   repeated MemberRef working = 30 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Posts about it outside its own thread, carrying it or naming it (MB-618).
+  // Posts about it outside its own channel, carrying it or naming it (MB-618).
   int32 post_count = 31 [(google.api.field_behavior) = OUTPUT_ONLY];
   // When work on it actually began: its first move to active, review or done that wasn't undone.
   optional google.protobuf.Timestamp started_at = 32 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What its body names, each a span and what it names (MB-613).
   repeated TextRef body_refs = 33 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its own channel, once Discuss has made it: one whose item it is.
+  optional ChannelRef channel = 34 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // How far an epic, project or initiative has got: the tasks under it by category (an initiative's: its projects).
@@ -185,11 +188,12 @@ message Project {
   Work work = 3;
   // Who leads it.
   optional MemberRef lead = 4;
-  // The channel its items' threads go in (else #projects).
-  optional ChannelRef channel = 5;
+  // Before MB-822: the old channel its items' threads went in. Channels name their item now (Channel.item).
+  reserved 5;
+  reserved "channel";
   // What it's for, in a sentence.
   optional string goal = 6 [(buf.validate.field).string.max_len = 2000];
-  // Auto mode: when an item's last open need closes, its agents are told in its thread.
+  // Auto mode: when an item's last open need closes, its agents are told in its channel.
   bool auto = 7;
   // The initiative it's under.
   optional InitiativeRef initiative = 8;

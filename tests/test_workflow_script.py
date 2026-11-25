@@ -31,6 +31,7 @@ from tests.test_workflow_engine import (  # noqa: F401  (fixtures)
 )
 from tests.test_workflow_graph import G
 from tests.test_workflow_robot import audited, mid, save_as
+from tests.test_workflows import ch
 
 SCRIPT = 'set -eu\nprintf \'{"days": 30, "status": "ok"}\'\n'
 SECRET = "MIXPANEL_SA_SECRET"
@@ -41,8 +42,8 @@ def refresh(**more) -> dict:
     """The gtm refresh: its script on studio with Mixpanel's secret, its days posted, or why it failed."""
     return G([T, ("refresh", "run", {"machine": "studio", "script": SCRIPT, "secrets": [SECRET],
                                      "input": {"force": True}, **more}),
-              ("said", "post", {"channel": "#security", "text": "{{ refresh.days }} days, {{ refresh.status }}"}),
-              ("bad", "post", {"channel": "#alerts", "text": "{{ refresh.code }} {{ refresh.status }}: "
+              ("said", "post", {"channel": ch("security"), "text": "{{ refresh.days }} days, {{ refresh.status }}"}),
+              ("bad", "post", {"channel": ch("alerts"), "text": "{{ refresh.code }} {{ refresh.status }}: "
                                                            "{{ refresh.why }}"})],
              [["t.fire", "refresh.in"], ["refresh.done", "said.in"], ["refresh.failed", "bad.in"]])
 
@@ -60,7 +61,7 @@ def store(env, granted: bool = True, machine: str = "studio") -> int:  # noqa: F
     with db.transaction(conn):
         bot = robots.extension_robot(conn, 1, "cve")
         sid = vault.store(conn, name=SECRET, member_id=james, machine=machine, grant=[], hours=None, note="",
-                          channel_id=None, thread_id=None, title=None, text="")
+                          channel_id=None, text="")
         vault.ready(conn, sid, {machine: VALUE}, {})
         if granted:
             vault.give(conn, SECRET, bot, james)

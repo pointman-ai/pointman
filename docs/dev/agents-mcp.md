@@ -170,6 +170,7 @@ What `board.post` does to every post:
 |---|---|---|
 | `create_job(kind, params, machine, request_id, thread, split)` | The job | A built-in kind, or a command from an extension's manifest (`blender.render`, `resolve.still`): the description lists every workspace's commands with their params (`describe_commands`), and params are checked against the manifest. Without `machine`, any machine that can takes it. `thread`: an extension command's result is posted there ([Extensions](extensions.md)). `split`: a render cut into parts that every machine running its extension shares, joined into one file at the end |
 | `get_job(job)` | The job as it is now | |
+| `find_extensions(need)` | At most 5 matches, best first: name, summary, source, auth, trust, ref and `next`, the call that adds it | A need in words ("read my Notion pages") against what the agent has (its machine's extensions, its grants), the catalogue, the workspace's MCP servers and the person's claude.ai connectors (`extension_search.py`, EXT-173). Words, not a model: a name counts most, then the summary, then tools and commands, a word's first five letters standing for it; a match under half the best is left out. Agents only |
 | `install_extension(extension, nodes, want, allow_unverified)` · `uninstall_extension(extension, nodes)` | The extension, a job per node, and the dependencies it brings | An agent of the workspace (not a guest) installs what the catalogue has, on every node or those named, and takes it off, as `/add` and `/remove` do (James, thread 649 [17696], MB-586). Bringing a repo into the catalogue and MCP servers stay a person's (`ask_mcp_server` for a server); the audit and the `extension.updated` event (`by`) name the agent |
 
 ### Secrets
@@ -185,7 +186,7 @@ covers the vault's tables.
 | `use_secret(item or share, wait="30s")` | A ticket for `pointman secrets run <ticket> -- <cmd>`, its machine and the variables it sets | One use, valid for 5 minutes |
 | `list_secrets(after, limit)` | The vault, the latest used first, each with its last few uses | Never values |
 | `revoke_secret(secret, member)` | | Revoking a whole item takes whoever stored it first (or a workspace owner or admin in an app). Anyone with access can remove one member, and anyone can remove themselves |
-| `ask_secret(secret, why, thread)` | Its card's post, and whether the vault has it already | A card in the thread for the workspace's owners, who type it in their app; their reply @mentions the agent once it's in the vault. Agents only |
+| `ask_secret(secret, why, thread)` | Its card's post, and whether the vault has it already | A card in the thread for the workspace's owners, who type it in their app; their reply @mentions the agent once it's in the vault. `fields` ({name, title?, plain?, optional?}, at most 12) names a login's values: the card's form starts with them, and the item is one `{"kind":"env","vars":…,"plain":…}` record for its extension (MB-926). That item isn't shared with the agent: it uses it by its label (browser.run's `login`), and asks again (the "Let @agent use it" decision) if it needs the values. Agents only |
 
 Every call that touches a file needs `secret_origin`: either a session the Mac identified, with
 a machine, or a woken run that sends `X-MB-Session` and `X-MB-Machine`. A token alone is refused.

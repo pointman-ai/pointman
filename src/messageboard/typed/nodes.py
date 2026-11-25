@@ -47,11 +47,15 @@ def node_pb(c, n, agents: dict[str, str] | None = None, kept: dict | None = None
         put(ext, "state", e.get("state"))
         for f in e.get("credentials") or []:
             cred = ext.credentials.add(id=f["id"], needed=f.get("needed", 0), have=f.get("have", 0),
-                                       sign_in=bool(f.get("sign_in")))
+                                       sign_in=bool(f.get("sign_in")), open=f.get("open") is True)
             for k in ("title", "help", "value", "placeholder"):
                 put(cred, k, f.get(k))
             if f.get("item"):          # the vault item it stores, by its name (refs.fill adds its id)
                 cred.secret.name = f["item"]
+            for v in f.get("fields") or []:    # the values it asks for one by one (MB-912), as people.py kept them
+                field = cred.fields.add(name=v["name"], plain=v.get("plain") is True, optional=v.get("optional") is True)
+                for k in ("title", "value", "placeholder"):
+                    put(field, k, v.get(k))
     if n.publishing is not None:
         q = n.publishing
         pub = out.publishing

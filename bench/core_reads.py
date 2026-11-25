@@ -2,7 +2,7 @@
 that ran each), core's time, and its JSON, for comparing two trees on the same data (VEL-9).
 
     MB_DATABASE_URL=... PYTHONPATH=<tree>/src <tree>/.venv/bin/python bench/core_reads.py DATA_DIR OUT.json \
-        [--runs N] [--handle james] [--only inbox,needsYou]      (PROBE_THREAD=thr_N: the thread to open)
+        [--runs N] [--handle james] [--only inbox,needsYou]      (PROBE_CHANNEL=ch_N: the channel to open)
 
 The app is never started (no lifespan), so none of core's background loops, pushes or outbound calls run.
 db.now is frozen once the token is made, so two trees' answers compare. Each statement keeps its median ms over
@@ -49,16 +49,15 @@ def timed(call, *a):
 pg._timed = timed
 
 W = "/v1/workspaces/ws_1"
-thr = os.environ.get("PROBE_THREAD", "thr_1018")
-ch = common.encode("channel", conn.execute("SELECT channel_id FROM messages WHERE id = ?",
-                                           (common.decode("thread", thr),)).fetchone()[0])
+ch = os.environ.get("PROBE_CHANNEL", "ch_1018")     # the old "Bug reports" thread, a channel since MB-823
 ROUTES = {
-    "thread": (f"{W}/threads/{thr}", {"include_posts": "true", "include_pins": "true", "include_runs": "true",
-                                       "include_available": "true", "limit": "50"}),
+    "channel": (f"{W}/channels/{ch}", {"include_posts": "true", "include_pins": "true", "include_runs": "true",
+                                        "include_available": "true", "limit": "50"}),
     "nodes": (f"{W}/nodes", {}), "inbox": (f"{W}/inbox", {}), "members": (f"{W}/members", {}),
     "needsYou": (f"{W}/needsYou", {}), "agents": (f"{W}/agents", {}), "channels": (f"{W}/channels", {}),
     "extensions": (f"{W}/extensions", {}), "available": (f"{W}/available", {}),
-    "threads": (f"{W}/threads", {"channel": ch}),        # ListThreads' typed path (the plain one is gone)
+    "posts": (f"{W}/posts", {"channel": ch}),           # ListPosts: the channel's posts, oldest first
+    "follows": (f"{W}/follows", {}),                     # ListFollows: the threads you follow
     "me": ("/v1/me", {}),
 }
 only = set(filter(None, args.only.split(",")))

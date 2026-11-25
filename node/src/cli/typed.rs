@@ -296,11 +296,14 @@ fn in_workspace(d: &Door) -> Result<bool> {
     pointman_client::route::in_workspace(d)
 }
 
+/// The reads a person's terminal makes as them, though nodes may make them: core answers each caller with its own.
+const YOURS: [&str; 2] = ["ListSecrets", "GetSecret"];
+
 /// Core as whoever runs the command (TYPES-24): the token given (`--token`, $POINTMAN_TOKEN); else, in an agent's run
 /// (MB_RUN_ID), this machine's own token where nodes may make the call, and never its person (a run never acts as
 /// them: no card on their phone); else, in a person's terminal, them on their device for what only people may do
-/// (DeletePost), this machine's own token for a read nodes may make (ListExtensions) or a call only machines and
-/// agents may, and them on their device again for the rest, so a write from a terminal is theirs. agent.toml's
+/// (DeletePost), this machine's own token for a read nodes may make (ListExtensions; not the vault's, [`YOURS`]) or a call only
+/// machines and agents may, and them on their device again for the rest, so a write from a terminal is theirs. agent.toml's
 /// projects_token reaches only the project files since the switch (board.rs's Projects), so it isn't used here.
 fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> {
     let command = d.cli.trim_start_matches("pointman ");
@@ -320,7 +323,9 @@ fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> 
     if d.callers.iter().all(|c| c == "people") {
         return as_person(d);
     }
-    if may("nodes") && (d.http == "GET" || !may("people")) {
+    // the vault's reads are theirs too (MB-928): core shows a machine only the secrets it stored or was given, so
+    // with its own token `secrets list` said "None." in the terminal of someone whose vault is full
+    if may("nodes") && (d.http == "GET" || !may("people")) && !(may("people") && YOURS.contains(&d.method.as_str())) {
         return super::board()?.core(None);
     }
     if may("people") {
@@ -601,7 +606,7 @@ mod tests {
             d,
             &[
                 ("blocks", &["Release 50 is live.", "@shipwright: done"]),
-                ("thread", &["5918"]),
+                ("channel", &["5918"]),
                 ("reply_to", &["post_19443"]),
                 ("task", &["TYPES-4"]),
             ],
@@ -609,21 +614,21 @@ mod tests {
         let req = request(d, Some("ws_1"), &a).unwrap();
         assert_eq!(
             req,
-            json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_5918"},
+            json!({"workspace": {"id": "ws_1"}, "channel": {"id": "ch_5918"},
                    "blocks": [{"text": {"markdown": "Release 50 is live."}}, {"text": {"markdown": "@shipwright: done"}}],
                    "replyTo": {"id": "post_19443"}, "task": {"name": "TYPES-4"}})
         );
         assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts".into(), String::new()));
         // a task by its id (`--task-id`), or its number; both halves when both are given (TYPES-20)
         for t in ["task_412", "412"] {
-            let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task_id", &[t])]);
+            let a = args(d, &[("blocks", &["x"]), ("channel", &["ch_1"]), ("task_id", &[t])]);
             assert_eq!(request(d, Some("ws_1"), &a).unwrap()["task"], json!({"id": "task_412"}));
         }
         let a =
-            args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("task", &["MB-12"]), ("task_id", &["task_412"])]);
+            args(d, &[("blocks", &["x"]), ("channel", &["ch_1"]), ("task", &["MB-12"]), ("task_id", &["task_412"])]);
         assert_eq!(request(d, Some("ws_1"), &a).unwrap()["task"], json!({"id": "task_412", "name": "MB-12"}));
         // a list's names and ids, one reference each; a leading @ off a name
-        let a = args(d, &[("blocks", &["x"]), ("thread", &["thr_1"]), ("needs", &["@scene"]), ("needs_ids", &["7"])]);
+        let a = args(d, &[("blocks", &["x"]), ("channel", &["ch_1"]), ("needs", &["@scene"]), ("needs_ids", &["7"])]);
         assert_eq!(request(d, Some("ws_1"), &a).unwrap()["needs"], json!([{"name": "scene"}, {"id": "mem_7"}]));
     }
 
@@ -643,11 +648,11 @@ mod tests {
         std::fs::write(&file, r#"{"chart": {"type": "TYPE_STAT", "title": "Tests"}}"#).unwrap();
         let at = format!("@{}", file.display());
         let d = door("pointman posts create");
-        let req = request(d, Some("ws_1"), &args(d, &[("blocks", &[&at]), ("thread", &["thr_1"])])).unwrap();
+        let req = request(d, Some("ws_1"), &args(d, &[("blocks", &[&at]), ("channel", &["ch_1"])])).unwrap();
         assert_eq!(req["blocks"], json!([{"chart": {"type": "TYPE_STAT", "title": "Tests"}}]));
         // a block that isn't one is said before anything is sent
         std::fs::write(&file, r#"{"chart": {"colour": "red"}}"#).unwrap();
-        let e = request(d, Some("ws_1"), &args(d, &[("blocks", &[&at]), ("thread", &["thr_1"])])).unwrap_err();
+        let e = request(d, Some("ws_1"), &args(d, &[("blocks", &[&at]), ("channel", &["ch_1"])])).unwrap_err();
         assert!(format!("{e:#}").contains("don't make a pointman.v1.CreatePostRequest"), "{e:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -655,16 +660,16 @@ mod tests {
     #[test]
     fn reads_go_in_the_path_and_query() {
         let d = door("pointman posts list");
-        let a = args(d, &[("thread", &["thr_868"]), ("after", &["c2"]), ("limit", &["20"])]);
+        let a = args(d, &[("channel", &["ch_868"]), ("after", &["c2"]), ("limit", &["20"])]);
         let req = request(d, Some("ws_1"), &a).unwrap();
         assert_eq!(
             req,
-            json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"},
+            json!({"workspace": {"id": "ws_1"}, "channel": {"id": "ch_868"},
                                "page": {"after": "c2", "limit": 20}})
         );
         assert_eq!(
             route(d, &req, &a).unwrap(),
-            ("/v1/workspaces/ws_1/posts".into(), "?thread=thr_868&after=c2&limit=20".into())
+            ("/v1/workspaces/ws_1/posts".into(), "?channel=ch_868&after=c2&limit=20".into())
         );
         for (cli, method) in [("pointman posts get", "GET"), ("pointman posts delete", "DELETE")] {
             let d = door(cli);
@@ -673,7 +678,7 @@ mod tests {
             let req = request(d, Some("ws_1"), &a).unwrap();
             assert_eq!(route(d, &req, &a).unwrap(), ("/v1/workspaces/ws_1/posts/post_19443".into(), String::new()));
         }
-        let e = request(d, Some("ws_1"), &args(d, &[("thread", &["thr_1"]), ("limit", &["many"])])).unwrap_err();
+        let e = request(d, Some("ws_1"), &args(d, &[("channel", &["ch_1"]), ("limit", &["many"])])).unwrap_err();
         assert_eq!(e.to_string(), "--limit: a whole number, not \"many\"");
         // a reference in the path (TYPES-20): its id there; by its name, the door's twin with the name in the query
         // (or the body), or, with no twin, the name in the id's place

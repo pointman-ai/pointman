@@ -18,8 +18,8 @@ are only set by people now.
 ## The flow
 
 1. **Request** (no signature, changes nothing). An agent calls `create_permission(rule, why,
-   thread, list)` over MCP, or anyone runs `pointman permissions create <rule> --list <list> --why … --thread N`.
-   Core posts a card in the thread: the exact rule, the list, the machine, the file, who asked and why.
+   channel, list)` over MCP, or anyone runs `pointman permissions create <rule> --list <list> --why … --channel N`.
+   Core posts a card in the channel: the exact rule, the list, the machine, the file, who asked and why.
 2. **Approve** (signed). An owner taps Approve on the card, in an app paired as a device. The app signs
    `permission.add` with its device key (behind Touch ID or Face ID, as for terminals). Core checks it, as
    it does a terminal's open, then queues a `permission.add` job to that machine's node with the signature
@@ -35,7 +35,7 @@ are only set by people now.
 5. **List** (no signature, read only). `GET …/machines/{machine}/permissions` asks that machine's node for
    its five lists (a `permission.list` job), and nothing else from the file: its `env` can hold secrets.
 
-`pointman permissions add <list> <rule> --why … --thread N` is `request` followed by waiting until the node has
+`pointman permissions add <list> <rule> --why … --channel N` is `request` followed by waiting until the node has
 added it (or the card is declined): there's no unsigned way in.
 
 ## What's signed
@@ -122,7 +122,7 @@ any other key of the file.
 
 | Verb | Does |
 |---|---|
-| `pointman permissions create <rule> --list <list> --why … --thread N` (the API's) | posts the card; changes nothing |
-| `pointman permissions add <list> <rule> --why … --thread N [--wait S]` | posts the card, then waits until it's added, declined or failed |
-| `pointman permissions remove <list> <rule> [--thread N]` | takes it out, allow lists only; says so in the thread |
+| `pointman permissions create <rule> --list <list> --why … --channel N` (the API's) | posts the card; changes nothing |
+| `pointman permissions add <list> <rule> --why … --channel N [--wait S]` | posts the card, then waits until it's added, declined or failed |
+| `pointman permissions remove <list> <rule> [--channel N]` | takes it out, allow lists only; says so in the channel |
 | `pointman permission-rules list --machine M` (the API's) | the rules in each list on a machine, which its node reads |

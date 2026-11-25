@@ -1,5 +1,5 @@
 """GitHub's webhooks into core (server/github.py): signed deliveries from a followed repo post into
-the channel following it, a thread per PR and issue."""
+the channel following it, a thread per PR and issue: a post that starts with its title, its life the replies."""
 
 import hashlib
 import hmac
@@ -8,6 +8,7 @@ import json
 import pytest
 
 from messageboard.server import github
+from tests.fake_waker import posts_in
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
 
@@ -36,19 +37,16 @@ def gh(env, monkeypatch):  # noqa: F811
             "X-GitHub-Event": event, "X-Hub-Signature-256": sig, "Content-Type": "application/json",
             "X-GitHub-Delivery": delivery or f"d-{next(deliveries)}"})
 
-    def threads():
-        return c.get(f"/api/channels/{ch}/messages", headers=env["james"]).json()
-
-    return {"send": send, "client": c, "james": james, "channel": ch, "env": env, "threads": threads}
+    return {"send": send, "client": c, "james": james, "channel": ch, "env": env}
 
 
-def thread(gh, title_start: str) -> dict:
-    c, env = gh["client"], gh["env"]
-    msgs = gh["threads"]()
-    items = msgs["messages"] if isinstance(msgs, dict) else msgs
-    root = next(m for m in items if (m.get("title") or "").startswith(title_start))
-    posts = c.get(f"/api/threads/{root['id']}", headers=env["james"]).json()["posts"]
-    return {"root": posts[0], "replies": posts[1:]}
+def thread(gh, title: str) -> dict:
+    """The thread in the following channel whose first post's first line is `title`: that post (its words after the
+    title) and its replies, as GET /api/messages/{id} gives them."""
+    posts = posts_in(gh["client"], gh["env"]["data"], gh["env"]["james"], gh["channel"])
+    first = next(p for p in posts if p["in_thread"] is None and p["body"].split("\n", 1)[0] == title)
+    return {"root": {**first, "body": first["body"].split("\n\n", 1)[1]},
+            "replies": [p for p in posts if p["in_thread"] == first["id"]]}
 
 
 def test_a_pr_gets_its_thread_and_its_life_goes_there(gh):
@@ -139,7 +137,7 @@ def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811
 def test_follows(gh):
     c, james = gh["client"], gh["james"]
     follows = c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()["follows"]       # ListGithubFollows
-    channel = {"id": f"ch_{gh['channel']}", "name": "general"}
+    channel = {"id": f"ch_{gh['channel']}"}                                   # (a ChannelRef is its id alone)
     assert [(f["repo"], f["channel"]) for f in follows] == [("jamescalam/message-board", channel)]
     bad = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {"repo": "not a repo",
                                                                                "channel": channel}})

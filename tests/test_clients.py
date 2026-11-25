@@ -15,8 +15,8 @@ from messageboard.extensions import manifest
 from messageboard.server import db, names, spawning, unheard, waking
 from tests.conftest import put_in_catalogue
 from tests.fake_ext_node import stream_node
-from tests.fake_waker import FakeNode
-from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.fake_waker import FakeNode, channel
+from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import catalogue
 from tests.test_server import make_token
 from tests.test_v1 import app_token
@@ -327,7 +327,7 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
-    """Core with studio known (a session reported from it) and a thread to /spawn in; its node joins in the test."""
+    """Core with studio known (a session reported from it) and a channel to /spawn in; its node joins in the test."""
     from fastapi.testclient import TestClient
 
     from messageboard.server.app import create_app
@@ -339,16 +339,14 @@ def studio(tmp_path, monkeypatch):
         james = make_token(tmp_path, "james", "member", "human")
         c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
             {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
-        general = channel_id(c, james, "general")
-        tid = c.post(f"/api/channels/{general}/threads", json={"title": "Agents", "body": "More hands"},
-                     headers=james).json()["id"]
-        yield {"c": c, "mac": mac, "james": james, "tid": tid, "data": tmp_path}
+        ch = channel(tmp_path, "Agents", "james", "More hands")
+        yield {"c": c, "mac": mac, "james": james, "ch": ch, "data": tmp_path}
 
 
 def test_a_spawn_for_a_client_its_node_hasnt_got_is_refused_with_pm_add(studio):
-    c, james, mac, tid, data = studio["c"], studio["james"], studio["mac"], studio["tid"], studio["data"]
+    c, james, mac, ch, data = studio["c"], studio["james"], studio["mac"], studio["ch"], studio["data"]
     with FakeNode(c, mac, data, clients=["claude"]) as node:
-        r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
+        r = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn thumbs codex studio"}, headers=james)
         assert r.status_code == 400
         assert r.json()["detail"] == \
             "studio doesn't have Codex CLI: `pm add codex --nodes studio` installs it, then spawn again"
@@ -359,12 +357,12 @@ def test_a_spawn_for_a_client_its_node_hasnt_got_is_refused_with_pm_add(studio):
         deadline = time.time() + 5
         while time.time() < deadline and spawning.missing_client("studio", "codex"):
             time.sleep(0.05)
-        post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
+        post = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn thumbs codex studio"}, headers=james)
         assert post.status_code < 300 and post.json()["body"].startswith("⏳ Spawning **thumbs**: Codex CLI on studio")
         assert node.take("spawn")["params"]["type"] == "codex"
 
 
-def test_an_agent_whose_client_isnt_there_is_held_and_the_thread_is_told(monkeypatch):
+def test_an_agent_whose_client_isnt_there_is_held_and_the_channel_is_told(monkeypatch):
     """Not woken (its posts wait in its inbox), and not shown as waking; a mention of it says why, with the fix."""
     agents = [{"handle": "render", "machine": "nixos", "client": "codex", "resident": True},
               {"handle": "scene", "machine": "nixos", "client": None, "resident": True}]
@@ -391,14 +389,14 @@ def test_a_node_that_installs_clients_itself_gets_the_spawn(studio):
     through to it; one that doesn't is refused as before."""
     from tests.fake_waker import KINDS as NODE_KINDS
 
-    c, james, mac, tid, data = studio["c"], studio["james"], studio["mac"], studio["tid"], studio["data"]
+    c, james, mac, ch, data = studio["c"], studio["james"], studio["mac"], studio["ch"], studio["data"]
     with FakeNode(c, mac, data, kinds=[*NODE_KINDS, spawning.CLIENT_INSTALL], clients=[]) as node:
         assert spawning.missing_client("studio", "codex") is None
-        post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
+        post = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn thumbs codex studio"}, headers=james)
         assert post.status_code < 300 and post.json()["body"].startswith("⏳ Spawning **thumbs**: Codex CLI on studio")
         assert node.take("spawn")["params"]["type"] == "codex"
     with FakeNode(c, mac, data, clients=[]):
-        r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex studio"}, headers=james)
+        r = c.post(f"/api/channels/{ch}/messages", json={"body": "/spawn scout codex studio"}, headers=james)
         assert r.status_code == 400 and r.json()["detail"].startswith("studio doesn't have Codex CLI")
 
 

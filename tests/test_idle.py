@@ -52,16 +52,16 @@ def test_next_due_is_the_earliest_of_what_core_does_by_itself(env):
     now = db.now()
     assert idle.next_due(conn, now) is None
     ids = dict(conn.execute("SELECT handle, id FROM members").fetchall())
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                  json={"title": "Loft", "body": "@scene relight the loft"}, headers=james).json()["id"]
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages",
+                  json={"body": "@scene relight the loft"}, headers=james).json()["id"]
     channel = board.message(conn, root)["channel_id"]
-    # an agent promised a report in 45 min
-    mid = board.post(conn, channel, ids["scene"], "on it", thread_id=root)
+    # an agent promised a report in 45 min, in the post's thread
+    mid = board.post(conn, channel, ids["scene"], "on it", in_thread=root)
     thread_status.promise(conn, mid, expect="45m", waiting_on=None)
     assert abs(idle.next_due(conn, now) - (now + 45 * 60)) < 5
     # a GitHub watch due in 10 min
-    conn.execute("""INSERT INTO github_watches (repo, number, thread_id, member_id, created_at, due_at)
-                    VALUES ('a/b', 1, ?, ?, ?, ?)""", (root, ids["scene"], now, now + 600))
+    conn.execute("""INSERT INTO github_watches (repo, number, channel_id, in_thread, member_id, created_at, due_at)
+                    VALUES ('a/b', 1, ?, ?, ?, ?, ?)""", (channel, root, ids["scene"], now, now + 600))
     assert abs(idle.next_due(conn, now) - (now + 600)) < 5
     conn.execute("UPDATE github_watches SET done_at = ?", (now,))
     assert abs(idle.next_due(conn, now) - (now + 45 * 60)) < 5

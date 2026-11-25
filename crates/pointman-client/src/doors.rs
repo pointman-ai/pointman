@@ -691,6 +691,12 @@ pub struct NodeTool {
 /// The node's own tools in `pool`: each NodeToolService method agents may call, with its inputs derived as a method's
 /// are.
 pub fn node_tools(pool: &Arc<DescriptorPool>) -> Vec<NodeTool> {
+    service_tools(pool, "NodeToolService")
+}
+
+/// Each method agents may call of one of the node's services (`McpGatewayService`'s, the gateway's: EXT-174), as a
+/// tool, its inputs derived as a method's are.
+pub fn service_tools(pool: &Arc<DescriptorPool>, service: &str) -> Vec<NodeTool> {
     let s = Schema::new(pool);
     let mut out = vec![];
     for (fi, f) in pool.files().iter().enumerate() {
@@ -698,7 +704,7 @@ pub fn node_tools(pool: &Arc<DescriptorPool>) -> Vec<NodeTool> {
             continue;
         }
         for (si, svc) in f.service.iter().enumerate() {
-            if svc.name.as_deref() != Some("NodeToolService") {
+            if svc.name.as_deref() != Some(service) {
                 continue;
             }
             for (mi, m) in svc.method.iter().enumerate() {

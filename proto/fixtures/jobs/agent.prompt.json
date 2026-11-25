@@ -4,7 +4,7 @@
     "run_id": 3302,
     "handle": "scene",
     "text": "[19850] @james: and the outro",
-    "thread": 18120
+    "channel": 18120
   },
   "typed": {
     "agentPrompt": {
@@ -15,8 +15,8 @@
         "name": "scene"
       },
       "text": "[19850] @james: and the outro",
-      "thread": {
-        "id": "thr_18120"
+      "channel": {
+        "id": "ch_18120"
       }
     }
   },

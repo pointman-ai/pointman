@@ -71,7 +71,7 @@ message Text {
 message Chart {
   Type type = 1;
   string title = 2 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  optional string description = 3;  // what VoiceOver reads, and what an agent reading the thread sees
+  optional string description = 3;  // what VoiceOver reads, and what an agent reading the channel sees
   Data data = 4;
   Encoding encoding = 5;
   Palette palette = 6;
@@ -350,6 +350,13 @@ message Ask {
   message Choice {
     repeated string options = 1;
     optional int32 pick = 2;  // the asker's recommendation, from 1
+    // An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the
+    // card offers "Sign in to <extension>" there, which opens the same form as `/<extension> add` on that machine.
+    optional SignIn sign_in = 3;
+    message SignIn {
+      ExtensionRef extension = 1;
+      optional MachineRef machine = 2;  // where the agent installs it
+    }
   }
   // A permission rule for a machine's settings, approved signed.
   message Permission {

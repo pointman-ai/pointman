@@ -28,6 +28,10 @@ shows, and the value goes into the vault without anyone seeing it. Core's part:
 - **Through Pointman's shared client** (MB-840; oauth_shared.py): a provider link whose redirect_uri is the cloud's
   callback has its state's hash registered there as the start is taken, so the cloud sends the browser back to this
   core's /oauth/callback; from there it goes as above. When the cloud won't take it, the start fails saying why.
+- **Signed in in a pane** (EXT-156; James, thread 40337 [56874], [56907]): the form's Sign-in page goes to the start
+  as `start` (https only), and the extension may answer `pane` ({open, target}: one of its own panes) in place of a
+  link. The apps open that pane on the sign-in's machine beside the form, the person signs in there and taps Save,
+  which sends the code "save" as a pasted code goes. It has 15 minutes, as one that waits does.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import hashlib
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 from ..typed import jobparams
 from . import audit, board, db, finishes, names, oauth, oauth_shared, vault
@@ -76,8 +81,30 @@ def _queue(conn, kind: str, params: dict, machine: str, member_id: int, handle: 
                          names.known_machine(conn, machine), ws, t, t)).fetchone()[0]
 
 
-def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machine: str) -> int:
-    """A sign-in, and its first job for the machine's node (inside the caller's transaction)."""
+def start_page(url: str) -> bool:
+    """A sign-in's start (EXT-156): an https link with a host, at most 2,048 characters, no spaces or control
+    characters (the node's start_page)."""
+    if not isinstance(url, str) or len(url) > 2048 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return url.startswith("https://") and bool(parts.hostname)
+
+
+def pane_of(got) -> dict | None:
+    """A start's pane to sign in in (EXT-156), as the node gave it: {open, target}, or None."""
+    pane = got.get("pane") if isinstance(got, dict) else None
+    if not isinstance(pane, dict) or not isinstance(pane.get("open"), str) or not FORM.fullmatch(pane["open"]):
+        return None
+    return {"open": pane["open"], "target": pane["target"] if isinstance(pane.get("target"), dict) else {}}
+
+
+def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machine: str,
+          page: str | None = None) -> int:
+    """A sign-in, and its first job for the machine's node (inside the caller's transaction). `page`: where it
+    starts, the https page the person typed (EXT-156)."""
     if not EXT.fullmatch(ext or ""):
         raise SignInError(400, "an extension's id, like rota")
     if not FORM.fullmatch(form or ""):
@@ -87,12 +114,16 @@ def start(conn, ws: int, member_id: int, ext: str, form: str, label: str, machin
         raise SignInError(400, "label: lowercase letters, digits, . _ -")
     if not machine:
         raise SignInError(400, "machine: where the extension runs")
+    page = (page or "").strip() or None
+    if page is not None and not start_page(page):
+        raise SignInError(400, "start: the sign-in page's https link")
     who = board.member(conn, member_id)
     sid = conn.execute("""INSERT INTO sign_ins (workspace_id, member_id, machine_id, ext, form, label, created_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (ws, member_id, names.known_machine(conn, machine), ext, form, label, db.now())).fetchone()[0]
     rid = _queue(conn, START, {"ext": ext, "form": form, "label": label, "person": who["handle"],
-                                              "sign_in": f"sgn_{sid}"}, machine, member_id, who["handle"], ws)
+                               "sign_in": f"sgn_{sid}", **({"start": page} if page else {})},
+                 machine, member_id, who["handle"], ws)
     conn.execute("UPDATE sign_ins SET start_request = ? WHERE id = ?", (rid, sid))
     return sid
 
@@ -132,9 +163,9 @@ def _awaited(sid: int) -> bool:
 
 
 def state(conn, s) -> dict:
-    """{state, url, prompt, code, waits, item, version, error} from its jobs."""
+    """{state, url, prompt, code, waits, item, version, error, pane, note} from its jobs."""
     out = {"state": "starting", "url": None, "prompt": None, "code": None, "waits": False, "item": None,
-           "version": None, "error": None}
+           "version": None, "error": None, "pane": None, "note": None}
     first, second = _req(conn, s["start_request"]), _req(conn, s["code_request"])
     back = False
     if first is not None and first["status"] == "done":
@@ -142,17 +173,20 @@ def state(conn, s) -> dict:
         back = bool(got.get("redirects"))
         waiting = bool(got.get("waits")) or back
         out.update(url=got.get("url"), prompt=got.get("prompt"), item=got.get("item"), waits=waiting,
-                   code=str(got.get("code") or "")[:64] or None, state="waiting" if waiting else "code")
+                   code=str(got.get("code") or "")[:64] or None, state="waiting" if waiting else "code",
+                   pane=pane_of(got))
     for r in (first, second):
         if r is not None and r["status"] in ("failed", "cancelled"):
             return {**out, "state": "failed", "error": (r["message"] or r["status"])[:300]}
     if second is not None:
         if second["status"] == "done":
             got = db.loads(second["result"], {}) or {}
-            return {**out, "state": "done", "item": got.get("item") or out["item"], "version": got.get("version")}
+            note = got.get("note") if isinstance(got.get("note"), str) else None     # what it kept (EXT-156)
+            return {**out, "state": "done", "item": got.get("item") or out["item"], "version": got.get("version"),
+                    "note": (note or "").strip()[:300] or None}
         if not out["waits"] or back:        # a pasted code, or the one its redirect brought: its node stores it now
             out["state"] = "storing"
-    give_up = GIVE_UP_WAITING if out["waits"] else GIVE_UP
+    give_up = GIVE_UP_WAITING if out["waits"] or out["pane"] else GIVE_UP     # a pane's person signs in there
     if out["state"] != "done" and db.now() - s["created_at"] > give_up:
         return {**out, "state": "failed", "error": f"it took more than {give_up // 60} minutes: start again"}
     if back and second is None and not _awaited(s["id"]):
@@ -327,7 +361,7 @@ def store(conn, s, name: str, machine: str) -> int:
     if not now["item"] or name != now["item"]:
         raise SignInError(403, f"that sign-in stores {now['item'] or 'nothing yet'}, not {name}")
     sid = vault.store(conn, name=name, member_id=s["member_id"], machine=vault.APP, grant=[], hours=None,
-                      note="", channel_id=None, thread_id=None, title=None, text="")
+                      note="", channel_id=None, text="")
     conn.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (s["workspace_id"], name))
     conn.execute("UPDATE sign_ins SET secret_id = ? WHERE id = ?", (sid, s["id"]))
     audit.record(conn, s["member_id"], "secret.store", name,

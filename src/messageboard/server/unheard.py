@@ -104,8 +104,7 @@ def sweep(conn) -> list[int]:
         return []
     if top <= row["last_id"]:
         return []
-    found = conn.execute("""SELECT x.message_id, x.member_id, COALESCE(p.thread_id, p.id) AS root, p.channel_id,
-                                   p.author_id, p.meta
+    found = conn.execute("""SELECT x.message_id, x.member_id, p.in_thread, p.channel_id, p.author_id, p.meta
                             FROM mentions x JOIN messages p ON p.id = x.message_id
                             WHERE x.message_id > ? AND x.message_id <= ? AND p.deleted = 0
                             ORDER BY x.message_id""", (row["last_id"], top)).fetchall()
@@ -133,23 +132,25 @@ def sweep(conn) -> list[int]:
                 continue
             if not board.may_post_in(conn, board.channel(conn, f["channel_id"]), me):
                 continue    # a DM @board isn't in: its post there was refused, and that stopped every wake (MB-699)
-            if (post := _say(conn, me, f["channel_id"], f["root"], m["handle"], *got, now)) is not None:
+            if (post := _say(conn, me, f["channel_id"], f["in_thread"], m["handle"], *got, now)) is not None:
                 made.append(post)
     return made
 
 
-def _say(conn, me: int, channel_id: int, root: int, handle: str, why: str, text: str, now: float) -> int | None:
-    """🔇 `text` from @board in the thread, unless it was told `why` of the agent in the last AGAIN. The post."""
+def _say(conn, me: int, channel_id: int, in_thread: int | None, handle: str, why: str, text: str,
+         now: float) -> int | None:
+    """🔇 `text` from @board where the post it's about is (its channel, or the thread it's a reply in), unless the
+    channel was told `why` of the agent in the last AGAIN. The post."""
     who = names.member_number(conn, handle)
-    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND member_id = ? AND reason = ?",
-                        (root, who, why)).fetchone()
+    told = conn.execute("SELECT at FROM unheard WHERE channel_id = ? AND member_id = ? AND reason = ?",
+                        (channel_id, who, why)).fetchone()
     if told is not None and now - told["at"] < AGAIN:
         return None
-    made = board.post(conn, channel_id, me, f"🔇 {text}", thread_id=root)
+    made = board.post(conn, channel_id, me, f"🔇 {text}", in_thread=in_thread)
     if who is not None:
-        conn.execute("""INSERT INTO unheard (thread_id, member_id, reason, at) VALUES (?, ?, ?, ?)
-                        ON CONFLICT (thread_id, member_id, reason) DO UPDATE SET at = excluded.at""",
-                     (root, who, why, now))
+        conn.execute("""INSERT INTO unheard (channel_id, member_id, reason, at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT (channel_id, member_id, reason) DO UPDATE SET at = excluded.at""",
+                     (channel_id, who, why, now))
     return made
 
 
@@ -159,27 +160,26 @@ BLOCKED = "is asking a question (blocked)"
 def refused(conn, request, message: str | None) -> int | None:
     """A wake or prompt its node refused because the agent's session is stuck on a question (thread 7940 [9786]:
     shipwright, loupe and nodemove sat on Claude Code's start-up question for up to 31 hours, every mention
-    refused, and the board said nothing): told in the thread of the post it carried, once a day per thread and
-    agent, as the other can't-answer notices are. The post made, if one was."""
+    refused, and the board said nothing): told where the post it carried is, once a day per channel and agent, as
+    the other can't-answer notices are. The post made, if one was."""
     if BLOCKED not in (message or "") or not request["post_id"] or not request["member_id"]:
         return None
     m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?",
                      (request["member_id"],)).fetchone()
-    post = conn.execute("SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ?",
-                        (request["post_id"],)).fetchone()
+    post = conn.execute("SELECT in_thread, channel_id FROM messages WHERE id = ?", (request["post_id"],)).fetchone()
     me = thread_status.board_member(conn)
     if m is None or post is None or me is None:
         return None
     where = request["machine"] or m["machine"] or "its machine"
     text = (f"`@{m['handle']}`'s session on {where} is stuck on a question, so it can't take this. Answer it in "
             f"its terminal (the apps' Needs you, or its pane on {where}), and it hears this next.")
-    return _say(conn, me, post["channel_id"], post["root"], m["handle"], "blocked", text, db.now())
+    return _say(conn, me, post["channel_id"], post["in_thread"], m["handle"], "blocked", text, db.now())
 
 
 def limited(conn, run, limit: dict) -> int | None:
     """A run of the agent's stopped at its account's usage or spend limit, as its node read it (`limit` on
     PATCH …/runs/{id}): kept until it resets, or until a run of the agent's works (worked), and said in the run's
-    thread. The post made, if one was."""
+    channel. The post made, if one was."""
     now = db.now()
     resets = limit.get("resets_at")
     limit = {**limit, "resets_at": resets if resets is not None and now - RESET_BEFORE <= resets <= now + RESET_AFTER
@@ -191,19 +191,20 @@ def limited(conn, run, limit: dict) -> int | None:
     m = conn.execute(f"SELECT handle, {names.machine_named('machine_id')} FROM members WHERE id = ?",
                      (run["member_id"],)).fetchone()
     me = thread_status.board_member(conn)
-    if m is None or me is None or not run["thread_id"]:
+    if m is None or me is None or not run["channel_id"]:
         return None
     a = next((a for a in waking.resident_agents(conn, every=True) if a["handle"] == m["handle"]), {})
     text = _out_of_usage(m["handle"], limit, a.get("machine") or m["machine"] or "its machine")
-    return _say(conn, me, run["channel_id"], run["thread_id"], m["handle"], "usage_limit", text, now)
+    return _say(conn, me, run["channel_id"], None, m["handle"], "usage_limit", text, now)
 
 
-def unanswered(conn, run, posts: list[int]) -> list[int]:
+def unanswered(conn, run, posts: list[int], again: list[int] | None = None) -> list[int]:
     """A run that failed or was stopped without answering these posts, their 👀 taken off (waking.eyes_back): said
-    in each one's thread, why in its words, so a 👀 gone isn't a silence (James, 649 [14207]). A run that ended done
+    where each one is, why in its words, so a 👀 gone isn't a silence (James, 649 [14207]). A run that ended done
     without a word chose not to answer (a thanks, an FYI): its 👀 became a 👍, which says it (waking.eyes_back;
     James, 649 [14448]). A run at a limit is said by limited(), and a spawned agent that never got going by its
-    spawn's own word (spawning.never_started, which drops it first). The posts made."""
+    spawn's own word (spawning.never_started, which drops it first). `again`: those of them a hung run gave back
+    (waking.give_back_run, MB-941), which wake it again, so their channels aren't asked to mention it. The posts made."""
     if run["status"] not in ("failed", "cancelled"):
         return []
     m = conn.execute("SELECT handle, despawned_at FROM members WHERE id = ?", (run["member_id"],)).fetchone()
@@ -211,18 +212,19 @@ def unanswered(conn, run, posts: list[int]) -> list[int]:
     if m is None or me is None or m["despawned_at"]:
         return []
     h = m["handle"]
-    if run["status"] == "failed":
-        # its words in code, so nothing in them @mentions anyone
-        error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
-        why, text = "run_failed", (f"`@{h}`'s run failed" + (f": `{error}`" if error else "")
-                                   + ", so nothing answered this. Mention it again to try once more.")
-    else:
-        why, text = "run_stopped", f"`@{h}`'s run was stopped before it answered this."
+    # its words in code, so nothing in them @mentions anyone
+    error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
+    failed = f"`@{h}`'s run failed" + (f": `{error}`" if error else "") + ", so nothing answered this"
+    said = {"run_failed": failed + ". Mention it again to try once more.",
+            "run_hung": failed + " yet. It's woken again for it.",
+            "run_stopped": f"`@{h}`'s run was stopped before it answered this."}
     made, now = [], db.now()
-    threads = {r["root"]: r["channel_id"] for r in conn.execute(
-        "SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ANY(?) ORDER BY id", (posts,))}
-    for root, channel_id in threads.items():
-        if (post := _say(conn, me, channel_id, root, h, why, text, now)) is not None:
+    rows = conn.execute("SELECT id, in_thread, channel_id FROM messages WHERE id = ANY(?) ORDER BY id",
+                        (posts,)).fetchall()
+    woken = {r["channel_id"] for r in rows if r["id"] in (again or ())}
+    for channel_id, in_thread in {r["channel_id"]: r["in_thread"] for r in rows}.items():
+        why = "run_stopped" if run["status"] == "cancelled" else "run_hung" if channel_id in woken else "run_failed"
+        if (post := _say(conn, me, channel_id, in_thread, h, why, said[why], now)) is not None:
             made.append(post)
     return made
 

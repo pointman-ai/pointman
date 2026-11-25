@@ -3,7 +3,27 @@ where it is; the schema the editor reads; cron fields."""
 
 import pytest
 
+from messageboard.server import db
 from messageboard.server import workflows as wf
+
+# the channels the tests' workflows post in: a post step names its channel by id (ch_N), so where a workflow runs,
+# made_channels makes them with these ids
+CHANNELS = {"security": 9101, "eng": 9102, "tasks": 9103, "alerts": 9104, "deploys": 9105, "ops": 9106, "ci": 9107,
+            "releases": 9108, "random": 9109}
+
+
+def ch(name: str) -> str:
+    """A test channel's ref: ch_N."""
+    return f"ch_{CHANNELS[name]}"
+
+
+def made_channels(conn, by: int, workspace_id: int = 1) -> None:
+    """The CHANNELS, made by member `by` in the caller's transaction, with their fixed ids, so a file can name them (a
+    channel's id comes from the posts' sequence otherwise; these are well past it)."""
+    for name, cid in CHANNELS.items():
+        conn.execute("""INSERT INTO channels (id, workspace_id, kind, name, created_by, created_at)
+                        VALUES (?, ?, 'channel', ?, ?, ?)""", (cid, workspace_id, name, by, db.now()))
+
 
 CANARY = """
 name = "Canary fired"
@@ -14,7 +34,7 @@ kind = "canary"
 
 [[step]]
 id = "say"
-post = { channel = "#security", thread = "Canary", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
+post = { channel = "ch_9101", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
 
 [[step]]
 id = "check"
@@ -90,10 +110,13 @@ def test_each_step_and_its_fields_are_checked():
          "0 minutes"),
         ('[[step]]\ncall = { kind = "cve.scan", host = "m" }', "E_FIELD", "step1.host", "call has no field host"),
         ('[[step]]\npost = { channel = "security", text = "x" }', "E_LITERAL", "step1.channel", "isn't a channel"),
-        ('[[step]]\npost = { channel = "#s" }', "E_MISSING_INPUT", "step1.text", "Required text input text"),
-        ('[[step]]\npost = { channel = "#s", text = "x", colour = "red" }', "E_FIELD", "step1.colour",
+        ('[[step]]\npost = { channel = "#security", text = "x" }', "E_LITERAL", "step1.channel", "named by its id"),
+        ('[[step]]\npost = { channel = "ch_9101", thread = "Canary", text = "x" }', "E_LITERAL", "step1.thread",
+         "isn't a post"),
+        ('[[step]]\npost = { channel = "ch_9101" }', "E_MISSING_INPUT", "step1.text", "Required text input text"),
+        ('[[step]]\npost = { channel = "ch_9101", text = "x", colour = "red" }', "E_FIELD", "step1.colour",
          "post has no field colour"),
-        ('[[step]]\npost = { channel = "#s", text = "x" }\nwake = { agent = "a", instructions = "y" }',
+        ('[[step]]\npost = { channel = "ch_9101", text = "x" }\nwake = { agent = "a", instructions = "y" }',
          "E_UNKNOWN_KIND", "step 1", "A step is one kind"),
         ('[[step]]\nid = "Say!"\nstop = {}', "E_LITERAL", "step 1.id", "lowercase letters, digits and _"),
         ('[[step]]\nid = "a"\nstop = {}\n[[step]]\nid = "a"\nstop = {}', "E_DUP_ID", "a", "Two nodes share the id a"),
@@ -103,23 +126,23 @@ def test_each_step_and_its_fields_are_checked():
         ('[[step]]\nwait = { for = "time", minutes = 99999 }', "E_LITERAL", "step1.minutes", "99999 minutes"),
         ('[[step]]\nwait = { for = "reply" }', "E_MISSING_INPUT", "step1.reply_in", "A wait for a reply"),
         ('[[step]]\nwait = { for = "dawn", minutes = 5 }', "E_LITERAL", "step1.for", "a reply or a time"),
-        ('[[step]]\npanel = { person = "james" }', "E_MISSING_INPUT", "step1", "a thread, a project, a page"),
+        ('[[step]]\npanel = { person = "james" }', "E_MISSING_INPUT", "step1", "a post's thread, a project, a page"),
         ('[[step]]\npanel = { person = "james", page = "http://x" }', "E_LITERAL", "step1.page", "https:// link"),
         ('[[step]]\npanel = { person = "james", extension = "screen" }', "E_MISSING_INPUT", "step1.pane",
          "Which of the extension's panes"),
         ('[[step]]\nstop = { as = "maybe" }', "E_LITERAL", "step1.as", "done or failed"),
-        ('[[step]]\npost = { channel = "#s", text = "{{ steps.ask.choice }}" }', "E_UNKNOWN_NODE",
+        ('[[step]]\npost = { channel = "ch_9101", text = "{{ steps.ask.choice }}" }', "E_UNKNOWN_NODE",
          "ask.choice -> step1.text", "No node ask"),
-        ('[[step]]\nid = "say"\npost = { channel = "#s", text = "x" }\n'
-         '[[step]]\npost = { channel = "#s", text = "{{ steps.say.choice }}" }', "E_UNKNOWN_PORT",
+        ('[[step]]\nid = "say"\npost = { channel = "ch_9101", text = "x" }\n'
+         '[[step]]\npost = { channel = "ch_9101", text = "{{ steps.say.choice }}" }', "E_UNKNOWN_PORT",
          "say.choice -> step2.text", "post has no output choice"),
-        ('[[step]]\npost = { channel = "#s", text = "{{ memo }}" }', "E_UNKNOWN_NODE", "step1.text",
+        ('[[step]]\npost = { channel = "ch_9101", text = "{{ memo }}" }', "E_UNKNOWN_NODE", "step1.text",
          "{{ memo }} names no node's port"),
         ('[[step]]\nif = [{ field = "event.n", above = "ten" }]\nstop = {}', "E_LITERAL", "if_step1.b",
          "above tests against a number"),
         ('[[step]]\nif = [{ field = "event.n", is = 1, has = 2 }]\nstop = {}', "E_LITERAL", "step1.if",
          "{field, and one test"),
-        ('[[step]]\nid = "say"\npost = { channel = "#s", text = "x" }\n'
+        ('[[step]]\nid = "say"\npost = { channel = "ch_9101", text = "x" }\n'
          '[[step]]\nwake = { agent = "a", instructions = "y", thread = "steps.say.run" }', "E_UNKNOWN_PORT",
          "say.run", "post has no output run"),
         ('[[step]]\nid = "w"\nwake = { agent = "a", instructions = "y" }\n'

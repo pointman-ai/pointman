@@ -193,7 +193,7 @@ class PaneViewer(_message.Message):
     def __init__(self, person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class PaneOpenResponse(_message.Message):
-    __slots__ = ("format", "title", "content", "page", "video", "call")
+    __slots__ = ("format", "title", "content", "page", "video", "call", "control")
     class Page(_message.Message):
         __slots__ = ("path", "folder")
         PATH_FIELD_NUMBER: _ClassVar[int]
@@ -263,13 +263,15 @@ class PaneOpenResponse(_message.Message):
     PAGE_FIELD_NUMBER: _ClassVar[int]
     VIDEO_FIELD_NUMBER: _ClassVar[int]
     CALL_FIELD_NUMBER: _ClassVar[int]
+    CONTROL_FIELD_NUMBER: _ClassVar[int]
     format: _panes_pb2.PaneFormat
     title: str
     content: _panes_pb2.PaneContent
     page: PaneOpenResponse.Page
     video: PaneOpenResponse.Video
     call: PaneOpenResponse.Call
-    def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., content: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., page: _Optional[_Union[PaneOpenResponse.Page, _Mapping]] = ..., video: _Optional[_Union[PaneOpenResponse.Video, _Mapping]] = ..., call: _Optional[_Union[PaneOpenResponse.Call, _Mapping]] = ...) -> None: ...
+    control: bool
+    def __init__(self, format: _Optional[_Union[_panes_pb2.PaneFormat, str]] = ..., title: _Optional[str] = ..., content: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., page: _Optional[_Union[PaneOpenResponse.Page, _Mapping]] = ..., video: _Optional[_Union[PaneOpenResponse.Video, _Mapping]] = ..., call: _Optional[_Union[PaneOpenResponse.Call, _Mapping]] = ..., control: _Optional[bool] = ...) -> None: ...
 
 class PaneInputRequest(_message.Message):
     __slots__ = ("pane", "seq", "event")
@@ -511,32 +513,43 @@ class HealthFixResponse(_message.Message):
     def __init__(self, message: _Optional[str] = ..., url: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInRequest(_message.Message):
-    __slots__ = ("form", "label", "person", "session", "redirect_uri")
+    __slots__ = ("form", "label", "person", "session", "redirect_uri", "start")
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
     REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
     form: str
     label: str
     person: _refs_pb2.MemberRef
     session: _refs_pb2.SignInRef
     redirect_uri: str
-    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+    start: str
+    def __init__(self, form: _Optional[str] = ..., label: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., redirect_uri: _Optional[str] = ..., start: _Optional[str] = ...) -> None: ...
 
 class CredentialsSignInResponse(_message.Message):
-    __slots__ = ("url", "prompt", "waits", "code", "state")
+    __slots__ = ("url", "prompt", "waits", "code", "state", "pane")
+    class Pane(_message.Message):
+        __slots__ = ("open", "target")
+        OPEN_FIELD_NUMBER: _ClassVar[int]
+        TARGET_FIELD_NUMBER: _ClassVar[int]
+        open: str
+        target: _struct_pb2.Struct
+        def __init__(self, open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
     URL_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     WAITS_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
     url: str
     prompt: str
     waits: bool
     code: str
     state: str
-    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
+    pane: CredentialsSignInResponse.Pane
+    def __init__(self, url: _Optional[str] = ..., prompt: _Optional[str] = ..., waits: _Optional[bool] = ..., code: _Optional[str] = ..., state: _Optional[str] = ..., pane: _Optional[_Union[CredentialsSignInResponse.Pane, _Mapping]] = ...) -> None: ...
 
 class CredentialsCodeRequest(_message.Message):
     __slots__ = ("form", "session", "code")
@@ -549,10 +562,12 @@ class CredentialsCodeRequest(_message.Message):
     def __init__(self, form: _Optional[str] = ..., session: _Optional[_Union[_refs_pb2.SignInRef, _Mapping]] = ..., code: _Optional[str] = ...) -> None: ...
 
 class CredentialsCodeResponse(_message.Message):
-    __slots__ = ("value",)
+    __slots__ = ("value", "note")
     VALUE_FIELD_NUMBER: _ClassVar[int]
+    NOTE_FIELD_NUMBER: _ClassVar[int]
     value: str
-    def __init__(self, value: _Optional[str] = ...) -> None: ...
+    note: str
+    def __init__(self, value: _Optional[str] = ..., note: _Optional[str] = ...) -> None: ...
 
 class CredentialsWaitRequest(_message.Message):
     __slots__ = ("form", "session")
@@ -1011,34 +1026,34 @@ class AgentsSessionsResponse(_message.Message):
     def __init__(self, agents: _Optional[_Iterable[_Union[AgentSessionOnMachine, _Mapping]]] = ...) -> None: ...
 
 class AgentSessionOnMachine(_message.Message):
-    __slots__ = ("agent", "client", "session_id", "thread", "folder")
+    __slots__ = ("agent", "client", "session_id", "folder", "channel")
     AGENT_FIELD_NUMBER: _ClassVar[int]
     CLIENT_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     FOLDER_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
     client: str
     session_id: str
-    thread: _refs_pb2.ThreadRef
     folder: str
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., session_id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., folder: _Optional[str] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., session_id: _Optional[str] = ..., folder: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class BoardPostRequest(_message.Message):
-    __slots__ = ("thread", "text", "blocks", "tasks", "links", "side_of")
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("text", "blocks", "tasks", "links", "channel", "in_thread")
     TEXT_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
     TASKS_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
-    SIDE_OF_FIELD_NUMBER: _ClassVar[int]
-    thread: _refs_pb2.ThreadRef
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     text: str
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
     tasks: _containers.RepeatedCompositeFieldContainer[_refs_pb2.TaskRef]
     links: _containers.RepeatedScalarFieldContainer[str]
-    side_of: _refs_pb2.PostRef
-    def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    in_thread: _refs_pb2.PostRef
+    def __init__(self, text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class BoardPostResponse(_message.Message):
     __slots__ = ("post",)

@@ -112,8 +112,8 @@ def ListTelemetryEvents(req: usage_service_pb2.ListTelemetryEventsRequest, x: Ca
                 setattr(ev, name, getattr(e, name))
         if e.machine:
             ev.machine.name = e.machine
-        if e.thread:
-            ev.thread.id = e.thread
+        if e.channel:
+            ev.channel.id = e.channel
     return out
 
 

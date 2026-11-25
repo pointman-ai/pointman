@@ -250,9 +250,87 @@ pub fn print_argv(resident: &[String]) -> Vec<String> {
     a
 }
 
+/// The context a conversation's last model call read, from its transcript (MB-897): its last line of the session's
+/// own (not a subagent's) with a call's usage, its input, cache reads and cache writes, as `Event::Context` counts a
+/// run's (MB-684). A resident session's run ends with it, so core starts the next one fresh past 200k. Reads the
+/// file's last MiB, then its last 16: a transcript grows to hundreds of MB. None when no such line is there.
+pub fn last_context(transcript: &Path) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(transcript).ok()?;
+    let len = f.metadata().ok()?.len();
+    for window in [1u64 << 20, 16 << 20] {
+        let start = len.saturating_sub(window);
+        f.seek(SeekFrom::Start(start)).ok()?;
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).ok()?;
+        let lines: Vec<&[u8]> = buf.split(|b| *b == b'\n').collect();
+        let whole = if start > 0 { &lines[1..] } else { &lines[..] }; // the first may start mid-line
+        if let Some(tokens) = whole.iter().rev().find_map(|l| context_line(l)) {
+            return Some(tokens);
+        }
+        if start == 0 {
+            break;
+        }
+    }
+    None
+}
+
+/// One transcript line's context, when it's a model call of the session's own: not a subagent's (`isSidechain`), nor
+/// one Claude Code wrote itself with no usage (an interrupted turn's, all zeros).
+fn context_line(line: &[u8]) -> Option<u64> {
+    if !line.windows(11).any(|w| w == b"\"assistant\"") {
+        return None; // most lines, unparsed
+    }
+    let v: Value = serde_json::from_slice(line).ok()?;
+    if v["type"] != "assistant" || v["isSidechain"] == true {
+        return None;
+    }
+    let usage = &v["message"]["usage"];
+    let tokens: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+        .iter()
+        .filter_map(|k| usage[k].as_u64())
+        .sum();
+    (tokens > 0).then_some(tokens)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MB-897: a resident session's size, from its transcript's end: the session's own last call, not a subagent's
+    /// nor a zero one Claude Code wrote itself, and found past a MiB of later lines.
+    #[test]
+    fn a_transcript_says_its_last_calls_context() {
+        let dir = std::env::temp_dir().join(format!("mb897-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let call = |input: u64, read: u64, side: bool| {
+            json!({"type": "assistant", "isSidechain": side, "message": {"role": "assistant", "content": [],
+                   "usage": {"input_tokens": input, "cache_read_input_tokens": read,
+                             "cache_creation_input_tokens": 500, "output_tokens": 90}}})
+            .to_string()
+        };
+        let zero = json!({"type": "assistant", "isSidechain": false, "message": {"model": "<synthetic>",
+                          "usage": {"input_tokens": 0, "output_tokens": 0}}})
+        .to_string();
+        let user = json!({"type": "user", "message": {"role": "user", "content": "go"}}).to_string();
+        let t = dir.join("a.jsonl");
+        std::fs::write(
+            &t,
+            [call(10, 100_000, false), call(6, 240_000, false), call(5, 7_000, true), zero.clone(), user.clone()]
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        assert_eq!(last_context(&t), Some(240_506), "the session's last call, not the subagent's or the zero one");
+        // its last call more than a MiB from the end: a big tool result after it
+        let big = json!({"type": "user", "message": {"content": "x".repeat(3 << 20)}}).to_string();
+        std::fs::write(&t, [call(6, 950_000, false), big, user].join("\n") + "\n").unwrap();
+        assert_eq!(last_context(&t), Some(950_506));
+        std::fs::write(&t, zero + "\n").unwrap();
+        assert_eq!(last_context(&t), None, "no call of its own");
+        assert_eq!(last_context(&dir.join("none.jsonl")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn a(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

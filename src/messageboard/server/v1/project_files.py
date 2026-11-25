@@ -15,13 +15,10 @@ from .. import db as core_db
 from .. import project_files as files
 from .. import project_sources
 from .. import projects as pj
-from .. import refs as refs_
-from .. import search
 from .common import ApiError, Workspace, conn, iso, not_found, workspace
 from .conversations import actor
 from .items import item_row, writer
-from .models import (ConnectedProject, ConnectProject, ProjectFileApplied, ProjectFileIn, ProjectFileOut,
-                     ProjectThreadsOut)
+from .models import ConnectedProject, ConnectProject, ProjectFileApplied, ProjectFileIn, ProjectFileOut
 
 router = APIRouter()
 
@@ -151,41 +148,6 @@ def list_projects(archived: bool = Query(False, description="the archived ones i
     (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
     with when."""
     return [project_out(x) for x in project_sources.listing(c, w.id, archived)]
-
-
-THREADS = 500
-
-
-@router.get("/workspaces/{ws}/projects/{key}/threads", response_model=ProjectThreadsOut, tags=["projects"])
-def project_threads(key: str, w: Workspace = Depends(workspace), p=Depends(actor),
-                    c: sqlite3.Connection = Depends(conn)) -> ProjectThreadsOut:
-    """A project's threads (EXT-70; loupe, thread 17979 [19193]: the trace navigator filters by project): its
-    channel's, each of its items' own, and every thread with a post about one of its items, carrying it or naming it
-    (projects.about, MB-618; patchbay, [19201]: most of a project's work is in other channels' threads). As Refs, the
-    latest activity first. Only threads you can read, at most 500. An archived project's too, read by its key."""
-    it = item_row(c, w, key)
-    if it["level"] != "project":
-        raise not_found("project")
-    seen = search.visible_channels(c, p.member_id, w.id)
-    if not seen:
-        return ProjectThreadsOut(threads=[])
-    items = [r[0] for r in c.execute("SELECT id FROM items WHERE workspace_id = ? AND (project_id = ? OR id = ?)",
-                                     (w.id, it["id"], it["id"]))]
-    pairs, args = pj.about(items)
-    ids = [r[0] for r in c.execute(
-        f"""SELECT t.id FROM messages t WHERE t.thread_id IS NULL AND t.deleted = 0
-            AND t.channel_id IN ({",".join("?" * len(seen))})
-            AND (t.channel_id = CAST(? AS BIGINT)
-                 OR t.id IN (SELECT thread_id FROM items WHERE thread_id IS NOT NULL AND (project_id = ? OR id = ?))
-                 OR t.id IN (SELECT COALESCE(m.thread_id, m.id) FROM ({pairs}) a JOIN messages m ON m.id = a.post_id
-                             WHERE m.deleted = 0))
-            ORDER BY t.last_post_id DESC NULLS LAST LIMIT ?""",
-        (*seen, it["channel_id"], it["id"], it["id"], *args, THREADS))]
-    named = refs_.Refs(c, w.id, p.member_id)
-    for t in ids:
-        named.want_thread(t)
-    named.resolve()
-    return ProjectThreadsOut(threads=[named.thread(t) for t in ids])
 
 
 def _archived(verb: str, key: str, w: Workspace, p, c: sqlite3.Connection) -> ConnectedProject:

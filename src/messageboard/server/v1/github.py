@@ -18,7 +18,7 @@ from .. import audit, docs, extension_releases, github, github_app, github_evide
 from .. import node_binding, workflow_runs
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
-from .conversations import actor, visible
+from .conversations import actor, channel_row
 from .items import item_row, writer
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ class AppIn(BaseModel):
 class OfferOut(BaseModel):
     sent_to: str = Field(description="who got the one-time link (the board's owner)")
     message: str = Field(examples=["msg_1912"])
+    channel: str = Field(examples=["ch_1911"], description="the DM it's in")
 
 
 class InstallLinks(BaseModel):
@@ -240,7 +241,7 @@ def add_follow(body: FollowIn, w: Workspace = Depends(workspace), p=Depends(call
     """A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't connect repos")
-    ch = visible(c, w, p, decode("channel", body.channel))
+    ch = channel_row(c, w, p, body.channel)
     if ch["kind"] != "channel":
         raise ApiError(400, "invalid_request", "only a channel can follow a repo, not a DM")
     repo = body.repo.strip()
@@ -308,7 +309,8 @@ def offer_app(request: Request, body: AppIn | None = None, w: Workspace = Depend
     except github_app.GitHubError as e:
         raise _error(e) from None
     owner = c.execute("SELECT handle FROM members WHERE id = ?", (core_db.owner_member(c),)).fetchone()["handle"]
-    return OfferOut(sent_to=f"@{owner}", message=f"msg_{mid}")
+    dm = c.execute("SELECT channel_id FROM messages WHERE id = ?", (mid,)).fetchone()["channel_id"]
+    return OfferOut(sent_to=f"@{owner}", message=f"msg_{mid}", channel=encode("channel", dm))
 
 
 @router.get("/github/app/new", response_class=HTMLResponse, include_in_schema=False)

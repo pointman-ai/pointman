@@ -97,8 +97,8 @@ def test_a_woken_agents_start_is_measured(sent, tmp_path, monkeypatch):
         on_node(data, "scene")
         with FakeNode(c, mac, data) as node:
             before = sum(p.count for p in points(reader, "pointman.wake.latency"))
-            c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                   json={"title": "Lights", "body": "@scene relight the set"}, headers=james)
+            c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages",
+                   json={"body": "@scene relight the set"}, headers=james)
             node.take("agent.wake")
     got = points(reader, "pointman.wake.latency")
     assert [p.attributes for p in got] == [{"agent": "scene"}] and got[0].count == before + 1 and 0 <= got[0].sum < 60

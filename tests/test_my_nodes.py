@@ -143,25 +143,22 @@ def test_a_name_any_machine_has_is_refused(core):
 def test_the_token_never_reads_or_posts_as_its_person(core):
     c, james = core["c"], core["james"]
     node = made(c, james, "james-mbp")
-    thread = core["thread"]
-    general = next(ch["id"] for ch in c.get(f"{WS}/channels", headers=james).json()["channels"]
-                   if ch.get("name") == "general")
+    ch = core["channel"]
     dm = c.post(f"{WS}/dms:open", headers=james, json={"members": [{"name": "editor"}]})
     assert dm.status_code == 200, dm.text
     dm_id = dm.json()["channel"]["id"]
-    secret = c.post(f"{WS}/threads", headers=james,
-                    json={"channel": {"id": dm_id}, "title": "Pay", "blocks": [{"text": {"markdown": "between us"}}]})
+    secret = c.post(f"{WS}/posts", headers=james,
+                    json={"channel": {"id": dm_id}, "blocks": [{"text": {"markdown": "between us"}}]})
     assert secret.status_code == 201, secret.text
-    secret_id = secret.json()["thread"]["id"]
-    secret_n = int(secret_id.split("_")[1])
+    secret_n = int(secret.json()["post"]["id"].split("_")[1])
     # the apps' routes: it reads them as its machine (MB-549), never as James, so his DM isn't there; it writes none
     chans = c.get(f"{WS}/channels", headers=node)
-    assert chans.status_code == 200 and dm_id not in [ch["id"] for ch in chans.json()["channels"]]
-    assert c.get(f"{WS}/posts", headers=node, params={"thread": thread}).status_code == 200
-    assert c.get(f"{WS}/posts", headers=node, params={"thread": secret_id}).status_code == 404
+    assert chans.status_code == 200 and dm_id not in [x["id"] for x in chans.json().get("channels", [])]
+    assert c.get(f"{WS}/posts", headers=node, params={"channel": ch}).status_code == 200
+    assert c.get(f"{WS}/posts", headers=node, params={"channel": dm_id}).status_code == 404
     words = [{"text": {"markdown": "as James?"}}]
-    for method, path, body in (("POST", f"{WS}/posts", {"thread": {"id": thread}, "blocks": words}),
-                               ("POST", f"{WS}/threads", {"channel": {"id": general}, "title": "x", "blocks": words}),
+    for method, path, body in (("POST", f"{WS}/posts", {"channel": {"id": ch}, "blocks": words}),
+                               ("POST", f"{WS}/channels", {"name": "x", "blocks": words}),
                                ("POST", f"{ME}/pairings", {"pairing": {"name": "a phone"}}),
                                ("POST", f"{ME}/devices", {"device": {"name": "x", "key": device_key()[1],
                                                                      "kind": "KIND_DESKTOP"}}),
@@ -170,7 +167,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
         assert r.status_code == 403, (method, path, r.text)
     # a node's own routes answer only as its machine: James's DM isn't there, and what it posts is the machine's
     assert c.get(f"/v1/node/messages/{secret_n}", headers=node).status_code == 404
-    posted = c.post(f"/v1/node/channels/{int(general.split('_')[1])}/messages", headers=node,
+    posted = c.post(f"/v1/node/channels/{core['n']}/messages", headers=node,
                     json={"body": "rendered"})
     assert posted.status_code == 200 and posted.json()["author"]["handle"] == "james-mbp"
     assert not rows(core, """SELECT 1 FROM messages m JOIN members a ON a.id = m.author_id

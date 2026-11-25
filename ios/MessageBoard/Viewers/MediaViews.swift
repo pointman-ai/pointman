@@ -141,6 +141,8 @@ struct PinnedImage: View {
 struct GalleryImage: Identifiable, Hashable {
     let id: String
     let file: FileRef
+    /// its version's original, for Save (MB-915)
+    var save: Saveable? = nil
 }
 
 /// Full screen: pinch or double-tap to zoom, swipe to the thread's other images. Closing it
@@ -182,6 +184,7 @@ struct ZoomGallery: View {
                         .accessibilityIdentifier("gallery-position")
                 }
                 Spacer()
+                if images.indices.contains(index), let save = images[index].save { SaveMenu(item: save, onPicture: true) }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical)
                 }
@@ -190,6 +193,7 @@ struct ZoomGallery: View {
             }
             .padding()
         }
+        .saveProgress()                                  // it covers the root, where a save shows otherwise
         .task(id: selection) { prefetchNeighbours() }
         .onDisappear { onClose(selection) }
     }

@@ -5,8 +5,9 @@ previews into one video at the end. The node's side is the Rust node's (node/src
 import pytest
 
 from messageboard.server import splits
+from tests import fake_waker
 from tests.fake_ext_node import publish
-from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
 from tests.test_v1 import app_token, machine_ref
@@ -35,15 +36,13 @@ def farm(env):  # noqa: F811
     for headers, host in ((env["mac"], "studio"), (nixos, "nixos")):
         hb = {"hostname": host, "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
         assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=headers).status_code == 200
-    general = channel_id(c, env["james"], "general")
-    root = c.post(f"/api/channels/{general}/messages", json={"body": "Loft, the whole shot", "title": "Loft"},
-                  headers=env["james"]).json()
-    return {**env, "nixos": nixos, "nodes": {"studio": env["mac"], "nixos": nixos}, "thread": root["id"]}
+    loft = fake_waker.channel(env["data"], "Loft", "james", "Loft, the whole shot")
+    return {**env, "nixos": nixos, "nodes": {"studio": env["mac"], "nixos": nixos}, "channel": loft}
 
 
 def ask(farm, **params):
     text, err = call(farm["client"], farm["scene"], "create_job", kind="blender.render", split=True,
-                     thread=farm["thread"],
+                     channel=f"ch_{farm['channel']}",
                      params={"extension": {"file": "messageboard://asset/5", "frames": "1-50", **params}})
     assert not err, text
     return int(line(text, "id").removeprefix("job_")), text
@@ -108,7 +107,7 @@ def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     assert render["status"] == "running" and "joining" in render["message"]
     join = claim(farm, "studio", kinds=("render.join",))
     p = join["params"]
-    assert p["render"] == rid and p["name"] == "loft.blend" and p["thread_id"] == farm["thread"]
+    assert p["render"] == rid and p["name"] == "loft.blend" and p["channel_id"] == farm["channel"]
     assert len(p["parts"]) == 10 and p["parts"][0]["machine"] == "studio" and p["parts"][0]["frames"] == "1-5"
     assert all(x["url"].startswith(f"/media/{SHA}/part-") for x in p["parts"])
     # the joined video is published where the render was asked for, as its asker (splits.rs's join)
@@ -123,7 +122,7 @@ def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
         "files": [{"file": str(video), "role": "video", "name": "loft.mp4", "mime": "video/mp4"}],
         "by": "scene", "post": {"request_id": join["id"]}})
     posted = c.get(f"/api/messages/{published['message_id']}", headers=farm["james"]).json()
-    assert posted["thread_id"] == farm["thread"] and posted["author"]["handle"] == "scene"
+    assert (posted["channel_id"], posted["in_thread"], posted["author"]["handle"]) == (farm["channel"], None, "scene")
     report(farm, "studio", join["id"], status="done", progress=100, message=caption, result=published)
 
     render = request(farm, rid)

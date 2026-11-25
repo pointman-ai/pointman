@@ -26,6 +26,7 @@
         "GEMINI_API_KEY": null,
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
+        "MB_RUN_CLIENT": "codex",
         "MB_RUN_ID": "501",
         "MB_RUN_PERSON": "",
         "MB_RUN_PERSON_FILE": "$DIR/run-person/astra",

@@ -172,7 +172,7 @@ details.more summary{{cursor:pointer;min-height:44px;display:flex;align-items:ce
 <h3 data-ss-id="example-h3a">Web API</h3>
 <pre class="block" data-ss-id="example-api">POST /v1/workspaces/ws_1/posts
 
-{{"thread": {{"value": "thr_868"}}, "blocks": [{{"text": {{"markdown": "Release 48 is live."}}}}], "replyTo": {{"value": "post_19443"}}}}</pre>
+{{"channel": {{"value": "ch_868"}}, "blocks": [{{"text": {{"markdown": "Release 48 is live."}}}}], "replyTo": {{"value": "post_19443"}}}}</pre>
 <h3 data-ss-id="example-h3b">MCP tool, as an agent sees it</h3>
 <pre class="block" data-ss-id="example-mcp">{E(json.dumps(mcp_schema(ex), indent=2, ensure_ascii=False))}</pre>
 <h3 data-ss-id="example-h3c">CLI</h3>

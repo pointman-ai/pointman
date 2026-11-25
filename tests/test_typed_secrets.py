@@ -6,7 +6,8 @@ agent asks for a secret, gives up access and revokes what it stored (ask_secret,
 import json
 
 from messageboard.server import db, names
-from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
+from tests.fake_waker import channel
+from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_secret_reveal import NAME, hello, in_background, signed, vault  # noqa: F401  (vault: a fixture)
 from tests.test_sign_ins import claim, finish, setup
 from tests.test_terminals import core, next_of, stream  # noqa: F401  (core: a fixture)
@@ -120,7 +121,7 @@ def test_what_the_typed_vault_routes_refuse(env):  # noqa: F811
         r = c.post(path, headers=app, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (body, r.text)
     assert c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"name": "K"}).status_code == 400   # the path names it
-    r = c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"expiresIn": "3600s", "thread": {"id": "thr_99999"}})
+    r = c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"expiresIn": "3600s", "channel": {"id": "ch_99999"}})
     assert r.status_code == 404                                                     # /v1's own check
 
 
@@ -225,21 +226,20 @@ def test_an_agent_gives_up_access_and_revokes_what_it_stored(env):  # noqa: F811
 def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     machines(env)
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                  json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
-    ask = {"why": "to read the dashboards", "thread": {"id": f"thr_{root}"}}
+    ch = f"ch_{channel(env['data'], 'Dashboards', 'james', '@scene build the Grafana board')}"
+    ask = {"why": "to read the dashboards", "channel": {"id": ch}}
     r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 200, r.text
     post = r.json()["post"]["id"]
     assert r.json() == {"post": {"id": post}}                            # (not in the vault yet)
-    card = newest(c, james, f"thr_{root}")
+    card = newest(c, james, ch)
     assert card["id"] == post and card["author"]["id"] == c.get("/v1/me", headers=scene).json()["me"]["id"]
     assert ask_of(card)["secret"]["name"] == "GRAFANA_API_KEY" and ask_of(card)["state"] == "STATE_OPEN"
     # one in the vault already asks whoever stored it to let it use it; one it has is refused
     app = stored(env, "DEER_API_KEY")
     r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 200 and r.json()["stored"] is True, r.text
-    assert text_of(newest(c, james, f"thr_{root}")).startswith("@james may I use **DEER_API_KEY**?")
+    assert text_of(newest(c, james, ch)).startswith("@james may I use **DEER_API_KEY**?")
     c.patch(f"{NEXT}/secrets/DEER_API_KEY", headers=app, json={"accessAdd": [{"name": "scene"}]})
     r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
     assert r.status_code == 400 and "you have DEER_API_KEY already" in r.json()["error"]["message"]
@@ -247,7 +247,115 @@ def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
     for who in (app, james):
         r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=who, json=ask)
         assert r.status_code == 403 and "for agents" in r.json()["error"]["message"], r.text
-    for body, field in (({**ask, "why": ""}, "why"), ({**ask, "why": "x" * 301}, "why"), ({"why": "x"}, "thread")):
+    for body, field in (({**ask, "why": ""}, "why"), ({**ask, "why": "x" * 301}, "why"), ({"why": "x"}, "channel")):
         r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (body, r.text)
     assert c.post(f"{NEXT}/secrets/-bad:ask", headers=scene, json=ask).status_code == 422
+
+
+def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
+    """MB-926 (James, thread 40337 [56910]): an agent that needs a login names its values in `fields`. They're kept on
+    the card (`secret_request.fields`, and the Ask's), the form's first rows; names are a form's, each once, at most
+    12, `plain` and `optional` only when said. The person's store answers it as any other's."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    machines(env)
+    ch = f"ch_{channel(env['data'], 'Spark', 'james', '@scene test the sign-in')}"
+    fields = [{"name": "URL", "title": "Sign-in page", "plain": True}, {"name": "EMAIL", "plain": True},
+              {"name": "PASSWORD"}, {"name": "OTP_SEED", "optional": True}]
+    ask = {"why": "to sign in to the demo", "channel": {"id": ch}, "fields": fields}
+    r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo:ask", headers=scene, json=ask)
+    assert r.status_code == 200, r.text
+    card = newest(c, james, ch)
+    assert ask_of(card)["secret"] == {"name": "browser.spark-prod-demo", "why": "to sign in to the demo",
+                                      "fields": fields}, "hidden and required unless said (false is left out)"
+    assert text_of(card).startswith("@james I need **browser.spark-prod-demo** (URL, EMAIL, PASSWORD, OTP_SEED):")
+    meta = db.loads(db.connect(env["data"] / "board.db").execute(
+        "SELECT meta FROM messages WHERE id = ?", (int(card["id"].split("_")[1]),)).fetchone()[0], {})
+    from messageboard.server import secret_requests
+    assert secret_requests.out(meta)["fields"] == [
+        {"name": "URL", "title": "Sign-in page", "plain": True, "optional": False},
+        {"name": "EMAIL", "plain": True, "optional": False}, {"name": "PASSWORD", "plain": False, "optional": False},
+        {"name": "OTP_SEED", "plain": False, "optional": True}]
+    # what the names may be: a form's, each once, at most 12
+    for bad, status, said in (([{"name": "url"}], 422, None), ([{"name": "URL", "title": ""}], 422, None),
+                              ([{"name": f"F{i}"} for i in range(13)], 422, None),
+                              ([{"name": "URL"}, {"name": "URL"}], 400, "fields: URL appears twice")):
+        r = c.post(f"{NEXT}/secrets/browser.other:ask", headers=scene, json={**ask, "fields": bad})
+        assert r.status_code == status, (bad, r.text)
+        assert said is None or said in r.json()["error"]["message"], r.text
+    # one without fields is as before: no fields on its card
+    r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json={**ask, "fields": []})
+    assert r.status_code == 200 and "fields" not in ask_of(newest(c, james, ch))["secret"], r.text
+
+    # the person stores the record from the card: the asker's request is answered, as any other's
+    app = app_token(env["data"], "james", "iphone")
+    made = c.post(f"{NEXT}/secrets/browser.spark-prod-demo/versions", headers=app,
+                  json={"request": {"id": card["id"]}}).json()["secretVersion"]
+    r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo/versions/{made['id']}:seal", headers=app,
+               json={"seals": [{"machine": {"name": "studio"}, "sealed": "S"}, {"machine": {"name": "nixos"},
+                                                                                "sealed": "N"}]})
+    assert r.status_code == 200, r.text
+    got = c.get(f"{NEXT}/posts/{card['id']}", headers=james).json()["post"]
+    assert ask_of(got)["state"] == "STATE_ANSWERED" and ask_of(got)["secret"]["fields"] == fields, got
+    # a login for its extension isn't shared with the asker, as one added with /browser add isn't; the reply says so
+    assert access(env, "browser.spark-prod-demo") == ["james"]
+    sql = db.connect(env["data"] / "board.db")
+    said = sql.execute("SELECT body FROM messages WHERE reply_to = ? ORDER BY id DESC LIMIT 1",
+                       (int(card["id"].split("_")[1]),)).fetchone()[0]
+    assert said == ("@scene **browser.spark-prod-demo** is in the vault for its extension: use it by its label "
+                    "(browser.run's login). It isn't shared with you; ask_secret it again if you need the values "
+                    "yourself."), said
+    # asking again is the person's explicit yes: "Let @scene use it"
+    r = c.post(f"{NEXT}/secrets/browser.spark-prod-demo:ask", headers=scene, json={**ask, "fields": []})
+    assert r.status_code == 200 and r.json()["stored"] is True, r.text
+    # an ask without fields still gives the asker the item
+    plain = next(p for p in c.get(f"{NEXT}/posts", headers=james, params={"channel": ch, "limit": 20}
+                                  ).json()["posts"] if "ask" in str(p.get("blocks")) and
+                 ask_of(p)["secret"]["name"] == "GRAFANA_API_KEY")
+    made = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY/versions", headers=app,
+                  json={"request": {"id": plain["id"]}}).json()["secretVersion"]
+    r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal", headers=app,
+               json={"seals": [{"machine": {"name": "studio"}, "sealed": "S"}, {"machine": {"name": "nixos"},
+                                                                                "sealed": "N"}]})
+    assert r.status_code == 200, r.text
+    assert access(env, "GRAFANA_API_KEY") == ["james", "scene"]
+
+
+def test_a_sign_in_starts_at_the_page_typed_and_may_sign_in_in_a_pane(env):  # noqa: F811
+    """EXT-156: the form's Sign-in page goes to the node's `credential.sign_in` as `start` (https only), and an
+    extension that answers with one of its panes gives the apps that pane, in place of a link; Save sends "save" as
+    the code, and such a sign-in has 15 minutes."""
+    c, mac = env["client"], env["mac"]
+    _, app = setup(env)
+    body = {"extension": {"id": "browser"}, "nodes": [{"name": "studio"}], "form": "login", "label": "spark",
+            "start": "https://app.example/login?next=/"}
+    r = c.post(f"{NEXT}/signIns", json=body, headers=app)
+    assert r.status_code == 201, r.text
+    s = r.json()["signIn"]["id"]
+    job = claim(c, mac, "credential.sign_in")
+    assert job["params"]["start"] == "https://app.example/login?next=/", job
+    pane = {"open": "signin", "target": {"session": "bs-1"}}
+    finish(c, mac, job, {"pane": pane, "prompt": "Sign in, then tap Save", "item": "browser.spark"})
+    got = c.get(f"{NEXT}/signIns/{s}", headers=app).json()["signIn"]
+    assert (got["state"], got["pane"], got["prompt"], got["secret"]["name"]) == (
+        "STATE_CODE", pane, "Sign in, then tap Save", "browser.spark"), got
+    assert "url" not in got
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE sign_ins SET created_at = created_at - 700 WHERE id = ?", (int(s.split("_")[1]),))
+    conn.commit()
+    assert c.get(f"{NEXT}/signIns/{s}", headers=app).json()["signIn"]["state"] == "STATE_CODE", "15 minutes, not 10"
+    r = c.post(f"{NEXT}/signIns/{s}:answer", headers=app, json={"code": "save"})
+    assert r.status_code == 200 and r.json()["signIn"]["state"] == "STATE_STORING", r.text
+    code = claim(c, mac, "credential.code")
+    assert c.get(f"/v1/node/sign-ins/{s}/code", params={"machine": "studio"}, headers=mac).json() == {"code": "save"}
+    # done: the extension's line about what it kept goes to the apps with it
+    kept = "The session was too big for the vault, so only app.example's cookies and storage were kept."
+    finish(c, mac, code, {"item": "browser.spark", "version": 1, "note": kept})
+    got = c.get(f"{NEXT}/signIns/{s}", headers=app).json()["signIn"]
+    assert (got["state"], got["version"], got["note"]) == ("STATE_DONE", 1, kept), got
+    # without a start, none goes to the node; only an https page is taken
+    assert c.post(f"{NEXT}/signIns", json={**body, "start": None}, headers=app).status_code == 201
+    assert "start" not in claim(c, mac, "credential.sign_in")["params"]
+    for bad, status in (("http://app.example/login", 422), ("https://app.example/a b", 400), ("https:///x", 400)):
+        r = c.post(f"{NEXT}/signIns", json={**body, "start": bad}, headers=app)
+        assert r.status_code == status, (bad, r.text)

@@ -25,7 +25,7 @@ import "pointman/v1/panes.proto";
 import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
-// Your panes: an extension's, a video's or a call's, open on a machine beside your threads.
+// Your panes: an extension's, a video's or a call's, open on a machine beside your channels.
 service PaneService {
   // Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the id this
   // answers; `snapshot` is what it last showed you, so the app draws it at once. With no node running the
@@ -75,9 +75,9 @@ service PaneLayoutService {
 // app.panes.blocked). An agent sees kinds, titles and places, never what's in a pane; what it opens says so, with an Undo.
 service AgentPaneService {
   // Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's
-  // pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything
+  // pane, a channel, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything
   // on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell
-  // you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They
+  // you type in to show them how to do something. It goes beside `at`, else beside the channel you're working in. They
   // see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
   rpc OpenPane(OpenPaneRequest) returns (OpenPaneResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
@@ -91,7 +91,7 @@ service AgentPaneService {
   rpc ClosePane(ClosePaneRequest) returns (ClosePaneResponse) {
     option (pointman.v1.callers) = CALLER_AGENT;
   }
-  // Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is
+  // Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a channel is
   // scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says
   // where they are: go through tasks with them, one card at a time.
   rpc SetPane(SetPaneRequest) returns (SetPaneResponse) {
@@ -210,7 +210,7 @@ message OpenPaneRequest {
     expression: "!has(this.shell) || has(this.machine)"
   };
   option (buf.validate.message).oneof = {
-    fields: ["extension", "thread", "terminal_of", "project", "list", "page", "shell"]
+    fields: ["extension", "channel", "terminal_of", "project", "list", "page", "shell"]
     required: true
   };
   WorkspaceRef workspace = 1;
@@ -224,8 +224,8 @@ message OpenPaneRequest {
   // Which machine: a shell's (required with one), or the node that opens an extension's pane when more than one runs
   // it.
   optional MachineRef machine = 5;
-  // A thread.
-  ThreadRef thread = 6;
+  reserved 6;
+  reserved "thread";
   // A terminal on an agent's session.
   MemberRef terminal_of = 7;
   // A project's board, by its key (MB, or a Linear team's).
@@ -238,12 +238,14 @@ message OpenPaneRequest {
   ShellPane shell = 11;
   // Which of their devices, when they have more than one (read_pane_layout lists them).
   optional DeviceRef device = 12;
-  // Beside this pane, or in this tab; else beside the thread you're working in.
+  // Beside this pane, or in this tab; else beside the channel you're working in.
   optional string at = 13 [(buf.validate.field).string.pattern = "^[A-Za-z0-9 '_.-]{0,64}:?(w[0-9]{1,2})?:?(t[0-9]{1,2})?:?(p[0-9]{1,3})?$"];
   // Side by side (h) or one above the other (v): h unless you say.
   optional PaneLayout.Split.Axis split = 14 [(buf.validate.field).enum.defined_only = true];
   // In a new tab, with this title.
   optional string new_tab = 15 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
+  // A channel.
+  ChannelRef channel = 16;
 }
 
 // The app's own lists an inbox pane shows.
@@ -312,7 +314,7 @@ message SetPaneRequest {
   // The pane's address.
   string address = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
   // The fields to change (null clears one). A project pane: {"view": "board" | "timeline", "item": "MB-12" (its card
-  // open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A thread:
+  // open), "filter": {"status": ["In progress"], "assignee": "panels", "sprint": "…", "label": [...]}}. A channel:
   // {"post": 7320} (scrolled to it). Free-form on purpose: each kind of pane keeps its own, as the apps do.
   google.protobuf.Struct state = 3 [(buf.validate.field).required = true];
 }

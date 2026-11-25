@@ -206,16 +206,3 @@ def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1, ex
             "available": [{"panel": k, "title": t, "description": d} for k, (t, d) in PANELS.items()]
             + [{"panel": k, "title": e["title"], "description": e["description"], "size": e["size"]}
                for k, e in extra.items()]}
-
-
-def text(conn, extra: dict | None = None) -> str:
-    """The layout and the panels there are, for a model to read (what get_telemetry and update_telemetry_layout answer). `extra`:
-    extensions' panels (ext_panels.available)."""
-    current = layout(conn)
-    lines = ["Telemetry board, top to bottom:"]
-    lines += [f"  {i + 1}. {p['panel']} ({p['size']})" for i, p in enumerate(current)]
-    lines.append(f"Sizes: {', '.join(SIZES)} (small is a quarter of the width, a stat card; medium half; full all of it).")
-    lines.append("Panels:")
-    lines += [f"  {k}: {t}. {d}" for k, (t, d) in PANELS.items()]
-    lines += [f"  {k}: {e['title']}. {e['description']}" for k, e in (extra or {}).items()]
-    return "\n".join(lines)

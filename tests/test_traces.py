@@ -1,6 +1,6 @@
 """Traces in core (MB-669; James, thread 23172 [23222], [23223]): TraceService's six calls. A run's node sends its
-events in order, once each; its gzipped log goes to storage; anyone who sees the run's thread reads its shape, and
-only the agent's person and the workspace's owners and admins its words; a thread's waterfall is drawn as
+events in order, once each; its gzipped log goes to storage; anyone who sees the run's channel reads its shape, and
+only the agent's person and the workspace's owners and admins its words; a channel's waterfall is drawn as
 pointman-trace drew it from the run's log (tests/fixtures/traces, made by its make.py); and the words are searched.
 The live event: test_typed_events_traces.py."""
 
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import db
 from messageboard.server.app import create_app
+from tests import fake_waker
 from tests.test_server import make_token
 from tests.test_terminals import device
 
@@ -28,7 +29,7 @@ RUN = EXPECTED["run"]["id"]          # 41, as the fixture's span ids have it
 @pytest.fixture
 def core(tmp_path, monkeypatch):
     """@james (the owner), @rose (who spawned @scene, an agent on studio) and @lee (a member); studio's node and
-    nixos's; two threads in #general."""
+    nixos's; two channels, Setup and Answers, each with a first post of @james's."""
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
@@ -40,7 +41,7 @@ def core(tmp_path, monkeypatch):
         bind(out, "mac", "studio")
         bind(out, "nixos", "nixos")
         sql(out, "UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'rose') WHERE handle = 'scene'")
-        out["a"], out["b"] = thread(out, "Setup"), thread(out, "Answers")
+        (out["a"], out["a_post"]), (out["b"], out["b_post"]) = made(out, "Setup"), made(out, "Answers")
         yield out
 
 
@@ -65,23 +66,23 @@ def ok(r, status=200) -> dict:
     return r.json()
 
 
-def thread(core, title) -> int:
-    general = next(ch["id"] for ch in ok(core["c"].get(f"{WS}/channels", headers=core["james"]))["channels"]
-                   if ch.get("name") == "general")
-    t = ok(core["c"].post(f"{WS}/threads", headers=core["james"], json={
-        "channel": {"id": general}, "title": title, "blocks": [{"text": {"markdown": "Today's work"}}]}), 201)
-    return int(t["thread"]["id"][4:])
+def made(core, name) -> tuple[int, int]:
+    """A channel named `name`, made by @james with a first post: (its id, that post's)."""
+    cid = fake_waker.channel(core["data"], name, "james", "Today's work")
+    return cid, sql(core, "SELECT last_post_id FROM channels WHERE id = ?", (cid,))[0]["last_post_id"]
 
 
-def run(core, rid=RUN, thread=None, machine="studio", status="done", started_ms=None, ended_ms=None) -> str:
-    """@scene's run `rid`, woken in `thread` (the first) on `machine`, as the waker makes it."""
+def run(core, rid=RUN, channel=None, machine="studio", status="done", started_ms=None, ended_ms=None) -> str:
+    """@scene's run `rid`, woken in `channel` (the first) by its first post, on `machine`, as the waker makes it."""
     started = (started_ms or EXPECTED["run"]["started_ms"]) / 1000
     ended = (ended_ms or EXPECTED["run"]["ended_ms"]) / 1000 if status != "running" else None
     if machine:         # the machine, as core makes it the first time it hears of it
         sql(core, "INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO NOTHING", (machine,))
-    sql(core, """INSERT INTO agent_runs (id, member_id, channel_id, thread_id, status, started_at, finished_at, machine_id)
-                 SELECT ?, m.id, t.channel_id, t.id, ?, ?, ?, (SELECT id FROM machines WHERE name = ?) FROM members m, messages t
-                 WHERE m.handle = 'scene' AND t.id = ?""", (rid, status, started, ended, machine, thread or core["a"]))
+    sql(core, """INSERT INTO agent_runs (id, member_id, channel_id, trigger_message_id, status, started_at, finished_at,
+                                         machine_id)
+                 SELECT ?, m.id, k.id, (SELECT MIN(id) FROM messages WHERE channel_id = k.id), ?, ?, ?,
+                        (SELECT id FROM machines WHERE name = ?) FROM members m, channels k
+                 WHERE m.handle = 'scene' AND k.id = ?""", (rid, status, started, ended, machine, channel or core["a"]))
     return f"run_{rid}"
 
 
@@ -98,10 +99,11 @@ def ms_of(stamp: str) -> int:
     return int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() * 1000)
 
 
-def events_of(threads: dict[int, int]) -> list[dict]:
+def events_of(channels: dict[int, int]) -> list[dict]:
     """The fixture's log as its node sends it (MB-669's mapping, tracenode's half): the prompt, each text and tool
     call with its model call's usage and request, each tool result, each turn's end with its cost (the session's
-    total less the one before). `threads`: the fixture's thread numbers as this core's."""
+    total less the one before). `channels`: the fixture's numbers as this core's channels. Its board call names its
+    place as `thread_id`, as pointman-trace's log had it: sent as the board's `channel` input today."""
     out, total, at = [], 0.0, EXPECTED["run"]["started_ms"]
 
     def add(kind, **f):
@@ -124,7 +126,8 @@ def events_of(threads: dict[int, int]) -> list[dict]:
                 if b["type"] == "text":
                     add("TEXT", text=b["text"], **common)
                 else:
-                    inp = {k: threads.get(v, v) if k == "thread_id" else v for k, v in b["input"].items()}
+                    inp = dict(("channel", channels.get(v, v)) if k == "thread_id" else (k, v)
+                               for k, v in b["input"].items())
                     add("TOOL_CALL", tool=b["name"], call=b["id"], text=json.dumps(inp, ensure_ascii=False), **common)
         elif e["type"] == "user":
             for b in e["message"]["content"]:
@@ -234,7 +237,8 @@ def test_the_waker_keeps_the_machine_it_woke_a_run_on(core):
 
     conn = db.connect(core["data"] / "board.db")
     try:
-        trigger = dict(conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?", (core["a"],)).fetchone())
+        trigger = dict(conn.execute("SELECT id, channel_id, in_thread FROM messages WHERE id = ?",
+                                    (core["a_post"],)).fetchone())
         scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
         rid = waking.create_run(conn, scene, trigger, "sess-1", None, "studio")
     finally:
@@ -256,10 +260,10 @@ def test_words_are_for_the_agents_person_and_the_owners(core):
     assert not any("text" in e for e in shape) and all(e["withheld"] for e in shape if events[int(seq(e))].get("text"))
     assert [e.get("tool") for e in shape if e["kind"] == "KIND_TOOL_CALL"] == [
         "Bash", "Read", "Grep", "Task", "Read", "mcp__pointman__create_post"]
-    view = ok(core["c"].get(f"{WS}/trace", headers=core["lee"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    view = ok(core["c"].get(f"{WS}/trace", headers=core["lee"], params={"channel": f"ch_{core['a']}"}))["trace"]["view"]
     assert not any("input" in s or "output" in s for s in view["spans"])
     assert all(s["withheld"] for s in view["spans"])            # every span says so (traceapps, [23543])
-    mine = ok(core["c"].get(f"{WS}/trace", headers=core["rose"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    mine = ok(core["c"].get(f"{WS}/trace", headers=core["rose"], params={"channel": f"ch_{core['a']}"}))["trace"]["view"]
     assert not any(s.get("withheld") for s in mine["spans"])     # @scene's person reads its words
     assert {s["name"]: s.get("detail", "") for s in view["spans"] if s["kind"] in ("KIND_TOOL", "KIND_TASK")} == {
         "Bash": "", "Read": "", "Grep": "", "Sub-agent": ""}        # the tools, none of their inputs
@@ -276,7 +280,7 @@ def test_list_run_events_pages_by_seq_and_kind(core):
     assert [e.get("error", False) for e in results] == [False, False, True, False, False, False]
 
 
-def test_a_run_in_a_thread_you_cant_see_isnt_there(core):
+def test_a_run_in_a_channel_you_cant_see_isnt_there(core):
     sent(core)
     r = core["c"].post(f"{WS}/dms:open", headers=core["james"], json={"members": [{"name": "rose"}]})
     assert r.status_code in (200, 201), r.text
@@ -302,21 +306,22 @@ def spans_of(view: dict, handles: dict[str, str]) -> list[dict]:
              "input": s.get("input"), "output": s.get("output")} for s in view["spans"]]
 
 
-def expected(key: str, threads: dict[int, int]) -> dict:
+def expected(key: str, channels: dict[int, int]) -> dict:
     block = EXPECTED["waterfalls"][key]
     spans = [{"id": s["id"], "parent": s.get("parent"), "kind": s["kind"], "name": s["name"],
-              "detail": str(threads.get(int(s["detail"]), s["detail"])) if s.get("detail", "").isdigit()
+              "detail": str(channels.get(int(s["detail"]), s["detail"])) if s.get("detail", "").isdigit()
               else s.get("detail", ""),
               **{k: s.get(k) for k in ("agent", "model", "service", "start_ms", "end_ms", "cost_usd", "tokens_in",
                                        "tokens_out", "tokens_cached", "state", "output")},
-              "input": renumbered(s.get("input"), threads)}
+              "input": renumbered(s.get("input"), channels)}
              for s in block["spans"]]
     return {"state": block["state"], "started": ms_of(block["started"]), "totals": block["totals"], "spans": spans}
 
 
-def renumbered(text: str | None, threads: dict[int, int]) -> str | None:
-    for was, now in threads.items():
-        text = text.replace(f'"thread_id": {was}', f'"thread_id": {now}') if text else text
+def renumbered(text: str | None, channels: dict[int, int]) -> str | None:
+    """A board call's input as events_of sends it: the fixture's `thread_id` as today's `channel`, this core's."""
+    for was, now in channels.items():
+        text = text.replace(f'"thread_id": {was}', f'"channel": {now}') if text else text
     return text
 
 
@@ -332,16 +337,16 @@ def drawn(view: dict, handles: dict[str, str]) -> dict:
 
 def test_the_waterfall_is_pointman_traces_from_the_runs_events(core):
     sent(core)
-    threads = {900: core["a"], 901: core["b"]}
+    channels = {900: core["a"], 901: core["b"]}
     scene = sql(core, "SELECT id FROM members WHERE handle = 'scene'")[0]["id"]
     handles = {f"mem_{scene}": "scene"}
-    for key, params in (("900", {"thread": f"thr_{core['a']}"}), ("901", {"thread": f"thr_{core['b']}"}),
+    for key, params in (("900", {"channel": f"ch_{core['a']}"}), ("901", {"channel": f"ch_{core['b']}"}),
                         ("None", {"run": f"run_{RUN}"})):
         view = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params=params))["trace"]["view"]
-        assert drawn(view, handles) == expected(key, threads), key
-    a = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
-    assert a["title"] == "Setup" and a["thread"]["id"] == f"thr_{core['a']}"
-    live = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}",
+        assert drawn(view, handles) == expected(key, channels), key
+    a = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"channel": f"ch_{core['a']}"}))["trace"]["view"]
+    assert a["title"] == "Setup" and a["channel"]["id"] == f"ch_{core['a']}"       # its channel's name
+    live = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"channel": f"ch_{core['a']}",
                                                                            "compact": "true"}))["trace"]["view"]
     assert live["compact"] is True and [s["kind"] for s in live["spans"]] == ["KIND_AGENT", "KIND_RUN"]
 
@@ -352,7 +357,7 @@ def test_a_running_run_is_live_and_its_spawner_is_above_it(core):
     sql(core, "UPDATE members SET kind = 'agent' WHERE handle = 'rose'")  # spawned by an agent in the trace
     run(core, rid=42, status="running")
     sql(core, "UPDATE agent_runs SET member_id = (SELECT id FROM members WHERE handle = 'rose') WHERE id = 42")
-    view = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    view = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"channel": f"ch_{core['a']}"}))["trace"]["view"]
     assert view["state"] == "STATE_LIVE"
     by = {s["id"]: s for s in view["spans"]}
     assert by["a:scene"]["parent"] == "a:rose" and "endMs" not in by["r:41"] and by["t:tu_1"]["state"] == "STATE_RUNNING"
@@ -361,10 +366,10 @@ def test_a_running_run_is_live_and_its_spawner_is_above_it(core):
 # ---------------------------------------------------------------- the traces list
 
 
-def test_the_traces_list_has_a_row_per_thread_with_its_totals(core):
+def test_the_traces_list_has_a_row_per_channel_with_its_totals(core):
     sent(core)
     got = ok(core["c"].get(f"{WS}/traces", headers=core["lee"], params={"days": 366}))["traces"]
-    rows = {int(r["thread"]["id"][4:]): r for r in got["items"]}
+    rows = {int(r["channel"]["id"][3:]): r for r in got["items"]}
     assert set(rows) == {core["a"], core["b"]}
     want = EXPECTED["waterfalls"]
     for n, key in ((core["a"], "900"), (core["b"], "901")):
@@ -374,7 +379,7 @@ def test_the_traces_list_has_a_row_per_thread_with_its_totals(core):
             "ms": want[key]["totals"]["ms"], "tokens": want[key]["totals"]["tokens"],
             "tokensCached": want[key]["totals"]["tokens_cached"], "llmCalls": want[key]["totals"]["llm_calls"],
             "toolCalls": want[key]["totals"]["tool_calls"], **({"errors": 1} if key == "900" else {})}
-    assert rows[core["a"]]["title"] == "Setup"
+    assert rows[core["a"]]["title"] == "Setup"                                       # its channel's name
     assert sql(core, "SELECT run_id FROM run_summaries") == [{"run_id": RUN}]      # a finished run, summed up once
     again = ok(core["c"].get(f"{WS}/traces", headers=core["lee"], params={"days": 366}))["traces"]
     assert again == got
@@ -393,7 +398,7 @@ def test_search_finds_a_word_from_a_tool_result(core):
     assert len(got) == 1
     hit = got[0]
     assert hit["kind"] == "KIND_TOOL_RESULT" and hit["run"]["id"] == f"run_{RUN}"
-    assert hit["thread"]["id"] == f"thr_{core['a']}" and "zanzibar" in hit["snippet"]
+    assert hit["channel"]["id"] == f"ch_{core['a']}" and "zanzibar" in hit["snippet"]
     assert hits(core, "zanzibar from:@scene", "rose")
     assert hits(core, "zanzibar is:tool_call") == []
     assert hits(core, "zanzibar", "lee") == []                  # not their agent's: its words aren't theirs
@@ -460,7 +465,7 @@ def test_agents_have_the_reading_calls_as_tools_and_not_the_nodes(core):
     assert not {"append_run_events", "attach_run_log"} & names
     text, failed = call(core["c"], core["scene"], "search_traces", query="zanzibar")
     assert not failed and "zanzibar" in text and f"run_{RUN}" in text, text
-    text, failed = call(core["c"], core["scene"], "get_trace", thread=core["a"], compact=True)
+    text, failed = call(core["c"], core["scene"], "get_trace", channel=f"ch_{core['a']}", compact=True)
     assert not failed and "r:41" in text, text
 
 
@@ -563,20 +568,20 @@ def test_the_workspaces_james_owns_keep_everything_when_the_setting_comes(core):
         core, "SELECT workspace_id, detail FROM audit WHERE action = 'workspace.update'")] == [(1, {"from": 90, "to": 0})]
 
 
-def test_deleting_a_thread_deletes_its_runs_records(core):
-    """Its runs' events, words, summaries and logs, their bytes too; a run of another thread that only named it keeps
-    its own (boardsmith, thread 23172 [23414])."""
-    sent(core)                                               # run 41 in A, whose tool call names B
+def test_deleting_a_post_deletes_the_records_of_the_runs_it_woke(core):
+    """Its runs' events, words, summaries and logs, their bytes too; a run another post woke that only named its
+    channel keeps its own (boardsmith, thread 23172 [23414]). Channels aren't deleted: they're archived."""
+    sent(core)                                               # run 41, woken by A's first post, its tool call names B
     sha = attach_log(core)
-    run(core, rid=43, thread=core["b"])
-    append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "quokka in thread B"},
+    run(core, rid=43, channel=core["b"])                     # woken by B's first post
+    append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "quokka in channel B"},
                   {"seq": 1, "kind": "KIND_TOOL_RESULT", "call": "tu_9", "text": "a quokka result"}], "run_43")
     ok(core["c"].get(f"{WS}/traces", headers=core["james"], params={"days": 366}))      # summaries kept
-    assert core["c"].delete(f"{WS}/posts/post_{core['b']}", headers=core["james"]).status_code in (200, 204)
+    assert core["c"].delete(f"{WS}/posts/post_{core['b_post']}", headers=core["james"]).status_code in (200, 204)
     assert listed(core, "run_43") == [] and not hits(core, "quokka")
     assert len(listed(core)) == len(events_of({})) and hits(core, "zanzibar")             # A's run named B: kept
     assert sql(core, "SELECT run_id FROM run_summaries") == [{"run_id": RUN}]
-    assert core["c"].delete(f"{WS}/posts/post_{core['a']}", headers=core["james"]).status_code in (200, 204)
+    assert core["c"].delete(f"{WS}/posts/post_{core['a_post']}", headers=core["james"]).status_code in (200, 204)
     assert sql(core, "SELECT count(*) AS n FROM run_events") == [{"n": 0}] and not hits(core, "zanzibar")
     assert sql(core, "SELECT count(*) AS n FROM words_docs WHERE kind = 'trace'") == [{"n": 0}]
     assert sql(core, "SELECT count(*) AS n FROM run_summaries") == [{"n": 0}]
@@ -587,7 +592,7 @@ def test_deleting_a_thread_deletes_its_runs_records(core):
     assert queued > 0                                                                       # the service told
 
 
-def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
+def test_a_mixed_channel_shows_your_agents_words_and_anothers_shape(core):
     """Every span of a run whose words you can't read is withheld, its agent's and its sub-agents' included; your own
     agent's keep theirs (boardsmith, thread 23172 [23547])."""
     sent(core)                                                   # @scene's run: rose's agent, with a sub-agent
@@ -602,7 +607,7 @@ def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
                    "parentCall": "k_1", "text": json.dumps({"file_path": "/kip/secret.md"})},
                   {"seq": 3, "kind": "KIND_TOOL_RESULT", "call": "k_2", "parentCall": "k_1", "text": "kip's file"},
                   {"seq": 4, "kind": "KIND_TOOL_RESULT", "call": "k_1", "text": "done"}], "run_44")
-    view = ok(core["c"].get(f"{WS}/trace", headers=core["rose"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    view = ok(core["c"].get(f"{WS}/trace", headers=core["rose"], params={"channel": f"ch_{core['a']}"}))["trace"]["view"]
     by_agent: dict[str, list[dict]] = {}
     ids = {f"mem_{r['id']}": r["handle"] for r in sql(core, "SELECT id, handle FROM members")}
     for s in view["spans"]:
@@ -618,8 +623,8 @@ def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
 # ---------------------------------------------------------------- finished runs' turns, kept (boardsmith, [23578])
 
 
-def trace_of(core, who="james", thread="a") -> dict:
-    return ok(core["c"].get(f"{WS}/trace", headers=core[who], params={"thread": f"thr_{core[thread]}"}))["trace"]["view"]
+def trace_of(core, who="james", channel="a") -> dict:
+    return ok(core["c"].get(f"{WS}/trace", headers=core[who], params={"channel": f"ch_{core[channel]}"}))["trace"]["view"]
 
 
 def test_a_finished_runs_turns_are_kept_and_dropped_when_its_events_change(core):
@@ -655,9 +660,9 @@ def test_no_words_outlive_trace_days_in_the_kept_turns(core):
     assert not any("input" in s or "output" in s for s in view["spans"])     # read again: no words left to show
 
 
-def test_a_deleted_threads_runs_lose_their_kept_turns(core):
+def test_a_deleted_posts_runs_lose_their_kept_turns(core):
     sent(core)
     trace_of(core)
     assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 1}]
-    assert core["c"].delete(f"{WS}/posts/post_{core['a']}", headers=core["james"]).status_code in (200, 204)
+    assert core["c"].delete(f"{WS}/posts/post_{core['a_post']}", headers=core["james"]).status_code in (200, 204)
     assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 0}]

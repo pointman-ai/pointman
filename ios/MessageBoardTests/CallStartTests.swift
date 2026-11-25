@@ -18,6 +18,58 @@ final class CallStartTests: XCTestCase {
         CallStartAsks.shared.asked = nil
     }
 
+    /// VOICE-38: a call's sound that can't start with echo cancelling starts once more without it (Bluetooth earbuds as
+    /// both the microphone and the speaker: -10875 at the engine); any other failed step, or no microphone, ends it.
+    func testTheSoundStartsOnceMoreWithoutEchoCancellingWhenThatFailed() {
+        struct Failed: Error, Equatable { let code: Int }
+        /// one start: the steps `failing` names fail on the try with that echo cancelling; what was asked, in order
+        func start(mic: Bool = true, failing: [Bool: String]) -> (asked: [String], failure: (step: String, error: Error)?) {
+            var asked: [String] = []
+            let failure = CallSoundStart.tried(mic: mic, build: { echo, step in
+                asked.append("build echo \(echo)")
+                for s in [CallSoundStart.echoCancelling, "the speaker", "the microphone", CallSoundStart.engine] {
+                    step = s
+                    if failing[echo] == s { throw Failed(code: echo ? -10875 : -1) }
+                }
+            }, unbuild: { asked.append("unbuild") }, retrying: { step, error in asked.append("retrying after \(step) \((error as? Failed)?.code ?? 0)") })
+            return (asked, failure)
+        }
+
+        // it starts: one build, nothing else
+        var r = start(failing: [:])
+        XCTAssertEqual(r.asked, ["build echo true"])
+        XCTAssertNil(r.failure)
+
+        // the engine won't start with echo cancelling on (the earbuds): taken down, built again without it, and it starts
+        r = start(failing: [true: CallSoundStart.engine])
+        XCTAssertEqual(r.asked, ["build echo true", "retrying after the sound engine -10875", "unbuild", "build echo false"])
+        XCTAssertNil(r.failure)
+
+        // turning echo cancelling on fails: the same
+        r = start(failing: [true: CallSoundStart.echoCancelling])
+        XCTAssertEqual(r.asked, ["build echo true", "retrying after echo cancelling -10875", "unbuild", "build echo false"])
+        XCTAssertNil(r.failure)
+
+        // it fails without echo cancelling too: once more only, and the second failure is the one said
+        r = start(failing: [true: CallSoundStart.engine, false: CallSoundStart.engine])
+        XCTAssertEqual(r.asked, ["build echo true", "retrying after the sound engine -10875", "unbuild", "build echo false"])
+        XCTAssertEqual(r.failure?.step, CallSoundStart.engine)
+        XCTAssertEqual(r.failure?.error as? Failed, Failed(code: -1))
+
+        // the speaker or the microphone failing isn't echo cancelling's doing: not tried again
+        for step in ["the speaker", "the microphone"] {
+            r = start(failing: [true: step])
+            XCTAssertEqual(r.asked, ["build echo true"], step)
+            XCTAssertEqual(r.failure?.step, step)
+            XCTAssertEqual(r.failure?.error as? Failed, Failed(code: -10875))
+        }
+
+        // no microphone (refused): echo cancelling was never on, so a failed engine is said as it is
+        r = start(mic: false, failing: [true: CallSoundStart.engine])
+        XCTAssertEqual(r.asked, ["build echo true"])
+        XCTAssertEqual(r.failure?.step, CallSoundStart.engine)
+    }
+
     static func member(_ id: Int, _ handle: String, _ name: String, _ kind: String = "agent", session: Bool = false) -> Member {
         var m = Member(id: id, handle: handle, name: name, kind: kind, description: nil, lastSeen: nil, wake: nil)
         if session { m.session = MemberSession(status: "idle", open: true, cwd: "~/Documents", machine: "mac-m4", seen: nil, parent: "loupe") }

@@ -23,6 +23,8 @@ struct Member: Codable, Hashable, Identifiable {
     var registered: Bool? = nil
     /// The client extension this agent runs on, as linked members carry it.
     var client: String? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948): what a post writes after @ for them
+    var mention: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
@@ -306,6 +308,10 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     let lastInChannel: Double?
     let lastActive: Double?
     var session: MemberSession? = nil
+    /// their handle as shown, when they chose one (Atlas [Grokbot], MB-948)
+    var mention: String? = nil
+    /// what the picker types after @: the handle as shown, else the handle
+    var typed: String { mention ?? handle }
 
     var member: Member {
         Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,
@@ -469,8 +475,10 @@ struct SecretRequest: Codable, Hashable {
     let by: String
     let status: String
     var storedBy: String? = nil
+    /// the values it asked for by name (MB-926): the card's form starts with them as rows, and seals one record
+    var fields: [CredentialField]? = nil
 
-    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by" }
+    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by", fields }
 
     var isOpen: Bool { status == "open" }
 }
@@ -509,19 +517,24 @@ struct Decision: Codable, Hashable {
     let asker: String?
     let status: String               // open | answered | settled
     var answer: DecisionAnswer? = nil
+    /// an extension to add that a person signs in to, and the machine it goes on (EXT-173): picked 1, "Sign in to <it>"
+    var signIn: SignIn? = nil
+    struct SignIn: Codable, Hashable { let ext: String; let machine: String? }
 
     var isOpen: Bool { status == "open" }
     var isSettled: Bool { status == "settled" }
 
-    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer }
+    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer, signIn }
 
-    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil) {
+    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil,
+         signIn: SignIn? = nil) {
         self.options = options
         self.pick = pick
         self.for = people
         self.asker = asker
         self.status = status
         self.answer = answer
+        self.signIn = signIn
     }
 
     /// Never fails: every post carries `decision`, and one the app can't read mustn't stop its
@@ -534,6 +547,7 @@ struct Decision: Codable, Hashable {
         asker = try? c?.decodeIfPresent(String.self, forKey: .asker)
         status = (try? c?.decodeIfPresent(String.self, forKey: .status)) ?? "open"
         answer = try? c?.decodeIfPresent(DecisionAnswer.self, forKey: .answer)
+        signIn = try? c?.decodeIfPresent(SignIn.self, forKey: .signIn)
     }
 }
 

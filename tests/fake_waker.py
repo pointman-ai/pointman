@@ -118,7 +118,7 @@ class FakeNode:
         return r.json()
 
     def finish(self, run_id: int, status: str = "done", **fields) -> dict:
-        return self.run(run_id, status=status, **({"summary": "Replied in the thread.", "cost_usd": 0.02}
+        return self.run(run_id, status=status, **({"summary": "Replied in the channel.", "cost_usd": 0.02}
                                                   if status == "done" else {}) | fields)
 
     def queued(self) -> str:
@@ -154,12 +154,22 @@ def on_node(data, handle: str, machine: str = "studio", folder: str | None = Non
 
 def pending(data) -> dict[str, list[dict]]:
     """What's waiting to wake each agent on the wake list, as core's wakes read it (board.pending_wakes),
-    without the posts they only move past."""
+    without the posts they only move past, and up to one its router may still answer for (waking.held)."""
     conn = db.connect(data / "board.db")
     try:
-        return {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
+        return {h: ready(items) for h, items in board.pending_wakes(conn).items()}
     finally:
         conn.close()
+
+
+def ready(items: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for i in items:
+        if i.get("held"):
+            break
+        if not i.get("skip"):
+            out.append(i)
+    return out
 
 
 def open_run(data, handle: str, message_id: int, session_id: str | None = None,
@@ -170,7 +180,7 @@ def open_run(data, handle: str, message_id: int, session_id: str | None = None,
     try:
         with db.transaction(conn):
             m = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
-            trigger = conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?",
+            trigger = conn.execute("SELECT id, channel_id, in_thread FROM messages WHERE id = ?",
                                    (message_id,)).fetchone()
             return waking.create_run(conn, m[0], dict(trigger), session_id, taken_through)
     finally:
@@ -199,11 +209,38 @@ def general(http, headers):
     return next(c["id"] for c in http.get("/api/channels", headers=headers).json() if c.get("name") == "general")
 
 
-def post(http, headers, channel: int, body: str, thread_id: int | None = None) -> dict:
+def post(http, headers, channel: int, body: str, in_thread: int | None = None) -> dict:
+    """A post in a channel, or a reply in in_thread's thread there, as `mb post` sends it."""
     r = http.post(f"/api/channels/{channel}/messages", headers=headers,
-                  json={"body": body, **({"thread_id": thread_id} if thread_id else {})})
+                  json={"body": body, **({"in_thread": in_thread} if in_thread else {})})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def channel(data, name: str, by: str, body: str | None = None, workspace_id: int = 1) -> int:
+    """A new channel named `name`, made by @by (who's in it), with `body` as its first post if given, as CreateChannel
+    makes one: its id."""
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            who = board.member_by_handle(conn, by)["id"]
+            cid = board.create_channel(conn, workspace_id, name, who)
+            if body:
+                board.post(conn, cid, who, body)
+        return cid
+    finally:
+        conn.close()
+
+
+def posts_in(http, data, headers, channel: int) -> list[dict]:
+    """A channel's posts and its threads' replies, oldest first, each as GET /api/messages/{id} gives it."""
+    conn = db.connect(data / "board.db")
+    try:
+        ids = [r[0] for r in conn.execute("SELECT id FROM messages WHERE channel_id = ? AND deleted = 0 ORDER BY id",
+                                          (channel,))]
+    finally:
+        conn.close()
+    return [http.get(f"/api/messages/{i}", headers=headers).json() for i in ids]
 
 
 def kept(data, sql: str, *args):

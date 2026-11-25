@@ -42,7 +42,7 @@ def test_your_todos_through_the_typed_routes(env):  # noqa: F811
     c, james = env["client"], env["james"]
     a = create(c, james, "Write the contract")
     assert a["id"].startswith("todo_") and a["createdAt"].endswith("Z") and "doneAt" not in a
-    b = create(c, james, "Review the apps' half", link="messageboard://thread/7945?post=7958")
+    b = create(c, james, "Review the apps' half", link="pointman://channel/7945?post=7958")
     d = create(c, james, "Tell scene", after={"id": a["id"]})
     assert texts(todos(c, james)["open"]) == ["Write the contract", "Tell scene", "Review the apps' half"]
     # one list, the same ids
@@ -55,10 +55,11 @@ def test_your_todos_through_the_typed_routes(env):  # noqa: F811
     got = todos(c, james)
     assert texts(got["open"]) == ["Write the contract", "Tell scene"]
     assert texts(got["done"]) == ["Review the apps' half"]
-    assert got["done"][0]["link"] == "messageboard://thread/7945?post=7958"
+    assert got["done"][0]["link"] == "pointman://channel/7945?post=7958"
     # the fields given change, the rest stay; a link named in the mask and not given is cleared
     r = c.patch(path, headers=james, json={"changes": {"text": "Review both halves"}})
-    assert r.json()["todo"]["text"] == "Review both halves" and r.json()["todo"]["link"].startswith("messageboard:")
+    assert r.json()["todo"]["text"] == "Review both halves" and \
+        r.json()["todo"]["link"] == "pointman://channel/7945?post=7958"
     r = c.patch(path, headers=james, json={"updateMask": "link"})
     assert r.status_code == 200 and "link" not in r.json()["todo"], r.text
     r = c.patch(path, headers=james, json={"changes": {"link": "https://example.com/x"}, "done": False,
@@ -174,12 +175,12 @@ def test_today_through_the_typed_routes(env):  # noqa: F811
     assert nodes["chart"]["link"] == "messageboard://machines"
 
     [cards] = sections["needs_you"]
-    thread, post = s["thread"]["id"][4:], s["asked"]["id"][5:]
+    ch, post = s["channel"], s["asked"]["id"][5:]
     assert cards == {"name": "needs_you", "list": {"style": "STYLE_CARDS", "items": [{
         "id": s["asked"]["id"], "title": "Relight", "subtitle": "@james which model?", "who": {"id": scene["id"], "name": "scene"},
         "at": s["asked"]["created_at"].replace("+00:00", "Z"), "icon": "hand.point.up.left.fill", "tone": "TONE_BAD",
-        "badge": "Decision", "context": "#general", "note": "1. SDXL   2. FLUX",
-        "link": f"messageboard://thread/{thread}?post={post}",
+        "badge": "Decision", "note": "1. SDXL   2. FLUX",
+        "link": f"pointman://channel/{ch}?post={post}",
         "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}]}}
 
     [checklist] = sections["todos"]

@@ -25,16 +25,16 @@ class InboxItem(_message.Message):
         WHY_MENTION: _ClassVar[InboxItem.Why]
         WHY_DM: _ClassVar[InboxItem.Why]
         WHY_REPLY: _ClassVar[InboxItem.Why]
-        WHY_SIDE: _ClassVar[InboxItem.Why]
-        WHY_THREAD: _ClassVar[InboxItem.Why]
+        WHY_FOLLOW: _ClassVar[InboxItem.Why]
+        WHY_CHANNEL: _ClassVar[InboxItem.Why]
     WHY_UNSPECIFIED: InboxItem.Why
     WHY_JOB: InboxItem.Why
     WHY_NEEDS: InboxItem.Why
     WHY_MENTION: InboxItem.Why
     WHY_DM: InboxItem.Why
     WHY_REPLY: InboxItem.Why
-    WHY_SIDE: InboxItem.Why
-    WHY_THREAD: InboxItem.Why
+    WHY_FOLLOW: InboxItem.Why
+    WHY_CHANNEL: InboxItem.Why
     POST_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     UNREAD_FIELD_NUMBER: _ClassVar[int]
@@ -76,30 +76,30 @@ class AskedItem(_message.Message):
     def __init__(self, kind: _Optional[_Union[NeedsYouItem.Kind, str]] = ..., post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ...) -> None: ...
 
 class UnreadMention(_message.Message):
-    __slots__ = ("post", "thread", "side_of")
+    __slots__ = ("post", "channel", "in_thread")
     POST_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
-    SIDE_OF_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     post: _refs_pb2.PostRef
-    thread: _refs_pb2.ThreadRef
-    side_of: _refs_pb2.PostRef
-    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    in_thread: _refs_pb2.PostRef
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class ThreadReadState(_message.Message):
-    __slots__ = ("thread", "through")
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("post", "through")
+    POST_FIELD_NUMBER: _ClassVar[int]
     THROUGH_FIELD_NUMBER: _ClassVar[int]
-    thread: _refs_pb2.ThreadRef
+    post: _refs_pb2.PostRef
     through: _refs_pb2.PostRef
-    def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class ChannelReadState(_message.Message):
-    __slots__ = ("channel", "through")
+    __slots__ = ("channel", "read_through")
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    THROUGH_FIELD_NUMBER: _ClassVar[int]
+    READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
     channel: _refs_pb2.ChannelRef
-    through: _refs_pb2.ThreadRef
-    def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., through: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
+    read_through: _refs_pb2.PostRef
+    def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class InboxReadState(_message.Message):
     __slots__ = ("through", "unread")
@@ -110,7 +110,7 @@ class InboxReadState(_message.Message):
     def __init__(self, through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., unread: _Optional[int] = ...) -> None: ...
 
 class Follow(_message.Message):
-    __slots__ = ("post", "thread", "latest", "unread", "done", "reason", "followed_at")
+    __slots__ = ("post", "channel", "latest", "unread", "done", "reason", "followed_at")
     class Reason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         REASON_UNSPECIFIED: _ClassVar[Follow.Reason]
@@ -124,23 +124,23 @@ class Follow(_message.Message):
     REASON_MENTIONED: Follow.Reason
     REASON_MANUAL: Follow.Reason
     POST_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     LATEST_FIELD_NUMBER: _ClassVar[int]
     UNREAD_FIELD_NUMBER: _ClassVar[int]
     DONE_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     FOLLOWED_AT_FIELD_NUMBER: _ClassVar[int]
     post: _refs_pb2.PostRef
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     latest: _refs_pb2.PostRef
     unread: int
     done: bool
     reason: Follow.Reason
     followed_at: _timestamp_pb2.Timestamp
-    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., latest: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., unread: _Optional[int] = ..., done: _Optional[bool] = ..., reason: _Optional[_Union[Follow.Reason, str]] = ..., followed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., latest: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., unread: _Optional[int] = ..., done: _Optional[bool] = ..., reason: _Optional[_Union[Follow.Reason, str]] = ..., followed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class NeedRecord(_message.Message):
-    __slots__ = ("id", "state", "kind", "app", "title", "msg", "progress", "action", "version", "alert", "updated_at", "agent", "node", "thread", "post", "workflow")
+    __slots__ = ("id", "state", "kind", "app", "title", "msg", "progress", "action", "version", "alert", "updated_at", "agent", "node", "channel", "post", "workflow")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[NeedRecord.State]
@@ -200,7 +200,7 @@ class NeedRecord(_message.Message):
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     id: str
@@ -216,10 +216,10 @@ class NeedRecord(_message.Message):
     updated_at: _timestamp_pb2.Timestamp
     agent: _refs_pb2.MemberRef
     node: _refs_pb2.MachineRef
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     post: _refs_pb2.PostRef
     workflow: _refs_pb2.WorkflowRef
-    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., kind: _Optional[_Union[NeedRecord.Kind, str]] = ..., app: _Optional[str] = ..., title: _Optional[str] = ..., msg: _Optional[str] = ..., progress: _Optional[int] = ..., action: _Optional[_Union[NeedRecord.Action, _Mapping]] = ..., version: _Optional[int] = ..., alert: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., node: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., kind: _Optional[_Union[NeedRecord.Kind, str]] = ..., app: _Optional[str] = ..., title: _Optional[str] = ..., msg: _Optional[str] = ..., progress: _Optional[int] = ..., action: _Optional[_Union[NeedRecord.Action, _Mapping]] = ..., version: _Optional[int] = ..., alert: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., node: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., workflow: _Optional[_Union[_refs_pb2.WorkflowRef, _Mapping]] = ...) -> None: ...
 
 class NeedRecordSummary(_message.Message):
     __slots__ = ("id", "state", "title", "app", "dismissed")
@@ -236,7 +236,7 @@ class NeedRecordSummary(_message.Message):
     def __init__(self, id: _Optional[str] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., title: _Optional[str] = ..., app: _Optional[str] = ..., dismissed: _Optional[bool] = ...) -> None: ...
 
 class Engagement(_message.Message):
-    __slots__ = ("id", "thread", "task", "source", "query")
+    __slots__ = ("id", "channel", "task", "source", "query")
     class Source(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         SOURCE_UNSPECIFIED: _ClassVar[Engagement.Source]
@@ -254,13 +254,13 @@ class Engagement(_message.Message):
     SOURCE_LINK: Engagement.Source
     SOURCE_OTHER: Engagement.Source
     ID_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     QUERY_FIELD_NUMBER: _ClassVar[int]
     id: str
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     task: _refs_pb2.TaskRef
     source: Engagement.Source
     query: str
-    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., source: _Optional[_Union[Engagement.Source, str]] = ..., query: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., task: _Optional[_Union[_refs_pb2.TaskRef, _Mapping]] = ..., source: _Optional[_Union[Engagement.Source, str]] = ..., query: _Optional[str] = ...) -> None: ...

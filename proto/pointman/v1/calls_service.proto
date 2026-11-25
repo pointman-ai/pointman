@@ -15,8 +15,8 @@ import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
 
 service CallService {
-  // Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the
-  // machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second
+  // Start a call in a channel you can post in (an archived one refuses), with the agents to bring in. Its node is the
+  // machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a channel: a second
   // is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live
   // once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine
   // (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat
@@ -25,7 +25,7 @@ service CallService {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
   }
-  // Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave),
+  // Join a live call in a channel you can see (VOICE-15), else refused. Core keeps that you joined (until you leave),
   // and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says
   // the pane attached.
   rpc JoinCall(JoinCallRequest) returns (JoinCallResponse) {
@@ -43,7 +43,7 @@ service CallService {
   rpc InviteCall(InviteCallRequest) returns (InviteCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and
+  // Show something in a live call you're in, a person's or an agent's: posted in its channel with `call` set, and
   // shown under your face on every device in it (call.show). Only its members.
   rpc ShowCall(ShowCallRequest) returns (ShowCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -67,13 +67,13 @@ service CallService {
   rpc StopCallShare(StopCallShareRequest) returns (StopCallShareResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // One call, live or ended, in a thread you can see.
+  // One call, live or ended, in a channel you can see.
   rpc GetCall(GetCallRequest) returns (GetCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Calls in threads you can see, the newest first: a thread's, or the live ones.
+  // Calls in channels you can see, the newest first: a channel's, or the live ones.
   rpc ListCalls(ListCallsRequest) returns (ListCallsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
@@ -101,12 +101,14 @@ service CallService {
 
 message StartCallRequest {
   WorkspaceRef workspace = 1;
-  // The thread it's in.
-  ThreadRef thread = 2 [(buf.validate.field).required = true];
+  reserved 2;
+  reserved "thread";
   // The agents to bring in, from the start.
   repeated MemberRef agents = 3 [(buf.validate.field).repeated.max_items = 8];
   // The machine whose node hosts it, unless core's default.
   optional MachineRef machine = 4;
+  // The channel it's in.
+  ChannelRef channel = 5 [(buf.validate.field).required = true];
 }
 message StartCallResponse {
   Call call = 1;
@@ -148,7 +150,7 @@ message InviteCallRequest {
   WorkspaceRef workspace = 1;
   CallRef call = 2 [(buf.validate.field).required = true];
   repeated MemberRef agents = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
-  // Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread,
+  // Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's channel,
   // and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
   bool force = 4;
 }
@@ -162,11 +164,11 @@ message ShowCallRequest {
   CallRef call = 2 [(buf.validate.field).required = true];
   // What to show: a post's, a task's or a file's block, a chart, anything a post holds.
   repeated Block blocks = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
-  // Its words in the thread; core writes a line naming who showed it when there are none.
+  // Its words in the channel; core writes a line naming who showed it when there are none.
   optional string text = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN, (buf.validate.field).string.max_len = 4000];
 }
 message ShowCallResponse {
-  // The post it made in the call's thread, `call` set.
+  // The post it made in the call's channel, `call` set.
   Post post = 1;
   Linked linked = 2;
 }
@@ -217,11 +219,13 @@ message GetCallResponse {
 
 message ListCallsRequest {
   WorkspaceRef workspace = 1;
-  // Only this thread's.
-  optional ThreadRef thread = 2;
+  reserved 2;
+  reserved "thread";
   // Only live ones (true) or only ended ones (false); unset: both.
   optional bool live = 3;
   PageRequest page = 4;
+  // Only this channel's.
+  optional ChannelRef channel = 5;
 }
 message ListCallsResponse {
   repeated Call calls = 1;

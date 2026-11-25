@@ -232,12 +232,14 @@ message Note {
   optional google.protobuf.Struct sync_info = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// A post a file is on, with its thread.
+// A post a file is on, with its channel.
 message FilePost {
   option (google.api.resource) = {
     type: "pointman.ai/FilePost"
     pattern: "workspaces/{workspace}/files/{file}/posts/{post}"
   };
   Post post = 1;
-  ThreadSummary thread = 2;
+  reserved 2;
+  reserved "thread";
+  ChannelSummary channel = 3;
 }

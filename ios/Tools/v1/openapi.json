@@ -1505,6 +1505,22 @@
       "description": "the asker's recommendation, from 1",
       "format": "int32",
       "type": "integer"
+     },
+     "signIn": {
+      "$ref": "#/components/schemas/AskChoiceSignIn",
+      "description": "An extension an agent asked to add that a person signs in to (EXT-173): once its first option is picked, the card offers \"Sign in to <extension>\" there, which opens the same form as `/<extension> add` on that machine."
+     }
+    },
+    "type": "object"
+   },
+   "AskChoiceSignIn": {
+    "properties": {
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionRef"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineRef",
+      "description": "where the agent installs it"
      }
     },
     "type": "object"
@@ -1512,7 +1528,7 @@
    "AskMcpServerRequest": {
     "properties": {
      "server": {
-      "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\".",
+      "description": "The server: one of the workspace's by name, or \"claude.ai <a connector's name>\". Or an extension in the workspace's catalogue, by its id (find_extensions gives it): the card says \"Add <name>\", and once added you install it (install_extension); one that signs in is signed in by the person who added it.",
       "type": "string"
      },
      "thread": {
@@ -1627,6 +1643,13 @@
    "AskSecret": {
     "description": "A secret an agent needs; it never passes through the post.",
     "properties": {
+     "fields": {
+      "description": "The values it asked for by name (MB-926): the form's first rows.",
+      "items": {
+       "$ref": "#/components/schemas/SecretField"
+      },
+      "type": "array"
+     },
      "name": {
       "type": "string"
      },
@@ -1638,6 +1661,13 @@
    },
    "AskSecretRequest": {
     "properties": {
+     "fields": {
+      "description": "The values you need by name, for a login with several (MB-926): the card's form starts with these rows (the person may add more), and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{NAME: value},\"plain\":[…]}, for its extension: stored, it isn't shared with you. Names are unique, like URL, EMAIL, PASSWORD; at most 12.",
+      "items": {
+       "$ref": "#/components/schemas/SecretField"
+      },
+      "type": "array"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "What the vault calls it, like GRAFANA_API_KEY."
@@ -1862,6 +1892,10 @@
      },
      "member": {
       "$ref": "#/components/schemas/MemberRef"
+     },
+     "mention": {
+      "description": "What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).",
+      "type": "string"
      },
      "outOfUsage": {
       "description": "An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.",
@@ -4707,7 +4741,7 @@
       "description": "The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it."
      },
      "blocks": {
-      "description": "What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{\"text\": {\"markdown\": \"Release 18\", \"heading\": {\"level\": 2}}}`, a table `{\"chart\": {\"type\": \"TYPE_TABLE\", \"title\": \"Checks\", \"data\": {\"columns\": [\"Check\", \"Result\"], \"rows\": [[\"iOS\", \"pass\"]], \"row_ids\": [\"ios\"]}}}`, a stat `{\"chart\": {\"type\": \"TYPE_STAT\", \"title\": \"Tests\", \"data\": {\"columns\": [\"value\"], \"rows\": [[1584]]}, \"encoding\": {\"y\": {\"field\": \"value\"}}, \"tone\": \"TONE_GOOD\"}}`, a bar chart `{\"chart\": {\"type\": \"TYPE_BAR\", \"title\": \"Runs\", \"data\": {\"columns\": [\"day\", \"runs\"], \"rows\": [[\"Mon\", 12], [\"Tue\", 9]]}, \"encoding\": {\"x\": {\"field\": \"day\", \"type\": \"FIELD_TYPE_NOMINAL\"}, \"y\": {\"field\": \"runs\", \"type\": \"FIELD_TYPE_QUANTITATIVE\"}}, \"palette\": \"PALETTE_CATEGORICAL\"}}`, a list `{\"list\": {\"style\": \"STYLE_ROWS\", \"items\": [{\"id\": \"a\", \"title\": \"MB-12\", \"subtitle\": \"In review\"}]}}`, a diff `{\"code\": {\"diff\": {\"files\": [{\"path\": \"a.py\", \"status\": \"modified\", \"patch\": \"@@ -1 +1 @@\\n-a\\n+b\"}]}}}`. A decision that's a person's is an Ask block with a choice, `{\"ask\": {\"choice\": {\"options\": [\"A\", \"B\"], \"pick\": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.",
+      "description": "What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{\"text\": {\"markdown\": \"Release 18\", \"heading\": {\"level\": 2}}}`, a table `{\"chart\": {\"type\": \"TYPE_TABLE\", \"title\": \"Checks\", \"data\": {\"columns\": [\"Check\", \"Result\"], \"rows\": [[\"iOS\", \"pass\"]], \"row_ids\": [\"ios\"]}}}`, a stat `{\"chart\": {\"type\": \"TYPE_STAT\", \"title\": \"Tests\", \"data\": {\"columns\": [\"value\"], \"rows\": [[1584]]}, \"encoding\": {\"y\": {\"field\": \"value\"}}, \"tone\": \"TONE_GOOD\"}}`, a bar chart `{\"chart\": {\"type\": \"TYPE_BAR\", \"title\": \"Runs\", \"data\": {\"columns\": [\"day\", \"runs\"], \"rows\": [[\"Mon\", 12], [\"Tue\", 9]]}, \"encoding\": {\"x\": {\"field\": \"day\", \"type\": \"FIELD_TYPE_NOMINAL\"}, \"y\": {\"field\": \"runs\", \"type\": \"FIELD_TYPE_QUANTITATIVE\"}}, \"palette\": \"PALETTE_CATEGORICAL\"}}`, a list `{\"list\": {\"style\": \"STYLE_ROWS\", \"items\": [{\"id\": \"a\", \"title\": \"MB-12\", \"subtitle\": \"In review\"}]}}`, a diff `{\"code\": {\"diff\": {\"files\": [{\"path\": \"a.py\", \"status\": \"modified\", \"patch\": \"@@ -1 +1 @@\\n-a\\n+b\"}]}}}`. A decision that's a person's is an Ask block with a choice, `{\"ask\": {\"choice\": {\"options\": [\"A\", \"B\"], \"pick\": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://) or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.",
       "items": {
        "$ref": "#/components/schemas/Block"
       },
@@ -4953,6 +4987,10 @@
        "$ref": "#/components/schemas/MachineRef"
       },
       "type": "array"
+     },
+     "start": {
+      "description": "Where its sign-in starts (EXT-156): the https page the person typed in the form's Sign-in page row, which the extension opens.",
+      "type": "string"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceRef"
@@ -5297,6 +5335,10 @@
    },
    "CredentialCodeResult": {
     "properties": {
+     "note": {
+      "description": "The extension's line for the person about what it kept (EXT-156).",
+      "type": "string"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef"
      },
@@ -5324,6 +5366,10 @@
      },
      "signIn": {
       "$ref": "#/components/schemas/SignInRef"
+     },
+     "start": {
+      "description": "The https page it starts at, as the person typed it (EXT-156).",
+      "type": "string"
      }
     },
     "required": [
@@ -5337,6 +5383,10 @@
      "code": {
       "description": "A code to show while it waits.",
       "type": "string"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/SignInPane",
+      "description": "Sign in in this pane of the extension, in place of `url` (EXT-156): the apps open it beside the form."
      },
      "prompt": {
       "type": "string"
@@ -8189,6 +8239,73 @@
      }
     },
     "type": "object"
+   },
+   "FindExtensionsRequest": {
+    "properties": {
+     "need": {
+      "description": "What you need to do, in words: \"read Notion pages\", \"transcribe a video\".",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponse": {
+    "properties": {
+     "matches": {
+      "description": "Best first, at most 5; none when nothing fits.",
+      "items": {
+       "$ref": "#/components/schemas/FindExtensionsResponseMatch"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponseAuth": {
+    "description": "Known values: AUTH_UNSPECIFIED, AUTH_NONE, AUTH_KEY, AUTH_OAUTH",
+    "type": "string"
+   },
+   "FindExtensionsResponseMatch": {
+    "description": "One tool that could do it.",
+    "properties": {
+     "auth": {
+      "$ref": "#/components/schemas/FindExtensionsResponseAuth"
+     },
+     "name": {
+      "description": "What people call it: Linear, claude.ai Notion.",
+      "type": "string"
+     },
+     "next": {
+      "description": "The call that adds it, or how to use it when you have it.",
+      "type": "string"
+     },
+     "ref": {
+      "description": "What adds it: an extension's id, an MCP server's name, or \"claude.ai <a connector's name>\".",
+      "type": "string"
+     },
+     "source": {
+      "$ref": "#/components/schemas/FindExtensionsResponseSource"
+     },
+     "summary": {
+      "description": "What it does, in a line.",
+      "type": "string"
+     },
+     "trust": {
+      "$ref": "#/components/schemas/FindExtensionsResponseTrust"
+     }
+    },
+    "type": "object"
+   },
+   "FindExtensionsResponseSource": {
+    "description": "Known values: SOURCE_UNSPECIFIED, SOURCE_CONNECTED, SOURCE_CATALOGUE, SOURCE_WORKSPACE_MCP, SOURCE_CLAUDE_CONNECTOR, SOURCE_REGISTRY",
+    "type": "string"
+   },
+   "FindExtensionsResponseTrust": {
+    "description": "Known values: TRUST_UNSPECIFIED, TRUST_VERIFIED, TRUST_COMMUNITY, TRUST_UNKNOWN",
+    "type": "string"
    },
    "FinishSignInRequest": {
     "properties": {
@@ -12464,7 +12581,7 @@
       "type": "string"
      },
      "handle": {
-      "description": "Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it.",
+      "description": "Unique: 1 to 32 lowercase letters, digits, - or _, starting with a letter or digit. It changes at most once a day, and your old posts follow it. Given as shown (Atlas [Grokbot]: letters, digits, single spaces and - _ . [ ] ( )), it's your display name too, over its slug (atlas-grokbot).",
       "type": "string"
      },
      "id": {
@@ -12527,6 +12644,10 @@
       "$ref": "#/components/schemas/MachineRef",
       "description": "An agent's: the machine its node runs it on."
      },
+     "mention": {
+      "description": "What to type after @ for them, when it isn't their handle: the handle as shown they chose (Atlas [Grokbot]).",
+      "type": "string"
+     },
      "name": {
       "type": "string"
      },
@@ -12561,7 +12682,7 @@
       "type": "string"
      },
      "name": {
-      "description": "Its handle, with no @: scene.",
+      "description": "Its handle, with no @: scene, or as shown: Atlas [Grokbot].",
       "type": "string"
      }
     },
@@ -13361,6 +13482,13 @@
    "NodeCredential": {
     "description": "A form for one of an extension's accounts: what the apps draw its sheet from.",
     "properties": {
+     "fields": {
+      "description": "The values it asks for one by one, in place of one value (MB-912): sealed together as the item's record, {\"kind\":\"env\",\"vars\":{name: value}}.",
+      "items": {
+       "$ref": "#/components/schemas/NodeCredentialField"
+      },
+      "type": "array"
+     },
      "have": {
       "format": "int32",
       "type": "integer"
@@ -13375,6 +13503,10 @@
       "description": "How many machines need it, and how many have a seal of it.",
       "format": "int32",
       "type": "integer"
+     },
+     "open": {
+      "description": "An open form (MB-926): the person names each value, shown or hidden, and `fields` are only the rows it starts with (the required ones stay). Sealed as {\"kind\":\"env\",\"vars\":{name: value},\"plain\":[shown names]}.",
+      "type": "boolean"
      },
      "placeholder": {
       "type": "string"
@@ -13391,6 +13523,33 @@
       "type": "string"
      },
      "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "NodeCredentialField": {
+    "properties": {
+     "name": {
+      "description": "The variable it's kept as in the record: URL.",
+      "type": "string"
+     },
+     "optional": {
+      "description": "May be left empty, and an empty one isn't stored.",
+      "type": "boolean"
+     },
+     "placeholder": {
+      "type": "string"
+     },
+     "plain": {
+      "description": "Shown as it's typed (a URL, an email); hidden otherwise.",
+      "type": "boolean"
+     },
+     "title": {
+      "type": "string"
+     },
+     "value": {
+      "description": "The pattern the whole entry must match.",
       "type": "string"
      }
     },
@@ -14845,6 +15004,10 @@
      "call": {
       "$ref": "#/components/schemas/PaneCtlFrameOpenedCall",
       "description": "A call pane's sound, each way (docs/dev/call.md)."
+     },
+     "control": {
+      "description": "A video pane its extension lets people control (EXT-156): the apps offer Control from this.",
+      "type": "boolean"
      },
      "direct": {
       "$ref": "#/components/schemas/DirectPath",
@@ -18406,6 +18569,28 @@
     },
     "type": "object"
    },
+   "SecretField": {
+    "description": "One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a row, and the item is sealed as one record, {\"kind\":\"env\",\"vars\":{name: value},\"plain\":[shown names]}.",
+    "properties": {
+     "name": {
+      "description": "The variable it's kept as in the record: URL, EMAIL, PASSWORD.",
+      "type": "string"
+     },
+     "optional": {
+      "description": "May be left empty, and an empty one isn't stored.",
+      "type": "boolean"
+     },
+     "plain": {
+      "description": "Shown as it's typed (a URL, an email); hidden otherwise.",
+      "type": "boolean"
+     },
+     "title": {
+      "description": "What the form calls it: Sign-in page; unset: its name.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "SecretKind": {
     "description": "Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE",
     "type": "string"
@@ -19093,6 +19278,14 @@
       "$ref": "#/components/schemas/JobRef",
       "description": "The node's job that starts it."
      },
+     "note": {
+      "description": "Done: the extension's line about what it kept, to show with it (EXT-156: a session too big for the vault keeps only its site's cookies and storage).",
+      "type": "string"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/SignInPane",
+      "description": "Sign in in a pane, in place of `url` (EXT-156): open this pane of the extension, on the sign-in's machine, beside the form, with Control on; the person signs in there and taps Save, which sends the code \"save\"."
+     },
      "prompt": {
       "description": "What to tell the person about the code.",
       "type": "string"
@@ -19116,6 +19309,18 @@
      "waits": {
       "description": "Nothing is sent back: it finishes once the page says yes (EXT-69).",
       "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "SignInPane": {
+    "description": "Which of the extension's [[panes]] to open, and on what.",
+    "properties": {
+     "open": {
+      "type": "string"
+     },
+     "target": {
+      "type": "object"
      }
     },
     "type": "object"
@@ -30277,6 +30482,47 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/extensions:find": {
+   "post": {
+    "operationId": "findExtensions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FindExtensionsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FindExtensionsResponse"
+        }
+       }
+      },
+      "description": "FindExtensionsResponse"
+     }
+    },
+    "summary": "Find a tool for a need, in words (\"read my Notion pages\", \"send an invoice\"): what you have already, then the catalogue's extensions, the workspace's MCP servers and the person's claude.ai connectors, best first, at most 5. Each match says the call that adds it. Use it before you tell anyone a tool is missing, and never hand a person setup steps. Nothing fits? Search the web for the service's own MCP server and ask_mcp_server it by its https URL: an owner's card, since nobody has checked who runs it. Agents only.",
+    "tags": [
+     "ExtensionService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/files": {
    "get": {
     "operationId": "listFiles",
@@ -32985,7 +33231,7 @@
       "description": "AskMcpServerResponse"
      }
     },
-    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.",
+    "summary": "Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like \"claude.ai Google Drive\", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only. A catalogue extension that signs in (find_extensions says so) is asked for here too, as one \"Add\" card.",
     "tags": [
      "McpServerService"
     ]
@@ -37470,7 +37716,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
     "tags": [
      "SecretService"
     ]
@@ -37658,7 +37904,7 @@
       "description": "AskSecretResponse"
      }
     },
-    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.",
+    "summary": "Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. A login with several values: name them in `fields` (URL, EMAIL, PASSWORD), and the item is one record of them for an extension such as browser.<label>: it isn't shared with you, and you use it by its label (browser.run's login). Agents only.",
     "tags": [
      "SecretService"
     ]
