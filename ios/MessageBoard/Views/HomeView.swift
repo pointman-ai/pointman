@@ -119,7 +119,7 @@ private struct HomeSection: View {
         }
         if part.more > 0 || part.showingAll {
             Button { withAnimation(.snappy(duration: 0.2)) { toggleAll() } } label: {
-                Text(part.showingAll ? "Show less" : part.shown.isEmpty ? "Show all \(part.more)" : "Show \(part.more) more")
+                Text(part.showingAll ? "Show less" : "Show all \(part.shown.count + part.more)")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .padding(.leading, HomeRow.textInset)
@@ -127,7 +127,7 @@ private struct HomeSection: View {
             }
             .buttonStyle(.plain)
             .homeRow()
-            .accessibilityLabel(part.showingAll ? "Show less in \(part.title)" : "Show \(part.more) more in \(part.title), quiet for a week")
+            .accessibilityLabel(part.showingAll ? "Show less in \(part.title)" : "Show all \(part.shown.count + part.more) in \(part.title)")
         }
     }
 
@@ -182,7 +182,7 @@ private struct HomeHeader: View {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { home.change(.fold(group.id, !group.folded), model) }
                 } label: {
-                    HStack(spacing: Space.s) {
+                    HStack(spacing: Space.m) {
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(group.folded ? -90 : 0))
@@ -261,6 +261,7 @@ struct HomeRow: View {
                 Spacer(minLength: Space.s)
                 if !typeSize.isAccessibilitySize { ChannelBadge(channel: channel) }       // its @N opens the mentions (MB-610)
             }
+            .padding(.vertical, typeSize.isAccessibilitySize ? Space.xs : 0)
             .frame(minHeight: 44)
         }
         .homeRow(open: model.isOpen(.channel(channel.id)))
