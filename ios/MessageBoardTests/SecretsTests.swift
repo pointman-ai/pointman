@@ -896,6 +896,26 @@ final class FormFieldsTests: XCTestCase {
         XCTAssertEqual(rows.rows.map(\.name), [""], "one row to name")
     }
 
+    /// An Add card's "Sign in to Gmail" (EXT-181): the form that signs in, though its OAuth client's comes first; an
+    /// extension with none that does, its first.
+    @MainActor func testAnAddCardOpensTheFormThatSignsIn() {
+        let client = CredentialForm(id: "client", title: "Google OAuth client", item: "gmail.client")
+        let account = CredentialForm(id: "account", title: "Google account", item: "gmail.{label}", signIn: true)
+        func opens(_ forms: [CredentialForm]) -> String? {
+            let d = Decision(options: ["Add Gmail", "Not now"], pick: 1, for: [1], asker: "scene", status: "answered",
+                             answer: DecisionAnswer(memberId: 1, handle: nil, choice: 1, text: nil, at: nil, messageId: nil),
+                             signIn: .init(ext: "gmail", machine: nil))
+            let node = NodeInfo(node: "n1", machine: "mac-m4", via: "stream", online: true, extensions: [
+                NodeExtension(id: "github", credentials: [CredentialForm(id: "github", title: "GitHub", item: "github.{label}", signIn: true)]),
+                NodeExtension(id: "gmail", credentials: forms)])
+            return DecisionCard.signInForm(d, nodes: [node])?.form.id
+        }
+        XCTAssertEqual(opens([client, account]), "account")
+        XCTAssertEqual(opens([account, client]), "account")
+        XCTAssertEqual(opens([client]), "client")
+        XCTAssertNil(opens([]))
+    }
+
     /// An agent's ask with `fields` (MB-926 §3): the card's Add it opens the open form with those rows first, under the
     /// name asked for, and what's stored is the one record.
     func testAnAskWithFieldsOpensItsRows() throws {

@@ -97,7 +97,8 @@ struct DecisionCard: View {
     static func signInForm(_ d: Decision, nodes: [NodeInfo]?) -> ExtensionForm? {
         guard let s = d.signIn, d.status == "answered", d.answer?.choice == 1 else { return nil }
         let there = (nodes ?? []).filter { s.machine == nil || MachineNames.shared.key(stored: $0.machine) == s.machine }
-        return ExtensionForms.all(there).first { $0.ext == s.ext }
+        let forms = ExtensionForms.all(there).filter { $0.ext == s.ext }
+        return forms.first { $0.form.signIn == true } ?? forms.first     // not gmail's `client`, your own OAuth client (EXT-181)
     }
 
     /// An extension it added that a person signs in to (EXT-173): installing until its machine's node says what it needs,
