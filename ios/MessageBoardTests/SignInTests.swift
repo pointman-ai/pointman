@@ -508,7 +508,7 @@ final class SignInTests: XCTestCase {
         for bad in ["pointman://workspace", "pointman://workspace/", "pointman://workspace/ab", "pointman://workspace/2lab",
                     "pointman://workspace/lab-", "pointman://workspace/xn--lab", "pointman://workspace/la_b", "pointman://workspace/la%20b",
                     "pointman://workspace/" + String(repeating: "a", count: 31), "pointman://workspace/james/threads",
-                    "messageboard://workspace/james", "https://workspace/james", "pointman://thread/james"] {
+                    "messageboard://workspace/james", "https://workspace/james", "pointman://channel/james"] {
             XCTAssertNil(name(bad), bad)
         }
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://workspace/james")!), "not a board route: the two never clash")
@@ -726,7 +726,7 @@ final class SignInTests: XCTestCase {
 
     func testOnlyAuthKitsCallbackIsTaken() {
         let (browser, _) = browser()
-        for other in ["pointman://workspace/james", "pointman://thread/12", "pointman://auth/other?state=s", "pointman://pair?url=x&token=y",
+        for other in ["pointman://workspace/james", "pointman://channel/12", "pointman://auth/other?state=s", "pointman://pair?url=x&token=y",
                       "messageboard://auth/callback?state=s", "https://auth.pointman.ai/callback?state=s"] {
             XCTAssertFalse(browser.take(URL(string: other)!), other)
         }

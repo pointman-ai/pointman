@@ -14,9 +14,8 @@ final class RefPostsTests: XCTestCase {
     }
 
     private func mention(_ id: Int, channel: Int, oldChannel: Int = 3, of who: [String] = ["james"]) -> InboxItem {
-        let m = Message(id: id, oldChannelId: oldChannel, channelId: channel == id ? nil : channel, author: nil, body: "@james look",
-                        kind: "message", meta: [:], createdAt: 1, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil,
-                        attachments: [], attachmentCount: 0, reactions: [], mentions: who)
+        let m = Message(id: id, channelId: channel == id ? nil : channel, author: nil, body: "@james look",
+                        kind: "message", meta: [:], createdAt: 1, editedAt: nil, deleted: false,  attachments: [], attachmentCount: 0, reactions: [], mentions: who)
         return InboxItem(why: "mention", message: m, unread: false, channelId: channel)
     }
 
@@ -33,8 +32,8 @@ final class RefPostsTests: XCTestCase {
                      mention(140, channel: 100, of: ["loupe"])]
         let stops = MentionWalk.unseen(in: 3, channels: channels, inbox: inbox, me: "James")
         XCTAssertEqual(stops.map(\.post), [125, 130, 200])
-        XCTAssertEqual(stops.first?.url.absoluteString, "pointman://thread/100?post=125")
-        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://thread/200?post=200")
+        XCTAssertEqual(stops.first?.url.absoluteString, "pointman://channel/100?post=125")
+        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://channel/200?post=200")
     }
 
     /// as many as core counts, the newest of them; a channel whose mentions aren't in the inbox's page opens itself, at
@@ -44,7 +43,7 @@ final class RefPostsTests: XCTestCase {
         let stops = MentionWalk.unseen(in: 3, channels: channels, inbox: [mention(101, channel: 100), mention(120, channel: 100)],
                                        me: "james")
         XCTAssertEqual(stops.map(\.post), [120, nil])
-        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://thread/150")
+        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://channel/150")
     }
 
     /// the first click opens the oldest; each one after the next, the walk keeping those its open marked read; all
@@ -114,19 +113,19 @@ final class RefPostsTests: XCTestCase {
             "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 2, "last_read": 0, "mentions": 3, "title": "board-eng"]))]
 
         let first = await model.nextMention(in: 3)
-        XCTAssertEqual(first?.absoluteString, "pointman://thread/100?post=125")
+        XCTAssertEqual(first?.absoluteString, "pointman://channel/100?post=125")
         XCTAssertTrue(Set(asked.withLock { $0 }).isSuperset(of: ["GET \(Typed.path("/threads"))", "GET \(Typed.path("/inbox"))"]),
                       "\(asked.withLock { $0 })")
         read.withLock { $0 = true }               // opening it read channel 100 to its end: core counts only 200 now
         let second = await model.nextMention(in: 3)
-        XCTAssertEqual(second?.absoluteString, "pointman://thread/100?post=130", "the next, though core no longer counts it")
+        XCTAssertEqual(second?.absoluteString, "pointman://channel/100?post=130", "the next, though core no longer counts it")
         let third = await model.nextMention(in: 3)
-        XCTAssertEqual(third?.absoluteString, "pointman://thread/200?post=200")
+        XCTAssertEqual(third?.absoluteString, "pointman://channel/200?post=200")
         XCTAssertEqual(AppModel.route(for: try XCTUnwrap(second)), .channel(100, focus: 130))
         XCTAssertNil(model.notice)
         // a channel row's @N: the channel's own, from its own walk
         let inChannel = await model.nextMention(in: 3, channel: 200)
-        XCTAssertEqual(inChannel?.absoluteString, "pointman://thread/200?post=200")
+        XCTAssertEqual(inChannel?.absoluteString, "pointman://channel/200?post=200")
 
         model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 4, "name": "pm-cli", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pm-cli"]))]
@@ -146,23 +145,23 @@ final class RefPostsTests: XCTestCase {
                 return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/channels/ch_3/mentions") {           // core's list, one channel's with channel= as core does
-                let items: [[String: Any]] = [["post": Typed.id("post", 1601), "thread": Typed.id("thr", 160)],
-                                              ["post": Typed.id("post", 1700), "thread": Typed.id("thr", 170), "sideOf": Typed.id("post", 1650)]]
+                let items: [[String: Any]] = [["post": Typed.id("post", 1601), "channel": Typed.id("ch", 160)],
+                                              ["post": Typed.id("post", 1700), "channel": Typed.id("ch", 170), "sideOf": Typed.id("post", 1650)]]
                 return (200, Typed.json(["unreadMentions": items.filter {
-                    !path.contains("thread=thr_170") || ($0["thread"] as? [String: Any])?["id"] as? String == "thr_170"
+                    !path.contains("thread=ch_170") || ($0["thread"] as? [String: Any])?["id"] as? String == "ch_170"
                 }]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
         let first = await model.nextMention(in: 3), second = await model.nextMention(in: 3)
-        XCTAssertEqual(first?.absoluteString, "pointman://thread/160?post=1601")
-        XCTAssertEqual(second?.absoluteString, "pointman://thread/170?post=1700", "a side thread's post, which its link finds there")
+        XCTAssertEqual(first?.absoluteString, "pointman://channel/160?post=1601")
+        XCTAssertEqual(second?.absoluteString, "pointman://channel/170?post=1700", "a side thread's post, which its link finds there")
         let calls = asked.withLock { $0 }.filter { !$0.hasSuffix("/me") }
         XCTAssertTrue(calls.allSatisfy { $0.contains("/channels/ch_3/mentions") }, "\(calls)")
         let inChannel = await model.nextMention(in: 3, channel: 170)
-        XCTAssertEqual(inChannel?.absoluteString, "pointman://thread/170?post=1700")
-        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("thread=thr_170") })
+        XCTAssertEqual(inChannel?.absoluteString, "pointman://channel/170?post=1700")
+        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("thread=ch_170") })
         XCTAssertNil(model.notice)
     }
 
@@ -177,16 +176,16 @@ final class RefPostsTests: XCTestCase {
         // someone the app doesn't know (the @N badge, @here): bold words, as before
         XCTAssertEqual(MentionLinks.linkify("the sidebar's @N, cc @loupe", known: { $0 == "loupe" }),
                        "the sidebar's **@N**, cc [**@loupe**](pointman://member/loupe)")
-        XCTAssertEqual(MentionLinks.linkify("in [see @james's question](pointman://thread/40) and `@james` as typed", known: { _ in true }),
-                       "in [see **@james**'s question](pointman://thread/40) and `@james` as typed")
+        XCTAssertEqual(MentionLinks.linkify("in [see @james's question](pointman://channel/40) and `@james` as typed", known: { _ in true }),
+                       "in [see **@james**'s question](pointman://channel/40) and `@james` as typed")
         // a handle as shown its agent chose (MB-948): linked whole, in any case; a display name nobody chose stays words
         let shown = [(name: "Atlas [Grokbot]", handle: "atlas-grokbot")]
         XCTAssertEqual(MentionLinks.linkify("ask @atlas [grokbot] to check", known: { _ in true }, shown: shown),
                        #"ask [**@atlas \[grokbot\]**](pointman://member/atlas-grokbot) to check"#)
         XCTAssertEqual(MentionLinks.linkify("cc @James Briggs", known: { _ in true }, shown: shown),
                        "cc [**@James**](pointman://member/james) Briggs")
-        XCTAssertEqual(MentionLinks.linkify("[see @Atlas [Grokbot] here](pointman://thread/4)", known: { _ in true }, shown: shown),
-                       #"[see **@Atlas \[Grokbot\]** here](pointman://thread/4)"#, "inside a link: only bold")
+        XCTAssertEqual(MentionLinks.linkify("[see @Atlas [Grokbot] here](pointman://channel/4)", known: { _ in true }, shown: shown),
+                       #"[see **@Atlas \[Grokbot\]** here](pointman://channel/4)"#, "inside a link: only bold")
         let text = MessageText.attributed("@loupe the relay is up", me: "james", person: { $0 == "loupe" })
         let linked = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0.absoluteString) } }
         XCTAssertEqual(linked.first?.0, "@loupe")
@@ -259,8 +258,8 @@ final class RefPostsTests: XCTestCase {
     /// a search hit in a thread opens beside its channel at the post, not its channel's main stream
     func testASearchHitInASideChannelOpensThere() {
         func post(_ id: Int, thread: Int?) -> Message {
-            var m = Message(id: id, oldChannelId: 3, channelId: 649, author: nil, body: "relay", kind: "message", meta: [:], createdAt: 1,
-                            editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+            var m = Message(id: id, channelId: 649, author: nil, body: "relay", kind: "message", meta: [:], createdAt: 1,
+                            editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
                             reactions: [], mentions: [])
             m.inThread = thread
             return m
@@ -351,8 +350,8 @@ final class RefPostsTests: XCTestCase {
         model.members = [james, loupe, shipwright]
         Directory.shared.learn(members: model.members)
         func message(_ id: Int, by: Member, _ body: String, ago: Double) -> Message {
-            Message(id: id, oldChannelId: 3, channelId: 2141, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
-                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+            Message(id: id, channelId: 2141, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
+                    editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
                     reactions: [], mentions: [])
         }
         let ask = message(18722, by: loupe, "@james the sidebar's @N now opens your mentions: can you look before I ship it?", ago: 900)
@@ -464,8 +463,8 @@ final class PostLinkChipsTests: XCTestCase {
                        "the links after the tasks, in one row")
         let split = PostChips.split(PostChip.on(m, channelTask: nil), fitting: 2)
         XCTAssertEqual(split.more.map(\.id), ["link \(page)"], "past what the line holds, behind +N as a task would be")
-        var gone = Message(id: m.id, oldChannelId: m.oldChannelId, channelId: m.channelId, author: m.author, body: "", kind: m.kind, meta: [:],
-                       createdAt: m.createdAt, editedAt: nil, deleted: true, replyCount: 0, lastReplyAt: nil, attachments: [],
+        var gone = Message(id: m.id, channelId: m.channelId, author: m.author, body: "", kind: m.kind, meta: [:],
+                       createdAt: m.createdAt, editedAt: nil, deleted: true, attachments: [],
                        attachmentCount: 0, reactions: [], mentions: [])
         gone.links = m.links
         XCTAssertTrue(PostChip.on(gone, channelTask: nil).isEmpty, "none on a deleted post")
@@ -529,8 +528,8 @@ final class PostLinkChipsTests: XCTestCase {
         model.members = [james, bot, shipwright]
         Directory.shared.learn(members: model.members)
         func message(_ id: Int, by: Member, _ body: String, ago: Double) -> Message {
-            Message(id: id, oldChannelId: 3, channelId: 6914, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
-                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+            Message(id: id, channelId: 6914, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
+                    editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
                     reactions: [], mentions: [])
         }
         var comment = message(21200, by: bot, "James commented on **EXT-83 plan**: “Can a chip say the page's title?”", ago: 240)

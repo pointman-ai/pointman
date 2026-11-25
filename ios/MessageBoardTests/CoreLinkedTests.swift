@@ -1,43 +1,44 @@
 import XCTest
 @testable import MessageBoard
 
-/// What a real core links (convert.linked): only what an answer doesn't carry whole. GetThread's own channel and a
-/// page's own posts aren't in its Linked, so the apps take a post's channel from the thread they have, and a reply's
-/// quote from the post beside it. Found on a local core (TYPES-11): every channel opened empty there.
+/// What a real core links (convert.linked): only what an answer doesn't carry whole. GetChannel's own channel and a
+/// page's own posts aren't in its Linked, so a post's channel is its own ref, and a reply's quote is from the post
+/// beside it. Found on a local core (TYPES-11): every channel opened empty there.
 final class CoreLinkedTests: XCTestCase {
-    /// GetThread as core answers it: the thread whole, its channel and author in Linked, not the thread's summary.
+    /// GetChannel as core answers it: the channel whole, its maker in Linked, not the channel's summary.
     static let channel = #"""
-    {"thread": {"id": "thr_2", "channel": {"id": "ch_1"}, "title": "Code", "startedBy": {"id": "mem_1"},
-                "createdAt": "2026-10-24T11:47:23.756Z", "lastPostAt": "2026-10-24T11:48:00Z", "replies": 1},
-     "posts": [{"id": "post_2", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:47:23.756Z",
+    {"channel": {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Code", "createdBy": {"id": "mem_1"},
+                 "createdAt": "2026-10-24T11:47:23.756Z", "lastPostAt": "2026-10-24T11:48:00Z", "postCount": 2},
+     "posts": [{"id": "post_2", "channel": {"id": "ch_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:47:23.756Z",
                 "blocks": [{"text": {"markdown": "Three kinds:\n```python\nprint(1)\n```"}}]},
-               {"id": "post_3", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:48:00Z",
+               {"id": "post_3", "channel": {"id": "ch_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:48:00Z",
                 "replyTo": {"id": "post_2"}, "blocks": [{"text": {"markdown": "And a fourth"}}]}],
-     "linked": {"members": [{"id": "mem_1", "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}],
-                "channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "general"}]}}
+     "linked": {"members": [{"id": "mem_1", "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}]}}
     """#
 
     func testAChannelsPostsReadWithoutItsSummary() throws {
         let got = try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Data(Self.channel.utf8))
         let detail = try XCTUnwrap(V1Models.detail(got))
-        XCTAssertEqual(detail.posts.map(\.id), [2, 3], "both posts, in channel 1 as their thread is")
-        XCTAssertEqual(detail.posts.map(\.oldChannelId), [1, 1])
+        XCTAssertEqual(detail.posts.map(\.id), [2, 3], "both posts")
+        XCTAssertEqual(detail.posts.map(\.channelId), [2, 2], "each in its channel")
         XCTAssertEqual(detail.posts.first?.body, "Three kinds:\n```python\nprint(1)\n```")
         XCTAssertEqual(detail.posts.last?.replyQuote?.id, 2, "the quote from the post on the same page")
         XCTAssertEqual(detail.posts.last?.replyQuote?.handle, "james")
     }
 
-    /// Search as core answers it: its threads whole, so its posts take their channel from them.
-    func oldTestSearchsPostsTakeTheirThreadsChannel() throws {
+    /// Search as core answers it: its channels whole, each with its matching posts.
+    func testSearchsChannelsHaveTheirPosts() throws {
         let got = try BoardV1.decode(Components.Schemas.SearchPostsResponse.self, from: Data(#"""
-        {"posts": [{"id": "post_2", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"},
+        {"posts": [{"id": "post_2", "channel": {"id": "ch_2"}, "author": {"id": "mem_1"},
                     "createdAt": "2026-10-24T11:47:23.756Z", "blocks": [{"text": {"markdown": "the relay"}}]}],
-         "threads": [{"id": "thr_2", "channel": {"id": "ch_1"}, "title": "Code", "createdAt": "2026-10-24T11:47:23.756Z"}],
+         "channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Code", "createdAt": "2026-10-24T11:47:23.756Z"}],
          "linked": {"members": [{"id": "mem_1", "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}]}}
         """#.utf8))
         let found = V1Models.search(got)
         XCTAssertEqual(found.messages.map(\.id), [2])
         XCTAssertEqual(found.channels?.map(\.postIds), [[2]])
+        XCTAssertEqual(found.channels?.map(\.title), ["Code"])
+        XCTAssertEqual(found.channels?.map(\.kind), ["channel"])
     }
 
     /// A post's blocks as core sends them: each with core's own id and no name (names are a Today section's or a panel's).
@@ -45,15 +46,14 @@ final class CoreLinkedTests: XCTestCase {
     /// 1018 [21141], on patchbay's 6914 [21134]).
     func testAPostsBlocksAllDrawWithCoresIds() throws {
         let got = try BoardV1.decode(Components.Schemas.GetChannelResponse.self, from: Data(#"""
-        {"thread": {"id": "thr_2", "channel": {"id": "ch_1"}, "title": "Code", "startedBy": {"id": "mem_1"},
-                    "createdAt": "2026-10-25T06:23:11Z", "lastPostAt": "2026-10-25T06:23:11Z"},
-         "posts": [{"id": "post_2", "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-25T06:23:11Z",
+        {"channel": {"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Code", "createdBy": {"id": "mem_1"},
+                     "createdAt": "2026-10-25T06:23:11Z", "lastPostAt": "2026-10-25T06:23:11Z"},
+         "posts": [{"id": "post_2", "channel": {"id": "ch_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-25T06:23:11Z",
                     "blocks": [{"id": "block_1", "text": {"markdown": "Yes, both are possible."}},
                                {"id": "block_2", "chart": {"type": "TYPE_TABLE", "title": "The plan",
                                  "data": {"columns": ["Part", "What changes"], "rows": [["Core", "extension members"]], "rowIds": ["core"]}}},
                                {"id": "block_3", "text": {"markdown": "One question before I start."}}]}],
-         "linked": {"members": [{"id": "mem_1", "kind": "KIND_AGENT", "handle": "patchbay", "name": "Patchbay"}],
-                    "channels": [{"id": "ch_1", "kind": "KIND_CHANNEL", "name": "extensions"}]}}
+         "linked": {"members": [{"id": "mem_1", "kind": "KIND_AGENT", "handle": "patchbay", "name": "Patchbay"}]}}
         """#.utf8))
         let post = try XCTUnwrap(V1Models.detail(got)?.posts.first)
         XCTAssertEqual(post.body, "Yes, both are possible.")

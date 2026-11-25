@@ -136,9 +136,9 @@ final class ChannelArchiveTests: XCTestCase {
 
         try await until("core's answer") { !model.archives.isGoing(1018) }
         let posts = core.sent.filter { $0.method == "POST" }
-        XCTAssertEqual(posts.map(\.path), [Typed.path("/threads/thr_1018:archive")])
+        XCTAssertEqual(posts.map(\.path), [Typed.path("/channels/ch_1018:archive")])
         XCTAssertEqual(try JSONSerialization.jsonObject(with: posts[0].body) as? [String: [String: String]],
-                       ["thread": ["id": "thr_1018"]])
+                       ["channel": ["id": "ch_1018"]])
         XCTAssertEqual(model.shown(t).archived?.by?.handle, "james", "core's: archived by mem_1, James")
         XCTAssertEqual(model.shown(t).archived?.at, ISO8601DateFormatter().date(from: "2026-10-25T08:30:00Z")?.timeIntervalSince1970)
         XCTAssertNotNil(model.oldChannelRevs[3], "its list loads again")
@@ -154,7 +154,7 @@ final class ChannelArchiveTests: XCTestCase {
         model.archive(7001, oldChannel: 3, false)
         XCTAssertNil(model.shown(t).archived, "open at once")
         try await until("core's answer") { !model.archives.isGoing(7001) }
-        XCTAssertEqual(core.sent.filter { $0.method == "POST" }.map(\.path), [Typed.path("/threads/thr_7001:restore")])
+        XCTAssertEqual(core.sent.filter { $0.method == "POST" }.map(\.path), [Typed.path("/channels/ch_7001:restore")])
         XCTAssertNil(model.shown(t).archived)
         XCTAssertEqual(ChannelMenuRow(model.shown(t)).archived, false)
     }
@@ -353,7 +353,7 @@ final class ChannelArchiveRenderTests: XCTestCase {
             if path.hasSuffix("/me") { return (200, Typed.json(Typed.me(9))) }
             if path.contains("/threads?"), path.contains("archived=true") { return (200, Typed.json(["threads": archived, "linked": Typed.linked()])) }
             if path.contains("/threads?") { return (200, Typed.json(["threads": open, "linked": Typed.linked()])) }
-            if path.contains("/threads/thr_2141") {
+            if path.contains("/channels/ch_2141") {
                 return (200, Typed.json(["thread": archived[0], "posts": posts, "linked": Typed.linked()]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

@@ -74,12 +74,12 @@ final class LinkTests: XCTestCase {
     /// A todo's links read as a post's do (James, channel 649 [9103]): a channel's as its name and the post, a web
     /// page's as a link, and a tap on the text opens the todo's own link, else the first in its text.
     func testATodosLinksReadAsAPostsDo() {
-        let text = TodoText.attributed("reply to pointman://thread/7991?post=8894 and https://pointman.ai", model: nil)
+        let text = TodoText.attributed("reply to pointman://channel/7991?post=8894 and https://pointman.ai", model: nil)
         let plain = String(text.characters)
         XCTAssertEqual(plain, "reply to ↗ thread 7991\u{00A0}·\u{00A0}[8894] and https://pointman.ai", plain)
         XCTAssertEqual(text.runs.compactMap(\.link).map(\.absoluteString),
-                       ["pointman://thread/7991?post=8894", "https://pointman.ai"])
-        XCTAssertEqual(TodoText.link(nil, in: text)?.absoluteString, "pointman://thread/7991?post=8894")
+                       ["pointman://channel/7991?post=8894", "https://pointman.ai"])
+        XCTAssertEqual(TodoText.link(nil, in: text)?.absoluteString, "pointman://channel/7991?post=8894")
         XCTAssertEqual(TodoText.link("pointman://item/MB-12", in: text)?.absoluteString, "pointman://item/MB-12")
         XCTAssertNil(TodoText.link(nil, in: TodoText.attributed("buy milk", model: nil)))
     }
@@ -242,7 +242,7 @@ enum JumpBoard {
             let query = Dictionary((URLComponents(string: "https://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                                    uniquingKeysWith: { a, _ in a })
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/posts?"), query["thread"] == "thr_5000" {
+            if method == "GET", path.contains("/posts?"), query["thread"] == "ch_5000" {
                 if query["side_of"] == "post_5290" { return (200, Typed.json(["posts": [post(5290), post(5400)], "linked": linked])) }
                 guard let cursor = query["after"], cursor.hasPrefix("c"), let before = Int(cursor.dropFirst()) else {
                     return (200, Data("{}".utf8))
@@ -252,7 +252,7 @@ enum JumpBoard {
                 if from > 5000 { page["page"] = ["next": "c\(from)"] }
                 return (200, Typed.json(page))
             }
-            if method == "GET", path.contains("/threads/thr_5000") { return (200, Typed.json(head)) }
+            if method == "GET", path.contains("/channels/ch_5000") { return (200, Typed.json(head)) }
             if method == "GET", path.contains("/posts/post_5401") { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
             if method == "GET", let r = path.range(of: "/posts/post_"), let id = Int(path[r.upperBound...].prefix { $0.isNumber }) {
                 return (200, Typed.json(["post": post(id), "linked": linked]))   // GetPost: the post, its channel in Linked
@@ -318,14 +318,14 @@ final class TaskLinkTests: XCTestCase {
                                        projects: [Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
         let got = try BoardV1.decode(Components.Schemas.GetTaskResponse.self, from: Typed.json([
             "task": Typed.task(2, "Ship the Singapore relay", "Backlog", "backlog", ref: "PFE-1", rank: "r", revision: 2, work: [
-                "slug": "ship-the-singapore-relay", "doneWhen": ["pr.merged"], "thread": Typed.id("thr", 5), "ready": true,
+                "slug": "ship-the-singapore-relay", "doneWhen": ["pr.merged"], "channel": Typed.id("ch", 5), "ready": true,
                 "postCount": 1, "createdAt": "2026-10-19T15:26:11.009Z", "updatedAt": "2026-10-19T15:26:11.055Z"]),
             "linked": linked]))
         let item = try XCTUnwrap(got.task.flatMap { BoardV1.Item($0, linked: Linked(got.linked)) })
         XCTAssertEqual(item.ref, "PFE-1")
         XCTAssertEqual(item.postCount, 1, "its own thread's post isn't counted")
         XCTAssertEqual(item.projectKey, "PFE")
-        XCTAssertEqual(item.channelKey, "thr_5")
+        XCTAssertEqual(item.channelKey, "ch_5")
         XCTAssertEqual(item.doneWhen, ["pr.merged"])
         // its posts elsewhere: one, in Relays
         let relays = Typed.linked(members: [james], channels: [Typed.channelSummary(1, oldChannel: 2, title: "Relays")],
@@ -739,7 +739,7 @@ final class SearchTaskTests: XCTestCase {
         XCTAssertTrue(linked.hasPrefix("@james About [19:30](pointman://time?"), linked)
         let url = try XCTUnwrap(linked.firstMatch(of: /\((pointman:\/\/time\?[^)]+)\)/).flatMap { URL(string: String($0.1)) })
         XCTAssertEqual(LocalTimes.written(url), "Written as 11:30 UTC", "a tap says it as written")
-        XCTAssertNil(LocalTimes.written(try XCTUnwrap(URL(string: "pointman://thread/12"))))
+        XCTAssertNil(LocalTimes.written(try XCTUnwrap(URL(string: "pointman://channel/12"))))
 
         // each form a post writes one in
         XCTAssertEqual(plain("11:30:05 UTC"), "19:30:05")

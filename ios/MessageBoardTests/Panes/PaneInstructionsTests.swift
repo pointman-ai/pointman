@@ -17,7 +17,7 @@ final class PaneInstructionsTests: XCTestCase {
     /// an agent's
     static let json = #"""
     {"layout": {"version": 7, "windows": [{"tabs": [{"root": {"split": {"axis": "AXIS_H", "children": [
-      {"pane": {"kind": "thread", "thread": "thr_18010", "opened_by": "board",
+      {"pane": {"kind": "thread", "thread": "ch_18010", "opened_by": "board",
                 "instructions": "Check what's waiting to ship.\nShip what's green; ask me about anything red."}},
       {"split": {"axis": "AXIS_V", "children": [
         {"pane": {"kind": "project", "project": "FLOW", "opened_by": "board", "instructions": "Move FLOW-4 on when it's in."}},
@@ -25,7 +25,7 @@ final class PaneInstructionsTests: XCTestCase {
         {"pane": {"extension": "linear", "open": "board", "target": {}, "opened_by": "board", "instructions": "The sprint."}},
         {"pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/Documents"},
                   "opened_by": "loupe", "instructions": "Run the release script."}},
-        {"pane": {"kind": "thread", "thread": "thr_649"}}]}}]}}}]}]}}
+        {"pane": {"kind": "thread", "thread": "ch_649"}}]}}]}}}]}]}}
     """#
 
     private var defaults: UserDefaults!
@@ -91,7 +91,7 @@ final class PaneInstructionsTests: XCTestCase {
     }
 
     func testBlankIsNoneAndTooLongIsCut() {
-        var s = PaneLayout.Spec.channel("thr_1")
+        var s = PaneLayout.Spec.channel("ch_1")
         s.raw["instructions"] = .string("  \n\t ")
         XCTAssertNil(PaneInstructions(s), "nothing to read")
         s.raw["instructions"] = .number(3)
@@ -139,7 +139,7 @@ final class PaneInstructionsTests: XCTestCase {
         let back = panes(try saved(t))
         XCTAssertTrue(back.allSatisfy { $0["instructions"] == nil }, "the save leaves them out")
         XCTAssertEqual(back.map { $0["opened_by"] as? String }, ["board", "board", "board", "board", "loupe", nil], "who opened it stays")
-        XCTAssertEqual(back[0]["thread"] as? String, "thr_18010")
+        XCTAssertEqual(back[0]["thread"] as? String, "ch_18010")
         XCTAssertEqual(back[1]["project"] as? String, "FLOW")
         XCTAssertEqual(back[2]["url"] as? String, "https://example.com/release")
         XCTAssertEqual(back[3]["extension"] as? String, "linear")
@@ -243,7 +243,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(channel)) }
+            if method == "GET", path.contains("/channels/ch_649") { return (200, Typed.json(channel)) }
             if method == "GET", path.contains("/inbox") || path.contains("/follows") || path.contains("/needsYou") {
                 return (200, Data("{}".utf8))
             }
@@ -268,7 +268,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
         let kept = try XCTUnwrap(UserDefaults(suiteName: "instructions-render"))
         kept.removePersistentDomain(forName: "instructions-render")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
-        let spec = PaneLayout.Spec(["kind": .string("thread"), "thread": .string("thr_649"), "opened_by": .string("board"),
+        let spec = PaneLayout.Spec(["kind": .string("thread"), "thread": .string("ch_649"), "opened_by": .string("board"),
                                     "instructions": .string(words)])
         if UIDevice.current.userInterfaceIdiom == .pad {
             tiles.set(tiles.focused, content: PanelContent(kind: .inbox))

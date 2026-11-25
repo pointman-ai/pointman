@@ -40,15 +40,15 @@ final class RefRowsTests: XCTestCase {
         text[text.range(of: "that")!].link = Ref.item("MB-12")
         XCTAssertTrue(TodoText.links(in: text))
         XCTAssertFalse(TodoText.links(in: AttributedString("no links")))
-        let refs = TodoText.refs("pointman://thread/40", in: text)
-        XCTAssertEqual(refs.map(\.url), [URL(string: "pointman://thread/40")!, URL(string: "https://example.com/a")!, Ref.item("MB-12")])
+        let refs = TodoText.refs("pointman://channel/40", in: text)
+        XCTAssertEqual(refs.map(\.url), [URL(string: "pointman://channel/40")!, URL(string: "https://example.com/a")!, Ref.item("MB-12")])
         XCTAssertEqual(refs.first?.title, "its link")
         XCTAssertEqual(TodoText.refs(nil, in: text).count, 2)
     }
 
     func testAnAgentsArrivalLinksTheAgentWhoBroughtItAndTheMachine() {
         let e = TelemetryEvent(at: "2026-10-26T14:00:00Z", what: "spawned", agent: "refboard", by: "refconvo", how: "/spawn",
-                               machine: "mac-m4", channel: "thr_22629")
+                               machine: "mac-m4", channel: "ch_22629")
         let detail = links(AgentEventRow.linked(AgentEventRow.detail(e), e))
         XCTAssertEqual(detail["@refconvo"], Ref.member("refconvo"))
         XCTAssertEqual(detail["mac-m4"], Ref.machine("mac-m4"))
@@ -64,14 +64,14 @@ final class RefRowsTests: XCTestCase {
         XCTAssertTrue(NeedsRecordRow.refs(core).isEmpty, "nothing named: nothing offered")
     }
 
-    func oldTestAPinNamesItsAuthorThreadChannelAndLinks() {
-        let pin = PostPin(post: 5, channel: 40, oldChannel: 3, thread: false, pinnedAt: 0, author: "loupe", authorLabel: "@loupe",
-                          excerpt: "see https://example.com/a", channelTitle: "Refs", oldChannelName: "#board-eng", missing: false)
+    func testAPinNamesItsAuthorChannelAndLinks() {
+        let pin = PostPin(post: 5, channel: 40, withThread: false, pinnedAt: 0, author: "loupe", authorLabel: "@loupe",
+                          excerpt: "see https://example.com/a", channelTitle: "Refs", missing: false)
         let urls = pin.refs.map(\.url)
-        XCTAssertEqual(Array(urls.prefix(3)), [Ref.member("loupe"), Ref.channel(40), Ref.oldChannel(3)])
+        XCTAssertEqual(Array(urls.prefix(2)), [Ref.member("loupe"), Ref.channel(40)])
         XCTAssertTrue(urls.contains(URL(string: "https://example.com/a")!))
-        let gone = PostPin(post: 6, channel: 40, oldChannel: nil, thread: false, pinnedAt: 0, author: nil, authorLabel: "someone",
-                           excerpt: "see https://example.com/a", channelTitle: "Refs", oldChannelName: "", missing: true)
+        let gone = PostPin(post: 6, channel: 40, withThread: false, pinnedAt: 0, author: nil, authorLabel: "someone",
+                           excerpt: "see https://example.com/a", channelTitle: "Refs", missing: true)
         XCTAssertEqual(gone.refs.map(\.url), [Ref.channel(40)], "a deleted post's words aren't offered")
     }
 

@@ -188,7 +188,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertNotNil(Marketplace.Link(URL(string: "pointman://extensions/")!))
         for bad in ["pointman://extensions/pointman-ai", "pointman://extensions/a/b/c", "pointman://extensions/../cam",
                     "https://pointman.ai/extensions/pointman-ai/cam", "pointman://settings/extensions",
-                    "pointman://thread/40", "spacesheep://extensions/a/b"] {
+                    "pointman://channel/40", "spacesheep://extensions/a/b"] {
             XCTAssertNil(Marketplace.Link(URL(string: bad)!), bad)
         }
         // not a board route either, nor Settings' page of the same name

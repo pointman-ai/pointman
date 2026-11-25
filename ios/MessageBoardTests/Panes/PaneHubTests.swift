@@ -113,14 +113,14 @@ final class PaneHubTests: XCTestCase {
             asked.append(r)
             return PaneOpened(id: "pane_\(asked.count)", extension: r.ext, state: "opening", format: .blocks)
         })
-        hub.context(PaneContext(channel: "thr_4159"))
+        hub.context(PaneContext(channel: "ch_4159"))
         _ = try await hub.open(Self.request)
-        XCTAssertEqual(asked.first?.context.channel, "thr_4159")
+        XCTAssertEqual(asked.first?.context.channel, "ch_4159")
         sockets[0].push(PaneFrames.opened("pane_1", "blocks"))
         try await Task.sleep(for: .milliseconds(50))
-        hub.context(PaneContext(channel: "thr_5179"))
+        hub.context(PaneContext(channel: "ch_5179"))
         let sent = sockets[0].sent.last { $0.paneCtl?.context != nil }
-        XCTAssertEqual(sent?.paneCtl?.context?.context?.channel?.id, "thr_5179")
+        XCTAssertEqual(sent?.paneCtl?.context?.context?.channel?.id, "ch_5179")
     }
 
     func testAFrameBeforeTheOpensAnswerWaitsForIt() async throws {
@@ -258,9 +258,9 @@ final class PaneHubTests: XCTestCase {
     /// What the person is looking at, as CreatePane and the stream's `context` carry it: ids as messages, the agent
     /// and the item by name, nothing for what isn't in front.
     func testTheContextAsCoreTakesIt() throws {
-        let c = PaneContext(channel: "thr_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
+        let c = PaneContext(channel: "ch_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
         let json = try JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(c.typed)) as? NSDictionary
-        XCTAssertEqual(json, ["thread": ["id": "thr_4159"], "item": ["name": "MB-321"], "agent": ["name": "scene"], "post": ["id": "post_7"],
+        XCTAssertEqual(json, ["channel": ["id": "ch_4159"], "item": ["name": "MB-321"], "agent": ["name": "scene"], "post": ["id": "post_7"],
                               "file": ["id": "file_3"]] as NSDictionary)
         XCTAssertEqual(try BoardV1.protoEncoder.encode(PaneContext(item: "MB-321").typed), Data(#"{"item":{"name":"MB-321"}}"#.utf8))
     }

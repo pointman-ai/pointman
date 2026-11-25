@@ -167,8 +167,8 @@ final class StatusPillTests: XCTestCase {
         model.members = try [james] + handles.enumerated().map { try member($0.offset + 2, $0.element) }
         Directory.shared.learn(members: model.members)
         func message(_ id: Int, by: Member, _ body: String, ago: Double) -> Message {
-            Message(id: id, oldChannelId: 3, channelId: 649, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
-                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+            Message(id: id, channelId: 649, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
+                    editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
                     reactions: [], mentions: [])
         }
         let loupe = try XCTUnwrap(model.members.first { $0.handle == "loupe" })

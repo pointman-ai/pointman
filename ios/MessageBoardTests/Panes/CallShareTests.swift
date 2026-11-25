@@ -324,7 +324,7 @@ final class CallShareTests: XCTestCase {
         XCTAssertNil(CallShare(json: ["id": "share_4", "no": 0, "kind": "KIND_SCREEN"]), "no 0")
         XCTAssertNil(CallShare(json: ["id": "share_4", "no": 1, "kind": "KIND_HOLOGRAM"]))
         XCTAssertEqual(CallShare.protoKind(.pane), "KIND_PANE")
-        let call = try XCTUnwrap(CallState(json: ["id": "call_1", "thread": ["id": "thr_40"], "machine": ["name": "mac-m4"],
+        let call = try XCTUnwrap(CallState(json: ["id": "call_1", "channel": ["id": "ch_40"], "machine": ["name": "mac-m4"],
                                                   "state": "STATE_LIVE", "shares": [["id": "share_4", "no": 3, "kind": "KIND_CAMERA",
                                                                                      "title": "Camera", "endedAt": "2026-10-26T14:01:00Z"]]]))
         XCTAssertEqual(call.shares?.map(\.id), ["share_4"])

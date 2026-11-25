@@ -69,7 +69,7 @@ final class PaneMemoryTests: XCTestCase {
 
     func testAViewIsTheSameWhateverThePersonLooksAt() {
         var looking = Self.accounts
-        looking.context = PaneContext(channel: "thr_6216")
+        looking.context = PaneContext(channel: "ch_6216")
         XCTAssertEqual(PaneMemory.key(looking), PaneMemory.key(Self.accounts))
         var elsewhere = Self.accounts
         elsewhere.machine = "nixos"
