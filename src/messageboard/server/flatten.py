@@ -22,7 +22,8 @@ import time
 
 log = logging.getLogger("messageboard.flatten")
 
-DAYS = 14                    # a person is in a channel they posted in or read in this long (Questions 1, loupe [33099])
+DAYS = 7                     # a person is in a channel they posted in or read in this long (Questions 1, loupe
+                             # [33099]; 7, not 14: James's sidebar came to 85 channels in the rehearsal, loupe [77212])
 NAME_MAX = 200               # a channel's name, at most (conversations.proto: Channel.name)
 SUFFIX = " · "               # a repeated name gets its old channel's name after this: "Planning · board-eng"
 

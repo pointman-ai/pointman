@@ -186,7 +186,7 @@ def test_posts_keep_their_order_and_side_threads_become_threads(moved):
 def test_members_are_seeded_and_keep_what_they_read(moved):
     c, _ = moved
     got = set(rows(c, "SELECT channel_id, member_id, last_read FROM channel_members WHERE left_at IS NULL"))
-    # James posted in 100 within 14 days and read it; Ana visited it; bot and gone (agents, gone despawned: a /spawn
+    # James posted in 100 within 7 days and read it; Ana visited it; bot and gone (agents, gone despawned: a /spawn
     # brings it back as it was, loupe [33412]) ever posted. 110 was posted in and read 30 days ago: nobody. Archived
     # channels (6, 120): nobody
     assert {(ch, m) for ch, m, _ in got if ch in (6, 100, 110, 120)} == {(100, 1), (100, 2), (100, 3), (100, 4)}

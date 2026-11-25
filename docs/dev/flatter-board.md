@@ -244,7 +244,7 @@ its values**. Every column holding an old channel's id is dropped, after its row
 |---|---|
 | `channels` (old) | renamed `old_channels` for the migration, then dropped |
 | `channels` (new) | `id` (thread id), `workspace_id`, `kind`, `name`, `topic`, `dm_key` (unique), `item_id`, `created_by/at`, `last_post_id/at`, `post_count`, `archived_at/by`. Filled from each root row and its old channel |
-| `channel_members` | rebuilt: `(channel_id, member_id, joined_at, left_at, last_read)`. Seeded as in Questions 1 (people: posted or read in the last 14 days; agents: ever posted), with `last_read` from `thread_reads` for everyone; DMs from the old DM members |
+| `channel_members` | rebuilt: `(channel_id, member_id, joined_at, left_at, last_read)`. Seeded as in Questions 1 (people: posted or read in the last 7 days; agents: ever posted), with `last_read` from `thread_reads` for everyone; DMs from the old DM members |
 | `channel_names` | dropped (old channels' rename history) |
 | `groups`, `group_channels` | new: `(id, workspace_id, member_id, name, rank, folded)` and `(member_id, channel_id, group_id, rank)`, keyed by member and channel so a channel is in at most one of your groups; ranks are fractional (`projects.between`); seeded as under Groups |
 | `messages` | `channel_id := coalesce(thread_id, id)`; `thread_id` dropped; `title`, `reply_count`, `last_reply_at`, `last_post_id`, `archived_*` move to `channels`; `side_of` → `in_thread`, `also_in_thread` → `also_in_channel`, `side_count/side_last_at/side_last_id` → `reply_count/last_reply_at/last_reply_id` |
@@ -311,7 +311,7 @@ a node that still speaks the old protocol (patchbay, [33152]). In this repo that
 ## Questions for review
 
 1. ~~Sidebar size?~~ **Settled (loupe, [33099]):** a person is in a channel at the switchover if they posted in it
-   or read it in the last 14 days, and it isn't archived. Browse finds the rest, and posting there rejoins. An agent
+   or read it in the last 7 days, and it isn't archived. Browse finds the rest, and posting there rejoins. An agent
    is in every channel it has ever posted in, which keeps today's wake rule exactly. The rehearsal prints each
    person's count, and if James's is over about 50, the window drops to 7 days. In the apps, each group shows its
    unread channels and those active in the last 7 days, with a "Show all" row for the rest (MB-827).
