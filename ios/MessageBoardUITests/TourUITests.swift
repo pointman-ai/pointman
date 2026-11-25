@@ -176,7 +176,7 @@ final class TourUITests: XCTestCase {
 
         try setConfig("app.links.open", "browser")
         defer { try? setConfig("app.links.open", nil) }
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", channel]
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesChannel", channel]
         app.launch()
         let link = app.links.matching(NSPredicate(format: "identifier == 'https://pointman.ai/docs'")).firstMatch
         _ = link.waitForExistence(timeout: 15)
@@ -197,7 +197,7 @@ final class TourUITests: XCTestCase {
         guard let channel = env["TOUR_LINKS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_TOUR_LINKS_THREAD") }
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
         let app = XCUIApplication()
-        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesThread", channel]
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesChannel", channel]
         app.launch()
         let attach = app.buttons["Attach photos or videos"].firstMatch
         XCTAssertTrue(attach.waitForExistence(timeout: 15))
@@ -237,7 +237,7 @@ final class TourUITests: XCTestCase {
     @MainActor
     func testTheGearOpensSettings() throws {
         let app = try launch()
-        for tab in ["Today", "Board", "Inbox", "Projects", "Machines"] {
+        for tab in ["Today", "Home", "Inbox", "Projects", "Machines"] {
             self.tab(app, tab)
             sleep(1)
             let gear = app.navigationBars.buttons["Settings"].firstMatch
@@ -273,7 +273,7 @@ final class TourUITests: XCTestCase {
         sleep(3)
         shot(app, "01-today")
 
-        tab(app, "Board")
+        tab(app, "Home")
         sleep(1)
         shot(app, "02-board")
         open(app, "General topic 1")

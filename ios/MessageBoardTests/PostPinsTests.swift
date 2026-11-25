@@ -147,7 +147,7 @@ final class PostPinsTests: XCTestCase {
         try await until("the pin") { core.acts.count == 1 }
         XCTAssertEqual(try body(core.acts.first), #"{"post":{"id":"post_30"},"withThread":true}"#)
         let place = await model.pinPlace(try XCTUnwrap(try Self.pins([Self.pin(30, thread: true)]).first))
-        XCTAssertEqual(place, PostJump(channel: 649, post: 30, root: 30))
+        XCTAssertEqual(place, PinPlace(channel: 649, post: 30, root: 30))
     }
 
     /// Undo: back as it was, and core told so after the pin, never before it.
@@ -274,8 +274,7 @@ final class PostPinsTests: XCTestCase {
         let gone = try XCTUnwrap(model.pins.list?.first)
         XCTAssertTrue(gone.missing)
         let place = await model.pinPlace(gone)
-        XCTAssertEqual(place?.channel, 649, "its channel")
-        XCTAssertNotEqual(place?.post, 649, "at no post: a channel's id isn't its first post's")
+        XCTAssertEqual(place, PinPlace(channel: 649), "its channel, at no post")
         model.unpin(gone)
         try await until("the unpin") { core.acts.count == 1 }
         XCTAssertEqual(model.pins.list, [])
@@ -343,7 +342,7 @@ final class PostPinsTests: XCTestCase {
         model.channelCache[649] = ChannelDetail(channel: model.channels[0], posts: [
             try post(19387, james, "can we add pinned messages and subthreads?", ago: 7200),
             try post(19393, loupe, "Pins are yours alone, like bookmarks: a post, or a thread's root with its thread.", ago: 3600, pinned: "post"),
-            try post(19404, loupe, "Pinned goes before Board in the sidebar, and it's a tab on the iPhone.", ago: 1800),
+            try post(19404, loupe, "Pinned goes before Home in the sidebar, and it's a tab on the iPhone.", ago: 1800),
             try post(19422, james, "Ship it on Friday.", ago: 60),
         ])
         let pins = try Self.pins([Self.pin(19422, at: "2026-10-24T06:58:00Z", text: "Ship it on Friday."),

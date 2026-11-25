@@ -135,6 +135,7 @@ final class LinkTests: XCTestCase {
             ("pointman://channel/2800", Route.channel(2800)),                               // thread/2800
             ("messageboard://channel/2800?post=33052", .channel(2800, focus: 33052)),       // thread/2800?post=33052
             ("pointman://channel/2800?thread=32206", .thread(2800, root: 32206)),           // thread/2800?post=32206&side=1
+            ("pointman://channel/2800?thread=32206&post=32233", .thread(2800, root: 32206, focus: 32233)),   // thread/2800?post=32233
             ("pointman://channel/30210?thread=31000", .thread(30210, root: 31000)),         // thread/31000, in a DM merged into 30210
             ("pointman://channel/30210?thread=30210", .thread(30210, root: 30210)),         // thread/30210, the DM's oldest
         ] {

@@ -101,7 +101,7 @@ final class TouchSidebarTests: XCTestCase {
     func testTheDefault() {
         check(nil, rows: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
               tabs: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
-              "nothing set: Today, Needs you, Extensions, Pinned, Workflows and the Board: six tabs, iOS's More holding the last two")
+              "nothing set: Today, Needs you, Extensions, Pinned, Workflows and Home: six tabs, iOS's More holding the last two")
         XCTAssertEqual(layout(nil).touchItems, SidebarLayout.defaultItems)
     }
 
@@ -314,7 +314,7 @@ final class TouchSidebarTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         for path: [Route] in [[], [.channel(9921)]] {
             let model = try proofModel(nil)
-            XCTAssertEqual(model.tabs.count, 6, "the default: six tabs, the Board sixth")
+            XCTAssertEqual(model.tabs.count, 6, "the default: six tabs, Home sixth")
             let tiles = try freshTiles()
             tiles.connect(model)
             model.tab = .board
@@ -324,7 +324,7 @@ final class TouchSidebarTests: XCTestCase {
             window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(2))
-            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "the Board's list" : "a channel in it")
+            XCTAssertEqual(Self.navigationBars(in: window), 1, path.isEmpty ? "Home's list" : "a channel in it")
             window.isHidden = true
         }
     }
@@ -341,7 +341,7 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertTrue(nav.showsList(.workflows, more: more), "under its list")
         nav.picked()
         nav.shown(.board, more: more)
-        XCTAssertFalse(nav.showsList(.board, more: more), "the Board picked in it")
+        XCTAssertFalse(nav.showsList(.board, more: more), "Home picked in it")
         nav.back(from: .board)
         XCTAssertTrue(nav.showsList(.board, more: more), "back to the list")
 
@@ -356,7 +356,7 @@ final class TouchSidebarTests: XCTestCase {
         nav.shown(.pinned, more: more)
         XCTAssertEqual(nav.tapped(from: .pinned, more: more), .board)
         nav.shown(.board, more: more)
-        XCTAssertFalse(nav.showsList(.board, more: more), "More left on the Board shows the Board")
+        XCTAssertFalse(nav.showsList(.board, more: more), "More left on Home shows Home")
 
         nav.back(from: .board)                                           // a link: a channel on the Board takes the list away
         nav.shown(.today, more: more)

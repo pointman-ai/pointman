@@ -414,7 +414,7 @@ final class PanesUITests: XCTestCase {
         try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2)]}}"#)
         let app = try launch()
         let pill = app.buttons["pane-chip-1"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 15), "the strip's pills, the Board's first")
+        XCTAssertTrue(pill.waitForExistence(timeout: 15), "the strip's pills, Home's first")
         shot(app, "iphone-1-today")
         pill.tap()
         XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 5))
@@ -476,7 +476,7 @@ final class PanesUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
         try setLayout(Self.channel1)
         let app = try launch()
-        let board = app.tabBars.buttons["Board"]
+        let board = app.tabBars.buttons["Home"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
         board.tap()
         let plus = app.buttons["board-add"]
@@ -506,7 +506,7 @@ final class PanesUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
         try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "channel", "channel": "ch_2"}}, {"pane": {"kind": "inbox"}}]}}"#)
         let app = try launch()
-        let board = app.tabBars.buttons["Board"]
+        let board = app.tabBars.buttons["Home"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
         board.tap()
         XCTAssertTrue(app.buttons["pane-chip-3"].waitForExistence(timeout: 15), "core's layout is in the strip")
@@ -557,14 +557,14 @@ final class PanesUITests: XCTestCase {
         shot(app, "cards-5-pill")
         board.tap()                                            // the tab you're on: back to its Board
         sleep(1)
-        XCTAssertNil(front(app, of: 3), "the tab goes back to the Board")
+        XCTAssertNil(front(app, of: 3), "the tab goes back to Home")
         app.buttons["pane-chip-2"].tap()
         sleep(1)
         XCTAssertEqual(front(app, of: 3), 2)
         app.tabBars.buttons["Inbox"].firstMatch.tap()          // another tab: its Board, at once
         sleep(1)
-        XCTAssertNil(front(app, of: 3), "another tab goes to the Board on that tab")
-        XCTAssertTrue(app.buttons["pane-chip-0"].label.contains("Inbox"), "the Board's pill says which tab")
+        XCTAssertNil(front(app, of: 3), "another tab goes to the tabs on that one")
+        XCTAssertTrue(app.buttons["pane-chip-0"].label.contains("Inbox"), "the tabs' pill says which")
         shot(app, "cards-6-inbox-tab")
     }
 
@@ -578,7 +578,7 @@ final class PanesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 15))
         sleep(1)
 
-        app.tabBars.buttons["Board"].firstMatch.tap()          // the tabs' own back swipe works under the cards
+        app.tabBars.buttons["Home"].firstMatch.tap()          // the tabs' own back swipe works under the cards
         // the channel's row, not a pane's chip whose channel's title has the word ("Pane 1: General topic 1")
         let row = app.buttons["channel-1"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))

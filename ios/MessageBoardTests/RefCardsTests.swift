@@ -45,6 +45,7 @@ final class RefCardsTests: XCTestCase {
             (Ref.channel(3), "pointman://channel/3", .channel(3)),
             (Ref.post(32233, channel: 2800), "pointman://channel/2800?post=32233", .channel(2800, focus: 32233)),
             (Ref.thread(32206, channel: 2800), "pointman://channel/2800?thread=32206", .thread(2800, root: 32206)),
+            (Ref.thread(32206, channel: 2800, post: 32233), "pointman://channel/2800?thread=32206&post=32233", .thread(2800, root: 32206, focus: 32233)),
         ]
         for (url, address, route) in cases {
             XCTAssertEqual(url.absoluteString, address)

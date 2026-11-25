@@ -193,11 +193,11 @@ final class MessageBoardUITests: XCTestCase {
         field.typeText(text)
     }
 
-    /// The Board: your channels.
-    private func openBoard(_ app: XCUIApplication) {
-        // the app opens on Today: the channels are the Board tab's (the iPad's sidebar has it as a row)
+    /// Home: your channels.
+    private func openHome(_ app: XCUIApplication) {
+        // the app opens on Today: the channels are Home's (the iPad's sidebar has it as a row)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            if app.tabBars.buttons["Board"].waitForExistence(timeout: 15) { app.tabBars.buttons["Board"].tap() }
+            if app.tabBars.buttons["Home"].waitForExistence(timeout: 15) { app.tabBars.buttons["Home"].tap() }
         } else {
             let row = app.descendants(matching: .any)["sidebar-board"].firstMatch
             if row.waitForExistence(timeout: 15) { row.tap() }
@@ -205,9 +205,9 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["browse-channels"].firstMatch.waitForExistence(timeout: 15), "your channels")
     }
 
-    /// Opens a channel of yours from the Board, by its name.
+    /// Opens a channel of yours from Home, by its name.
     private func openChannel(_ app: XCUIApplication, _ name: String) {
-        openBoard(app)
+        openHome(app)
         let row = app.staticTexts[name].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), name)
         row.tap()
@@ -274,7 +274,7 @@ final class MessageBoardUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
             sleep(2)
             shot(app, "palette-\(name)-today")
-            app.tabBars.buttons["Board"].tap()
+            app.tabBars.buttons["Home"].tap()
             sleep(2)
             shot(app, "palette-\(name)-board")
             let channel = app.staticTexts["UI/UX"].firstMatch
@@ -314,7 +314,7 @@ final class MessageBoardUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
             sleep(2)
             shot(app, "\(look)-today")
-            app.tabBars.buttons["Board"].tap()
+            app.tabBars.buttons["Home"].tap()
             sleep(2)
             shot(app, "\(look)-board")
             let channel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'channel-'")).firstMatch
@@ -572,7 +572,7 @@ final class MessageBoardUITests: XCTestCase {
     /// under the keyboard (channel 1018 [2216]). A 201-character title is one core refuses.
     func testNewChannelErrorShows() throws {
         let app = try launch()
-        openBoard(app)
+        openHome(app)
         let name = newChannelSheet(app)
         name.typeText(String(repeating: "long title ", count: 19))
         app.buttons["channel-create"].firstMatch.tap()
@@ -777,7 +777,7 @@ final class MessageBoardUITests: XCTestCase {
 
     func testMakeAChannelThenPost() throws {
         let app = try launch()
-        openBoard(app)
+        openHome(app)
         shot(app, "board")
         let field = newChannelSheet(app), title = "Channel \(stamp())"
         typeAfresh(field, title)
@@ -1001,7 +1001,7 @@ final class MessageBoardUITests: XCTestCase {
         guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
         // TEST_RUNNER_DAILIES_LIVE_EVENTS=0: without API v1's events, to compare (replies then wait for the reload)
         let app = try launch(env["DAILIES_LIVE_EVENTS"] == "0" ? ["-MBLiveEvents", "NO"] : [])
-        openBoard(app)
+        openHome(app)
         sleep(2)   // let the first long poll settle
         let title = "Live \(stamp())"
         let channel = try newChannel(title, "from another device")
@@ -1207,7 +1207,7 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Moved to'")).firstMatch
             .waitForExistence(timeout: 15))
         shot(app, "followed-move")
-        openBoard(app)
+        openHome(app)
     }
 
 
@@ -1393,7 +1393,7 @@ final class MessageBoardUITests: XCTestCase {
             app.navigationBars.buttons.element(boundBy: 0).tap()
             app.tabBars.buttons["Inbox"].tap()
             Thread.sleep(forTimeInterval: 2)
-            app.tabBars.buttons["Board"].tap()
+            app.tabBars.buttons["Home"].tap()
             Thread.sleep(forTimeInterval: 1)
         }
     }
@@ -1507,7 +1507,7 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(inbox.waitForExistence(timeout: 15), "the sidebar")
         Thread.sleep(forTimeInterval: 1)
         shot(app, "ipad-1-inbox")
-        openBoard(app)
+        openHome(app)
         let channel = app.staticTexts["UI/UX"]
         XCTAssertTrue(channel.waitForExistence(timeout: 10), "your channels, in the middle")
         channel.tap()
@@ -1541,7 +1541,7 @@ final class MessageBoardUITests: XCTestCase {
         app.launch()
         let any = app.descendants(matching: .any)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            for name in ["Today", "Needs you", "Extensions", "Board"] {
+            for name in ["Today", "Needs you", "Extensions", "Home"] {
                 let tab = app.tabBars.buttons[name]
                 XCTAssertTrue(tab.waitForExistence(timeout: 15), name)
                 tab.tap()
@@ -1555,7 +1555,7 @@ final class MessageBoardUITests: XCTestCase {
             for id in ["sidebar-today", "sidebar-needs-you", "sidebar-extensions"] {
                 XCTAssertTrue(any[id].waitForExistence(timeout: 15), id)
             }
-            XCTAssertTrue(any["sidebar-board"].exists, "the Board's row")
+            XCTAssertTrue(any["sidebar-board"].exists, "Home's row")
             XCTAssertFalse(any["sidebar-inbox"].exists)
             XCTAssertFalse(any["sidebar-machines"].exists)
             shot(app, "default-sidebar")
@@ -1889,7 +1889,7 @@ final class MessageBoardUITests: XCTestCase {
     /// and an owner's token (DAILIES_TOKEN).
     func testAgentSettingsOnItsProfile() throws {
         let app = try launch()
-        XCTAssertTrue(app.tabBars.buttons["Board"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
         app.open(URL(string: "messageboard://member/scene")!)
         let edit = app.buttons["Edit how it runs"]
         XCTAssertTrue(scroll(app, to: edit), "an owner can edit how it runs")

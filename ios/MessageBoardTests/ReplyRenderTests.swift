@@ -572,7 +572,7 @@ final class TaskRenderTests: XCTestCase {
         try await shoot("search-tasks", in: dir, wait: 3) {
             let model = try await self.model()
             model.columns = false
-            return AnyView(NavigationStack { BoardSearchView(query: .constant("PFE-12")).navigationTitle("Board") }
+            return AnyView(NavigationStack { BoardSearchView(query: .constant("PFE-12")).navigationTitle("Home") }
                 .environment(model).lookScheme())
         }
     }
