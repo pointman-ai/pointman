@@ -38,6 +38,7 @@ struct YouView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 44)
         .lookSky()
         .navigationTitle("You")
