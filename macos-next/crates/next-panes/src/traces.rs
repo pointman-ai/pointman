@@ -141,7 +141,7 @@ fn unix_ms() -> f64 {
 
 /// A compact trace's thread as a number (`ch_17979` or `17979`): ↩ or a click on it runs `/trace thread <n>` there.
 pub fn thread_number(w: &pb::WaterfallView) -> Option<i64> {
-    let t = w.thread.as_option()?.id.as_str();
+    let t = w.channel.as_option()?.id.as_str();
     t.strip_prefix("ch_").unwrap_or(t).parse().ok()
 }
 
@@ -222,7 +222,7 @@ pub fn trace_spec(ext: &str, thread: &str) -> Option<Map<String, Value>> {
     let mut s = Map::new();
     s.insert("extension".into(), json!(ext));
     s.insert("open".into(), json!("trace"));
-    s.insert("target".into(), json!({"thread": n}));
+    s.insert("target".into(), json!({"channel": n}));
     Some(s)
 }
 
@@ -466,11 +466,11 @@ impl PanesView {
         self.held_handle(&tiles::pane_key(p), &name, cx)
     }
 
-    /// A compact trace's ↩ or click (the Live pane): `/trace thread <n>`, run in that thread, whose answer opens the
+    /// A compact trace's ↩ or click (the Live pane): `/trace channel <n>`, run in that channel, whose answer opens the
     /// whole trace (PaneTraceView.openWhole).
     pub(crate) fn open_whole(&mut self, w: &pb::WaterfallView) {
         let Some(n) = thread_number(w) else { return };
-        let _ = self.board.borrow_mut().run_command("trace", &format!("thread {n}"), Some(&format!("ch_{n}")));
+        let _ = self.board.borrow_mut().run_command("trace", &format!("channel {n}"), Some(&format!("ch_{n}")));
     }
 }
 
