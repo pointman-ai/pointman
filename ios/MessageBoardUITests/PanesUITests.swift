@@ -1,8 +1,8 @@
 import XCTest
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342) in the real app, against a throwaway board
-/// whose layout the test sets: screenshots of each step, for review. The board needs channels thr_1 and
-/// thr_2 (any titles):
+/// whose layout the test sets: screenshots of each step, for review. The board needs channels ch_1 and
+/// ch_2 (any titles):
 ///   TEST_RUNNER_DAILIES_SERVER=http://127.0.0.1:8871 TEST_RUNNER_DAILIES_TOKEN=mb_… \
 ///   xcodebuild test … -only-testing:MessageBoardUITests/PanesUITests
 final class PanesUITests: XCTestCase {
@@ -84,8 +84,8 @@ final class PanesUITests: XCTestCase {
         return lit == 0 ? nil : lit
     }
 
-    private static let channel1 = #"{"pane": {"kind": "thread", "thread": "thr_1"}}"#
-    private static let channel2 = #"{"pane": {"kind": "thread", "thread": "thr_2"}}"#
+    private static let channel1 = #"{"pane": {"kind": "channel", "channel": "ch_1"}}"#
+    private static let channel2 = #"{"pane": {"kind": "channel", "channel": "ch_2"}}"#
     private static let terminal = #"{"pane": {"kind": "terminal", "opened_by": "cairn", "terminal": {"kind": "session", "handle": "cairn", "machine": "mac-m4"}}}"#
 
     /// At accessibility text sizes the iPad's sidebar steps aside while two tiles are open (four columns of
@@ -199,7 +199,7 @@ final class PanesUITests: XCTestCase {
     /// A tile's gestures (James, 12433 [12440]), side by side in landscape: a hold and a drag opens the ring and a tile of
     /// the kind let go on, beside the held one; a hold still is a post's own menu on a post and the tile's on blank
     /// space (Full Screen and back); a small pinch springs back and one past two thirds closes the tile; two fingers
-    /// together move a tile onto another. The board's thr_1 is "First channel", with a post "Hold me for my menu".
+    /// together move a tile onto another. The board's ch_1 is "First channel", with a post "Hold me for my menu".
     @MainActor
     func testIPadPaneGestures() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
@@ -273,12 +273,12 @@ final class PanesUITests: XCTestCase {
         shot(app, "gestures-6-pinched-closed")
 
         // two fingers together carry the first tile onto the second's right edge: they change places
-        XCTAssertTrue(any["tile-1"].staticTexts["First thread"].exists)
+        XCTAssertTrue(any["tile-1"].staticTexts["First channel"].exists)
         let one = any["tile-1"].firstMatch.frame, two = any["tile-2"].firstMatch.frame
         try twoFingerDrag(from: CGPoint(x: one.midX, y: one.midY), to: CGPoint(x: two.maxX - 40, y: two.midY))
         sleep(1)
         shot(app, "gestures-7-moved")
-        XCTAssertTrue(any["tile-2"].staticTexts["First thread"].exists, "the first tile is second now")
+        XCTAssertTrue(any["tile-2"].staticTexts["First channel"].exists, "the first tile is second now")
     }
 
     /// A tap inside a web page focuses its tile, so in hover mode its bar, with ✕, shows (loupe, 12433 [12535]): the page
@@ -290,11 +290,11 @@ final class PanesUITests: XCTestCase {
         try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}}"#)
         let app = try launch()
         let any = app.descendants(matching: .any)
-        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the thread and the page")
+        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the channel and the page")
         any["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         sleep(2)
-        XCTAssertFalse(any["tile-close-2"].exists, "the thread has the focus: no bar on the page")
-        shot(app, "page-1-thread-focused")
+        XCTAssertFalse(any["tile-close-2"].exists, "the channel has the focus: no bar on the page")
+        shot(app, "page-1-channel-focused")
         any["tile-2"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
         XCTAssertTrue(any["tile-close-2"].waitForExistence(timeout: 3), "a tap in the page: its tile's bar, with ✕")
         XCTAssertTrue(any["tile-2"].staticTexts["example.com"].exists, "the page's tile")
@@ -319,7 +319,7 @@ final class PanesUITests: XCTestCase {
         try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}}"#)
         let app = try launch()
         let any = app.descendants(matching: .any)
-        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the thread and the page")
+        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the channel and the page")
         any["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         sleep(3)
         XCTAssertFalse(any["tile-close-2"].exists, "the page hasn't the focus")
@@ -345,7 +345,7 @@ final class PanesUITests: XCTestCase {
         XCTAssertFalse(any["tile-close-2"].exists, "the first has the focus")
         let second = any["tile-2"].firstMatch
         let box = second.textViews.firstMatch.exists ? second.textViews.firstMatch : second.textFields.firstMatch
-        XCTAssertTrue(box.exists, "the second thread's reply box")
+        XCTAssertTrue(box.exists, "the second channel's reply box")
         box.tap()
         XCTAssertTrue(any["tile-close-2"].waitForExistence(timeout: 3), "a tap in its reply box focuses the tile")
     }
@@ -426,7 +426,7 @@ final class PanesUITests: XCTestCase {
         app.buttons["pane-chip-0"].tap()
         sleep(1)
 
-        // cairn opens its session beside thr_2 while you're on Today: it waits behind a dot on its pill
+        // cairn opens its session beside ch_2 while you're on Today: it waits behind a dot on its pill
         try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), \#(Self.channel2), \#(Self.terminal)]}}"#)
         let waiting = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "opened by @cairn")).firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 15), "the agent's pane waits behind a dot")
@@ -488,11 +488,11 @@ final class PanesUITests: XCTestCase {
         newPane.tap()
         let project = app.buttons["Project"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Thread"].exists, "no empty thread pane on the iPhone")
+        XCTAssertFalse(app.buttons["Channel"].exists, "no empty channel pane on the iPhone")
         shot(app, "new-pane-2-kinds")
         project.tap()
         XCTAssertTrue(app.descendants(matching: .any)["pane-stack"].waitForExistence(timeout: 5), "the stack comes up on it")
-        XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 5), "beside the thread pane")
+        XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 5), "beside the channel pane")
         sleep(2)
         shot(app, "new-pane-3-stack")
     }
@@ -500,11 +500,11 @@ final class PanesUITests: XCTestCase {
     /// The Board and the panes as cards (James, channel 7235 [7239]): a right-edge swipe from the tabs pulls
     /// the focused pane in, then the next; one that's let go early springs back; the last pane stretches;
     /// left-edge swipes go back to the first pane and the tabs; a flick goes on; a chip jumps. Paced for a
-    /// screen recording. The board needs channels thr_1 and thr_2.
+    /// screen recording. The board needs channels ch_1 and ch_2.
     @MainActor
     func testIPhoneCards() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "thread", "thread": "thr_2"}}, {"pane": {"kind": "inbox"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "channel", "channel": "ch_2"}}, {"pane": {"kind": "inbox"}}]}}"#)
         let app = try launch()
         let board = app.tabBars.buttons["Board"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
@@ -573,16 +573,16 @@ final class PanesUITests: XCTestCase {
     @MainActor
     func testIPhoneCardsLeaveSwipesAndBackToPanes() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "thread", "thread": "thr_2"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [\#(Self.channel1), {"pane": {"kind": "channel", "channel": "ch_2"}}]}}"#)
         let app = try launch()
         XCTAssertTrue(app.buttons["pane-chip-2"].waitForExistence(timeout: 15))
         sleep(1)
 
         app.tabBars.buttons["Board"].firstMatch.tap()          // the tabs' own back swipe works under the cards
-        // the channel's row, not a pane's chip whose thread's title has the word ("Pane 1: general topic 1")
-        let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "general")).firstMatch
-        XCTAssertTrue(general.waitForExistence(timeout: 5))
-        general.tap()
+        // the channel's row, not a pane's chip whose channel's title has the word ("Pane 1: General topic 1")
+        let row = app.buttons["channel-1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
         sleep(2)
         XCTAssertFalse(app.staticTexts["Channels"].exists, "the channel is pushed")
         edgeSwipe(app, fromRight: false, 0.6)
@@ -603,7 +603,7 @@ final class PanesUITests: XCTestCase {
         XCTAssertEqual(front(app, of: 2), 1, "either way")
 
         let post = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "A first post")).firstMatch
-        XCTAssertTrue(post.waitForExistence(timeout: 10), "the thread's post")
+        XCTAssertTrue(post.waitForExistence(timeout: 10), "the channel's post")
         let author = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "James Briggs")).firstMatch
         XCTAssertTrue(author.waitForExistence(timeout: 5))
         author.tap()                                           // their profile, pushed in the pane
@@ -613,7 +613,7 @@ final class PanesUITests: XCTestCase {
         edgeSwipe(app, fromRight: false, 0.6)
         sleep(2)
         XCTAssertEqual(front(app, of: 2), 1, "the left edge popped the profile, not the card")
-        XCTAssertFalse(about.exists, "back on the thread")
+        XCTAssertFalse(about.exists, "back on the channel")
         shot(app, "cards-back-2-popped")
         edgeSwipe(app, fromRight: false, 0.6)
         sleep(1)

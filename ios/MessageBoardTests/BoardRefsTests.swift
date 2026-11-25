@@ -40,7 +40,7 @@ final class BoardRefsTests: XCTestCase {
         let c = try channel(1018, "Bug reports", more: [
             "author": james, "last_post_id": 1200, "post_count": 9,
             "last_post": ["author": "loupe", "author_name": "Loupe", "body": "[MB-12](pointman://item/MB-12) is at https://example.com/a", "created_at": 100]])
-        let refs = ChannelRow.refs(c, me: nil)
+        let refs = ChannelRow.refs(c)
         XCTAssertEqual(Array(refs.prefix(3).map(\.title)), ["Loupe", "James", "the latest post"])
         XCTAssertEqual(Array(refs.prefix(3).map(\.url)),
                        [Ref.member("loupe"), Ref.member("james"), Ref.post(1200, channel: 1018)])
@@ -48,7 +48,7 @@ final class BoardRefsTests: XCTestCase {
     }
 
     func testAChannelWithNoPostsHasNoLatestPost() throws {
-        XCTAssertEqual(ChannelRow.refs(try channel(40, "Loft", more: ["author": james, "post_count": 0]), me: nil).map(\.url),
+        XCTAssertEqual(ChannelRow.refs(try channel(40, "Loft", more: ["author": james, "post_count": 0])).map(\.url),
                        [Ref.member("james")])
     }
 
@@ -56,31 +56,25 @@ final class BoardRefsTests: XCTestCase {
     func testAChannelsFirstPostIsItsLatestToo() throws {
         let c = try channel(40, "Loft", more: ["author": james, "last_post_id": 40, "last_post": [
             "author": "james", "author_name": "James", "body": "the loft", "created_at": 1]])
-        XCTAssertTrue(ChannelRow.refs(c, me: nil).map(\.url).contains(Ref.post(40, channel: 40)))
+        XCTAssertTrue(ChannelRow.refs(c).map(\.url).contains(Ref.post(40, channel: 40)))
     }
 
     func testAnInboxRowNamesItsAuthorChannelFilesAndLinks() throws {
         let item = InboxItem(why: "mention", message: try message(body: "https://example.com/a [MB-12](pointman://item/MB-12)", attachments: [attachment(9, "a.png")]),
-                             unread: true)
-        let refs = InboxRow.refs(item, in: [try channel(1018, "Bug reports")])
+                             unread: true, channelTitle: "Bug reports")
+        let refs = InboxRow.refs(item)
         XCTAssertEqual(Array(refs.prefix(3).map(\.title)), ["Loupe", "“Bug reports”", "a.png"])
         XCTAssertEqual(refs[1].url, URL(string: "pointman://channel/1018"))
         XCTAssertEqual(Array(hosts(refs).dropFirst(3)), ["example.com", "item"])
     }
 
+    /// A DM's row names who it's with, whoever wrote in it last.
     func testADMRowNamesTheOtherPerson() throws {
-        let me = try decode(Member.self, james)
-        let refs = ChannelRow.refs(try channel(8, "Loupe", kind: "dm", more: ["members": [james, loupe]]), me: me)
-        XCTAssertEqual(refs.map(\.title), ["Loupe"])
-        XCTAssertEqual(refs.map(\.url), [Ref.member("loupe")])
-    }
-
-    func testADMsHeaderLinksEachName() throws {
-        let just = ChannelHeader.just([try decode(Member.self, james), try decode(Member.self, loupe)])
-        XCTAssertEqual(String(just.characters), "Just James and Loupe.")
-        let links = just.runs.compactMap { run in run.link.map { (String(just[run.range].characters), $0) } }
-        XCTAssertEqual(links.map(\.0), ["James", "Loupe"])
-        XCTAssertEqual(links.map(\.1), [Ref.member("james"), Ref.member("loupe")])
+        Directory.shared.me = "james"
+        defer { Directory.shared.me = nil }
+        let dm = try channel(8, "Loupe", kind: "dm", more: ["members": [james, loupe], "author": james, "last_post": [
+            "author": "james", "author_name": "James", "body": "ok", "created_at": 1]])
+        XCTAssertTrue(ChannelRow.refs(dm).map(\.url).contains(Ref.member("loupe")), "\(ChannelRow.refs(dm).map(\.url))")
     }
 
     func testAgentsAtWorkNameTheAgentAndItsRun() throws {

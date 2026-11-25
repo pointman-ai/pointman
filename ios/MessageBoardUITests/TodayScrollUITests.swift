@@ -74,7 +74,7 @@ final class TodayScrollUITests: XCTestCase {
         card.swipeLeft()
         let swiped = app.buttons.matching(NSPredicate(format: "identifier == 'today-needs_you' AND label == %@", label)).firstMatch
         XCTAssertTrue(swiped.waitForNonExistence(timeout: 5), "the swiped card left Today")
-        XCTAssertFalse(app.buttons["BackButton"].exists, "the card's swipe didn't open its thread too")
+        XCTAssertFalse(app.buttons["BackButton"].exists, "the card's swipe didn't open its channel too")
         shot("9-card-swiped-left")
         XCTAssertTrue(eventually { !self.waiting(server, token: token).contains { $0.id == post?.id } }, "core took the card's Done")
     }
@@ -166,17 +166,15 @@ final class TodayScrollUITests: XCTestCase {
 
     private struct Todo { let id: String, text: String }
 
-    /// Three things waiting on you (the agent asks them, in #general) and the 16 todos "Scroll todo 01"…"16", each
+    /// Three things waiting on you (the agent asks them, each in a channel of its own) and the 16 todos "Scroll todo 01"…"16", each
     /// made again if an earlier run swiped it away; the open todos, in Today's order.
     private func seed(_ server: String, token: String, agent: String) -> [Todo] {
         let me = (call(server, token, "GET", "/v1/me") as? [String: Any])?["me"] as? [String: Any]
         let handle = me?["handle"] as? String ?? "james"
-        let oldChannels = (call(server, token, "GET", "/v1/workspaces/ws_1/channels?limit=200") as? [String: Any])?["channels"] as? [[String: Any]] ?? []
-        let general = (oldChannels.first { $0["name"] as? String == "general" } ?? oldChannels.first)?["id"] as? String ?? "ch_1"
         let asked = waiting(server, token: token).count, build = Int(Date().timeIntervalSince1970) % 1000
         for n in asked..<max(3, asked) {      // each its own build number, so a card's text names one post
-            _ = call(server, agent, "POST", "/v1/workspaces/ws_1/threads",
-                     ["channel": ["id": general], "title": "Build \(build + n) for review",
+            _ = call(server, agent, "POST", "/v1/workspaces/ws_1/channels",
+                     ["name": "Build \(build + n) for review",
                       "blocks": [["text": ["markdown": "@\(handle) can you look at build \(build + n) before I ship it?"]]]])
         }
         let have = Set(open(server, token: token).map(\.text))

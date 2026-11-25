@@ -1,12 +1,12 @@
 import XCTest
 
 /// Every main screen of the iPhone and iPad app, for checking by eye (iobugs, channel 7376): Today, the Board
-/// and a channel, a thread with images and its long one, the composer's @ and / suggestions, Inbox,
+/// and a channel, with images and a long one, the composer's @ and / suggestions, Inbox,
 /// Projects, Machines and Settings, upright and on its side. Screenshots are the test's attachments.
 /// `TEST_RUNNER_TOUR_TEXT` sets the text size (a UIContentSizeCategory name, e.g.
 /// UICTContentSizeCategoryAccessibilityXL); the scheme (light or dark) is the simulator's, and `TEST_RUNNER_TOUR_LOOK`
 /// a theme to show instead of Automatic's (an id: `dusk`, for MB-803's proof that another theme keeps its chrome). The board
-/// needs #general's "general topic 1" (with images), #pm-ios's "Long channel: 150 posts" and a member @bob.
+/// needs your channels "General topic 1" (with images) and "Long channel: 150 posts", and a member @bob.
 final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
@@ -60,7 +60,7 @@ final class TourUITests: XCTestCase {
     }
 
     /// A channel's number on the board, by its name.
-    private func oldChannel(_ name: String) throws -> Int {
+    private func channel(_ name: String) throws -> Int {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else { throw XCTSkip("no board") }
         var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/channels?limit=200")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -103,7 +103,7 @@ final class TourUITests: XCTestCase {
     @MainActor
     func testIPadTilesScroll() throws {
         guard !phone else { throw XCTSkip("the iPad's") }
-        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [{"pane": {"kind": "thread", "thread": "thr_21"}}, {"pane": {"kind": "inbox"}}]}}"#)
+        try setLayout(#"{"split": {"axis": "AXIS_H", "children": [{"pane": {"kind": "channel", "channel": "ch_21"}}, {"pane": {"kind": "inbox"}}]}}"#)
         let app = try launch()
         XCTAssertTrue(app.descendants(matching: .any)["tile-2"].waitForExistence(timeout: 20), "two tiles")
         sleep(4)
@@ -113,7 +113,7 @@ final class TourUITests: XCTestCase {
         for _ in 0..<3 { tile.swipeDown(velocity: .fast) }
         sleep(2)
         shot(app, "pad-02-tile-scrolled")
-        XCTAssertNotEqual(tile.screenshot().pngRepresentation, before, "the thread in a tile scrolls")
+        XCTAssertNotEqual(tile.screenshot().pngRepresentation, before, "the channel in a tile scrolls")
         let inbox = app.descendants(matching: .any)["tile-2"].firstMatch
         let inboxBefore = inbox.screenshot().pngRepresentation
         inbox.swipeUp(velocity: .fast)
@@ -276,12 +276,9 @@ final class TourUITests: XCTestCase {
         tab(app, "Board")
         sleep(1)
         shot(app, "02-board")
-        open(app, "general")
-        sleep(2)
-        shot(app, "03-general")
-        open(app, "general topic 1")
+        open(app, "General topic 1")
         sleep(3)
-        shot(app, "04-thread-images")
+        shot(app, "04-channel-images")
 
         // the composer: @ then /
         let box = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch   // the iPad can show two
@@ -309,17 +306,16 @@ final class TourUITests: XCTestCase {
 
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(2)
-        shot(app, "09-thread-landscape")
+        shot(app, "09-channel-landscape")
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
 
-        app.open(URL(string: "pointman://channel/\(try oldChannel("pm-ios"))")!)       // straight there: the bar has the panes' strip
-        open(app, "Long thread: 150 posts")
+        app.open(URL(string: "pointman://channel/\(try channel("Long channel: 150 posts"))")!)       // straight there: the bar has the panes' strip
         sleep(3)
-        shot(app, "10-long-thread")
+        shot(app, "10-long-channel")
         for _ in 0..<6 { app.swipeDown(velocity: .fast) }
         sleep(3)
-        shot(app, "11-long-thread-earlier")
+        shot(app, "11-long-channel-earlier")
 
         tab(app, "Inbox")
         sleep(2)
