@@ -650,7 +650,7 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(more.block, "recent")
 
         XCTAssertEqual(TraceLinks.parse("pointman://channel/17979?post=18763")?.channel, 17979)
-        XCTAssertEqual(TraceLinks.parse("  pointman://post/18763\n")?.post, 18763)
+        XCTAssertEqual(TraceLinks.parse("  pointman://message/18763\n")?.post, 18763)
         XCTAssertNil(TraceLinks.parse("pointman://channel/17979")?.post)
         XCTAssertNil(TraceLinks.parse("agent visualizers"))
         XCTAssertNil(TraceLinks.parse("https://example.com/thread/1"))

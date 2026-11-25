@@ -59,7 +59,7 @@ final class RefCardsTests: XCTestCase {
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://node/mac-m4")!))
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://machine/")!))
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://thread/2800")!), "core rewrote every thread link (MB-822)")
-        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://post/32233")!), .post(32233), "a post by its number alone: core says where it is")
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://message/32233")!), .post(32233), "a post by its number alone: core says where it is")
     }
 
     /// Each link's kind, glyph and name; anything else isn't one.
