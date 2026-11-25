@@ -78,7 +78,7 @@ struct BrowseChannelsView: View {
         } else if !browse.loaded {
             LoadingView()
         } else if browse.words.isEmpty {
-            ContentUnavailableView("You're in every channel", systemImage: HomeIcon.channel,
+            ContentUnavailableView("You're in every channel", systemImage: Replies.channelSymbol,
                                    description: Text("A channel someone makes shows here until you join it."))
         } else {
             ContentUnavailableView.search(text: browse.words)
