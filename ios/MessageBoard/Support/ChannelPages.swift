@@ -52,16 +52,13 @@ enum ChannelPages {
         return out.sorted { $0.id < $1.id }
     }
 
-    /// Posts as events left them, in place: edited or reacted to (each as it is now, a first post
-    /// keeping its title) and deleted. Nil when none of them is loaded.
+    /// Posts as events left them, in place: edited or reacted to (each as it is now) and deleted. Nil when none of them is loaded.
     static func changed(_ posts: [Message], edited: [Message], removed: Set<Int>) -> [Message]? {
         var out = posts
         var any = false
         for e in edited {
             guard let i = out.firstIndex(where: { $0.id == e.id }) else { continue }
-            var m = e
-            if m.title == nil { m.title = out[i].title }
-            if m != out[i] { out[i] = m; any = true }
+            if e != out[i] { out[i] = e; any = true }
         }
         let before = out.count
         out.removeAll { removed.contains($0.id) }

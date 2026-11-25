@@ -512,7 +512,7 @@ extension PaneBlock.Checklist {
 @MainActor
 enum TodoText {
     static func attributed(_ text: String, model: AppModel?) -> AttributedString {
-        MessageText.attributed(text, channel: { model?.knownChannel($0) }, links: model?.linkRules ?? ExtensionLinks.rules)
+        MessageText.attributed(text, channel: { model?.knownChannel($0)?.title ?? BoardLinks.channelTitle($0) }, links: model?.linkRules ?? ExtensionLinks.rules)
     }
 
     /// What a tap on the text opens: the todo's own link, else the first in its text.

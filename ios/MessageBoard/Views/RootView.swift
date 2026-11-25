@@ -491,7 +491,7 @@ struct RouteView: View {
         case .machine(let name): MachinePartsPage(machine: model.machine(ofNode: name))
         case .workflow(let workflow, let run): WorkflowLinkPage(workflow: workflow, run: run)
         // where these live opens instead (AppModel.open, follow): never pushed
-        case .run, .ext, .pane, .call, .job, .approval, .needs, .terminal, .secret: EmptyView()
+        case .post, .run, .ext, .pane, .call, .job, .approval, .needs, .terminal, .secret: EmptyView()
         }
     }
 }

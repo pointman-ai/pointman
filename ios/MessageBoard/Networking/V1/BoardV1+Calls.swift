@@ -116,7 +116,7 @@ struct BoardCalls: CallsAPI {
     }
 
     func list(channel: Int?, live: Bool?) async throws -> [CallState] {
-        let query = Operations.ListCalls.Input.Query(channel: channel.map { "ch_\($0)" }, live: live)
+        let query = Operations.ListCalls.Input.Query(live: live, channel: channel.map { "ch_\($0)" })
         switch try await v1.client.listCalls(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok):
             let linked = Linked(try ok.body.json.linked)

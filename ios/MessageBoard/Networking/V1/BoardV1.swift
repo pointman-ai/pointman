@@ -681,7 +681,7 @@ extension BoardV1.App {
 
 extension BoardV1.GitHubFollow {
     init(_ f: Components.Schemas.GithubFollow) {
-        self.init(id: f.id ?? "", channel: f.channel.id ?? "", repo: f.repo ?? "")
+        self.init(id: f.id ?? "", channel: f.channel?.id ?? "", repo: f.repo ?? "")
     }
 }
 

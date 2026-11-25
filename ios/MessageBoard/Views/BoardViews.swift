@@ -1245,7 +1245,7 @@ struct InboxView: View {
                     Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }.tint(.gray)
                 }
                 .contextMenu {
-                    Button { open(pin) } label: { Label(pin.thread ? "Open thread" : "Open post", systemImage: "arrow.up.right") }
+                    Button { open(pin) } label: { Label(pin.withThread ? "Open thread" : "Open post", systemImage: "arrow.up.right") }
                     Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }
                     Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                 }
