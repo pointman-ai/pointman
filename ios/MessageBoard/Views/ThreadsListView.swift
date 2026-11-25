@@ -100,9 +100,9 @@ struct ThreadFollowRow: View {
                 }
                 if big { Text(when).font(.mono(.caption)).foregroundStyle(.secondary) }    // the largest sizes: under the name
                 Text(Self.words(follow.root.body, me: model.me?.handle))
-                    .font(.subheadline).lineLimit(big ? 4 : 2)
+                    .font(.subheadline).lineLimit(big ? 4 : 2).linksUntapped()
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                    last.font(.footnote).foregroundStyle(.secondary).lineLimit(big ? 3 : 1)
+                    last.font(.footnote).foregroundStyle(.secondary).lineLimit(big ? 3 : 1).linksUntapped()
                     Spacer(minLength: 0)
                     if !big { CountBadge(unread: follow.unread, mentions: 0) }
                 }
@@ -114,12 +114,10 @@ struct ThreadFollowRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// A post's words, drawn as they are in its thread but with no links to tap: a link takes the tap before its row does,
-    /// and a tap anywhere on a row opens its thread.
+    /// A post's words, drawn as they are in its thread. Their links aren't tapped (linksUntapped): a tap anywhere on a row opens
+    /// its thread.
     static func words(_ body: String, me: String?) -> AttributedString {
-        var out = TextMemo.attributed(PostLinks.shorten(body), me: me)
-        out.link = nil
-        return out
+        TextMemo.attributed(PostLinks.shorten(body), me: me)
     }
 
     /// its name as the app has it now, else as the list named it
