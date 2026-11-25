@@ -121,7 +121,8 @@ impl PickFill {
 fn panel_symbol(panel: Option<&Panel>) -> &'static str {
     match panel {
         None => "plus.square.dashed",
-        Some(Panel::Thread(_) | Panel::Side(_)) => "bubble.left",
+        Some(Panel::Thread(_)) => crate::sidebar::CHANNEL_ICON,
+        Some(Panel::Side(_)) => "bubble.left",
         Some(Panel::Project(_)) => "rectangle.split.3x1",
         Some(Panel::Workflows(_)) => "arrow.triangle.branch",
         // the trace extension's panes, as an extension's pane is
@@ -144,7 +145,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
 /// A panel kind's SF Symbol, by its name in a layout (PanelKind.symbol).
 fn kind_symbol(kind: &str) -> &'static str {
     match kind {
-        "thread" => "bubble.left",
+        "thread" => crate::sidebar::CHANNEL_ICON,
         "accounts" => "gauge.with.dots.needle.50percent",
         "terminal" => "apple.terminal",
         "file" => "doc",
@@ -163,7 +164,7 @@ fn kind_symbol(kind: &str) -> &'static str {
 /// A picker row's SF Symbol (PanelChooser's rows: each kind's, Inbox's lists' own).
 fn row_symbol(kind: Kind) -> &'static str {
     match kind {
-        Kind::Thread => "bubble.left",
+        Kind::Thread => crate::sidebar::CHANNEL_ICON,
         Kind::Project => "rectangle.split.3x1",
         Kind::Rota => "gauge.with.dots.needle.50percent",
         Kind::Terminal => "apple.terminal",
@@ -1961,7 +1962,7 @@ impl Root {
                     .min_w_0()
                     // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
                     .when(slot.thread.is_none(), |d| {
-                        d.child(unavailable(&p, "bubble.left", "Pick a channel", "A channel picked in the sidebar opens here."))
+                        d.child(unavailable(&p, crate::sidebar::CHANNEL_ICON, "Pick a channel", "A channel picked in the sidebar opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift); an
@@ -2278,7 +2279,14 @@ impl Root {
         let focused = self.panels.tiles.focused == id;
         let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
         let held = t.content.key().and_then(|k| self.panels.held.get(&k));
-        let symbol = panel_symbol(held);
+        // a DM isn't a channel: it keeps the bubble
+        let shown = match held {
+            Some(Panel::Thread(None)) => self.shown_thread(),
+            Some(Panel::Thread(Some(s))) => s.thread.clone(),
+            _ => None,
+        };
+        let dm = shown.and_then(|t| self.board.borrow().channel(&t)).is_some_and(|c| next_board::is_dm(&c));
+        let symbol = if dm { "bubble.left" } else { panel_symbol(held) };
         // what it names besides itself (PanelTitles.subtitle), when there's no where-line: a thread's channel, a
         // terminal's path and keys
         let subtitle = match held {
@@ -3595,7 +3603,7 @@ impl Root {
             Some(k) => format!("Pick a channel, or make one with {k}."),
             None => "Pick a channel, or make one.".into(),
         };
-        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No channel selected", &note)).into_any_element()
+        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, crate::sidebar::CHANNEL_ICON, "No channel selected", &note)).into_any_element()
     }
 
     /// The thread the window's own thread panel shows, for its strip: the one on screen (kept while the list shows
