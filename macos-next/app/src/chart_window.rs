@@ -123,11 +123,11 @@ impl ChartWindow {
                 self.said = Some("Copied the data");
             }
             A_CHART_LINK => {
-                cx.write_to_clipboard(ClipboardItem::new_string(format!("pointman://thread/{}", self.thread.trim_start_matches("ch_"))));
+                cx.write_to_clipboard(ClipboardItem::new_string(crate::links::channel(&self.thread, None, None)));
                 self.said = Some("Copied the link");
             }
             A_CHART_POST => {
-                let link = super::post_menu::post_link(&self.thread, &self.post);
+                let link = crate::links::post(&self.thread, &self.post, None);
                 let main = self.main;
                 let _ = self.root.update(cx, |r, cx| {
                     r.open_link(&link, cx);
@@ -410,7 +410,7 @@ mod tests {
         assert!(press(w, A_CHART_CSV, cx));
         assert_eq!(clip(cx), Some(csv), "the chart's data");
         assert!(press(w, A_CHART_LINK, cx));
-        assert_eq!(clip(cx).as_deref(), Some("pointman://thread/30003"), "its thread's link");
+        assert_eq!(clip(cx).as_deref(), Some("pointman://channel/30003"), "its channel's link");
         assert!(press(w, A_CHART_POST, cx));
         cx.run_until_parked();
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_30003"), "its thread in the main window");

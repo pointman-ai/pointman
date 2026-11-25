@@ -98,12 +98,8 @@ impl Bar {
         let title = {
             let b = board.borrow();
             let thread = calls::thread_of(&call);
-            b.channels().iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (c.clone(), t))).map(|(c, t)| {
-                match c.name.as_deref().filter(|n| !n.is_empty() && !next_board::is_dm(&c)) {
-                    Some(name) => format!("{} · #{name}", t.title),
-                    None => t.title.clone(),
-                }
-            })
+            // its channel's name, a DM's its people
+            b.channel(&thread).map(|c| next_board::title(&c))
         };
         Some(Bar { title: title.unwrap_or_else(|| "Call".into()), call, look })
     }

@@ -648,8 +648,8 @@ impl Root {
             Hit::Thread { thread, post, .. } => {
                 let channel = thread.trim_start_matches("ch_");
                 let link = match post {
-                    Some(post) => format!("pointman://channel/{channel}?post={}", post.trim_start_matches("post_")),
-                    None => format!("pointman://channel/{channel}"),
+                    Some(post) => format!("messageboard://post/{post}"),
+                    None => format!("messageboard://channel/{thread}"),
                 };
                 if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
                     self.status = format!("Couldn't find channel {channel} on this board");

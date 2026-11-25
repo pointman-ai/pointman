@@ -895,7 +895,13 @@ impl Root {
                     };
                 }
                 if !self.panels.tiles.move_focus(Dir::Left) {
-                    self.area = Area::List;
+                    if self.list_shown() {
+                        self.area = Area::List;
+                    } else {
+                        // a channel has no list: the sidebar
+                        self.sidebar_shown = true;
+                        self.area = Area::Sidebar;
+                    }
                     window.focus(&self.focus);
                     return true;
                 }
@@ -905,7 +911,7 @@ impl Root {
                 if !in_panels {
                     return match self.area {
                         Area::Sidebar => {
-                            self.area = Area::List;
+                            self.area = self.beside_sidebar();
                             true
                         }
                         _ => {
@@ -1977,7 +1983,7 @@ impl Root {
             }
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
-            Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
+            Some(Panel::Side(s)) => ("Thread".into(), self.side_element(s, id, false, cx)),
             Some(Panel::Card(c)) => (c.title(cx), c.element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
@@ -2446,11 +2452,10 @@ impl Root {
             .into_any_element()
     }
 
-    /// A thread's channel as a strip names it: #name, or a DM's people.
-    fn thread_channel(&self, thread: &str) -> Option<String> {
-        let b = self.board.borrow();
-        let c = b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread))?.clone();
-        Some(if next_board::is_dm(&c) { next_board::title(&c) } else { format!("#{}", next_board::title(&c)) })
+    /// What a strip says beside a panel's title. Nothing is above a channel, so nothing: its own name is the title
+    /// (the function goes with VEL-186).
+    fn thread_channel(&self, _thread: &str) -> Option<String> {
+        None
     }
 
     /// The strip's ⋯ menu (Swift's strip Menu): Zoom or Unzoom, and Even Out. Drawn over everything (a terminal under it
@@ -2892,7 +2897,7 @@ impl Root {
                 Some(Panel::Telemetry(_)) => "Telemetry".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
-                Some(Panel::Side(_)) => "Side thread".into(),
+                Some(Panel::Side(_)) => "Thread".into(),
                 Some(Panel::Page(v)) => v.read(cx).title(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
@@ -3125,6 +3130,10 @@ impl Root {
     /// screen (Traces, Files…) the window first goes back to its panels, where it was.
     pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
         use super::sidebar::SidePanel;
+        if which == SidePanel::Browse {
+            self.open_sheet(super::sheets::Kind::Browse, window, cx);
+            return;
+        }
         self.back_to_panels();
         let shows = |p: Option<&Panel>| match which {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
@@ -3134,6 +3143,7 @@ impl Root {
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
             SidePanel::Roadmap => matches!(p, Some(Panel::Project(v)) if v.read(cx).on_roadmap()),
+            SidePanel::Browse => false,
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -3149,6 +3159,7 @@ impl Root {
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
+                    SidePanel::Browse => return,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
                 if let (SidePanel::Roadmap, Panel::Project(v)) = (which, &panel) {
@@ -3560,7 +3571,7 @@ impl Root {
 
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
-        b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
+        b.channel(id).map(|c| next_board::title(&c))
     }
 
     /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No thread selected" and what to
@@ -4244,7 +4255,7 @@ impl Root {
             Some(t) => {
                 if !self.open_thread_found(&t) {
                     if let Some(n) = kept::thread_number(&t) {
-                        self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
+                        self.pending_link = Some((format!("pointman://channel/{n}"), std::time::Instant::now()));
                         // VEL-142: kept in what's saved while it opens, and if it doesn't come in time
                         self.panels.reopen = self.panels.active.clone().map(|k| (k, t.clone()));
                     }
@@ -5289,7 +5300,7 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.reopen.clone().map(|(_, t)| t)).as_deref(), Some("ch_28818"));
         // the board moves on, the channel's threads still loading: it waits, and doesn't give up; nothing's said for
         // 400 ms, then that it's opening (no number: nobody knows a thread by it)
-        assert!(!root.update(cx, |r, cx| r.open_link("pointman://thread/28818", cx)), "it waits");
+        assert!(!root.update(cx, |r, cx| r.open_link("pointman://channel/28818", cx)), "it waits");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "", "nothing said yet");
         root.update(cx, |r, cx| {
             if let Some((_, since)) = r.pending_link.as_mut() {
@@ -5367,12 +5378,12 @@ mod tests {
     fn a_kept_thread_no_channel_has_says_so_and_its_panel_keeps_it(cx: &mut TestAppContext) {
         let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         let (root, cx, f) = launch_kept_on(cx, fx.clone(), "reopen-gone", 999999);
-        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)), "every channel's threads are in: no wait");
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)), "every channel's threads are in: no wait");
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't open the thread");
         assert_eq!(first_panel_kept(&root, cx), Some(serde_json::json!({"kind": "thread", "thread": 999999})), "still kept on it");
         // a link to it from a post, with no panel kept on it, says so as before
         root.update(cx, |r, _| r.panels.reopen = None);
-        assert!(root.update(cx, |r, cx| r.open_link("pointman://thread/999999", cx)));
+        assert!(root.update(cx, |r, cx| r.open_link("pointman://channel/999999", cx)));
         assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
         crate::layout_bridge::force_save(None);
         let _ = std::fs::remove_file(&f);

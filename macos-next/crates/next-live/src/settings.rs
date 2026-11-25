@@ -446,10 +446,10 @@ mod tests {
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         let asked = Instant::now();
-        assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
-        until("GetPost's answer", || b.post_thread("post_77").is_some());
+        assert_eq!(b.post_channel("post_77"), None, "not known yet: asked");
+        until("GetPost's answer", || b.post_channel("post_77").is_some());
         assert!(asked.elapsed() < Duration::from_secs(2), "answered after {:?}: behind the slow channel", asked.elapsed());
-        assert_eq!(b.post_thread("post_77").as_deref(), Some("ch_9"));
+        assert_eq!(b.post_channel("post_77").as_deref(), Some("ch_9"));
         assert_eq!(b.post_in_thread("post_77").as_deref(), Some("post_70"), "and the side thread it's in");
     }
 
@@ -461,15 +461,15 @@ mod tests {
         let gets = |s: &next_device::stand_in::Seen, post: &str| {
             asked(s).iter().filter(|(m, p)| m == "GET" && p.split('?').next() == Some(&format!("/v1/workspaces/ws_1/posts/{post}"))).count()
         };
-        assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
-        until("GetPost's answer", || b.post_thread("post_77").is_some());
-        assert_eq!(b.post_thread("post_77").as_deref(), Some("ch_9"));
+        assert_eq!(b.post_channel("post_77"), None, "not known yet: asked");
+        until("GetPost's answer", || b.post_channel("post_77").is_some());
+        assert_eq!(b.post_channel("post_77").as_deref(), Some("ch_9"));
         assert_eq!(gets(&seen, "post_77"), 1, "asked once");
         // one core hasn't (gone, or not yours): none, kept, and not the board's problem
-        assert_eq!(b.post_thread("post_5"), None);
+        assert_eq!(b.post_channel("post_5"), None);
         until("GetPost's refusal", || gets(&seen, "post_5") >= 1 && b.shared.state.lock().unwrap().post_threads.contains_key("post_5"));
         for _ in 0..3 {
-            assert_eq!(b.post_thread("post_5"), None);
+            assert_eq!(b.post_channel("post_5"), None);
         }
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(gets(&seen, "post_5"), 1, "not asked again");

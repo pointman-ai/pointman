@@ -41,7 +41,7 @@ impl Item {
         if !self.title.is_empty() {
             return self.title.clone();
         }
-        self.thread.as_deref().map(|t| format!("Thread {}", t.trim_start_matches("ch_"))).unwrap_or_else(|| "A trace".into())
+        self.thread.as_deref().map(|t| format!("Channel {}", t.trim_start_matches("ch_"))).unwrap_or_else(|| "A trace".into())
     }
 
     /// "3 agents on 2 machines · 39m 10s · $3.97"
@@ -81,7 +81,7 @@ impl Summaries {
             .iter()
             .map(|r| Item {
                 id: r.id.clone(),
-                thread: r.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
+                thread: r.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
                 title: r.title.clone(),
                 live: r.state == pb::waterfall_view::State::STATE_LIVE,
                 start: r.start.as_option().map(secs),

@@ -268,7 +268,7 @@ impl Render for ProfileView {
                 .collect::<Vec<_>>()
                 .join(" ");
             self.spoken.2.push((words.chars().take(200).collect(), post.id.clone()));
-            let thread = post.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            let thread = post.channel.as_option().map(|t| t.id.clone()).unwrap_or_default();
             let ctx = self.ctx(&thread, cx);
             let item = PostItem {
                 post: post.clone(),
@@ -276,6 +276,7 @@ impl Render for ProfileView {
                 index: ix,
                 show_header: true,
                 quote: None,
+                thread_of: None,
                 selected: false,
                 landed: false,
                 marked: false,

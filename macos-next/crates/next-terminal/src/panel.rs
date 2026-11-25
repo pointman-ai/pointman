@@ -1034,7 +1034,7 @@ impl Render for TerminalPanelView {
                             .typed(TypeStyle::Caption, &p)
                             .text_color(p.faint)
                             .text_center()
-                            .child("A shell is sealed between this Mac and its machine. An agent's session, opened from its thread, shows here too."),
+                            .child("A shell is sealed between this Mac and its machine. An agent's session, opened from its channel, shows here too."),
                     ),
             )
             .into_any_element()

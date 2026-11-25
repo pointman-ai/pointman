@@ -230,7 +230,7 @@ fn permission_lists_in_order_and_why_there_are_none() {
     assert_eq!(rule_shown(&lists[0].1[0]), "Claude Code's built-in rules");
     assert_eq!(
         rules_words("mac-m4", b.permission_rules("mac-m4").as_ref()).unwrap(),
-        "From ~/.claude/settings.json on mac-m4. Agents ask for more with a card in their thread."
+        "From ~/.claude/settings.json on mac-m4. Agents ask for more with a card in their channel."
     );
     assert_eq!(rules_words("x", Some(&Rules::NotShared)).unwrap(), "x's node doesn't share its permission rules yet.");
     assert_eq!(rules_words("x", Some(&Rules::TimedOut)).unwrap(), "x didn't answer in time: try again in a moment.");

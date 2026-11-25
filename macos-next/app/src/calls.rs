@@ -347,7 +347,7 @@ impl Root {
     pub(super) fn ask_call_start(&mut self, thread: &str, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let (rows, title) = {
             let b = self.board.borrow();
-            let title = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread).map(|t| t.title.clone());
+            let title = b.channel(thread).map(|c| next_board::title(&c));
             (start::rows(&b.posts(thread), &b.members()), title)
         };
         self.call_start = Some(Picker::new(thread, title.as_deref(), rows, at));

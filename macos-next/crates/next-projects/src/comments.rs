@@ -153,6 +153,7 @@ impl ProjectsView {
                     index: ix,
                     show_header: true,
                     quote: None,
+                thread_of: None,
                     selected: false,
                     landed: false,
                     marked: false,

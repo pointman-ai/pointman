@@ -266,7 +266,7 @@ mod tests {
         let shared: next_board::SharedBoard = board.clone();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(shared, next_theme::settings::Settings::default(), window, cx));
         root.update(cx, |r, cx| {
-            r.open_link("pointman://thread/28818", cx);
+            r.open_link("pointman://channel/28818", cx);
         });
         cx.update(|window, cx| window.draw(cx).clear());
         (board, root, cx)

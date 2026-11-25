@@ -58,7 +58,7 @@ impl PinUndo {
     pub fn said(&self) -> &'static str {
         match self.now {
             Some(false) => "Pinned",
-            Some(true) => "Pinned with its side thread",
+            Some(true) => "Pinned with its thread",
             None => "Unpinned",
         }
     }
@@ -69,7 +69,7 @@ pub fn pin_wanted(id: &str, now: Option<bool>, has_side: bool, side_reply: bool)
     match id {
         "post.pin" => Ok(if now.is_none() { Some(false) } else { None }),
         _ if has_side && !side_reply => Ok(if now == Some(true) { None } else { Some(true) }),
-        _ => Err("Only a side thread's first post pins with it: ⇧P pins this one".into()),
+        _ => Err("Only a thread's first post pins with it: ⇧P pins this one".into()),
     }
 }
 
@@ -148,8 +148,8 @@ impl Root {
         };
         let done = self.board.borrow_mut().follow(root, !on);
         self.status = match done {
-            Ok(()) if on => "Stopped following its side thread".into(),
-            Ok(()) => "Following its side thread: replies come to your inbox".into(),
+            Ok(()) if on => "Stopped following its thread".into(),
+            Ok(()) => "Following its thread: replies come to your inbox".into(),
             Err(why) => why,
         };
         cx.notify();
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(pin_wanted("post.pin_side", Some(false), true, false), Ok(Some(true)));
         // on a post with no side thread, or a reply in one: says what to press
         let why = pin_wanted("post.pin_side", None, false, false).unwrap_err();
-        assert!(why.starts_with("Only a side thread's first post pins with it"), "{why}");
+        assert!(why.starts_with("Only a thread's first post pins with it"), "{why}");
         assert!(pin_wanted("post.pin_side", None, true, true).is_err(), "a reply isn't a root");
     }
 }

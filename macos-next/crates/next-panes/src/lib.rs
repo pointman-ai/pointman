@@ -3289,7 +3289,7 @@ mod tests {
         });
         nav.update(cx, |n, cx| n.open_selected(false, cx));
         let asked = fx.borrow().panes_asked.last().cloned().expect("the picked trace's pane asked for");
-        assert_eq!(serde_json::Value::Object(asked), serde_json::json!({"extension": "trace", "open": "trace", "target": {"thread": 28818}}));
+        assert_eq!(serde_json::Value::Object(asked), serde_json::json!({"extension": "trace", "open": "trace", "target": {"channel": 28818}}));
         for _ in 0..2 {
             draw(&v, cx);
         }
@@ -3388,13 +3388,13 @@ mod tests {
     fn a_pane_the_board_wont_open_says_why(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
-        fx.borrow_mut().open_refuse = Some("Writes go to the scratch thread only.".into());
+        fx.borrow_mut().open_refuse = Some("Writes go to the scratch channel only.".into());
         let board: SharedBoard = fx.clone();
         let spec = serde_json::json!({"extension": "screen", "open": "live"}).as_object().cloned().unwrap();
         let (v, cx) = cx.add_window_view(move |_, cx| PanesView::one(board, spec, cx));
         draw(&v, cx);
         v.read_with(cx, |v, _| {
-            assert_eq!(v.note().as_deref(), Some("Writes go to the scratch thread only."));
+            assert_eq!(v.note().as_deref(), Some("Writes go to the scratch channel only."));
             assert!(v.shown_pane().is_none());
         });
         assert!(fx.borrow().panes_asked.is_empty());

@@ -37,14 +37,14 @@ use next_actions::{Action, Keys};
 use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, post_text};
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
-use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role, Toggled};
 use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage};
 use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
 use looks::secondary;
-use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, alpha, pt};
+use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, Typed, alpha, pt};
 use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
@@ -54,6 +54,9 @@ const A_SEND: u64 = 110_002;
 const A_ATTACH: u64 = 110_003;
 const A_QUOTE: u64 = 110_004;
 const A_QUOTE_CLEAR: u64 = 110_005;
+const A_ALSO: u64 = 110_006;
+/// what its box says (in a thread)
+const ALSO: &str = "Also show in channel";
 const A_MENU: u64 = 110_010;
 const A_ITEM0: u64 = 110_100;
 const A_ITEMS_END: u64 = 110_500;
@@ -139,6 +142,8 @@ pub struct ReplyBox {
     target: Target,
     title: String,
     quote: Option<Quote>,
+    /// in a thread: the reply shows in the channel too (MB-827), until it's sent or the box points elsewhere
+    also: bool,
     picker: Picker,
     shown: Vec<Suggestion>,
     files: HashMap<String, Vec<Pending>>,
@@ -330,6 +335,7 @@ impl ReplyBox {
             answer_scroll: gpui::ScrollHandle::new(),
             vault: None,
             called: None,
+            also: false,
             watching: false,
             send_when_up: None,
             _subs: subs,
@@ -416,8 +422,8 @@ impl ReplyBox {
         }
         match (&self.quote, &self.target.in_thread) {
             (Some(q), _) => format!("Reply to {}", q.author),
-            (None, Some(_)) => "Comment on the post".into(),
-            _ => format!("Reply to {}", if self.title.is_empty() { "the thread" } else { &self.title }),
+            (None, Some(_)) => "Reply in thread".into(),
+            _ => format!("Write in {}", if self.title.is_empty() { "the channel" } else { &self.title }),
         }
     }
 
@@ -426,15 +432,10 @@ impl ReplyBox {
     pub fn open(&mut self, target: Target, cx: &mut Context<Self>) {
         // another place: an edit here is left (its draft was this place's, kept already)
         self.editing = None;
+        self.also = false;
         self.target = target;
         let board = self.board.borrow();
-        self.title = board
-            .channels()
-            .iter()
-            .flat_map(|c| board.threads(&c.id))
-            .find(|t| t.id == self.target.thread)
-            .map(|t| t.title)
-            .unwrap_or_default();
+        self.title = board.channel(&self.target.thread).map(|c| next_board::title(&c)).unwrap_or_default();
         // the thread's posts are copied only when the box answers one of them (a 1,000-post thread cost 3.7 ms here)
         let posts = if self.target.reply_to.is_some() || self.target.in_thread.is_some() { board.posts(&self.target.thread) } else { vec![] };
         let post_of = |id: &Option<String>| id.as_ref().and_then(|id| posts.iter().find(|p| p.id == *id).cloned());
@@ -613,6 +614,7 @@ impl ReplyBox {
             text: self.text(cx).trim().to_string(),
             reply_to: self.target.reply_to.clone(),
             in_thread: self.target.in_thread.clone(),
+            also_in_channel: self.offers_also() && self.also,
             files: self.files().iter().map(|p| p.file.clone()).collect(),
         };
         // an error keeps everything: the words, the files, the quote
@@ -636,6 +638,7 @@ impl ReplyBox {
         self.input.update(cx, |t, cx| t.set_text("", cx));
         self.shown.clear();
         self.input.update(cx, |t, _| t.set_menu_open(false));
+        self.also = false;
         self.drop_quote(cx);
         cx.emit(Sent(post));
         cx.notify();
@@ -1076,6 +1079,40 @@ impl ReplyBox {
         )
     }
 
+    /// In a thread: whether the reply shows in the channel too, under the box (loupe's prototype, MB-827). Not while a post
+    /// of yours is edited there: it stays where it was posted.
+    fn also_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.offers_also().then(|| {
+            let p = palette(cx);
+            div()
+                .id("reply-also")
+                .relative()
+                .flex()
+                .items_center()
+                .gap(pt(6.))
+                .px(pt(8.))
+                .typed(TypeStyle::Footnote, p)
+                .text_color(p.dim)
+                .cursor_pointer()
+                .child(track(&self.rects, A_ALSO))
+                .child(icons::symbol(if self.also { "checkmark.square.fill" } else { "square" }, 13., if self.also { p.highlight } else { p.dim }))
+                .child(ALSO)
+                .on_click(cx.listener(|v, _, _, cx| v.toggle_also(cx)))
+                .into_any_element()
+        })
+    }
+
+    fn offers_also(&self) -> bool {
+        self.target.in_thread.is_some() && self.editing.is_none()
+    }
+
+    pub fn toggle_also(&mut self, cx: &mut Context<Self>) {
+        if self.offers_also() {
+            self.also = !self.also;
+            cx.notify();
+        }
+    }
+
     fn quote_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let q = self.quote.clone()?;
         let p = palette(cx);
@@ -1178,6 +1215,7 @@ impl Render for ReplyBox {
                     .children(self.vim_badge(cx))
                     .child(self.button(A_SEND, send, can, cx).when(can, |d| d.on_click(cx.listener(|v, _, _, cx| v.send(cx))))),
             )
+            .children(self.also_row(cx))
             .child(div().h(px(0.)))
     }
 }
@@ -1272,6 +1310,14 @@ impl Screen for ReplyBox {
             bounds(&mut c, A_QUOTE_CLEAR);
             add(A_QUOTE_CLEAR, c, &mut kids);
         }
+        if self.offers_also() {
+            let mut c = Node::new(Role::CheckBox);
+            c.set_label(ALSO);
+            c.set_toggled(if self.also { Toggled::True } else { Toggled::False });
+            c.add_action(A11yAction::Click);
+            bounds(&mut c, A_ALSO);
+            add(A_ALSO, c, &mut kids);
+        }
         if !self.files().is_empty() {
             // a list of the files, each its name and size, with its remove button inside
             let mut chips = vec![];
@@ -1356,6 +1402,7 @@ impl Screen for ReplyBox {
             (A_INPUT, A11yAction::Focus) => self.focus(cx),
             (A_SEND, A11yAction::Click) => self.send(cx),
             (A_QUOTE_CLEAR, A11yAction::Click) => self.drop_quote(cx),
+            (A_ALSO, A11yAction::Click) => self.toggle_also(cx),
             (editing::A_EDIT_CANCEL, A11yAction::Click) => {
                 self.cancel_edit(cx);
             }
@@ -1474,12 +1521,36 @@ mod tests {
         assert!(w.read_with(cx, |r, _| r.quote.is_none() && r.target.reply_to.is_none()).unwrap(), "the next one is a plain reply");
     }
 
+    /// "Also show in channel" (MB-827): offered in a thread only, off each time, its reply shown in the channel while it's on.
+    #[gpui::test]
+    fn a_threads_reply_shows_in_the_channel_too_when_its_box_says_so(cx: &mut TestAppContext) {
+        let (w, board) = setup(cx);
+        let first = board.borrow().posts("ch_30001")[0].id.clone();
+        let offered = |cx: &mut TestAppContext| w.read_with(cx, |r, cx| r.fragment(cx).nodes.into_iter().find(|(n, _)| n.0 == A_ALSO).and_then(|(_, n)| n.toggled())).unwrap();
+        open(&w, cx, Target::thread("ch_30001"));
+        assert_eq!(offered(cx), None, "not in the channel itself");
+        open(&w, cx, Target::side("ch_30001", &first));
+        assert_eq!(offered(cx), Some(Toggled::False));
+        let click = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(A_ALSO), target_tree: accesskit::TreeId::ROOT, data: None };
+        assert!(w.update(cx, |r, _, cx| r.act(&click, cx)).unwrap());
+        assert_eq!(offered(cx), Some(Toggled::True));
+        type_text(&w, cx, "for everyone");
+        press_send(&w, cx);
+        let sent = board.borrow().side_posts("ch_30001", &first).pop().unwrap();
+        assert!(sent.also_in_channel && sent.in_thread.as_option().is_some_and(|r| r.id == first));
+        assert_eq!(board.borrow().posts("ch_30001").pop().map(|p| p.id), Some(sent.id), "in the channel too");
+        assert_eq!(offered(cx), Some(Toggled::False), "off again for the next one");
+        type_text(&w, cx, "aside");
+        press_send(&w, cx);
+        assert!(!board.borrow().side_posts("ch_30001", &first).pop().unwrap().also_in_channel);
+    }
+
     #[gpui::test]
     fn a_side_thread_reply_names_its_root_and_the_quote_can_be_dropped(cx: &mut TestAppContext) {
         let (w, board) = setup(cx);
         let first = board.borrow().posts("ch_30001")[0].id.clone();
         open(&w, cx, Target::side("ch_30001", &first));
-        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Comment on the post");
+        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Reply in thread");
         type_text(&w, cx, "aside");
         press_send(&w, cx);
         // a side reply is kept in its root's side thread, not in the main stream
@@ -1490,7 +1561,7 @@ mod tests {
         type_text(&w, cx, "words");
         w.update(cx, |r, _, cx| r.drop_quote(cx)).unwrap();
         assert_eq!(text(&w, cx), "words");
-        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Reply to VEL-29 shell: window and sidebar");
+        assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Write in VEL-29 shell: window and sidebar");
     }
 
     #[gpui::test]
@@ -2116,7 +2187,7 @@ mod tests {
         let input = &f.nodes.iter().find(|(id, _)| id.0 == A_INPUT).unwrap().1;
         assert_eq!(input.role(), Role::MultilineTextInput);
         assert_eq!(input.value(), Some("hi @spa"));
-        assert_eq!(input.label(), Some("Reply to Planning"));
+        assert_eq!(input.label(), Some("Write in Planning"));
         assert!(f.nodes.iter().any(|(id, n)| id.0 == A_ITEM0 && n.label() == Some("@spacesheep Spacesheep")));
         let send = &f.nodes.iter().find(|(id, _)| id.0 == A_SEND).unwrap().1;
         assert_eq!(send.label(), Some("Send"));

@@ -97,7 +97,6 @@ pub struct ThreadView {
     /// the thread's posts still coming (Board::posts_loading): none yet, or older pages (VEL-64)
     loading: bool,
     /// the header's where-line: its channel's name and how many files its posts hold (ThreadView.swift:612)
-    channel_title: String,
     files: usize,
     /// the first post you hadn't read as the thread opened, and the thread's unread count then: the "N new" line goes
     /// over it until another thread opens (ThreadView.swift's firstUnread and newCount)
@@ -154,12 +153,12 @@ pub fn archived_mark(p: &next_theme::Palette) -> gpui::Div {
         .child("Archived")
 }
 
-/// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
+/// The screen: a channel's posts (your first channel's, until the app says which; the
 /// `POINTMAN_NEXT_THREAD` variable picks another for the demo).
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ThreadView> {
     let thread = std::env::var("POINTMAN_NEXT_THREAD").ok().unwrap_or_else(|| {
         let b = board.borrow();
-        b.channels().first().and_then(|c| b.threads(&c.id).first().map(|t| t.id.clone())).unwrap_or_default()
+        b.channels().first().map(|c| c.id.clone()).unwrap_or_default()
     });
     cx.new(|cx| ThreadView::new(board, &thread, cx))
 }
@@ -236,7 +235,6 @@ impl ThreadView {
             hover,
             in_thread: None,
             loading: false,
-            channel_title: String::new(),
             files: 0,
             new_mark: None,
             opening: None,
@@ -266,9 +264,14 @@ impl ThreadView {
         self.in_thread.as_deref()
     }
 
-    /// the thread's title, once the board has it
-    pub fn thread_title(&self) -> Option<&str> {
-        self.thread.as_ref().map(|t| t.title.as_str())
+    /// the channel's name (a DM's people), once the board has it
+    pub fn thread_title(&self) -> Option<String> {
+        self.thread.as_ref().map(next_board::title)
+    }
+
+    /// its topic: what it's for, in a line
+    pub fn topic(&self) -> Option<&str> {
+        self.thread.as_ref().and_then(|t| t.topic.as_deref()).filter(|t| !t.is_empty())
     }
 
     /// the thread it's on
@@ -461,16 +464,7 @@ impl ThreadView {
     fn read(&mut self, thread: &str) {
         let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
-        let s1 = gpui::frame_stats::span("load: find the thread (all channels' threads cloned)");
-        let channels = b.channels();
-        let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (c, t)));
-        (self.channel_title, self.thread) = match found {
-            // as core's channel title reads, which ThreadView.swift's channelName shows: a channel's "#pm-velocity", a
-            // direct message's people
-            Some((c, t)) => (if next_board::is_dm(c) { next_board::title(c) } else { format!("#{}", next_board::title(c)) }, Some(t)),
-            None => (String::new(), None),
-        };
-        drop(s1);
+        self.thread = b.channel(thread);
         let s1 = gpui::frame_stats::span("load: board.posts");
         self.posts = match &self.in_thread {
             Some(root) => std::sync::Arc::new(b.side_posts(thread, root)),
@@ -512,10 +506,12 @@ impl ThreadView {
     }
 
     fn pieces(&self, loading: bool) -> Vec<String> {
-        // #board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
-        let replies = self.posts.len().saturating_sub(1);
-        let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("ch_"))];
-        where_.push(format!("{replies} repl{}", if replies == 1 { "y" } else { "ies" }));
+        // What we build next · Channel 2255 · 13 posts · 2 files
+        let posts = self.posts.len();
+        let mut where_: Vec<String> = self.topic().into_iter().map(str::to_string).collect();
+        let what = if self.thread.as_ref().is_some_and(next_board::is_dm) { "Direct message" } else { "Channel" };
+        where_.push(format!("{what} {}", self.ctx.thread.trim_start_matches("ch_")));
+        where_.push(format!("{posts} post{}", if posts == 1 { "" } else { "s" }));
         // older pages still coming (VEL-64)
         if loading && self.loading && !self.posts.is_empty() {
             where_.push("loading older…".into());
@@ -683,11 +679,12 @@ impl ThreadView {
         let pin = self.ctx.board.borrow().pinned(&post.id).map(post::pin_words);
         let marked = self.selected == Some(ix) || self.landed().is_some_and(|id| id == post.id);
         let here = (marked && !self.keys_here).then_some(post::HERE_WORDS);
-        match (pin, here) {
-            (Some(pin), Some(here)) => Some(format!("{pin}. {here}")),
-            (Some(pin), None) => Some(pin.to_string()),
-            (None, here) => here.map(str::to_string),
-        }
+        let place = match self.thread_of(post) {
+            Some((_, words)) => Some(post::thread_words(&words)),
+            None => (self.in_thread.is_some() && post.also_in_channel).then(|| post::ALSO.to_string()),
+        };
+        let said: Vec<String> = [pin.map(str::to_string), place, here.map(str::to_string)].into_iter().flatten().collect();
+        (!said.is_empty()).then(|| said.join(". "))
     }
 
     /// A jump landed on post `ix`: it flashes, unless the Mac asks for less motion.
@@ -881,6 +878,19 @@ impl ThreadView {
         &self.ctx
     }
 
+    /// A reply shown in the channel too: its thread's first post, and that post's words in one line.
+    fn thread_of(&self, post: &Post) -> Option<(String, String)> {
+        if self.in_thread.is_some() {
+            return None;
+        }
+        let root = post.in_thread.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty())?;
+        let words = match self.posts.iter().find(|p| p.id == root) {
+            Some(p) => quote_preview(&words_of(p)),
+            None => self.ctx.linked.posts.iter().find(|p| p.id == root).map(|p| p.preview.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default(),
+        };
+        Some((root, words))
+    }
+
     /// Post `ix` with everything drawn around it, as its row draws it now: its mark and its colour, its chips, its flash
     pub fn item(&self, ix: usize) -> Option<PostItem> {
         let post = self.posts.get(ix)?.clone();
@@ -905,6 +915,7 @@ impl ThreadView {
             let who = author.map(|a| self.ctx.member_name(&a.id, &self.ctx.member_handle(&a.id, &a.name))).unwrap_or_else(|| "Someone".into());
             Some((who, if words.is_empty() { "Deleted post".into() } else { words }))
         });
+        let thread_of = self.thread_of(&post);
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
         // you are here: the selected post (or a jump's) is marked wherever the keys are, its bar the accent's while they're
         // in the posts and grey while they're elsewhere (VEL-75's c); a jump's post flashes the accent as it lands, but
@@ -927,7 +938,7 @@ impl ThreadView {
         let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
         // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
         let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
-        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some() || new_posts.is_some());
+        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || thread_of.is_some() || new_day.is_some() || new_posts.is_some());
         let in_side = self.in_thread.is_some();
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
         Some(PostItem {
@@ -936,6 +947,7 @@ impl ThreadView {
             index: ix,
             show_header,
             quote,
+            thread_of,
             selected,
             landed,
             marked,
@@ -1089,7 +1101,7 @@ impl Render for ThreadView {
         a11y::request(window, cx);
         let p = palette(cx);
         let me = cx.entity();
-        let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+        let title = self.thread_title().unwrap_or_default();
         let archived = self.archived();
         let where_ = self.where_line();
         // one row is its row; more fold into the pill, their rows above it while it's open (VEL-145: runs with Stop
@@ -1381,14 +1393,14 @@ impl Screen for ThreadView {
                 k.set_bounds(arect(*b));
                 match off {
                     OFF_SIDE => {
-                        let s = act.and_then(|a| a.side.as_option());
+                        let s = act.and_then(|a| a.thread.as_option());
                         k.set_label(match s {
                             Some(s) => format!(
-                                "{}{}, opens the side thread",
-                                if s.count == 1 { "1 reply".to_string() } else { format!("{} replies", s.count) },
+                                "{}{}, opens the thread",
+                                if s.replies == 1 { "1 reply".to_string() } else { format!("{} replies", s.replies) },
                                 if s.unread > 0 { format!(", {} new", s.unread) } else { String::new() }
                             ),
-                            None => "Side thread".into(),
+                            None => "Thread".into(),
                         });
                     }
                     o if (OFF_REACT..OFF_REACT + 6).contains(&o) => {
@@ -1596,9 +1608,9 @@ impl Screen for ThreadView {
         }
         let mut list = Node::new(Role::List);
         list.set_label(match &self.in_thread {
-            Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+            Some(_) => format!("Thread in {}", self.thread_title().unwrap_or_else(|| "the channel".into())),
             None => {
-                let title = self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread");
+                let title = self.thread_title().unwrap_or_else(|| "the channel".into());
                 match self.loading_line() {
                     Some(line) => format!("Posts in {title}: {line}"),
                     None => format!("Posts in {title}"),
@@ -1816,6 +1828,34 @@ fn reveal(list: &ListState, ix: usize) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    /// MB-827: a reply shown in the channel too says which thread it's in there, and that it's in the channel in its thread;
+    /// another reply says neither.
+    #[gpui::test]
+    fn a_reply_shown_in_the_channel_too_says_so_in_both_places(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let root = next_board::Board::posts(&*fixture.borrow(), "ch_30001")[0].clone();
+        let send = |text: &str, also: bool| {
+            let out = next_board::Outgoing { text: text.into(), in_thread: Some(root.id.clone()), also_in_channel: also, ..Default::default() };
+            next_board::Board::send(&mut *fixture.borrow_mut(), "ch_30001", out).unwrap().id
+        };
+        let (also, aside) = (send("for everyone", true), send("an aside", false));
+        let board: next_board::SharedBoard = fixture.clone();
+        let b2 = board.clone();
+        let (channel, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_30001", cx));
+        let said = |v: &ThreadView, id: &str| v.posts().iter().position(|p| p.id == id).map(|ix| (v.item(ix).unwrap().thread_of, v.tree_description(ix)));
+        channel.read_with(cx, |v, _| {
+            let words = quote_preview(&words_of(&root));
+            assert_eq!(said(v, &also), Some((Some((root.id.clone(), words.clone())), Some(format!("Replied in a thread: {words}")))));
+            assert_eq!(said(v, &aside), None, "not in the channel");
+        });
+        let thread = cx.update(|_, cx| cx.new(|cx| ThreadView::new_side(b2, "ch_30001", &root.id, cx)));
+        thread.read_with(cx, |v, _| {
+            assert_eq!(said(v, &also), Some((None, Some("Also in channel".into()))));
+            assert_eq!(said(v, &aside), Some((None, None)));
+        });
+    }
 
     #[test]
     fn a_quote_is_the_servers_preview() {
@@ -2083,7 +2123,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { self.0.projects() }
             fn channels(&self) -> Vec<Channel> { self.0.channels() }
             fn groups(&self) -> Vec<Group> { self.0.groups() }
-            fn threads(&self, channel: &str) -> Vec<Thread> { self.0.threads(channel) }
             fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
             fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
             fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
@@ -2091,7 +2130,7 @@ mod tests {
             fn posts(&self, thread: &str) -> Vec<Post> {
                 let mut l = self.0.posts(thread);
                 let q = |id: &str, machine: serde_json::Value| -> Post {
-                    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_20805", "name": "velocity"},
+                    serde_json::from_value(serde_json::json!({"id": id, "channel": {"id": thread}, "author": {"id": "mem_20805", "name": "velocity"},
                         "createdAt": "2026-11-07T09:00:00Z", "blocks": [{"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_20805", "name": "velocity"},
                         "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
                                      "machine": machine, "pane": "w1:p2"}}}]}))
@@ -2156,7 +2195,6 @@ mod tests {
             fn projects(&self) -> Vec<Project> { self.0.projects() }
             fn channels(&self) -> Vec<Channel> { self.0.channels() }
             fn groups(&self) -> Vec<Group> { self.0.groups() }
-            fn threads(&self, channel: &str) -> Vec<Thread> { self.0.threads(channel) }
             fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
             fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
             fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
@@ -2164,7 +2202,7 @@ mod tests {
             fn posts(&self, thread: &str) -> Vec<Post> {
                 let mut l = self.0.posts(thread);
                 let ask = |id: &str, rule: String| -> Post {
-                    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_21211", "name": "skillgpt"},
+                    serde_json::from_value(serde_json::json!({"id": id, "channel": {"id": thread}, "author": {"id": "mem_21211", "name": "skillgpt"},
                         "createdAt": "2026-11-11T23:03:48Z", "blocks": [{"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_21211", "name": "skillgpt"},
                         "permission": {"id": "perm_99", "rule": rule, "list": "autoMode.allow", "file": "~/.claude/settings.json",
                                        "machine": {"id": "machine_1", "name": "mac-m4"}, "why": WHY}}}]}))
@@ -3139,7 +3177,7 @@ mod tests {
         };
         let run = |id: &str, who: &str, state: &str, activity: &str| -> next_board::at_work::Run {
             serde_json::from_value(json!({"id": id, "agent": {"id": format!("mem_{who}"), "name": who}, "state": state,
-                "thread": {"id": t}, "startedAt": "2026-11-16T01:00:00Z", "activity": activity, "steps": 3})).unwrap()
+                "channel": {"id": t}, "startedAt": "2026-11-16T01:00:00Z", "activity": activity, "steps": 3})).unwrap()
         };
         let here = |who: &str, until: &str| -> next_board::at_work::Presence {
             serde_json::from_value(json!({"member": {"id": format!("mem_{who}"), "name": who}, "state": "STATE_ACTIVE",
@@ -3222,7 +3260,7 @@ mod tests {
         let f = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
         f.borrow_mut().set_status(t, vec![]);
         let run: next_board::at_work::Run = serde_json::from_value(json!({"id": "run_9", "agent": {"id": "mem_loupe", "name": "loupe"},
-            "state": "STATE_RUNNING", "thread": {"id": t}, "startedAt": "2026-11-16T01:00:00Z", "activity": "Running the tests", "steps": 3}))
+            "state": "STATE_RUNNING", "channel": {"id": t}, "startedAt": "2026-11-16T01:00:00Z", "activity": "Running the tests", "steps": 3}))
         .unwrap();
         f.borrow_mut().set_runs(t, vec![run]);
         let board: next_board::SharedBoard = f.clone();
