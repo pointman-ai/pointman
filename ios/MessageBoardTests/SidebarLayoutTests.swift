@@ -71,8 +71,9 @@ final class SidebarLayoutTests: XCTestCase {
 }
 
 #if os(iOS)
-/// The iPad's sidebar and the iPhone's tabs from `app.sidebar.items` (James, channel 9921 [12920], [12928], [12929]): your
-/// items in your order, less Telemetry, which they haven't; a list that isn't a tab opens in its sheet (loupe, [12943]).
+/// The iPad's sidebar from `app.sidebar.items`, and its tabs while it's narrow (James, channel 9921 [12920], [12928], [12929]):
+/// your items in your order, less Telemetry, which it hasn't. The iPhone's tabs are its own (`app.phone.tabs`, MB-972:
+/// ThreadsAndTabsTests); on either, a list that isn't a tab opens in its sheet (loupe, [12943]).
 @MainActor
 final class TouchSidebarTests: XCTestCase {
     private typealias Tab = MessageBoard.Tab           // not SwiftUI's
@@ -80,6 +81,15 @@ final class TouchSidebarTests: XCTestCase {
     private func config(_ items: [String]?) -> AppConfig {
         AppConfig(values: items.map { [SidebarLayout.itemsKey: .array($0.map(JSONValue.string))] } ?? [:])
     }
+
+    /// Your tabs set to `items` by the setting this device reads: the iPhone's own, the iPad's sidebar. The other isn't set.
+    private func tabsConfig(_ items: [String]) -> AppConfig {
+        let key = UIDevice.current.userInterfaceIdiom == .pad ? SidebarLayout.itemsKey : PhoneTabs.key
+        return AppConfig(values: [key: .array(items.map(JSONValue.string))])
+    }
+
+    /// Six tabs, so More holds the last two, Home among them.
+    private static let six = ["today", "needs_you", "extensions", "pinned", "workflows", "board"]
 
     private func layout(_ items: [String]?) -> SidebarLayout { SidebarLayout(config(items)) }
 
@@ -90,12 +100,12 @@ final class TouchSidebarTests: XCTestCase {
         return TouchTiles(defaults: kept, key: "tiles")
     }
 
-    /// The iPad sidebar's rows, in their order (the Board is one of them: your channels are its list's), and the iPhone's tabs.
+    /// The iPad sidebar's rows, in their order (the Board is one of them: your channels are its list's), and its tabs while it's narrow.
     private func check(_ items: [String]?, rows: [SidebarLayout.Item], tabs: [Tab], _ why: String,
                        file: StaticString = #filePath, line: UInt = #line) {
         let l = layout(items)
         XCTAssertEqual(l.touchItems, rows, "iPad: " + why, file: file, line: line)
-        XCTAssertEqual(l.tabs, tabs, "iPhone: " + why, file: file, line: line)
+        XCTAssertEqual(l.tabs, tabs, "its tabs: " + why, file: file, line: line)
     }
 
     func testTheDefault() {
@@ -116,7 +126,7 @@ final class TouchSidebarTests: XCTestCase {
     }
 
     func testTelemetryIsLeftOut() {
-        check(["today", "usage", "board"], rows: [.today, .board], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
+        check(["today", "usage", "board"], rows: [.today, .board], tabs: [.today, .board], "Telemetry isn't on the iPad")
         check(["usage"], rows: [.today], tabs: [.today], "Telemetry alone: nothing left, so Today")
         let every = SidebarLayout.Item.allCases.map(\.rawValue)
         XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac, .workflows, .pinned],
@@ -141,7 +151,7 @@ final class TouchSidebarTests: XCTestCase {
     func testAHiddenListsLinkOpensItsSheet() {
         let model = AppModel()
         model.useColumns(false)
-        model.config = config(["today", "board"])
+        model.config = tabsConfig(["today", "board"])
         XCTAssertEqual(model.tabs, [.today, .board])
 
         model.go(to: .machines)                      // Today's Machines ring, or its pointman://machines link
@@ -168,7 +178,7 @@ final class TouchSidebarTests: XCTestCase {
 
         model.go(.mac)                               // ⌘3
         XCTAssertEqual(model.listSheet, .mac)
-        model.config = config(["today", "inbox", "machines"])
+        model.config = tabsConfig(["today", "inbox", "machines"])
         model.listSheet = nil
         model.go(to: .needsYou)
         XCTAssertNil(model.listSheet, "with only the Inbox shown, Needs you's ring goes to the Inbox's tab")
@@ -178,7 +188,7 @@ final class TouchSidebarTests: XCTestCase {
         model.go(to: .asked)                         // Today's Asked ring (MB-849): the Inbox, at Asked of you
         XCTAssertEqual(model.tab, .inbox)
         XCTAssertTrue(model.showAsked, "the Inbox goes to Asked of you, then sets it back")
-        model.config = config(["today", "board"])
+        model.config = tabsConfig(["today", "board"])
         model.go(to: .asked)
         XCTAssertEqual(model.listSheet, .inbox, "the Inbox isn't a tab: its sheet")
     }
@@ -190,7 +200,7 @@ final class TouchSidebarTests: XCTestCase {
         let model = AppModel()
         let tiles = try freshTiles()
         tiles.connect(model)
-        model.config = config(["today", "board"])
+        model.config = tabsConfig(["today", "board"])
         model.useColumns(true)
         model.sidebarPick = .board
         model.show(.channel(3))
@@ -276,7 +286,7 @@ final class TouchSidebarTests: XCTestCase {
         model.needsYouCache = needs
         model.needsYou = 2
         model.inboxUnread = 5
-        model.config = config(items)
+        model.config = items.map(tabsConfig) ?? AppConfig(values: [:])
         return model
     }
 
@@ -313,8 +323,8 @@ final class TouchSidebarTests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's tabs") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         for path: [Route] in [[], [.channel(9921)]] {
-            let model = try proofModel(nil)
-            XCTAssertEqual(model.tabs.count, 6, "the default: six tabs, Home sixth")
+            let model = try proofModel(Self.six)
+            XCTAssertEqual(model.tabs.count, 6, "six tabs, Home sixth")
             let tiles = try freshTiles()
             tiles.connect(model)
             model.tab = .board
@@ -391,14 +401,14 @@ final class TouchSidebarTests: XCTestCase {
 
     /// The Board past the fifth tab (MB-743): its list under More, and a channel in it.
     func testRenderTheBoardUnderMore() async throws {
-        try await shoot("more-board", items: nil) { model in model.tab = .board }
-        try await shoot("more-thread", items: nil) { model in
+        try await shoot("more-board", items: Self.six) { model in model.tab = .board }
+        try await shoot("more-channel", items: Self.six) { model in
             model.tab = .board
             model.paths[.board] = [.channel(9921)]
         }
     }
 
-    /// The default: Today, Needs you (open: its tab, or its tile on the iPad), Extensions and the Board.
+    /// The default, with Needs you open: the iPhone's four tabs (its sheet over them), the iPad's sidebar (its tile).
     func testRenderTheDefault() async throws {
         try await shoot("default", items: nil) { model in model.go(to: .needsYou) }
     }
