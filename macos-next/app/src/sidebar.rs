@@ -109,7 +109,7 @@ impl Row {
 /// sidebar doesn't open on the defaults and change a few seconds in. Projects and Board are headings with what's under
 /// them. `machines` is Machines' count (next_machines::badge_of: what's wrong now, failed runs since you last looked),
 /// red as the Mac app's.
-pub const CHANNEL_ICON: &str = "text.bubble";
+pub const CHANNEL_ICON: &str = "number";
 /// A group's (or Channels') list longer than this shows only its unread channels and those active in the last 7 days,
 /// with "Show all" for the rest (the spec's Questions 1); a shorter one shows whole.
 pub const SHORT: usize = 8;
@@ -205,6 +205,23 @@ fn listed<'a>(id: &str, channels: Vec<&'a Channel>, folded: &HashSet<String>, no
     (shown, Some(more))
 }
 
+/// A channel's or a DM's row, `title` its name.
+fn channel_row(c: &Channel, indent: u8, title: String) -> Row {
+    let badge = |n: u32| (n > 0).then_some(n);
+    Row::Item {
+        place: Place::Channel(c.id.clone()),
+        title,
+        // a reply that mentions you counts in `mentions` alone: `unread` is the channel's own posts (VEL-195)
+        badge: badge(c.unread.max(c.mentions).max(0) as u32),
+        tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
+        // an SF Symbol's name, or "@" for a DM: the other member's avatar
+        icon: if is_dm(c) { "@".into() } else { CHANNEL_ICON.into() },
+        indent,
+        new: Some(c.unread > 0 || c.mentions > 0),
+        mentions: c.mentions.max(0) as u32,
+    }
+}
+
 /// Home (James: what was Board; `board` in your settings): your groups (folding) with their channels, Channels (those in none), Direct messages and Browse channels, all
 /// folding with it. A DM in a group is listed there.
 fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
@@ -227,17 +244,7 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     let now = next_board::unix_now();
     let channels = board.channels();
     let (me, people) = (board.me(), board.members());
-    let item = |c: &Channel, indent: u8| Row::Item {
-        place: Place::Channel(c.id.clone()),
-        title: if is_dm(c) { dm_title(c, &me, &people) } else { title(c) },
-        badge: badge(c.unread.max(0) as u32),
-        tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
-        // an SF Symbol's name, or "@" for a DM: the other member's avatar. A channel's has no #: names repeat
-        icon: if is_dm(c) { "@".into() } else { CHANNEL_ICON.into() },
-        indent,
-        new: Some(c.unread > 0),
-        mentions: c.mentions.max(0) as u32,
-    };
+    let item = |c: &Channel, indent: u8| channel_row(c, indent, if is_dm(c) { dm_title(c, &me, &people) } else { title(c) });
     let groups = board.groups();
     for g in &groups {
         let members: Vec<&Channel> =
@@ -518,6 +525,17 @@ mod tests {
         assert_eq!((shown.len(), more.map(|r| r.title().to_string()).as_deref()), (12, Some("Show fewer")));
         let (shown, more) = listed("grp_1", all.iter().take(SHORT).collect(), &HashSet::new(), now);
         assert_eq!((shown.len(), more), (SHORT, None), "a short one shows whole");
+    }
+
+    /// A reply that mentions you, in a channel with nothing new of its own: its row has the badge too, not only its
+    /// group's (VEL-195), in a group or in none.
+    #[test]
+    fn a_mention_in_a_thread_alone_badges_the_channels_row() {
+        let mut c = FixtureBoard::new().channels()[0].clone();
+        (c.unread, c.mentions) = (0, 2);
+        assert!(matches!(channel_row(&c, 1, String::new()), Row::Item { badge: Some(2), mentions: 2, tone: Tone::NeedsYou, new: Some(true), .. }));
+        c.mentions = 0;
+        assert!(matches!(channel_row(&c, 1, String::new()), Row::Item { badge: None, mentions: 0, new: Some(false), .. }));
     }
 
     /// A DM you've put in a group is listed there, not under Direct messages.
