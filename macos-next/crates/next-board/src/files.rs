@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(ps.len(), 3);
         assert_eq!(ps[0].post.as_option().unwrap().id, "post_70008", "newest first");
         assert_eq!(ps[1].post.as_option().unwrap().id, "post_50402");
-        assert_eq!(ps[1].channel.as_option().unwrap().title, "Spike results");
+        assert_eq!(ps[1].channel.as_option().unwrap().name.as_deref(), Some("Spike results"));
         let root = b.folder("").unwrap();
         assert_eq!(root.root.as_deref(), Some("/Users/james/Pointman"));
         assert!(root.entries[0].dir);

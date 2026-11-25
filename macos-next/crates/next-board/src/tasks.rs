@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(words(&b, thread).len(), 3);
         assert_eq!(b.discuss_task(r).as_deref(), Ok(thread));
         assert!(b.writes.acts.is_empty());
-        assert!(!b.channels().iter().any(|c| b.threads(&c.id).iter().any(|t| t.id == thread)), "in no channel's list");
+        assert!(!b.channels().iter().any(|c| c.id == thread), "not in your list");
     }
 
     /// The posts about a task elsewhere: those that carry it, in any thread but its own, newest first, with their

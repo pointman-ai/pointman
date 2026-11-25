@@ -368,7 +368,8 @@ mod tests {
         assert_eq!(step_group(&gs, "c", -1), Some(Some("a".into())));
         place_group(&mut gs, "a", Some("b"));
         assert_eq!(gs.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["b", "a", "c"]);
-        place(&mut gs, "ch_1", &end_of(&gs, "c", "ch_1"));
+        let end = end_of(&gs, "c", "ch_1");
+        place(&mut gs, "ch_1", &end);
         assert_eq!(group_of(&gs, "ch_1").map(|g| g.id.as_str()), Some("c"));
         assert!(gs[1].channels.is_empty());
         place(&mut gs, "ch_1", &Spot { group: None, after: None });
