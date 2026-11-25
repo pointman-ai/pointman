@@ -16,30 +16,48 @@ final class NeedsActionsUITests: XCTestCase {
             throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER, _TOKEN, _ROWS and _CHANNEL")
         }
         let app = XCUIApplication()
-        func row(_ words: String) -> XCUIElement {
-            app.terminate()
-            app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "inbox"]
-            app.launch()
-            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 20), words)
-            Thread.sleep(forTimeInterval: 5)                             // the list comes in parts: each moves the ones under it
-            for _ in 0..<5 where row.frame.maxY > app.tabBars.firstMatch.frame.minY - 10 {
-                app.swipeUp(velocity: .slow)
-                Thread.sleep(forTimeInterval: 2)
-            }
-            return row
-        }
         for words in rows.split(separator: "|").map(String.init) {
-            let links = row(words).links.allElementsBoundByIndex.count
+            let links = inboxRow(app, words, server, token).links.allElementsBoundByIndex.count
             XCTAssertGreaterThan(links, 1, "\(words): its words have links")
             for i in 0..<links {
-                let link = row(words).links.element(boundBy: i), name = link.label, f = link.frame
+                let link = inboxRow(app, words, server, token).links.element(boundBy: i), name = link.label, f = link.frame
                 // a link over two lines: the end of its first
                 let at = f.height > 30 ? CGPoint(x: f.maxX - 20, y: f.minY + 10) : CGPoint(x: f.midX, y: f.midY)
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.x, dy: at.y)).tap()
                 XCTAssertTrue(app.navigationBars[channel].waitForExistence(timeout: 8), "\(words): a tap on \(name) at \(at) opens its post")
             }
         }
+    }
+
+    /// A tap between the label and the time, at the top of an Asked of you, a Needs you or an Inbox row, opens its post (MB-990).
+    func testATapBesideTheLabelOpensThePost() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"], let rows = env["NEEDS_ROWS"], let channel = env["NEEDS_CHANNEL"] else {
+            throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER, _TOKEN, _ROWS and _CHANNEL")
+        }
+        let app = XCUIApplication()
+        for words in rows.split(separator: "|").map(String.init) {
+            let f = inboxRow(app, words, server, token).frame
+            // its first line, right of the longest label and left of the time
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.minX + f.width * 0.64, dy: f.minY + 25)).tap()
+            XCTAssertTrue(app.navigationBars[channel].waitForExistence(timeout: 8), "\(words): a tap beside its label opens its post")
+        }
+    }
+
+    /// The Inbox's row with `words`, the app launched again on it.
+    private func inboxRow(_ app: XCUIApplication, _ words: String, _ server: String, _ token: String) -> XCUIElement {
+        app.terminate()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "inbox"]
+        app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        _ = row.waitForExistence(timeout: 10)
+        Thread.sleep(forTimeInterval: 5)                             // the list comes in parts: each moves the ones under it
+        for _ in 0..<5 where !row.exists || row.frame.maxY > app.tabBars.firstMatch.frame.minY - 10 {
+            app.swipeUp(velocity: .slow)
+            Thread.sleep(forTimeInterval: 2)
+        }
+        XCTAssertTrue(row.exists, words)
+        return row
     }
 
     func testSwipeLongPressAndUndo() throws {
