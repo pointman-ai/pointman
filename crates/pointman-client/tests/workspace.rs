@@ -65,10 +65,10 @@ fn a_getme_answers_the_workspace_and_three_calls_at_once_after_it_ask_core_for_n
     std::thread::scope(|s| {
         for channel in ["ch_1", "ch_2", "ch_3"] {
             let c = c.clone();
-            s.spawn(move || call(&c, "ListThreads", json!({"channel": {"id": channel}})));
+            s.spawn(move || call(&c, "ListPosts", json!({"channel": {"id": channel}})));
         }
     });
     let got = seen.lock().unwrap().clone();
     assert_eq!(got.iter().filter(|l| l.starts_with("GET /v1/me")).count(), 1, "one GetMe: {got:?}");
-    assert_eq!(got.iter().filter(|l| l.contains("/v1/workspaces/ws_7/threads")).count(), 3, "{got:?}");
+    assert_eq!(got.iter().filter(|l| l.contains("/v1/workspaces/ws_7/posts")).count(), 3, "{got:?}");
 }

@@ -1,5 +1,5 @@
 //! Core's API for an app (the Mac app's GPUI, which has no tokio): [`Client::call`] runs a /v1 method by its proto
-//! name (`"ListThreads"`) and [`Client::events`] follows core's events, reconnecting by itself. Both do their I/O on a
+//! name (`"ListChannels"`) and [`Client::events`] follows core's events, reconnecting by itself. Both do their I/O on a
 //! tokio runtime the [`Client`] owns, so the futures they give are plain ones, awaitable from any executor.
 //!
 //! The routes are the node CLI's (doors.rs, route.rs: the same derivation from the .proto files), the requests and
@@ -139,7 +139,7 @@ impl Client {
         self
     }
 
-    /// One /v1 call by its method's name (`"ListThreads"`, or `"ThreadService.ListThreads"`): `req` is checked against
+    /// One /v1 call by its method's name (`"ListChannels"`, or `"ChannelService.ListChannels"`): `req` is checked against
     /// its message and goes to its route; core's answer is read as `Resp` (what a later core added is skipped). A
     /// call that couldn't connect is tried again, a read also after a 5xx; a write that was sent is never sent twice.
     pub async fn call<Req, Resp>(&self, method: &str, req: &Req) -> Result<Resp, Error>

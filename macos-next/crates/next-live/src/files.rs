@@ -244,7 +244,7 @@ mod tests {
                 ("GET", "/files/file_7/posts") => (
                     200,
                     json!({"filePosts": [{"post": {"id": "post_2", "channel": {"id": "ch_9"}, "author": {"id": "mem_5"}},
-                                          "channel": {"id": "ch_9", "title": "Planning"}}],
+                                          "channel": {"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}}],
                         "linked": {"members": [{"id": "mem_5", "handle": "velocity"}]}}),
                 ),
                 ("DELETE", "/files/file_7") => {
@@ -298,7 +298,7 @@ mod tests {
         );
         let posts = b.file_posts("file_7");
         assert_eq!(posts.len(), 1);
-        assert_eq!((posts[0].post.id.as_str(), posts[0].thread.title.as_str()), ("post_2", "Planning"));
+        assert_eq!((posts[0].post.id.as_str(), posts[0].channel.name.as_deref()), ("post_2", Some("Planning")));
         assert_eq!(posts[0].post.author.name, "velocity", "named from linked");
         // asked again and again (each frame): read once
         for _ in 0..5 {

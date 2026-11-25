@@ -56,7 +56,7 @@ struct Core {
 }
 
 fn event(id: &str) -> String {
-    json!({"event": {"event": {"id": id, "thread": {"id": "thr_1"}, "postCreated": {"post": {"id": format!("post_{id}"), "thread": {"id": "thr_1"}}}}}}).to_string()
+    json!({"event": {"event": {"id": id, "channel": {"id": "ch_1"}, "postCreated": {"post": {"id": format!("post_{id}"), "channel": {"id": "ch_1"}}}}}}).to_string()
 }
 
 impl Core {

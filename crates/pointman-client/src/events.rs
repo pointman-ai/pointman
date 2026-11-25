@@ -518,7 +518,7 @@ mod tests {
             .map(|t| match read(t).unwrap().kind {
                 Some(K::Event(f)) => {
                     let e = f.event.into_option().unwrap();
-                    assert_eq!(e.thread.id, "thr_1");
+                    assert_eq!(e.channel.id, "ch_1");
                     e.id
                 }
                 other => panic!("not an event: {other:?}"),

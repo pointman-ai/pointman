@@ -89,7 +89,7 @@ fn a_small_file_goes_through_core_in_one_put_with_the_token() {
     }));
     let c = Client::new(&url, "tok").with_workspace("ws_1");
     let bytes: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
-    let (got, heard) = up(&c, &bytes, "thr_9");
+    let (got, heard) = up(&c, &bytes, "ch_9");
     assert_eq!(got.unwrap(), pointman_client::Uploaded { sha256: SHA.into(), size: 5000 });
     let asked = seen.lock().unwrap().clone();
     assert_eq!(asked.len(), 2, "{asked:?}");
@@ -114,7 +114,7 @@ fn bytes_core_has_already_arent_sent_again() {
         }
     }));
     let c = Client::new(&url, "tok").with_workspace("ws_1");
-    let (got, heard) = up(&c, b"hello", "thr_9");
+    let (got, heard) = up(&c, b"hello", "ch_9");
     assert!(got.is_ok());
     assert_eq!(seen.lock().unwrap().len(), 1, "CreateUpload alone");
     assert_eq!(heard, [5]);
@@ -130,7 +130,7 @@ fn an_upload_core_has_part_of_goes_on_from_there() {
         }
     }));
     let c = Client::new(&url, "tok").with_workspace("ws_1");
-    let (got, _) = up(&c, b"0123456789", "thr_9");
+    let (got, _) = up(&c, b"0123456789", "ch_9");
     assert!(got.is_ok());
     let asked = seen.lock().unwrap().clone();
     assert_eq!(asked[1].line, "PUT /v1/workspaces/ws_1/uploads/upl_2?offset=4 HTTP/1.1");
@@ -150,7 +150,7 @@ fn a_big_file_goes_through_core_in_pieces() {
     }));
     let c = Client::new(&url, "tok").with_workspace("ws_1");
     let bytes = vec![7u8; size];
-    let (got, heard) = up(&c, &bytes, "thr_9");
+    let (got, heard) = up(&c, &bytes, "ch_9");
     assert!(got.is_ok(), "{got:?}");
     let asked = seen.lock().unwrap().clone();
     let puts: Vec<(String, usize)> = asked.iter().filter(|a| a.line.starts_with("PUT")).map(|a| (a.line.clone(), a.body.len())).collect();
@@ -178,7 +178,7 @@ fn to_the_bucket_each_part_goes_to_its_url_without_the_token_then_its_completed(
     }));
     *base.lock().unwrap() = url.clone();
     let c = Client::new(&url, "tok").with_workspace("ws_1");
-    let (got, heard) = up(&c, b"0123456789", "thr_9");
+    let (got, heard) = up(&c, b"0123456789", "ch_9");
     assert!(got.is_ok(), "{got:?}");
     let asked = seen.lock().unwrap().clone();
     let lines: Vec<&str> = asked.iter().map(|a| a.line.as_str()).collect();
@@ -208,7 +208,7 @@ fn parts_that_never_arrived_are_asked_for_again() {
     }));
     *base.lock().unwrap() = url.clone();
     let c = Client::new(&url, "tok").with_workspace("ws_1");
-    let (got, _) = up(&c, b"0123", "thr_9");
+    let (got, _) = up(&c, b"0123", "ch_9");
     assert!(got.is_ok(), "{got:?}");
     let creates = seen.lock().unwrap().iter().filter(|a| a.line.starts_with("POST /v1/workspaces/ws_1/uploads HTTP") || a.line.starts_with("POST /v1/workspaces/ws_1/uploads?")).count();
     assert_eq!(creates, 2, "a second round after the 409");
@@ -224,16 +224,16 @@ fn a_thread_client_uploads_only_for_a_post_in_its_thread() {
             (200, json!({"done": true}))
         }
     }));
-    let c = Client::new(&url, "tok").with_workspace("ws_1").with_writes(Writes::Thread("thr_43983".into()));
-    let (got, heard) = up(&c, b"abc", "thr_28818");
+    let c = Client::new(&url, "tok").with_workspace("ws_1").with_writes(Writes::Thread("ch_43983".into()));
+    let (got, heard) = up(&c, b"abc", "ch_28818");
     assert!(matches!(got, Err(Error::Withheld(_))), "{got:?}");
-    assert_eq!(got.unwrap_err().to_string(), "CreateUpload not sent: Next writes only in thr_43983");
+    assert_eq!(got.unwrap_err().to_string(), "CreateUpload not sent: Next writes only in ch_43983");
     assert!(seen.lock().unwrap().is_empty() && heard.is_empty(), "nothing left the machine");
-    let (got, _) = up(&c, b"abc", "thr_43983");
+    let (got, _) = up(&c, b"abc", "ch_43983");
     assert!(got.is_ok(), "{got:?}");
     assert_eq!(seen.lock().unwrap().len(), 2);
     let ro = Client::new(&url, "tok").with_workspace("ws_1").with_writes(Writes::None);
-    assert!(matches!(up(&ro, b"abc", "thr_43983").0, Err(Error::Withheld(_))));
+    assert!(matches!(up(&ro, b"abc", "ch_43983").0, Err(Error::Withheld(_))));
     assert_eq!(seen.lock().unwrap().len(), 2);
 }
 
@@ -241,13 +241,13 @@ fn a_thread_client_uploads_only_for_a_post_in_its_thread() {
 #[test]
 fn a_thread_clients_createfile_goes_for_its_thread_only() {
     let (url, seen) = stand_in(Arc::new(|_, _| (201, json!({"file": {"id": "file_1"}}))));
-    let c = Client::new(&url, "tok").with_workspace("ws_1").with_writes(Writes::Thread("thr_43983".into()));
+    let c = Client::new(&url, "tok").with_workspace("ws_1").with_writes(Writes::Thread("ch_43983".into()));
     let req = json!({"name": "a.png", "kind": "FILE_KIND_IMAGE", "renditions": [{"sha256": SHA, "name": "a.png", "role": "image"}]});
     let call = |what| futures::executor::block_on(c.call_for::<Value, Value>("CreateFile", &req, what));
     assert!(matches!(call(pointman_client::For::Nothing), Err(Error::Withheld(_))), "nothing said: withheld");
-    assert!(matches!(call(pointman_client::For::Thread("thr_1".into())), Err(Error::Withheld(_))));
+    assert!(matches!(call(pointman_client::For::Thread("ch_1".into())), Err(Error::Withheld(_))));
     assert!(seen.lock().unwrap().is_empty());
-    assert!(call(pointman_client::For::Thread("thr_43983".into())).is_ok());
+    assert!(call(pointman_client::For::Thread("ch_43983".into())).is_ok());
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
@@ -270,7 +270,7 @@ fn a_piece_turned_away_for_its_token_goes_again_with_a_fresh_one() {
         n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Some("new".to_string())
     }));
-    let (got, _) = up(&c, b"0123456789", "thr_9");
+    let (got, _) = up(&c, b"0123456789", "ch_9");
     assert!(got.is_ok(), "{got:?}");
     let puts: Vec<Asked> = seen.lock().unwrap().iter().filter(|a| a.line.starts_with("PUT")).cloned().collect();
     assert_eq!(puts.len(), 2, "once refused, once with the new token");
@@ -281,7 +281,7 @@ fn a_piece_turned_away_for_its_token_goes_again_with_a_fresh_one() {
         if line.starts_with("POST") { (201, json!({"upload": {"id": "upl_8", "via": "VIA_CORE"}})) } else { (401, json!({"error": {"code": "unauthenticated", "message": "sign in again"}})) }
     }));
     let c = Client::new(&url, "old").with_workspace("ws_1").with_refresh(Arc::new(|| None));
-    let (got, _) = up(&c, b"abc", "thr_9");
+    let (got, _) = up(&c, b"abc", "ch_9");
     assert!(matches!(got, Err(Error::Status { status: 401, .. })), "{got:?}");
     assert_eq!(seen.lock().unwrap().iter().filter(|a| a.line.starts_with("PUT")).count(), 1);
 }

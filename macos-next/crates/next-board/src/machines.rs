@@ -104,7 +104,7 @@ fn status() -> pb::WorkspaceStatus {
 fn runs() -> Vec<pb::Run> {
     let run = |id: &str, who: &str, state: &str, thread: &str, trigger: &str, started: &str, finished: Option<&str>, error: Option<&str>| -> pb::Run {
         let mut v = json!({"id": id, "agent": {"id": format!("mem_{}", 21000 + who.len()), "name": who}, "state": state,
-            "channel": {"id": "grp_2"}, "channel": {"id": thread}, "trigger": {"id": trigger}, "startedAt": started, "steps": 12});
+            "channel": {"id": thread}, "trigger": {"id": trigger}, "startedAt": started, "steps": 12});
         if let Some(f) = finished {
             v["finishedAt"] = json!(f);
         }

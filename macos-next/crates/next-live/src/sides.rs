@@ -245,8 +245,8 @@ mod tests {
                 ("GET", r) if r.ends_with("/posts") => (200, crate::in_asked_order(query, json!({
                     "posts": [post("post_1", "mem_2", "Start.", "2026-11-07T07:00:00Z"),
                               post("post_2", "mem_2", "On it.", "2026-11-07T08:00:00Z")],
-                    "activity": [{"post": {"id": "post_1"}, "side": {"count": 1, "last": {"id": "post_5"},
-                                  "lastAt": "2026-11-07T07:30:00Z", "people": [{"id": "mem_3"}]}}],
+                    "activity": [{"post": {"id": "post_1"}, "thread": {"post": {"id": "post_1"}, "replies": 1, "lastReply": {"id": "post_5"},
+                                  "lastReplyAt": "2026-11-07T07:30:00Z", "people": [{"id": "mem_3"}]}}],
                     "page": {}}))),
                 ("POST", r) if r.ends_with("/posts") => {
                     let mut p = post("post_900", "mem_1", req["blocks"][0]["text"]["markdown"].as_str().unwrap_or(""), "2026-11-07T09:00:00Z");
@@ -277,9 +277,9 @@ mod tests {
     /// post_1's line, as `activity` has it: (count, last, unread, who first)
     fn line(b: &LiveBoard) -> (i32, String, i32, String) {
         let a = b.activity("ch_1").into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == "post_1")).expect("post_1's activity");
-        let s = a.side.as_option().cloned().unwrap_or_default();
+        let s = a.thread.as_option().cloned().unwrap_or_default();
         let first = s.people.first().map(|m| m.id.clone()).unwrap_or_default();
-        (s.count, s.last.as_option().map(|p| p.id.clone()).unwrap_or_default(), s.unread, first)
+        (s.replies, s.last_reply.as_option().map(|p| p.id.clone()).unwrap_or_default(), s.unread, first)
     }
 
     fn side_lists(seen: &next_device::stand_in::Seen) -> Vec<String> {
@@ -339,9 +339,9 @@ mod tests {
         apply(&b.shared, created(reply));
         assert_eq!(b.side_posts("ch_1", "post_1").len(), 3);
         assert_eq!(line(&b).0, 2);
-        // core's side.updated says it as core has it
-        apply(&b.shared, event(json!({"channel": {"id": "ch_1"}, "sideUpdated": {"root": {"id": "post_1"},
-            "side": {"count": 2, "last": {"id": "post_6"}, "people": [{"id": "mem_4"}, {"id": "mem_3"}], "unread": 0}}})));
+        // core's thread.updated says it as core has it
+        apply(&b.shared, event(json!({"channel": {"id": "ch_1"}, "threadUpdated": {"thread": {"post": {"id": "post_1"},
+            "replies": 2, "lastReply": {"id": "post_6"}, "people": [{"id": "mem_4"}, {"id": "mem_3"}], "unread": 0}}})));
         assert_eq!(line(&b), (2, "post_6".into(), 0, "mem_4".into()));
         // an edit lands in the side thread
         let mut edited = side("post_6", "mem_4", "Edited aside.", "2026-11-07T09:10:00Z", false);
@@ -379,6 +379,7 @@ mod tests {
         assert_eq!(sent.in_thread.as_option().map(|r| r.id.as_str()), Some("post_1"));
         let asked = seen.lock().unwrap().iter().find(|(m, p, _)| m == "POST" && p.ends_with("/posts")).map(|(_, _, r)| r.clone()).unwrap();
         assert_eq!((asked["inThread"]["id"].as_str(), asked["replyTo"]["id"].as_str()), (Some("post_1"), Some("post_5")));
+        assert!(asked.get("channel").is_none() && asked.get("alsoInChannel").is_none(), "in the thread alone: core takes one place: {asked}");
         assert_eq!(asked["blocks"][0]["text"]["markdown"], "Mine.");
         assert_eq!(ids(&b.side_posts("ch_1", "post_1")), ["post_1", "post_5", "post_900"]);
         assert_eq!(ids(&b.posts("ch_1")), ["post_1", "post_2"]);

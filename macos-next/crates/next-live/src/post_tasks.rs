@@ -75,8 +75,7 @@ mod tests {
                 "blocks": [{"text": {"markdown": "the relay is slow"}}], "tasks": tasks});
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]})),
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [post(json!([]))]})),
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") => (200, json!({"post": {"id": "post_1", "channel": {"id": "ch_9"}}})),
                 ("POST", "/v1/workspaces/ws_1/tasks:suggest") => (200, json!({"suggestions": [
@@ -94,8 +93,7 @@ mod tests {
         });
         let b = LiveBoard::open(&url, "tok").with_writes(writes);
         until("the first load", || b.loaded());
-        b.threads("grp_2");
-        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        until("your channels", || b.channels().len() == 1);
         b.posts("ch_9");
         until("the thread's posts", || b.posts("ch_9").len() == 1);
         (b, seen)
