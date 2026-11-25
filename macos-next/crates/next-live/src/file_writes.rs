@@ -207,10 +207,7 @@ mod tests {
                     (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}}))
                 }
                 ("GET", "/v1/workspaces/ws_1/channels") => {
-                    (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]}))
-                }
-                ("GET", "/v1/workspaces/ws_1/threads") => {
-                    (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]}))
+                    (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => (
                     200,
@@ -221,7 +218,7 @@ mod tests {
                 (_, r)
                     if r.contains("/files/")
                         || r == "/v1/workspaces/ws_1/posts"
-                        || r == "/v1/workspaces/ws_1/threads"
+                        || r == "/v1/workspaces/ws_1/channels"
                         || r == "/v1/workspaces/ws_1/jobs" =>
                 {
                     std::thread::sleep(Duration::from_millis(150));
@@ -237,7 +234,7 @@ mod tests {
                             json!({"post": {"id": "post_3", "channel": {"id": "ch_9"},
                             "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
                         ),
-                        "/v1/workspaces/ws_1/threads" => {
+                        "/v1/workspaces/ws_1/channels" => {
                             (201, json!({"channel": {"id": "ch_77", "channel": req["channel"], "title": req["title"]}}))
                         }
                         "/v1/workspaces/ws_1/jobs" => (201, json!({"job": {"id": "job_5", "kind": req["job"]["kind"]}})),
@@ -258,8 +255,7 @@ mod tests {
         let (url, seen) = core(refuse.clone());
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        b.threads("grp_2");
-        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        until("your channels", || b.channels().len() == 1);
         b.posts("ch_9");
         until("the thread's posts", || b.posts("ch_9").len() == 2);
         (b, seen, refuse)

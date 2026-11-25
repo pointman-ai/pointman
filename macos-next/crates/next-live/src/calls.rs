@@ -702,7 +702,7 @@ mod tests {
     }
 
     fn call_json(id: &str, thread: &str, state: &str, members: &[&str]) -> Value {
-        json!({"id": id, "thread": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": state,
+        json!({"id": id, "channel": {"id": thread}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": state,
                "startedAt": "2026-11-12T10:00:00Z",
                "members": members.iter().map(|m| json!({"member": {"id": m}})).collect::<Vec<_>>()})
     }

@@ -82,7 +82,7 @@ fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
         ask["request"] = json!({"id": p});
     }
     if let Some(t) = &d.thread {
-        ask["thread"] = json!({"id": t});
+        ask["channel"] = json!({"id": t});
     }
     let made: Value = crate::call(client, "CreateSecretVersion", ask)?;
     let v = &made["secretVersion"];
@@ -178,7 +178,7 @@ mod tests {
         let body = |end: &str| seen.iter().find(|(m, p, _)| m == "POST" && p.ends_with(end)).map(|(_, p, r)| (p.clone(), r.clone())).unwrap();
         let (path, made) = body("/versions");
         assert_eq!(path, "/v1/workspaces/ws_1/secrets/linear.work/versions");
-        assert_eq!((made["request"]["id"].as_str(), made["thread"]["id"].as_str()), (Some("post_70007"), Some("ch_30003")));
+        assert_eq!((made["request"]["id"].as_str(), made["channel"]["id"].as_str()), (Some("post_70007"), Some("ch_30003")));
         assert_eq!(made["access"], json!([{"id": "patchbay"}]));
         assert_eq!(made["note"], "Filing issues only", "when to use: core keeps it, agents read it");
         assert!(seen.iter().all(|(_, _, r)| !r.to_string().contains(value)), "core never hears the value");
