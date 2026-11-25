@@ -186,6 +186,18 @@ def test_work_an_agent_repeats_becomes_a_workflow():
     assert "save_workflow" in rule and "not a script in your scratchpad" in rule and "`call`" in rule
 
 
+def test_a_code_changes_key_lines_are_shown_as_a_small_diff():
+    """James, 7937 [76986]: key lines as diffs teach; big or frequent ones force a review (MB-967)."""
+    from messageboard.server import mcp_tools, skill
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "what changes?", "length": 13, "context": []}
+    rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "diff block" in line)
+    for text in (rule, " ".join(skill.SKILL.split())):
+        assert "most important lines" in text and "about 20 at most" in text, text
+        assert "big or frequent diffs force a code review" in text, text
+    assert "a small diff" in mcp_tools.INSTRUCTIONS_V3
+
+
 def test_a_report_wanted_at_a_time_sets_the_wake_timer_in_the_first_reply():
     """James, 25476 [28695]: a morning update can't be missed, so the agent sets its `expect` at once (MB-749)."""
     item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",

@@ -298,7 +298,11 @@ impl Need {
             id: text(&post["id"]),
             at: post["createdAt"].as_str().map(str::to_string),
             kind: kind.into(),
-            what: format!("@{}{}", text(&post["author"]["name"]), where_in(&post["channel"], linked)),
+            what: format!(
+                "@{}{}",
+                text(&post["author"]["name"]),
+                where_in(&post["channel"], &post["inThread"], linked)
+            ),
             words: one_line(full.first().copied().unwrap_or("")),
             full: full.join("\n\n"),
         }
@@ -344,10 +348,12 @@ fn channel_name(channel: &Value, linked: &Value) -> String {
     }
 }
 
-/// Where a post is, as " in “its channel”" or " in a DM" ([`channel_name`]); "" for nowhere the answer names.
-fn where_in(channel: &Value, linked: &Value) -> String {
+/// Where a post is, as " in “its channel”" or " in a DM" ([`channel_name`]), and " in a thread in …" for a reply in
+/// one (`in_thread`, its thread's post); "" for nowhere the answer names.
+fn where_in(channel: &Value, in_thread: &Value, linked: &Value) -> String {
     match channel_name(channel, linked) {
         place if place.is_empty() => place,
+        place if in_thread["id"].is_string() => format!(" in a thread in {place}"),
         place => format!(" in {place}"),
     }
 }
@@ -364,7 +370,7 @@ pub struct Happened {
 impl Happened {
     /// One of ListEvents' events, its channel's name from the answer's `linked`.
     pub fn from(e: &Value, linked: &Value) -> Happened {
-        let place = where_in(&e["channel"], linked);
+        let place = where_in(&e["channel"], &e["inThread"], linked);
         let words = |post: &Value| {
             let first = list(&post["blocks"]).iter().find_map(|b| b["text"]["markdown"].as_str());
             one_line(first.or(post["preview"].as_str()).unwrap_or(""))
@@ -385,11 +391,13 @@ impl Happened {
             Some("postCreated") => {
                 (format!("@{}{place}", text(&payload["post"]["author"]["name"])), words(&payload["post"]))
             }
+            // one's first post is a line of its own (postCreated); a DM is opened, not made, and by nobody core names
+            Some("channelCreated") if payload["channel"]["kind"] == "KIND_DM" => (String::new(), String::new()),
             Some("channelCreated") => {
                 let by = [&payload["post"]["author"], &payload["channel"]["createdBy"]].into_iter().find(|m| m.is_object());
                 let by = who(by.unwrap_or(&Value::Null), &Value::Null, "");
-                let place = where_in(&payload["channel"], linked);
-                (format!("{} made a channel{place}", or_q(&by)), words(&payload["post"]))
+                let made = channel_name(&payload["channel"], linked);
+                (format!("{} made {}", or_q(&by), or_q(&made)), String::new())
             }
             Some(k @ ("itemCreated" | "itemUpdated")) => {
                 let item = payload.as_object().and_then(|o| o.values().next()).unwrap_or(&Value::Null);
@@ -432,6 +440,12 @@ impl Happened {
                 let how = if k == "projectArchived" { "archived" } else { "restored" };
                 let p = &payload["project"];
                 (p["key"].as_str().map(|key| format!("{key} {how}")).unwrap_or_default(), text(&p["work"]["title"]))
+            }
+            Some(k @ ("channelUpdated" | "channelArchived" | "channelRestored")) => {
+                let named = channel_name(&payload["channel"], linked);
+                let how = if k == "channelUpdated" { "changed" } else { k.trim_start_matches("channel") };
+                let what = if named.is_empty() { named } else { format!("{named} {}", how.to_lowercase()) };
+                (what, String::new())
             }
             // anything else, where it happened; with nowhere to say, it names nothing and is left out
             Some(k) if !place.is_empty() => (format!("{}{place}", spaced(k)), String::new()),
@@ -838,7 +852,14 @@ impl View {
                 if answer["fresh"] == true {
                     self.happened.clear();
                 }
-                let new = list(&answer["events"]).iter().rev().map(|e| Happened::from(e, &answer["linked"]));
+                // a channel whole in one of them (made, renamed, archived) isn't in core's summaries beside them
+                let whole = |e: &Value| {
+                    let made = ["channelCreated", "channelUpdated", "channelArchived", "channelRestored"];
+                    made.iter().map(|k| &e[*k]["channel"]).find(|c| c.is_object()).cloned()
+                };
+                let whole: Vec<Value> = list(&answer["events"]).iter().filter_map(whole).collect();
+                let linked = merged(&answer["linked"], &json!({"channels": whole}));
+                let new = list(&answer["events"]).iter().rev().map(|e| Happened::from(e, &linked));
                 let new: Vec<Happened> = new.filter(|h| !h.what.is_empty()).collect();
                 self.happened.splice(0..0, new);
                 self.happened.truncate(KEEP);
@@ -2458,7 +2479,7 @@ mod tests {
                        "postCreated": {"post": {"author": {"name": "loupe"}, "blocks": [{"text": {"markdown": "Installed."}}]}}});
         let linked = json!({"channels": [{"id": "ch_9001", "kind": "KIND_DM"}]});
         let h = Happened::from(&e, &linked);
-        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe in a DM", "Installed."));
+        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe in a thread in a DM", "Installed."));
         // a channel someone made, with its first post: its name, in quotes since names repeat
         let made = json!({"id": "evt_10", "time": "2026-10-31T02:01:00Z", "channel": {"id": "ch_9100"},
                           "channelCreated": {"channel": {"id": "ch_9100", "kind": "KIND_CHANNEL", "name": "Mac  build",
@@ -2466,7 +2487,7 @@ mod tests {
                                              "post": {"author": {"name": "loupe"},
                                                       "blocks": [{"text": {"markdown": "Can I install it?"}}]}}});
         let h = Happened::from(&made, &json!({}));
-        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe made a channel in “Mac build”", "Can I install it?"));
+        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe made “Mac build”", ""));
     }
 
     /// James, thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to
@@ -2609,6 +2630,20 @@ mod tests {
         assert_eq!(v.happened.len(), 2);
     }
 
+    /// MB-968: core leaves a channel an event holds whole (one made, renamed or archived) out of its summaries, and
+    /// every post there on the same page named no place.
+    #[test]
+    fn activity_names_a_channel_only_its_own_event_holds() {
+        let mut page = events(true, &[(1, "post")]);
+        let made = json!({"channel": page["linked"]["channels"][0].clone()});
+        page["events"].as_array_mut().unwrap().push(json!({"id": "evt_2", "channelArchived": made}));
+        page["linked"] = json!({});
+        let mut v = view();
+        v.took_feed(Feed::Activity, Ok(page));
+        let what: Vec<&str> = v.happened.iter().map(|h| h.what.as_str()).collect();
+        assert_eq!(what, ["“Feedback” archived", "@james in “Feedback”"]);
+    }
+
     /// pt14nix's pass on nixos (PT-17): "agent updated", "member created", "member updated" and "needs you changed"
     /// named nobody. Each names who or what it's about, or is left out.
     #[test]
@@ -2637,6 +2672,10 @@ mod tests {
         assert_eq!(line("agentUpdated", agent, false), "@loupe's settings changed");
         let project = json!({"project": {"key": "SGTM", "work": {"title": "How-to shorts"}}, "projects": []});
         assert_eq!(line("projectArchived", project, false), "SGTM archived: How-to shorts");
+        let mac = json!({"channel": {"id": "ch_9100", "kind": "KIND_CHANNEL", "name": "Mac build"}});
+        assert_eq!(line("channelArchived", mac.clone(), true), "“Mac build” archived");
+        assert_eq!(line("channelUpdated", mac, true), "“Mac build” changed");
+        assert_eq!(line("channelUpdated", json!({}), true), "", "not one you see");
         // where it happened names it
         assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "post deleted in “Feedback”");
         // nobody and nowhere: left out

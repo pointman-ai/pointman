@@ -107,18 +107,20 @@ class RevealSecretResponse(_message.Message):
     def __init__(self, sealed: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class AskSecretRequest(_message.Message):
-    __slots__ = ("workspace", "secret", "why", "fields", "channel")
+    __slots__ = ("workspace", "secret", "why", "fields", "title", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     FIELDS_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     secret: _refs_pb2.SecretRef
     why: str
     fields: _containers.RepeatedCompositeFieldContainer[_secrets_pb2.SecretField]
+    title: str
     channel: _refs_pb2.ChannelRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AskSecretResponse(_message.Message):
     __slots__ = ("post", "stored")

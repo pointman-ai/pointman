@@ -45,7 +45,7 @@ service TraceService {
   rpc ListTraces(ListTracesRequest) returns (ListTracesResponse);
   // Run events whose words match, best first: words and meaning, over the runs whose words you may read (your
   // agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent,
-  // in:#channel, before:, after:), and is:<kind> (is:tool_result).
+  // before:, after:), and is:<kind> (is:tool_result).
   rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 
