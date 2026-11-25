@@ -541,7 +541,7 @@ from launch to its answer to `initialize`.
     project, user) and both forms of entry, the MCP config for board and all (owner-only), how runs
     end, the session's PATH, and typed text without escapes.
   - The command line (`tests/cli.rs`): the real binary against a stand-in core (a plain HTTP server
-    that records each request): `post` to a channel and a DM, with stdin's text and `--reply-to`;
+    that records each request): `post` to a channel and a DM, with stdin's text and `--in-thread`;
     core's refusal said as core said it; `vault run` with variables (the command's exit code passed
     on, no value in its output) and with a whole file (0600 in a 0700 folder, removed afterwards);
     with no machine key, no ticket is spent and no key is made. Unit tests: agent.toml's keys, the
