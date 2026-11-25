@@ -6,7 +6,7 @@ import SwiftUI
 // last (AppModel's channels and groups, kept on this device) and refreshes underneath. Its shape and what you do to it
 // are in Support/GroupsModel.swift; its sheets and prompts are `homeAsks`.
 
-/// The Board's list: the sections, the search over them, and + for a channel, a message, a group or a pane.
+/// Home: the sections, the search over them, and + for a channel, a message, a group or a pane.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var home = GroupsModel()
@@ -24,7 +24,7 @@ struct HomeView: View {
                 }
             }
             .overlay { BoardSearchView(query: $query) }         // while searching: the results, over the list
-            .navigationTitle("Board")
+            .navigationTitle("Home")
             .searchable(text: $query, prompt: "Search the board")
             .refreshable { await home.refresh(model) }
             .toolbar {
