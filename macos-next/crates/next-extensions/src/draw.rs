@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, Render, SharedStri
 use next_board::Extension;
 use next_board::agents_writes::{REMOVE_WHY, REMOVE_YES, remove_ask};
 use next_board::extensions::{self as words, Badge, Step};
-use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, over, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::{a11y, forget, stale_banner, track};
 
@@ -68,23 +68,28 @@ enum Look {
     Alert,
 }
 
-/// A button: bordered, or filled in the accent or the alert; `on`, the keys' outline round it.
+/// A button: bordered, or filled in the accent or the alert; `on`, the keys' outline round it. Under the pointer its fill
+/// takes a little of its words' colour, as Next's other buttons' do.
 fn press_el(id: (&'static str, usize), words: String, look: Look, on: bool, p: &Palette) -> Stateful<Div> {
     let (bg, fg, edge) = match look {
         Look::Plain => (None, p.text, p.edge),
         Look::Main => (Some(p.accent), p.ink, p.accent),
         Look::Alert => (Some(p.alert), p.alert_ink, p.alert),
     };
+    let hover = bg.map_or(alpha(fg, Fill::HOVER_TARGET), |c| over(c, fg, Fill::HOVER_TARGET));
     div()
         .id(id)
         .relative()
         .flex_none()
+        // words wider than there's room for go on in it
+        .max_w_full()
         .px(pt(Space::S + 2.))
         .py(pt(3.))
         .rounded(pt(Radius::CHIP))
         .border_1()
         .border_color(edge)
         .when_some(bg, |d, c| d.bg(c))
+        .hover(move |d| d.bg(hover))
         // off the button, so it's seen round one of its own colour
         .when(on, |d| d.child(outline(p, Radius::CHIP + 3., -4.)))
         .cursor_pointer()
@@ -183,7 +188,8 @@ impl ManagerView {
         }
     }
 
-    /// A card: its tag (its state once installed, else its kind), its icon and name in the middle, two lines of summary.
+    /// A card: its tag (its state once installed, else its kind), its icon and name in the middle, the name and the summary
+    /// two lines each at most (a page has them whole, and a card's label).
     fn card(&self, ix: usize, e: &Extension, on: bool, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let (id, kind) = (e.id.clone(), words::kind_word(e));
         let badge = words::badge(e, &self.shown.online, self.working(&e.id));
@@ -220,7 +226,7 @@ impl ManagerView {
                     .items_center()
                     .gap(pt(Space::S))
                     .child(face(e, ICON, p))
-                    .child(div().max_w_full().truncate().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).text_color(p.text).child(e.name.clone())),
+                    .child(div().max_w_full().line_clamp(2).text_center().typed(TypeStyle::Headline, p).font_weight(FontWeight::MEDIUM).text_color(p.text).child(e.name.clone())),
             )
             .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).line_clamp(2).child(e.summary.clone().unwrap_or_default()))
             .when(on, |d| d.child(outline(p, 0., 0.)))
@@ -295,6 +301,11 @@ impl ManagerView {
             .flex()
             .items_center()
             .gap(pt(Space::XS))
+            // its words where the page's start, the fill out past them
+            .px(pt(Space::XS))
+            .ml(pt(-Space::XS))
+            .rounded(pt(Radius::CHIP))
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .cursor_pointer()
             .typed(TypeStyle::Callout, p)
             .text_color(p.accent)
@@ -326,7 +337,7 @@ impl ManagerView {
                     .children(words::adds(e).map(dim))
                     .children(words::problem(e).map(|w| div().typed(TypeStyle::Callout, p).font_weight(FontWeight::MEDIUM).text_color(p.alert).child(w))),
             );
-        let mut body = div().flex().flex_col().gap(pt(Space::S)).max_w(pt(PAGE_WIDTH)).p(pt(Space::L)).child(back).child(name);
+        let mut body = div().flex().flex_col().gap(pt(Space::S)).max_w(pt(PAGE_WIDTH)).p(pt(Space::L)).child(div().flex().child(back)).child(name);
         body = body.children(step.map(|(w, c)| div().relative().typed(TypeStyle::Callout, p).text_color(c).child(track(&self.rects, A_STEP)).child(w)));
         if let Some(from) = &self.asking {
             body = body.child(self.ask_el(e, from, p, cx));
@@ -346,23 +357,26 @@ impl ManagerView {
                 Line::Heading(t) => row.pt(pt(Space::M)).typed(TypeStyle::Headline, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(*t),
                 Line::Note(t) => row.typed(TypeStyle::Caption, p).text_color(p.dim).child(*t),
                 Line::Actions(list) => row.flex().flex_wrap().gap(pt(Space::S)).children(buttons(list)),
+                // its buttons beside its words, or under them where they don't fit beside them
                 Line::Row { title, detail, alert, buttons: list } => row
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(pt(Space::M))
+                    .gap_x(pt(Space::M))
+                    .gap_y(pt(Space::XS))
                     .py(pt(Space::XS))
                     .border_b_1()
                     .border_color(alpha(p.text, SEPARATOR))
                     .child(
                         div()
-                            .flex_1()
+                            .flex_auto()
                             .min_w_0()
                             .flex()
                             .flex_col()
                             .child(div().typed(TypeStyle::Body, p).text_color(p.text).child(title.clone()))
                             .when(!detail.is_empty(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(if *alert { p.alert } else { p.dim }).child(detail.clone()))),
                     )
-                    .children(buttons(list)),
+                    .when(!list.is_empty(), |d| d.child(div().flex().flex_wrap().flex_none().max_w_full().gap(pt(Space::S)).children(buttons(list)))),
             });
         }
         div()
