@@ -133,6 +133,29 @@ REGISTRY = [
 ]
 
 
+def test_a_registry_server_matches_most_of_the_need():
+    """EXT-177, the live check of 25 Nov (thread 649 [77034]): the registry is searched a word at a time, so a need found
+    servers that share one word with it, verified ones added with no tap. The agent's own tools may match on less."""
+    from messageboard.server.extension_search import Candidate, rank, words
+
+    def at(name: str, summary: str, source: str = "registry") -> Candidate:
+        return Candidate(name, summary, source, "none", "verified", name, "", {"name": words(name), "summary": words(summary)})
+
+    found = [at("Cash Page", "Take payments on a page"), at("Page Fetch", "Fetch a web page"),
+             at("Page Designer", "Design a landing page"), at("Open Design", "Designs screens", "connected")]
+    assert [c.name for c in rank("design a page", found)] == ["Open Design", "Page Designer"]
+    found = [at("Learn the Dao", "Learn a chapter a day"), at("Microsoft Ads", "Search campaigns"),
+             at("Microsoft Learn", "Search Microsoft's docs")]
+    assert [c.name for c in rank("search Microsoft Learn docs", found)] == ["Microsoft Learn"]
+    assert [c.name for c in rank("notion", [at("Notion", "Pages")])] == ["Notion"]
+
+
+def test_a_reason_midway_in_a_sentence_keeps_a_words_own_capitals():
+    from messageboard.server.mcp_access import midway
+    assert [midway(r) for r in ("Read my pages", "EXT-173 live test", "GitHub's issues", "x")] == \
+        ["read my pages", "EXT-173 live test", "GitHub's issues", "x"]
+
+
 def test_the_public_registry_verified_ones_are_added_at_once_and_others_wait_for_an_owner(env, monkeypatch):
     """EXT-177 with James's C (thread 73687 [73734]): find_extensions has the registry's servers after the workspace's;
     a verified one (its maker runs it) joins at once, said in the channel; a community one is an owner's card."""
