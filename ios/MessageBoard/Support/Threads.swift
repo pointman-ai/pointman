@@ -603,12 +603,12 @@ struct ThreadView: View {
             Composer(text: $text, pending: $pending, placeholder: "Reply in the thread", sending: false,
                      mentions: MentionContext(channel: channel), thread: root,
                      onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) { sent(proxy) }
-                .keepsDraft($text, place: "thread-\(root)")
+                .keepsDraft($text, place: "side-\(root)", also: model.knownChannel(channel)?.isDM == true ? "thread-\(root)" : nil)
             #else
             Composer(text: $text, pending: $pending, placeholder: "Reply in the thread",
                      mentions: MentionContext(channel: channel), sending: false,
                      focusTrigger: typeTrigger, typing: $typing, sendsWhileUploading: true) { sent(proxy) }
-                .keepsDraft($text, place: "thread-\(root)")
+                .keepsDraft($text, place: "side-\(root)", also: model.knownChannel(channel)?.isDM == true ? "thread-\(root)" : nil)
             #endif
         }
         .padding(.top, over ? Space.s : 0)

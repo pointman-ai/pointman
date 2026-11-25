@@ -584,7 +584,7 @@ struct ChannelView: View {
         // what the app has, in the first frame rather than after it (the Mac's MB-309/310): in .task it came a
         // frame late, after the empty channel had drawn, and its timing missed that frame (sprint, channel 6216)
         .onAppear {
-            Perf.start("thread"); Requests.shared.clicked("thread \(channelId)"); opening = model.openingFrom(channelId); showCached()
+            Perf.start("channel"); Requests.shared.clicked("channel \(channelId)"); opening = model.openingFrom(channelId); showCached()
             if landing.ask == 0, let focus { landing = JumpLanding(post: focus, ask: 1) }      // it opened at a post
             if openAsk == nil, focus == nil { openAsk = ChannelOpens.shared.fresh(channel: channelId) ?? pushed }   // you opened it
         }
@@ -594,7 +594,7 @@ struct ChannelView: View {
         .onChange(of: model.arrived[channelId]) { _, arrived in      // shown at once; the reload fills in the rest
             if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
                 show(merged)
-                Perf.mark("thread shows post \(merged.last?.id ?? 0) from events")
+                Perf.mark("channel shows post \(merged.last?.id ?? 0) from events")
             }
         }
         .modifier(LiveChannelState(channel: channelId, status: $status, present: $present))
@@ -605,7 +605,7 @@ struct ChannelView: View {
         // a visit for the engagement log, read to the end once its newest post from core was on screen; a task's
         // channel is its item's visit (ProjectItemView)
         .readToEnd(endShown && loadedThrough != nil)
-        .engagement(lead == nil ? "thr_\(channelId)" : nil, onScreen: !underCards)
+        .engagement(lead == nil ? "ch_\(channelId)" : nil, onScreen: !underCards)
         // and no timer: core's events say what changes here, a gap in them when to load it all (livePosts)
     }
 
@@ -714,7 +714,7 @@ struct ChannelView: View {
         }
         .onScrollPhaseChange { _, phase in          // you scrolled (not the channel placing itself as it opens)
             scroll.moving = phase != .idle
-            if phase == .idle { ScrollFrames.shared.stop() } else { ScrollFrames.shared.start("thread \(channelId)") }
+            if phase == .idle { ScrollFrames.shared.stop() } else { ScrollFrames.shared.start("channel \(channelId)") }
             guard [.tracking, .interacting, .decelerating].contains(phase) else { return }
             scrolled = true
             if landing.post != nil { landing.post = nil }       // a jump still placing itself stops: you're scrolling
@@ -737,7 +737,7 @@ struct ChannelView: View {
                              onDelete: { deleting = m })
         .equatable()
         .id(m.id)
-        .onAppear { if m.id == posts.last?.id { Perf.end("thread", PerfDrawn.channel(channelId, posts), from: opening) } }
+        .onAppear { if m.id == posts.last?.id { Perf.end("channel", PerfDrawn.channel(channelId, posts), from: opening) } }
         .onDisappear {                       // scrolled out of view once it had landed: its mark goes
             if m.id == landed, Date().timeIntervalSince(landedAt) > 1 { unland() }
         }
@@ -845,7 +845,7 @@ struct ChannelView: View {
             if let shown = posts.first?.id, let first = page.posts.first?.id, first < shown { scroll.prepend() }
             if page.posts != posts {
                 if let last = page.posts.last?.id, !posts.contains(where: { $0.id == last }) {
-                    Perf.mark("thread shows post \(last) from the reload")
+                    Perf.mark("channel shows post \(last) from the reload")
                 }
                 show(page.posts)
                 let media = ChannelMedia.from(page.posts)
@@ -894,7 +894,7 @@ struct ChannelView: View {
             let all = ChannelPages.appended(t.posts, to: posts)
             if all != posts {
                 if let last = all.last?.id, !posts.contains(where: { $0.id == last }) {
-                    Perf.mark("thread shows post \(last) from the reload")
+                    Perf.mark("channel shows post \(last) from the reload")
                 }
                 show(all)
                 prefetch(t.posts)
@@ -940,7 +940,7 @@ struct ChannelView: View {
                     posts = all.posts
                 }
                 earlier = all.earlier
-                Perf.mark("thread \(channelId) loads \(page.posts.count) earlier posts")
+                Perf.mark("channel \(channelId) loads \(page.posts.count) earlier posts")
             } catch {
                 model.notice = LoadFailure.line("Couldn't load earlier posts", error)
                 return

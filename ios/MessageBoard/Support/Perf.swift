@@ -214,7 +214,7 @@ enum PerfDrawn {
         }
         let heavy = kinds.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
         let count = shown.map { "\(min($0, posts.count)) of \(posts.count) posts" } ?? "\(posts.count) posts"
-        return "thread \(id): \(count)" + (heavy.isEmpty ? "" : " (\(heavy))")
+        return "channel \(id): \(count)" + (heavy.isEmpty ? "" : " (\(heavy))")
     }
 }
 

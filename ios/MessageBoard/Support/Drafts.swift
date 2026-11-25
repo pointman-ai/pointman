@@ -10,7 +10,8 @@ enum Drafts {
     private static let key = "drafts"
     private static let keepFor: TimeInterval = 30 * 86_400
 
-    /// The draft kept for a place ("channel-649", "new-channel-title"), or "".
+    /// The draft kept for a place, or "": a channel's is "thread-649" and a thread's "side-1170" (its first post), as an
+    /// app from before the flatter board keeps them, so a part-written post is there whichever app opens next.
     static func text(_ place: String) -> String {
         (all()[place]?["text"] as? String) ?? ""
     }
@@ -37,8 +38,9 @@ enum Drafts {
 
 extension View {
     /// Brings back this place's draft when the box shows (if it's empty) and keeps every change.
-    func keepsDraft(_ text: Binding<String>, place: String) -> some View {
-        modifier(KeepsDraft(text: text, place: place))
+    /// `also`: another place it's kept in (a DM's thread, which was a thread of its own before DMs became one channel).
+    func keepsDraft(_ text: Binding<String>, place: String, also: String? = nil) -> some View {
+        modifier(KeepsDraft(text: text, place: place, also: also))
     }
 
     /// The files added to this place's draft (pasted, dropped or picked) stay with it while you're
@@ -66,13 +68,18 @@ private struct KeepsDraftFiles: ViewModifier {
 private struct KeepsDraft: ViewModifier {
     @Binding var text: String
     let place: String
+    var also: String?
 
     func body(content: Content) -> some View {
         content
             .task(id: place) {                         // a new place (another channel in the same view): its own draft
-                let kept = Drafts.text(place)
+                var kept = Drafts.text(place)
+                if kept.isEmpty, let also { kept = Drafts.text(also) }
                 if text.isEmpty, !kept.isEmpty { text = kept }
             }
-            .onChange(of: text) { _, now in Drafts.save(now, place) }
+            .onChange(of: text) { _, now in
+                Drafts.save(now, place)
+                if let also { Drafts.save(now, also) }
+            }
     }
 }

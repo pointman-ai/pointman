@@ -9,6 +9,10 @@ import os
 // load underneath brings what's new. It's the app's Caches folder: the system may clear it, and
 // signing out does. Shared with the Mac.
 
+// What the flatter board's shape changed is kept under flat/, beside what an app from before it keeps (threads/, inbox.json
+// …), which is left as it is: going back to that app opens on its own (loupe, channel 2800 [77145]). Today's page, with its
+// inputs still to go, and your settings have the same shape in both and stay one file.
+
 struct DiskCache {
     let folder: URL
     static let keepChannels = 100
@@ -22,25 +26,25 @@ struct DiskCache {
         folder = caches.appending(path: "\(PairedBoard.folder())/boards/\(key)", directoryHint: .isDirectory)
     }
 
-    func channel(_ id: Int) -> ChannelDetail? { read("channels/\(id).json") }
-    func save(_ detail: ChannelDetail) { write(detail, "channels/\(detail.channel.id).json", keep: Self.keepChannels) }
+    func channel(_ id: Int) -> ChannelDetail? { read("flat/channels/\(id).json") }
+    func save(_ detail: ChannelDetail) { write(detail, "flat/channels/\(detail.channel.id).json", keep: Self.keepChannels) }
 
-    func inbox() -> InboxPage? { read("inbox.json") }
-    func inbox(then done: @escaping @MainActor (InboxPage) -> Void) { later("inbox.json", done) }
-    func save(inbox: InboxPage) { write(inbox, "inbox.json") }
+    func inbox() -> InboxPage? { read("flat/inbox.json") }
+    func inbox(then done: @escaping @MainActor (InboxPage) -> Void) { later("flat/inbox.json", done) }
+    func save(inbox: InboxPage) { write(inbox, "flat/inbox.json") }
 
-    func needsYou() -> [NeedsYouItem]? { read("needs-you.json") }
-    func save(needsYou: [NeedsYouItem]) { write(needsYou, "needs-you.json") }
+    func needsYou() -> [NeedsYouItem]? { read("flat/needs-you.json") }
+    func save(needsYou: [NeedsYouItem]) { write(needsYou, "flat/needs-you.json") }
 
-    func needsRecords() -> [NeedRecord]? { read("needs-records.json") }
-    func save(needsRecords: [NeedRecord]) { write(needsRecords, "needs-records.json") }
+    func needsRecords() -> [NeedRecord]? { read("flat/needs-records.json") }
+    func save(needsRecords: [NeedRecord]) { write(needsRecords, "flat/needs-records.json") }
 
     /// Today's page and the inputs still to go (TodayStore)
     func today() -> KeptToday? { read("today-page.json") }
     func save(today: KeptToday) { write(today, "today-page.json") }
 
-    func board() -> KeptBoard? { read("board.json") }
-    func save(board: KeptBoard) { write(board, "board.json") }
+    func board() -> KeptBoard? { read("flat/board.json") }
+    func save(board: KeptBoard) { write(board, "flat/board.json") }
 
     func config() -> AppConfig? { read("config.json") }
     func save(config: AppConfig) { write(config, "config.json") }
