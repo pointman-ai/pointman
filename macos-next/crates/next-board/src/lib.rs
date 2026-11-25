@@ -4058,6 +4058,16 @@ impl Board for FixtureBoard {
         }
     }
 
+    fn read_thread(&mut self, channel: &str, root: &str) {
+        let Some((_, r)) = self.context.iter_mut().find(|(t, _)| t == channel) else { return };
+        for a in r.activity.iter_mut().filter(|a| a.post.as_option().is_some_and(|p| p.id == root)) {
+            if let Some(t) = a.thread.as_option_mut().filter(|t| t.unread > 0) {
+                t.unread = 0;
+                self.changes += 1;
+            }
+        }
+    }
+
     fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
         self.make_channel(name, topic, "")
     }
