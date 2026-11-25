@@ -42,7 +42,7 @@ final class WorkflowGraphTests: XCTestCase {
     /// always is, null too (21258 [21541]).
     func testCoresJSONWithItsDefaultsLeftOut() throws {
         let data = Data(#"""
-        {"graph": {"nodes": [{"id": "t", "kind": "trigger.canary"}, {"id": "p", "kind": "post", "with": {"text": "Hi {{ t.memo }}", "channel": "#x"}}],
+        {"graph": {"nodes": [{"id": "t", "kind": "trigger.canary"}, {"id": "p", "kind": "post", "with": {"text": "Hi {{ t.memo }}", "channel": "ch_7"}}],
                    "wires": [{"from": "t.fire", "to": "p.in"}, {"from": "t.memo", "to": "p.text", "data": true, "derived": true}]},
          "wires": [{"wire": {"from": "t.fire", "to": "p.in"}, "iteration": 1}, {"wire": {"from": "t.memo", "to": "p.text"}, "value": null},
                    {"wire": {"from": "t.memo", "to": "p.text"}, "iteration": 2, "value": "AWS keys"}],
@@ -52,7 +52,7 @@ final class WorkflowGraphTests: XCTestCase {
         let g = try JSONDecoder().decode(Got.self, from: data).graph
         XCTAssertEqual(g.nodes.map(\.id), ["t", "p"])
         XCTAssertEqual(g.nodes[0].with, [:])
-        XCTAssertEqual(g.nodes[1].with["channel"], .string("#x"))
+        XCTAssertEqual(g.nodes[1].with["channel"], .string("ch_7"))
         XCTAssertEqual(g.wires[0], WorkflowGraph.Wire(from: "t.fire", to: "p.in"))
         XCTAssertTrue(g.wires[1].data && g.wires[1].derived)
         XCTAssertEqual(g.wires[1].fromNode, "t")
@@ -506,7 +506,7 @@ final class GraphCore: URLProtocol, @unchecked Sendable {
             return ok(#"{"me": {"id": "mem_9", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if let a = WorkflowGraphStandIn.answer(method, path) { return a }
-        let chain = ##"name = \"PR\"\non = true\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"#x\", text = \"hi\" }\n"##
+        let chain = ##"name = \"PR\"\non = true\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"ch_7\", text = \"hi\" }\n"##
         if path.hasSuffix("/workflows/pr-review") {
             return ok(#"{"workflow": {"name": "pr-review", "on": true, "revision": 4, "liveRevision": 4}, "file": {"revision": 4, "text": "\#(chain)"}}"#)
         }

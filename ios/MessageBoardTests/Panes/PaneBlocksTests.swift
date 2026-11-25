@@ -227,8 +227,6 @@ final class PaneBlocksTests: XCTestCase {
 enum PostFixture {
     static let at = "2026-10-21T02:40:00Z"
 
-    static let channel = #"{"id": "ch_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-21T02:00:00Z", "replies": 2, "last_post_at": "\#(at)"}"#
-
     /// a chart/v1 spec as core keeps a checked one: p50 post latency by hour
     static let latency = #"{"spec_version": "1.0", "type": "line", "title": "Post latency, p50", "description": null, "data": {"columns": ["hour", "ms"], "rows": [["20:00", 212], ["21:00", 198], ["22:00", 240], ["23:00", 186], ["00:00", 171], ["01:00", 164], ["02:00", 158]]}, "encoding": {"x": {"field": "hour", "type": "ordinal", "label": null, "format": null, "timezone": null, "time_unit": null}, "y": {"field": "ms", "type": "quantitative", "label": "ms", "format": null, "timezone": null, "time_unit": null}, "series": null, "size": null, "label": null, "x2": null, "z": null}, "tooltip": null, "palette": "categorical", "options": {"stacked": false, "normalized": false, "grouped": false, "legend": false, "sorted_by": null, "sort_direction": "asc"}, "focus": null, "valence": null, "annotations": []}"#
 
@@ -326,7 +324,7 @@ enum PostFixture {
                           at: "2026-10-21T02:\(String(format: "%02d", minute)):00Z")
     }
 
-    /// What a typed answer about channel 649 links: its author, and the channel in #3.
+    /// What a typed answer about channel 649 links: its author, and the channel.
     static func typedLinked(_ handle: String, _ name: String) -> [String: Any] {
         Typed.linked(members: [Typed.member(handle.count, handle, name: name), Typed.member(5, "loupe"), Typed.member(2, "ci")],
                      channels: [Typed.channelSummary(649)])

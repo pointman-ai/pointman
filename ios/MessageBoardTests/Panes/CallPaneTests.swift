@@ -345,7 +345,7 @@ final class CallPaneTests: XCTestCase {
         let feed = try XCTUnwrap(pane.call)
         XCTAssertNil(pane.video)
         pane.receive(Self.openedFrame(addrs: []))
-        XCTAssertEqual(pane.title, "Call in #board-eng")
+        XCTAssertEqual(pane.title, "Call in UI/UX")
         XCTAssertEqual(feed.info, CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)))
         XCTAssertEqual(FakeCallSound.made.count, 1, "its sound started (a stand-in here)")
         pane.receive(PaneFrames.ctl("pane_40", "closed", ["reason": "node_gone"]))
@@ -845,7 +845,7 @@ final class CallPaneTests: XCTestCase {
         var direct: [String: Any] = [:]
         if !addrs.isEmpty { direct = ["port": port, "addrs": addrs] }
         if let iroh { direct["iroh"] = iroh; direct["relay"] = "https://relay.example/" }
-        var said: [String: Any] = ["title": "Call in #board-eng",
+        var said: [String: Any] = ["title": "Call in UI/UX",
                                    "call": ["down": ["codec": "opus", "rate": 48000, "channels": 1], "up": ["codec": "opus", "rate": 16000, "channels": 1]]]
         if !direct.isEmpty { said["direct"] = direct }
         return said
@@ -1246,7 +1246,7 @@ final class CallRenderTests: XCTestCase {
             ["kind": "speaking", "handle": "loupe", "on": true],
         ]
         func call(_ more: [[String: Any]] = [], muted: Bool = false) -> PaneSession {
-            var opened = PaneOpened(id: "pane_40", extension: "", machine: "mac-m4", state: "open", title: "Call in #board-eng")
+            var opened = PaneOpened(id: "pane_40", extension: "", machine: "mac-m4", state: "open", title: "Call in UI/UX")
             opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
             let pane = PaneSession(opened, request: .call("call_7", machine: "mac-m4"), link: nil)
             pane.call?.stage(events + more, since: Date().addingTimeInterval(-372))

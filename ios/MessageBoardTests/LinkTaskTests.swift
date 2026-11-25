@@ -73,15 +73,14 @@ final class LinkTaskTests: XCTestCase {
         XCTAssertEqual(model.edited[900]?.first?.named, ["MB-9"])
     }
 
-    /// A channel's first post has no threadId (its channel is its own id): its chip shows at once too.
+    /// A post with its channel's own number (an old channel's first): its chip shows at once too.
     func testLinkOnAChannelsFirstPostShowsItsChipAtOnce() async throws {
         let (model, _) = try await board("first")
         let posted = try XCTUnwrap(model.channelCache[900]?.posts.first)
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(posted)) as? [String: Any])
-        json.removeValue(forKey: "threadId")
-        json["id"] = 900        // a channel's first post is its channel's own id
+        json["id"] = 900        // an old channel's first post has its channel's number
         let first = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
-        XCTAssertNil(first.channelId)
+        XCTAssertEqual(first.channelId, first.id)
         model.channelCache[900] = ChannelDetail(channel: try XCTUnwrap(model.channelCache[900]).channel, posts: [first])
         var answered = first
         answered.items = [PostTask(id: "item_3", ref: "MB-3", title: "Relay logs", state: "Todo", category: "todo")]
