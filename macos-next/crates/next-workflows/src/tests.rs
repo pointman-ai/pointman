@@ -971,3 +971,84 @@ fn a_draft_and_cores_problems_are_marked_on_makes_graph(cx: &mut TestAppContext)
     assert!(m.iter().any(|l| l.starts_with("say: ") && l.ends_with(", has a problem")), "{m:?}");
     assert!(m.iter().filter(|l| l.contains("problem")).count() == 1, "only the node it names: {m:?}");
 }
+
+/// VEL-191: a board like a live one: its workflows come after they're first asked for (`ready`), each
+/// file after that (`files`); `version` goes up as they do.
+pub struct Later {
+    fixture: next_board::FixtureBoard,
+    ready: bool,
+    files: bool,
+    version: u64,
+}
+
+impl next_board::Board for Later {
+    fn me(&self) -> String { self.fixture.me() }
+    fn counts(&self) -> next_board::Counts { self.fixture.counts() }
+    fn projects(&self) -> Vec<next_board::Project> { self.fixture.projects() }
+    fn channels(&self) -> Vec<next_board::Channel> { self.fixture.channels() }
+    fn groups(&self) -> Vec<next_board::Group> { self.fixture.groups() }
+    fn inbox(&self) -> Vec<next_board::Channel> { self.fixture.inbox() }
+    fn needs_you(&self) -> Vec<next_board::Channel> { self.fixture.needs_you() }
+    fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fixture.tasks(p) }
+    fn panes(&self) -> Vec<next_board::Pane> { self.fixture.panes() }
+    fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fixture.posts(t) }
+    fn reply(&mut self, t: &str, text: &str) -> Option<next_board::Post> { self.fixture.reply(t, text) }
+    fn read(&mut self, t: &str) { self.fixture.read(t) }
+    fn version(&self) -> u64 { self.version }
+    fn workflows(&self) -> Vec<Workflow> { if self.ready { self.fixture.workflows() } else { vec![] } }
+    fn workflow(&self, n: &str) -> Option<next_board::pb::GetWorkflowResponse> { if self.files { self.fixture.workflow(n) } else { None } }
+    fn workflow_schema(&self) -> next_board::WorkflowSchema { if self.files { self.fixture.workflow_schema() } else { Default::default() } }
+    fn workflow_layout(&self, n: &str) -> Option<next_board::WorkflowLayout> { if self.files { self.fixture.workflow_layout(n) } else { None } }
+}
+
+fn on_later(cx: &mut TestAppContext) -> (Entity<WorkflowsView>, Rc<std::cell::RefCell<Later>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let later = Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), ready: false, files: false, version: 1 }));
+    let board: SharedBoard = later.clone();
+    let (host, cx) = cx.add_window_view(|_, cx| WorkflowsHost(view(board, cx)));
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    (v, later, cx)
+}
+
+/// The window drawn again as the app draws it when its board moved: from its root.
+fn moved(later: &Rc<std::cell::RefCell<Later>>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Later)) {
+    {
+        let mut b = later.borrow_mut();
+        change(&mut b);
+        b.version += 1;
+    }
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear();
+    });
+    cx.run_until_parked();
+}
+
+/// VEL-191: the workflows that come after the list opened are listed, the first opened beside them, and its graph drawn
+/// once its file comes, the page it was on kept. Before, the list read the board as it was made and never again, so on a
+/// live board it said "No workflows yet".
+#[gpui::test]
+fn workflows_that_come_after_it_opened_are_listed(cx: &mut TestAppContext) {
+    let (v, later, cx) = on_later(cx);
+    v.read_with(cx, |v, _| assert_eq!((v.rows.len(), v.open.is_some()), (0, false), "none yet"));
+    moved(&later, cx, |b| b.ready = true);
+    v.read_with(cx, |v, _| {
+        assert_eq!((v.rows.len(), v.shown.len()), (14, 14), "they came: listed");
+        let o = v.open.as_ref().expect("the first opened beside the list");
+        assert_eq!((o.name.as_str(), o.graph.is_some()), (v.rows[0].name.as_str(), false), "its file hasn't come");
+    });
+    let name = v.read_with(cx, |v, _| v.rows.iter().position(|w| w.name == "canary").expect("canary"));
+    v.update(cx, |v, cx| {
+        v.open_row(name, cx);
+        v.set_page(Page::Runs, cx);
+    });
+    moved(&later, cx, |b| b.files = true);
+    v.read_with(cx, |v, _| {
+        let o = v.open.as_ref().expect("still open");
+        assert_eq!((o.name.as_str(), o.page), ("canary", Page::Runs), "the same one, on the same page");
+        assert!(o.graph.is_some() && o.layout.is_some(), "its graph, now that its file's here");
+    });
+}
