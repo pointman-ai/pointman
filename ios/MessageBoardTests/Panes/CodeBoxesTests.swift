@@ -50,7 +50,7 @@ final class CodeBoxesTests: XCTestCase {
         XCTAssertEqual(lines[2].text, "++ a heading")
         XCTAssertEqual(UnifiedDiff.lines(""), [])
         // a header whose line numbers are past nine digits isn't a hunk: +9223372036854775807 overflowed
-        // counting on (a pane's diff block, from an extension; iobugs, thread 7376)
+        // counting on (a pane's diff block, from an extension; iobugs, channel 7376)
         XCTAssertEqual(UnifiedDiff.lines("@@ -1 +9223372036854775807 @@\n+x\n x"), [])
     }
 
@@ -113,7 +113,7 @@ final class CodeBoxesTests: XCTestCase {
         XCTAssertEqual(model.notice, "That post has no folded files")
     }
 
-    /// [23973]'s post as a thread draws it (MB-685): its two long files folded to their headers, a short one open, and
+    /// [23973]'s post as a channel draws it (MB-685): its two long files folded to their headers, a short one open, and
     /// a long code file folded, by day and by night, as PNGs in DIFF_RENDER_DIR (TEST_RUNNER_DIFF_RENDER_DIR on the
     /// iPhone), `diffs-*`. Skipped without it.
     @MainActor func testRenders() async throws {

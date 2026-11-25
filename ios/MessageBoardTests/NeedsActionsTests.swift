@@ -4,7 +4,7 @@ import UserNotifications
 import XCTest
 @testable import MessageBoard
 
-/// Mark Complete and Dismiss on Needs-you items (MB-616; James, thread 649 [18966]): each act's call (a post's done
+/// Mark Complete and Dismiss on Needs-you items (MB-616; James, channel 649 [18966]): each act's call (a post's done
 /// with its reason; a done record's seen; any other record's dismiss), the Undo window before it, a failure putting it
 /// back with core's words, a core without dismiss, and the banners' actions.
 @MainActor
@@ -19,13 +19,12 @@ final class NeedsActionsTests: XCTestCase {
     """
 
     private func post(_ id: Int, at: Double = 100) throws -> NeedsYouItem {
-        let message: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "body": "@james which one?",
+        let message: [String: Any] = ["id": id, "channel_id": 649, "body": "@james which one?",
                                       "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
-                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false, "reply_count": 0,
+                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false,
                                       "attachments": [], "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         return try API.decoder.decode(NeedsYouItem.self, from: JSONSerialization.data(withJSONObject: [
-            "kind": "question", "message": message, "thread": ["id": 649, "title": "UI/UX"],
-            "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]))
+            "kind": "question", "message": message, "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]))
     }
 
     /// A model on a stand-in core with two posts and two records in its Needs you, its Undo `wait` long.
@@ -221,7 +220,7 @@ final class NeedsActionsTests: XCTestCase {
 
     // MARK: where it shows
 
-    /// A post's own menu in a thread offers the acts only while it's in your Needs you.
+    /// A post's own menu in a channel offers the acts only while it's in your Needs you.
     func testAPostsMenuOffersThemWhileItsInNeedsYou() async throws {
         let core = Core(records: Self.records)
         let model = try await makeModel(core)
@@ -259,28 +258,28 @@ final class NeedsActionsTests: XCTestCase {
         let picked = NeedsBanner.act(action: "needs-dismissed", info: info)
         XCTAssertEqual(picked?.0, .dismissed)
         XCTAssertEqual(picked?.1, .record(id: record.id, version: 6, done: false))
-        let onPost = NeedsBanner.act(action: "needs-complete", info: ["message_id": NSNumber(value: 18966), "thread_id": 649])
+        let onPost = NeedsBanner.act(action: "needs-complete", info: ["message_id": NSNumber(value: 18966), "channel_id": 649])
         XCTAssertEqual(onPost?.0, .complete)
         XCTAssertEqual(onPost?.1, .post(18966))
         XCTAssertNil(NeedsBanner.act(action: "reply", info: info))
         XCTAssertEqual(info["need"] as? String, record.id, "tapping it still opens Needs you")
     }
 
-    /// Tapping a record's banner opens what it's about (MB-660): its button's board link (a terminal), else its thread;
+    /// Tapping a record's banner opens what it's about (MB-660): its button's board link (a terminal), else its channel;
     /// a web page stays on its button, and with neither it's Needs you still. Its acts' keys stay.
     func testABannerOpensWhatItsAbout() {
         var record = NeedRecord(id: "mac-m4/sessions/scene/permission", state: "blocked", version: 6, updatedAt: 1)
         XCTAssertNil(BackgroundRefresh.info(record)["link"])
-        XCTAssertNil(BackgroundRefresh.info(record)["thread_id"], "Needs you")
+        XCTAssertNil(BackgroundRefresh.info(record)["channel_id"], "Needs you")
         XCTAssertEqual(BackgroundRefresh.info(record)["need"] as? String, record.id)
-        record.thread = 649
-        XCTAssertEqual(BackgroundRefresh.info(record)["thread_id"] as? Int, 649)
+        record.channel = 649
+        XCTAssertEqual(BackgroundRefresh.info(record)["channel_id"] as? Int, 649)
         record.action = NeedAction(label: "Sign in", open: "https://github.com/login/device")
         XCTAssertNil(BackgroundRefresh.info(record)["link"], "a page opens from its button")
-        XCTAssertEqual(BackgroundRefresh.info(record)["thread_id"] as? Int, 649)
+        XCTAssertEqual(BackgroundRefresh.info(record)["channel_id"] as? Int, 649)
         record.action = NeedAction(label: "Open the terminal", open: "pointman://terminal/term_42")
         XCTAssertEqual(BackgroundRefresh.info(record)["link"] as? String, "pointman://terminal/term_42")
-        XCTAssertNil(BackgroundRefresh.info(record)["thread_id"], "its button's link, as the button opens it")
+        XCTAssertNil(BackgroundRefresh.info(record)["channel_id"], "its button's link, as the button opens it")
         let info = BackgroundRefresh.info(record) as [AnyHashable: Any]
         XCTAssertEqual(NeedsBanner.act(action: "needs-complete", info: info)?.1, .record(id: record.id, version: 6, done: false))
     }

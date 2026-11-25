@@ -7,7 +7,7 @@ import XCTest
 #endif
 
 /// Core's Today for the apps' tests (docs/dev/today.md, "Core's sections", as todayapps and todaycore
-/// agreed in thread 7945 [7970]): the sections core sends for a day as Today showed it before
+/// agreed in channel 7945 [7970]): the sections core sends for a day as Today showed it before
 /// (TodayStateBefore), so the same day can be drawn both ways. And a core that answers inputs, for
 /// TodayStore.
 enum TodayFake {
@@ -57,16 +57,15 @@ enum TodayFake {
         let items: [JSONValue] = s.needs.prefix(3).map { item in
             let m = item.message
             var o: [String: JSONValue] = [
-                "id": .string("post_\(m.id)"), "title": .string(item.thread.title ?? "Thread \(item.thread.id)"),
+                "id": .string("post_\(m.id)"), "title": .string(item.channel.title ?? "Channel \(item.channel.id)"),
                 "subtitle": .string(m.body), "at": .string(iso(m.createdAt)),
                 "icon": .string(item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill"),
                 "tone": .string("bad"), "badge": .string(item.label),
-                "link": .string("messageboard://thread/\(item.thread.id)?post=\(m.id)"),
+                "link": .string("messageboard://channel/\(item.channel.id)?post=\(m.id)"),
                 "swipe": .array([.object(["id": .string("done"), "title": .string("Done"), "tone": .string("good")])]),
             ]
             if let handle = m.author?.handle { o["avatar"] = .string(handle) }
-            if item.channel.kind == "dm" { o["context"] = .string("DM") }
-            else if let name = item.channel.name { o["context"] = .string("#\(name)") }
+            if item.channel.isDM { o["context"] = .string("DM") }
             if let d = m.decision {
                 o["note"] = .string(d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   "))
             }
@@ -93,7 +92,7 @@ enum TodayFake {
                 var o: [String: JSONValue] = ["id": .string("post_\(m.id)"), "at": .string(iso(m.createdAt)),
                                               "title": .string(m.body.split(separator: "\n").first.map(String.init) ?? m.body)]
                 if let handle = m.author?.handle { o["avatar"] = .string(handle) }
-                if let thread = item.threadId ?? m.threadId { o["link"] = .string("messageboard://thread/\(thread)?post=\(m.id)") }
+                o["link"] = .string("messageboard://channel/\(m.channelId)?post=\(m.id)")
                 return .object(o)
             case .task(let task):
                 var o: [String: JSONValue] = ["id": .string(task.id), "title": .string([task.ref, task.title].compactMap { $0 }.joined(separator: " · ")),

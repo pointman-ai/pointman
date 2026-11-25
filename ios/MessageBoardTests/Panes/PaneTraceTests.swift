@@ -6,7 +6,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// The waterfall block (EXT-53; docs/dev/panes.md, "The waterfall block"), on a real trace: patchbay's export of thread
+/// The waterfall block (EXT-53; docs/dev/panes.md, "The waterfall block"), on a real trace: patchbay's export of channel
 /// 17856's security work (trace-17856.json, 7 agents, 27 runs, 1,138 spans; 17979 [17986]), as blocks.proto's block. It
 /// decodes as the node checks it, grows by the shape's edits, groups repeated calls ("Bash ×12"), and folds idle gaps out
 /// of its axis.
@@ -36,7 +36,7 @@ final class PaneTraceTests: XCTestCase {
 
     func testDecodesTheRealTrace() throws {
         let t = try Self.trace(Self.fixture())
-        XCTAssertEqual(t.title, "Security check after James's alert, 22 Oct (thread 17856)")
+        XCTAssertEqual(t.title, "Security check after James's alert, 22 Oct (channel 17856)")
         XCTAssertEqual(t.state, .done)
         XCTAssertEqual(t.started, PaneTime.date("2026-10-22T02:18:00Z"))
         XCTAssertEqual(t.spans.count, 1138)
@@ -58,14 +58,14 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertFalse(t.spans.contains { $0.input != nil || $0.output != nil })
         XCTAssertNil(call.cost, "a call's own cost isn't known")
         XCTAssertFalse(t.compact)
-        XCTAssertNil(t.thread)
+        XCTAssertNil(t.channel)
     }
 
     /// A waterfall in a typed post or pane (a View, waterfall.proto) reads as the block core's typed/blocks.py writes:
     /// enums as words, counts as numbers, every total, its agents by handle; and the pane draws it with no problems.
     func testATypedWaterfallReadsAsItsBlock() throws {
         let b = try BoardV1.decode(Components.Schemas.Block.self, from: Data(#"""
-        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"id": "thr_17856"}, "compact": true,
+        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "channel": {"id": "ch_17856"}, "compact": true,
           "totals": {"ms": "1200", "costUsd": 0.5, "tokens": "300"},
           "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"name": "scene"}},
                     {"id": "b", "parent": "a", "kind": "KIND_LLM", "name": "think", "startMs": "10", "endMs": "900", "state": "STATE_OK",
@@ -73,7 +73,7 @@ final class PaneTraceTests: XCTestCase {
         """#.utf8))
         let got = try XCTUnwrap(TypedBlocks.dict(b))
         XCTAssertEqual(got, PaneFixture.json(#"""
-        {"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "thread": 17856,
+        {"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "channel": 17856,
          "totals": {"ms": 1200, "cost_usd": 0.5, "tokens": 300, "tokens_cached": 0, "llm_calls": 0, "tool_calls": 0, "errors": 0},
          "spans": [{"id": "a", "kind": "agent", "name": "@a", "start_ms": 0, "state": "running", "agent": "scene"},
                    {"id": "b", "parent": "a", "kind": "llm", "name": "think", "start_ms": 10, "end_ms": 900, "state": "ok",
@@ -98,12 +98,12 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(problems(#"{"id": "b", "kind": "tool", "name": "x", "state": "ok"}"#), ["tr (waterfall): spans[0]: no start_ms"])
 
         let orphan = PaneBlocks.decode(PaneFixture.json(#"""
-            [{"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "thread": 17856, "spans": [
+            [{"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "channel": 17856, "spans": [
               {"id": "t1", "parent": "r:gone", "kind": "tool", "name": "Bash", "start_ms": 10, "end_ms": 5, "state": "ok"}]}]
             """#))
         guard case .waterfall(let t)? = orphan.blocks.first?.kind else { return XCTFail("\(orphan.problems)") }
         XCTAssertTrue(t.compact)
-        XCTAssertEqual(t.thread, "17856", "a thread's number, as the extension sends it")
+        XCTAssertEqual(t.channel, "17856", "a channel's number, as the extension sends it")
         let tree = PaneTrace.Tree(t)
         XCTAssertEqual(tree.roots, [0], "a parent it hasn't had: at the top")
         let axis = tree.axis(scope: nil, now: t.now())
@@ -385,7 +385,7 @@ final class PaneTraceTests: XCTestCase {
     /// The real trace split across two machines by agent, the second's clock 30 s later, as Trace sends each.
     static func split() throws -> (whole: PaneTrace, parts: [PaneTrace.Part]) {
         var whole = try trace(fixture())
-        whole.thread = "17856"
+        whole.channel = "17856"
         let mine: Set<String> = ["pm-cli", "cairn", "editor"]
         var a = whole, b = whole
         a.spans = whole.spans.filter { mine.contains($0.agent ?? "") }
@@ -436,7 +436,7 @@ final class PaneTraceTests: XCTestCase {
                     .init(id: "a:pm-cli", kind: .agent, name: "@pm-cli", agent: "pm-cli", start: at, state: .running),
                     .init(id: "r:1", parent: "a:pm-cli", kind: .run, name: "Run 1", agent: "pm-cli", start: at, state: .running),
                     .init(id: "t:1", parent: "r:1", kind: .tool, name: "Bash", agent: "pm-cli", start: at + 10, end: at + 20, state: .ok)],
-                thread: "17979"))
+                channel: "17979"))
         }
         let parts = [part("mac-m4", "tr", at: 0), part("nixos", "tr-n", at: 5_000)]
         let merged = try XCTUnwrap(PaneTrace.merged(parts))
@@ -475,23 +475,23 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertNil(PaneTrace.home(of: "t:1", in: parts), "a span that isn't merged has no machine to go to")
     }
 
-    /// One Live list from every machine: a thread with runs on two machines is one trace, live while either part is,
+    /// One Live list from every machine: a channel with runs on two machines is one trace, live while either part is,
     /// and the running ones come first.
-    func testLiveJoinsAThreadAcrossMachines() throws {
+    func testLiveJoinsAChannelAcrossMachines() throws {
         let (_, parts) = try Self.split()
-        func compact(_ p: PaneTrace.Part, live: Bool, thread: String? = nil, started: Date? = nil) -> PaneTrace.Part {
+        func compact(_ p: PaneTrace.Part, live: Bool, channel: String? = nil, started: Date? = nil) -> PaneTrace.Part {
             var t = p.trace
             t.compact = true
             t.state = live ? .live : .done
-            if let thread { t.thread = thread }
+            if let channel { t.channel = channel }
             if let started { t.started = started }
-            return .init(machine: p.machine, block: "\(p.machine)-\(t.thread ?? "")", trace: t)
+            return .init(machine: p.machine, block: "\(p.machine)-\(t.channel ?? "")", trace: t)
         }
         let old = Date(timeIntervalSince1970: 1_700_000_000)
         let list = PaneTrace.live([compact(parts[0], live: false), compact(parts[1], live: true),
-                                   compact(parts[0], live: false, thread: "999", started: old),
-                                   compact(parts[0], live: true, thread: "500", started: old)])
-        XCTAssertEqual(list.map(\.id), ["thread:17856", "thread:500", "thread:999"], "running ones first, newest first, then the ended")
+                                   compact(parts[0], live: false, channel: "999", started: old),
+                                   compact(parts[0], live: true, channel: "500", started: old)])
+        XCTAssertEqual(list.map(\.id), ["channel:17856", "channel:500", "channel:999"], "running ones first, newest first, then the ended")
         XCTAssertEqual(list[0].trace.state, .live, "live while either machine's part is")
         XCTAssertEqual(list[0].trace.machines, ["mac-m4", "nixos"])
         XCTAssertEqual(list[0].trace.spans.count, parts[0].trace.spans.count + parts[1].trace.spans.count)
@@ -549,11 +549,11 @@ final class PaneTraceTests: XCTestCase {
         return list
     }
 
-    static func item(_ thread: Int, _ title: String, live: Bool = false, start: String, end: String? = nil, agents: [String],
+    static func item(_ channel: Int, _ title: String, live: Bool = false, start: String, end: String? = nil, agents: [String],
                      machine: String, cost: Double = 1, tokens: Double = 1000) -> [String: Any] {
         // how long, as Trace works it out: first to last activity (a running one's so far, here a minute)
         let ms = end.flatMap { e in PaneTime.date(e).flatMap { e in PaneTime.date(start).map { e.timeIntervalSince($0) * 1000 } } } ?? 60_000
-        var o: [String: Any] = ["id": "\(thread)", "thread": thread, "title": title, "state": live ? "live" : "done", "start": start,
+        var o: [String: Any] = ["id": "\(channel)", "channel": channel, "title": title, "state": live ? "live" : "done", "start": start,
                                 "agents": agents, "machines": [machine],
                                 "totals": ["ms": ms, "cost_usd": cost, "tokens": tokens, "llm_calls": 3, "tool_calls": 5, "errors": 0]]
         o["end"] = end
@@ -568,7 +568,7 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(list.days, 7)
         XCTAssertTrue(list.more)
         XCTAssertTrue(list.loading)
-        XCTAssertEqual(list.items.map(\.thread), [17979, 17856])
+        XCTAssertEqual(list.items.map(\.channel), [17979, 17856])
         XCTAssertEqual(list.items[0].state, .live)
         XCTAssertNil(list.items[0].end)
         XCTAssertEqual(list.items[1].start, PaneTime.date("2026-10-22T09:00:00.250Z"), "milliseconds or not")
@@ -584,7 +584,7 @@ final class PaneTraceTests: XCTestCase {
         if case .empty = post.kind {} else { XCTFail("a traces list is a pane's own, not a post's") }
     }
 
-    /// Every machine's list as one: a thread on two machines is one line, its agents and machines put together and its
+    /// Every machine's list as one: a channel on two machines is one line, its agents and machines put together and its
     /// totals added up, live while either is; running ones first, then the latest to end.
     func testTracesMergeAcrossMachines() throws {
         let mac = try Self.summaries([
@@ -598,7 +598,7 @@ final class PaneTraceTests: XCTestCase {
         ], loading: true)
         let now = try XCTUnwrap(PaneTime.date("2026-10-23T03:00:00Z"))
         let merged = PaneTraceSummaries.merged([mac, nixos], now: now)
-        XCTAssertEqual(merged.items.map(\.thread), [17979, 200, 100], "the running one first, then the latest to end")
+        XCTAssertEqual(merged.items.map(\.channel), [17979, 200, 100], "the running one first, then the latest to end")
         let both = merged.items[0]
         XCTAssertEqual(both.state, .live, "live while any machine's part is")
         XCTAssertNil(both.end)
@@ -625,21 +625,21 @@ final class PaneTraceTests: XCTestCase {
             Self.item(1018, "Bug reports", start: "2026-10-22T09:00:00Z", end: "2026-10-22T10:00:00Z", agents: ["loupe"], machine: "nixos"),
             Self.item(649, "Mac app", start: "2026-10-19T09:00:00Z", end: "2026-10-19T10:00:00Z", agents: ["cairn"], machine: "mac-m4"),
         ])
-        func threads(_ items: [PaneTraceSummaries.Item]) -> [Int] { items.compactMap(\.thread) }
-        XCTAssertEqual(threads(list.filtered("")), [17979, 17856, 1018, 649])
-        XCTAssertEqual(threads(list.filtered("security")), [17856], "a title's word, in any case")
-        XCTAssertEqual(threads(list.filtered("@loupe")), [17979, 1018], "an agent's handle, with its @")
-        XCTAssertEqual(threads(list.filtered("loupe bug")), [1018], "every word")
-        XCTAssertEqual(threads(list.filtered("", agent: "loupe", machine: "nixos")), [1018])
-        XCTAssertEqual(threads(list.filtered("", threads: [649, 17856])), [17856, 649], "a project's threads")
-        XCTAssertEqual(threads(list.filtered("", threads: [])), [], "a project with none")
+        func channels(_ items: [PaneTraceSummaries.Item]) -> [Int] { items.compactMap(\.channel) }
+        XCTAssertEqual(channels(list.filtered("")), [17979, 17856, 1018, 649])
+        XCTAssertEqual(channels(list.filtered("security")), [17856], "a title's word, in any case")
+        XCTAssertEqual(channels(list.filtered("@loupe")), [17979, 1018], "an agent's handle, with its @")
+        XCTAssertEqual(channels(list.filtered("loupe bug")), [1018], "every word")
+        XCTAssertEqual(channels(list.filtered("", agent: "loupe", machine: "nixos")), [1018])
+        XCTAssertEqual(channels(list.filtered("", channels: [649, 17856])), [17856, 649], "a project's channels")
+        XCTAssertEqual(channels(list.filtered("", channels: [])), [], "a project with none")
 
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
         let now = try XCTUnwrap(PaneTime.date("2026-10-23T03:00:00Z"))
         let days = PaneTraceSummaries.sections(list.items, now: now, calendar: utc)
         XCTAssertEqual(days.map(\.title).prefix(3), ["Running", "Today", "Yesterday"])
-        XCTAssertEqual(days.map { threads($0.items) }, [[17979], [17856], [1018], [649]])
+        XCTAssertEqual(days.map { channels($0.items) }, [[17979], [17856], [1018], [649]])
         XCTAssertTrue(days[3].title.contains("19"), "an older day by its date: \(days[3].title)")
     }
 
@@ -649,22 +649,22 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(more.event, .object(["kind": .string("more"), "block": .string("recent"), "before": .string("2026-10-20T02:00:00.000Z")]))
         XCTAssertEqual(more.block, "recent")
 
-        XCTAssertEqual(TraceLinks.parse("pointman://thread/17979?post=18763")?.thread, 17979)
+        XCTAssertEqual(TraceLinks.parse("pointman://channel/17979?post=18763")?.channel, 17979)
         XCTAssertEqual(TraceLinks.parse("  pointman://message/18763\n")?.post, 18763)
-        XCTAssertNil(TraceLinks.parse("pointman://thread/17979")?.post)
+        XCTAssertNil(TraceLinks.parse("pointman://channel/17979")?.post)
         XCTAssertNil(TraceLinks.parse("agent visualizers"))
         XCTAssertNil(TraceLinks.parse("https://example.com/thread/1"))
-        XCTAssertEqual(TraceNavigator.request(ext: "trace", thread: 17979),
-                       PaneRequest(ext: "trace", open: "trace", target: .object(["thread": .number(17979)])))
-        XCTAssertEqual(TraceNavigator.thread("thr_17979"), 17979)
-        XCTAssertEqual(TraceNavigator.thread("17979"), 17979)
+        XCTAssertEqual(TraceNavigator.request(ext: "trace", channel: 17979),
+                       PaneRequest(ext: "trace", open: "trace", target: .object(["channel": .number(17979)])))
+        XCTAssertEqual(TraceNavigator.channel("ch_17979"), 17979)
+        XCTAssertEqual(TraceNavigator.channel("17979"), 17979)
     }
 
     /// A running row counts and names the agents its bars draw (its live trace's), then any more the summary has
     /// (loupe, 17979 [19322]: "2 agents" over 7 bars).
     func testARunningRowsAgentsAreItsBars() throws {
         let trace = try Self.trace(Self.fixture())
-        let item = PaneTraceSummaries.Item(id: "17856", thread: 17856, title: "Security fixes", state: .live, agents: ["cairn", "loupe"])
+        let item = PaneTraceSummaries.Item(id: "17856", channel: 17856, title: "Security fixes", state: .live, agents: ["cairn", "loupe"])
         XCTAssertEqual(TraceNavigator.agents(item, drawn: trace),
                        ["pm-cli", "cairn", "editor", "search", "routeman", "secfix-spark", "secfix-libs", "loupe"])
         XCTAssertEqual(TraceNavigator.agents(item, drawn: nil), ["cairn", "loupe"], "no bars: the summary's")
@@ -693,8 +693,8 @@ final class PaneTraceTests: XCTestCase {
     // MARK: what it names opens it (MB-660)
 
     /// A run's card opens the run (span `r:5220` is run_5220), its agent and machine open from its kind line, an agent's
-    /// span opens its profile, a tool call nothing; the trace's title opens its thread, and its menu lists the rest.
-    func testItsRunsAgentsMachinesAndThreadOpen() throws {
+    /// span opens its profile, a tool call nothing; the trace's title opens its channel, and its menu lists the rest.
+    func testItsRunsAgentsMachinesAndChannelOpen() throws {
         let t = try Self.trace(Self.fixture())
         let run = try XCTUnwrap(t.spans.first { $0.id == "r:5220" })
         XCTAssertEqual(run.link, Ref.run("run_5220"))
@@ -711,13 +711,13 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertNil(tool.link)
         XCTAssertNil(PaneTrace.Span(id: "run-7", kind: .run, name: "Run", start: 0, state: .ok).link)   // not a run's id
 
-        var trace = PaneTrace(title: "Security check", state: .done, totals: .init(), spans: [agent, made], thread: "thr_17856")
-        XCTAssertEqual(trace.threadNumber, 17856)
-        XCTAssertEqual(trace.titleLinked.runs.compactMap { $0.link }, [Ref.thread(17856)])
-        XCTAssertEqual(trace.refs.map { $0.url }, [Ref.thread(17856), Ref.member("pm-cli"), Ref.machine("mac-m4")])
-        trace.thread = "17856"
-        XCTAssertEqual(trace.threadNumber, 17856)
-        trace.thread = nil
+        var trace = PaneTrace(title: "Security check", state: .done, totals: .init(), spans: [agent, made], channel: "ch_17856")
+        XCTAssertEqual(trace.channelNumber, 17856)
+        XCTAssertEqual(trace.titleLinked.runs.compactMap { $0.link }, [Ref.channel(17856)])
+        XCTAssertEqual(trace.refs.map { $0.url }, [Ref.channel(17856), Ref.member("pm-cli"), Ref.machine("mac-m4")])
+        trace.channel = "17856"
+        XCTAssertEqual(trace.channelNumber, 17856)
+        trace.channel = nil
         XCTAssertNil(trace.titleLinked.runs.first?.link)
     }
 }
@@ -795,16 +795,16 @@ final class PaneTraceRenderTests: XCTestCase {
         // EXT-55's Live pane: a list of compact traces, the running one first, then one that ended
         var running = live, ended = trace
         running.compact = true
-        running.thread = "thr_17856"
+        running.channel = "ch_17856"
         ended.compact = true
-        ended.thread = "thr_17856"
+        ended.channel = "ch_17856"
         ended.title = "Release 32 checks"
         ended.started = Date().addingTimeInterval(-ended.last / 1000 - 12 * 60)
         let list = [PaneBlock(id: "now", type: "waterfall", kind: .waterfall(running)),
                     PaneBlock(id: "earlier", type: "waterfall", kind: .waterfall(ended))]
         try await shoot("live-list", in: dir) { self.pane(PaneBlocksView(blocks: list, enabled: true) { _ in }) }
 
-        // EXT-65: a pane opened on every machine. A thread's waterfall from two machines, and the Live list of three,
+        // EXT-65: a pane opened on every machine. A channel's waterfall from two machines, and the Live list of three,
         // the Air with nothing running
         let (_, parts) = try PaneTraceTests.split()
         func opened(_ id: String, _ machine: String, _ blocks: [[String: Any]]) throws -> PaneOpened {
@@ -814,7 +814,7 @@ final class PaneTraceRenderTests: XCTestCase {
         }
         func waterfallBlock(_ t: PaneTrace, id: String = "tr", compact: Bool = false) throws -> [String: Any] {
             var o: [String: Any] = ["type": "waterfall", "id": id, "title": t.title, "state": t.state.rawValue,
-                                    "thread": t.thread ?? "", "compact": compact,
+                                    "channel": t.channel ?? "", "compact": compact,
                                     "totals": ["cost_usd": t.totals.cost ?? 0, "tokens": t.totals.tokens ?? 0]]
             o["started"] = t.started.map { ISO8601DateFormatter().string(from: $0) }
             o["spans"] = t.spans.map { s -> [String: Any] in
@@ -842,7 +842,7 @@ final class PaneTraceRenderTests: XCTestCase {
         try await shoot("group-live", in: dir) { self.pane(PaneView(pane: PaneSession(liveGroup, link: nil))) }
 
         // EXT-70: the trace navigator, the running one first (its agents' bars from its compact waterfall), then by day;
-        // and a thread's trace open on its right (an iPhone: in its place, with Back)
+        // and a channel's trace open on its right (an iPhone: in its place, with Back)
         func iso(_ ago: Double) -> String { PaneTime.text(Date().addingTimeInterval(-ago)) }
         let recent = try PaneTraceTests.summaries([
             PaneTraceTests.item(17856, "Security fixes", live: true, start: iso(at / 1000), agents: ["pm-cli", "cairn", "editor", "search"],
@@ -859,7 +859,7 @@ final class PaneTraceRenderTests: XCTestCase {
         let side = PaneSession(PaneOpened(id: "pane_side", extension: "trace", machine: "mac-m4", state: "open", format: .blocks, title: "Trace",
                                           snapshot: .init(format: .blocks, title: "Trace", blocks: .array([block]))), link: nil)
         try await shoot("navigator-open", in: dir) {
-            self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }, shown: (thread: 17856, pane: side)))
+            self.pane(TraceNavigator(summaries: recent, live: [(id: "now", trace: running)], more: { _ in }, shown: (channel: 17856, pane: side)))
         }
     }
 }
