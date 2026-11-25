@@ -1190,7 +1190,7 @@ impl Root {
             .w(match s.kind {
                 Kind::Thread => pt(560.),
                 Kind::Channel => pt(420.),
-                Kind::Dm => pt(460.),
+                Kind::Dm | Kind::Browse => pt(460.),
                 Kind::SignIn => rems(32.),
                 Kind::Rename => pt(420.),
                 Kind::Credential => pt(460.),
