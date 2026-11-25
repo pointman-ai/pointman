@@ -326,10 +326,10 @@ final class CallStoreTests: XCTestCase {
     }
 
     func testCoresCallAndItsEventRead() throws {
-        let typed = Components.Schemas.Call(agents: [.init("mem_16")], endReason: "END_REASON_UNSPECIFIED", id: "call_4",
+        let typed = Components.Schemas.Call(agents: [.init("mem_16")], channel: .init(7), endReason: "END_REASON_UNSPECIFIED", id: "call_4",
                                             joined: [.init("mem_1"), .init("mem_16")], machine: .init("mac-m4"),
                                             members: [.init(agent: true, member: .init("mem_16"), muted: true)], post: .init(812),
-                                            startedBy: .init("mem_1"), state: "STATE_LIVE", channel: .init(7))
+                                            startedBy: .init("mem_1"), state: "STATE_LIVE")
         let call = try XCTUnwrap(CallState(typed))
         XCTAssertEqual(call, CallState(id: "call_4", channel: 7, machine: "mac-m4", state: .live, startedBy: "mem_1",
                                        members: [.init(member: "mem_16", agent: true, muted: true)], joined: ["mem_1", "mem_16"],
@@ -356,10 +356,10 @@ final class CallStoreTests: XCTestCase {
     /// wait with no run is one whose run has just ended. An event's Call reads the same, with its page's Linked.
     func testCoresWaitingReadsWithItsChannel() throws {
         let since = Date(timeIntervalSince1970: 1_000)
-        let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], id: "call_4",
-                                            machine: .init("mac-m4"), state: "STATE_LIVE", channel: .init(7),
-                                            waiting: [.init(agent: .init("mem_16"), run: .init("run_77"), since: since, channel: .init(101)),
-                                                      .init(agent: .init("mem_17"), run: .init("run_78"), since: since, channel: .init(102)),
+        let typed = Components.Schemas.Call(agents: [.init("mem_16"), .init("mem_17"), .init("mem_18")], channel: .init(7), id: "call_4",
+                                            machine: .init("mac-m4"), state: "STATE_LIVE",
+                                            waiting: [.init(agent: .init("mem_16"), channel: .init(101), run: .init("run_77"), since: since),
+                                                      .init(agent: .init("mem_17"), channel: .init(102), run: .init("run_78"), since: since),
                                                       .init(agent: .init("mem_18"), since: since)])
         let linked = Linked(.init(channels: [.init(id: "ch_101", kind: "KIND_CHANNEL", name: "v1"), .init(id: "ch_102", kind: "KIND_DM")]))
         let call = try XCTUnwrap(CallState(typed, linked: linked))

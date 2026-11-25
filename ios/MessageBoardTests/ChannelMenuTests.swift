@@ -70,9 +70,9 @@ final class ChannelMenuTests: XCTestCase {
         XCTAssertEqual(model.needsItems(ChannelMenuRow(item)), [.post(32)], "an inbox row's own post, as MB-616 had it")
         XCTAssertEqual(ChannelMenuRow(item).read, .channel(1018), "its channel is what's read")
 
-        let hit = SearchHit(channel: 1018, title: "Bug reports", kind: "channel", post: nil, matches: 1)
+        let hit = SearchHit(channel: 1018, title: "Bug reports", post: nil, matches: 1)
         XCTAssertTrue(ChannelMenuRow(hit, known: model.known(hit)).unread, "a search result: as your channels had it")
-        XCTAssertFalse(ChannelMenuRow(SearchHit(channel: 9, title: "x", kind: "channel", post: nil, matches: 1), known: nil).unread)
+        XCTAssertFalse(ChannelMenuRow(SearchHit(channel: 9, title: "x", post: nil, matches: 1), known: nil).unread)
 
         model.needs(.dismissed, .post(31))
         XCTAssertEqual(model.needsItems(ChannelMenuRow(bug)), [.post(32)], "less one dismissed here")

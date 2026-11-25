@@ -90,34 +90,34 @@ final class TouchSidebarTests: XCTestCase {
         return TouchTiles(defaults: kept, key: "tiles")
     }
 
-    /// iPad rows, as the sidebar lays them out (the Board's sections on their own), and the iPhone's tabs.
-    private func check(_ items: [String]?, rows: [[SidebarLayout.Item]], tabs: [Tab], _ why: String,
+    /// The iPad sidebar's rows, in their order (the Board is one of them: your channels are its list's), and the iPhone's tabs.
+    private func check(_ items: [String]?, rows: [SidebarLayout.Item], tabs: [Tab], _ why: String,
                        file: StaticString = #filePath, line: UInt = #line) {
         let l = layout(items)
-        XCTAssertEqual(BoardSidebar.runs(l.touchItems), rows, "iPad: " + why, file: file, line: line)
+        XCTAssertEqual(l.touchItems, rows, "iPad: " + why, file: file, line: line)
         XCTAssertEqual(l.tabs, tabs, "iPhone: " + why, file: file, line: line)
     }
 
     func testTheDefault() {
-        check(nil, rows: [[.today, .needsYou, .extensions, .pinned, .workflows], [.board]],
+        check(nil, rows: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
               tabs: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
               "nothing set: Today, Needs you, Extensions, Pinned, Workflows and the Board: six tabs, iOS's More holding the last two")
         XCTAssertEqual(layout(nil).touchItems, SidebarLayout.defaultItems)
     }
 
     func testOneSetInItsOrder() {
-        check(["machines", "board", "inbox", "today", "projects"], rows: [[.machines], [.board], [.inbox, .today, .projects]],
-              tabs: [.mac, .board, .inbox, .today, .projects], "in the order written, the rows after the Board in a section of their own")
-        check(["board", "needs_you"], rows: [[.board], [.needsYou]], tabs: [.board, .needsYou], "no Today")
+        check(["machines", "board", "inbox", "today", "projects"], rows: [.machines, .board, .inbox, .today, .projects],
+              tabs: [.mac, .board, .inbox, .today, .projects], "in the order written")
+        check(["board", "needs_you"], rows: [.board, .needsYou], tabs: [.board, .needsYou], "no Today")
     }
 
     func testNoneIsTodayAlone() {
-        check([], rows: [[.today]], tabs: [.today], "none set")
+        check([], rows: [.today], tabs: [.today], "none set")
     }
 
     func testTelemetryIsLeftOut() {
-        check(["today", "usage", "board"], rows: [[.today], [.board]], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
-        check(["usage"], rows: [[.today]], tabs: [.today], "Telemetry alone: nothing left, so Today")
+        check(["today", "usage", "board"], rows: [.today, .board], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
+        check(["usage"], rows: [.today], tabs: [.today], "Telemetry alone: nothing left, so Today")
         let every = SidebarLayout.Item.allCases.map(\.rawValue)
         XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac, .workflows, .pinned],
                        "every one: nine tabs, iOS's More holding those past five")

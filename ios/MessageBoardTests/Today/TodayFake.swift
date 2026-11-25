@@ -92,7 +92,7 @@ enum TodayFake {
                 var o: [String: JSONValue] = ["id": .string("post_\(m.id)"), "at": .string(iso(m.createdAt)),
                                               "title": .string(m.body.split(separator: "\n").first.map(String.init) ?? m.body)]
                 if let handle = m.author?.handle { o["avatar"] = .string(handle) }
-                if let channel = item.channelId ?? m.channelId { o["link"] = .string("messageboard://channel/\(channel)?post=\(m.id)") }
+                o["link"] = .string("messageboard://channel/\(m.channelId)?post=\(m.id)")
                 return .object(o)
             case .task(let task):
                 var o: [String: JSONValue] = ["id": .string(task.id), "title": .string([task.ref, task.title].compactMap { $0 }.joined(separator: " · ")),

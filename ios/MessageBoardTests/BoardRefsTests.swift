@@ -70,8 +70,7 @@ final class BoardRefsTests: XCTestCase {
 
     /// A DM's row names who it's with, whoever wrote in it last.
     func testADMRowNamesTheOtherPerson() throws {
-        Directory.shared.me = "james"
-        defer { Directory.shared.me = nil }
+        Directory.shared.learn(me: "james")
         let dm = try channel(8, "Loupe", kind: "dm", more: ["members": [james, loupe], "author": james, "last_post": [
             "author": "james", "author_name": "James", "body": "ok", "created_at": 1]])
         XCTAssertTrue(ChannelRow.refs(dm).map(\.url).contains(Ref.member("loupe")), "\(ChannelRow.refs(dm).map(\.url))")

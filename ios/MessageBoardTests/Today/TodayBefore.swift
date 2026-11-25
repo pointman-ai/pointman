@@ -270,7 +270,7 @@ struct TodayContentBefore: View {
                 switch entry {
                 case .result(let item):
                     Button {
-                        if let channel = item.channelId ?? item.message.channelId { open(.channel(channel, focus: item.message.id)) }
+                        open(.channel(item.message.channelId, focus: item.message.id))
                     } label: { TodayDoneRowBefore(item: item) }
                     .buttonStyle(.plain)
                 case .task(let task):
