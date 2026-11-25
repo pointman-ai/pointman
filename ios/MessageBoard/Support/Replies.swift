@@ -98,8 +98,8 @@ enum Replies {
         return "Side thread · @\(handle)'s post"
     }
 
-    /// A thread's symbol, wherever it's named: two bubbles, where a channel has one.
-    static let threadSymbol = "bubble.left.and.bubble.right"
+    /// A thread's symbol, wherever it's named: one bubble with lines, where a channel has two.
+    static let threadSymbol = "text.bubble"
 }
 
 /// Why something's in your inbox (docs/dev/replies.md: mention, dm, reply, follow, needs), as its row says it.
@@ -109,7 +109,7 @@ enum InboxWhy {
         case "mention": "at"
         case "dm": "bubble.left.fill"
         case "reply": "arrowshape.turn.up.left.fill"
-        case "follow": "bubble.left.and.bubble.right.fill"
+        case "follow": "text.bubble.fill"
         case "needs": "hand.raised.fill"
         default: "tray.fill"
         }

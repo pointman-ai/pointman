@@ -3,55 +3,6 @@ import SwiftUI
 
 // The board: channels of posts, each post with its thread (docs/dev/flatter-board.md).
 
-// MARK: - your channels
-
-// TODO(MB-827): the home list: HomeView (Home*.swift) takes this one's place in RootView and SplitView.
-struct BoardView: View {
-    @Environment(AppModel.self) private var model
-    @State private var newDM = false
-    @State private var query = ""
-
-    var body: some View {
-        let channels = model.channels.filter { !$0.isDM }, dms = model.channels.filter(\.isDM)
-        List {
-            Section("Channels") {
-                if channels.isEmpty, let error = model.boardError {     // a row here, not over the list
-                    LoadFailedRow(failure: error) { await model.refreshBoard() }
-                } else if channels.isEmpty && model.me == nil {
-                    LoadingRow()
-                }
-                ForEach(channels) { row($0) }
-            }
-            Section {
-                ForEach(dms) { row($0) }
-                Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
-            } header: {
-                Text("Direct messages")
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {    // what's here may be out of date
-            if !model.channels.isEmpty, let error = model.boardError {
-                StaleBanner(failure: error) { await model.refreshBoard() }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .lookSky()
-        .overlay { BoardSearchView(query: $query) }  // while searching: the results, over the channels
-        .navigationTitle("Board")
-        .searchable(text: $query, prompt: "Search the board")
-        .refreshable { await model.refreshBoard() }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
-        .sheet(isPresented: $newDM) { NewDMSheet() }
-        .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
-    }
-
-    private func row(_ c: Channel) -> some View {
-        let shown = model.shown(c)
-        return RouteLink(route: .channel(c.id), from: .list) { ChannelRow(channel: shown) }
-            .channelMenu(ChannelMenuRow(shown)) { ChannelRow.refs(shown) }
-    }
-}
-
 /// The board's search, while the search field is in use: filter chips, the tasks that matched (a ref typed whole first,
 /// each opening its card), then the channels that matched, best first, each opening at its matching post (Mail's search),
 /// and files by name.
