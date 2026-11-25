@@ -4,7 +4,7 @@
 //!     Archive Channel…, then Move to each other group, No Group while it's in one, New Group…, then Move Up and Down
 //!   - a group's heading right-clicked: Rename Group…, Delete Group…, Move Up, Move Down
 //!   - the sidebar's keys on the row it's on (keys.toml's sidebar.*): N New Group (with that channel in it), R Rename,
-//!     dd or ⌫ leaves the channel, or deletes the group after asking (its channels go back to Channels), ⇧K ⇧J Move Up
+//!     dd or ⌫ leaves the channel, or deletes the group after asking (its channels are in no group then), ⇧K ⇧J Move Up
 //!     and Down (past a group's edge into the next), M Move to Group (its menu), U Undo (the channel just left or
 //!     archived), @ the channel's next mention of you you haven't read
 //!   - a group's fold (F, Space, a click on its heading) is core's, so it's the same on every device
@@ -126,7 +126,7 @@ pub fn delete_group_ask(name: &str) -> String {
     format!("Delete the group {name}?")
 }
 
-pub const DELETE_GROUP_DETAIL: &str = "Only you have it. Its channels go back to Channels.";
+pub const DELETE_GROUP_DETAIL: &str = "Only you have it. Its channels stay in your sidebar, in no group.";
 
 impl Root {
     /// What sidebar row `i` is to arrange, if anything.
@@ -141,7 +141,7 @@ impl Root {
     /// What a channel dropped on sidebar row `i` does; None: nothing takes it there.
     pub(super) fn side_drop(&self, i: usize) -> Option<Drop> {
         match self.rows.get(i)? {
-            Row::Heading { id, .. } if id == "loose" => Some(Drop::Loose),
+            Row::Heading { id, .. } if id == "board" => Some(Drop::Loose),
             Row::Heading { id, .. } => id.strip_prefix("group:").map(|g| Drop::Group(g.to_string())),
             Row::Item { place: Place::Channel(c), .. } => Some(Drop::After(c.clone())),
             _ => None,

@@ -1,7 +1,7 @@
 //! The sidebar's rows, as today's Mac app has them (macos/MessageBoardMac/Views/MainWindow.swift, Sidebar): your
 //! sidebar's items in your order (`app.sidebar.items`): Today, Needs you, Inbox, Extensions, Pinned, Workflows,
-//! Machines, Telemetry, Projects (each project, folding) and Board (MB-821: your groups, folding, with their channels,
-//! Channels for those in none, Direct messages, and Browse channels). A pure model: the view draws it, the keys and the accessibility tree read it.
+//! Machines, Telemetry, Projects (each project, folding) and Channels (MB-821: your groups, folding, with their channels,
+//! the channels in none, Direct messages, and Browse channels). A pure model: the view draws it, the keys and the accessibility tree read it.
 
 use std::collections::HashSet;
 
@@ -108,7 +108,7 @@ impl Row {
 /// them. `machines` is Machines' count (next_machines::badge_of: what's wrong now, failed runs since you last looked),
 /// red as the Mac app's.
 pub const CHANNEL_ICON: &str = "text.bubble";
-/// A group's (or Channels') list longer than this shows only its unread channels and those active in the last 7 days,
+/// A group's list (or that of the channels in none) longer than this shows only its unread channels and those active in the last 7 days,
 /// with "Show all" for the rest (the spec's Questions 1); a shorter one shows whole.
 pub const SHORT: usize = 8;
 
@@ -203,12 +203,12 @@ fn listed<'a>(id: &str, channels: Vec<&'a Channel>, folded: &HashSet<String>, no
     (shown, Some(more))
 }
 
-/// Board: your groups (folding) with their channels, Channels (those in none), Direct messages and Browse channels, all
-/// folding with it. A DM in a group is listed there.
+/// Channels (`board` in your settings; James: "Board" reads Channels): your groups (folding) with their channels, the
+/// channels in none, Direct messages and Browse channels, all folding with it. A DM in a group is listed there.
 fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     let badge = |n: u32| (n > 0).then_some(n);
     let f = folded.contains("board");
-    out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None, unread: 0, mentions: 0 });
+    out.push(Row::Heading { id: "board".into(), title: "Channels".into(), folded: f, count: None, unread: 0, mentions: 0 });
     if f {
         return;
     }
@@ -240,15 +240,9 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
         }
     }
     let loose = sg::loose(&channels, &groups);
-    if !loose.is_empty() {
-        let lf = folded.contains("loose");
-        out.push(Row::Heading { id: "loose".into(), title: "Channels".into(), folded: lf, count: Some(loose.len()), unread: 0, mentions: 0 });
-        if !lf {
-            let (shown, more) = listed("loose", loose, folded, now);
-            out.extend(shown.into_iter().map(|c| item(c, 0)));
-            out.extend(more);
-        }
-    }
+    let (shown, more) = listed("loose", loose, folded, now);
+    out.extend(shown.into_iter().map(|c| item(c, 0)));
+    out.extend(more);
     let dms: Vec<&Channel> = channels.iter().filter(|c| is_dm(c) && sg::group_of(&groups, &c.id).is_none()).collect();
     if !dms.is_empty() {
         out.push(Row::Label("Direct messages".into()));
@@ -370,9 +364,9 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Channels",
                 "pm-velocity", "Planning", "Updates", "VEL-29 shell: window and sidebar", "Spike results", "pm-pointman", "Release 18", "Node settings", "Ideas",
-                "general", "Welcome", "Lunch", "random", "Every block", "Links", "Channels", "Release 17", "Release 16", "Direct messages",
+                "general", "Welcome", "Lunch", "random", "Every block", "Links", "Release 17", "Release 16", "Direct messages",
                 "James Briggs", "Airlane", "Browse channels"
             ]
         );
@@ -387,7 +381,7 @@ mod tests {
         let mut b = FixtureBoard::new();
         let top = |b: &FixtureBoard| {
             let r = rows(b, None, &HashSet::new(), 0);
-            let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
+            let board = r.iter().position(|x| x.title() == "Channels").unwrap_or(r.len());
             titles(&r[..board]).into_iter().filter(|t| !["Velocity", "Message Board", "Agent clients", "Go to market"].contains(&t.as_str())).collect::<Vec<_>>()
         };
         b.sidebar_items = next_board::sidebar_from_config(None);
@@ -409,7 +403,7 @@ mod tests {
         let kept = ["today", "needs_you", "inbox", "pinned", "machines", "board"].map(String::from);
         let top = |b: &FixtureBoard, kept: Option<&[String]>| {
             let r = rows(b, kept, &HashSet::new(), 0);
-            let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
+            let board = r.iter().position(|x| x.title() == "Channels").unwrap_or(r.len());
             titles(&r[..board])
         };
         assert_eq!(top(&b, Some(&kept)), ["Today", "Needs you", "Inbox", "Pinned", "Machines"], "the kept list, not the defaults");
@@ -476,12 +470,12 @@ mod tests {
     fn folding_hides_what_is_under() {
         let mut b = FixtureBoard::new();
         b.fold_group("grp_3", true).unwrap();
-        let mut folded: HashSet<String> = ["projects".to_string(), "loose".to_string()].into();
+        let mut folded: HashSet<String> = ["projects".to_string()].into();
         let t = titles(&rows(&b, None, &folded, 0));
-        assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"Release 17".to_string()) && !t.contains(&"Ideas".to_string()));
-        assert!(t.contains(&"pm-pointman".to_string()) && t.contains(&"Planning".to_string()) && t.contains(&"Channels".to_string()));
+        assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"Ideas".to_string()));
+        assert!(t.contains(&"pm-pointman".to_string()) && t.contains(&"Planning".to_string()) && t.contains(&"Release 17".to_string()));
         folded.insert("board".into());
-        assert_eq!(titles(&rows(&b, None, &folded, 0)).last().unwrap(), "Board");
+        assert_eq!(titles(&rows(&b, None, &folded, 0)).last().unwrap(), "Channels");
     }
 
     /// A long group shows its unread and active channels, then "Show all N", which shows the rest and then "Show fewer";
