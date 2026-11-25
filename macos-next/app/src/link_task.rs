@@ -332,7 +332,7 @@ mod tests {
     /// (its state beside it), each once; one the post has is greyed, "Already linked", with no why.
     #[test]
     fn the_rows_are_the_suggestions_then_what_the_search_found_each_once() {
-        let s = [sug("task_1", "VEL-1", "Keys", "linked in this thread"), sug("task_2", "VEL-2", "Relay", "matches 'relay'")];
+        let s = [sug("task_1", "VEL-1", "Keys", "linked in this channel"), sug("task_2", "VEL-2", "Relay", "matches 'relay'")];
         let found = [
             SearchTask { id: "task_2".into(), task_ref: "VEL-2".into(), title: "Relay".into(), state: "Todo".into() },
             SearchTask { id: "task_3".into(), task_ref: "VEL-3".into(), title: "Relay speed".into(), state: "In progress".into() },

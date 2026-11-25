@@ -91,7 +91,7 @@ pub(crate) fn discuss(shared: &Shared, client: &Client, task: &str) -> Result<St
     let req = json!({"task": {"id": id}});
     let got: pb::DiscussTaskResponse = futures::executor::block_on(client.call::<serde_json::Value, _>("DiscussTask", &req)).map_err(words)?;
     let core = got.task.into_option().ok_or("Core's answer had no task.")?;
-    let thread = thread_of(&core).ok_or("Core's answer had no thread.")?;
+    let thread = thread_of(&core).ok_or("Core's answer had no channel.")?;
     {
         let mut st = shared.state.lock().unwrap();
         for t in st.tasks.values_mut().flatten().filter(|t| t.id == core.id) {

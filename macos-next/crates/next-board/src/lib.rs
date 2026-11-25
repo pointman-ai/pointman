@@ -3594,7 +3594,7 @@ impl Board for FixtureBoard {
             return self.send(&made, out);
         }
         if !self.posts.iter().any(|(t, _)| t == thread) {
-            return Err(SendError(format!("no thread {thread}")));
+            return Err(SendError(format!("no channel {thread}")));
         }
         // every file read before anything posts: one that's gone stops the reply, as a failed upload would
         let mut read = vec![];

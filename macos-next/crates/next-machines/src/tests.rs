@@ -179,7 +179,7 @@ fn updates_and_sign_ins_sign_ins_first_then_by_machine() {
         seen,
         [
             // VEL-105 step 7: the fixture's credential its node still needs: a sign-in, by part id before Linear's
-            ("rota: Claude account".into(), "mac-m4 · No Claude account yet: /rota add in any thread".into(), None),
+            ("rota: Claude account".into(), "mac-m4 · No Claude account yet: /rota add in any channel".into(), None),
             ("Linear".into(), "mac-m4 · Needs @james to sign in".into(), Some("@james's".into())),
             ("Claude Code".into(), "mac-m4 · 2.4.1 → 2.4.3".into(), None),
             ("resolve".into(), "mac-m4 · DaVinci Resolve isn't running".into(), Some("Failing".into())),
@@ -312,7 +312,7 @@ fn the_fixtures_machines_drawn_with_their_nodes(cx: &mut TestAppContext) {
     assert_eq!(label(&v, cx, A_PROBLEM0).as_deref(), Some("nixos is offline"));
     assert_eq!(label(&v, cx, A_PROBLEM0 + 2).as_deref(), Some("2 machines are waiting for approval"));
     assert_eq!(label(&v, cx, A_UPKEEP).as_deref(), Some("Updates and sign-ins"));
-    assert_eq!(label(&v, cx, A_NEED0).as_deref(), Some("rota: Claude account: mac-m4 · No Claude account yet: /rota add in any thread"));
+    assert_eq!(label(&v, cx, A_NEED0).as_deref(), Some("rota: Claude account: mac-m4 · No Claude account yet: /rota add in any channel"));
     assert_eq!(label(&v, cx, A_NEED0 + 1).as_deref(), Some("Linear: mac-m4 · Needs @james to sign in"));
     assert_eq!(label(&v, cx, machine_node(0, M_ROW)).as_deref(), Some("mac-m4, online"));
     assert_eq!(a11y(&v, cx, machine_node(0, M_ROW)).unwrap().description(), Some("kept awake: 2 agent runs"));

@@ -80,7 +80,7 @@ mod tests {
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [post(json!([]))]})),
                 ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") => (200, json!({"post": {"id": "post_1", "channel": {"id": "ch_9"}}})),
                 ("POST", "/v1/workspaces/ws_1/tasks:suggest") => (200, json!({"suggestions": [
-                    {"task": {"id": "task_5"}, "score": 0.8, "why": "linked in this thread"}, {"task": {"id": "task_6"}, "score": 0.3, "why": "matches 'relay'"}],
+                    {"task": {"id": "task_5"}, "score": 0.8, "why": "linked in this channel"}, {"task": {"id": "task_6"}, "score": 0.3, "why": "matches 'relay'"}],
                     "linked": {"tasks": [{"id": "task_5", "ref": "VEL-5", "title": "Keys"}, {"id": "task_6", "ref": "VEL-6", "title": "Relay"}]}})),
                 ("POST", r) if r.ends_with(":link") => {
                     if refuse.load(Ordering::SeqCst) {
@@ -118,7 +118,7 @@ mod tests {
         until("core's suggestions", || b.task_suggestions("post_1").is_some());
         let s = b.task_suggestions("post_1").unwrap();
         assert_eq!(s.iter().map(|s| (s.task_ref.as_str(), s.title.as_str(), s.why.as_str())).collect::<Vec<_>>(),
-            [("VEL-5", "Keys", "linked in this thread"), ("VEL-6", "Relay", "matches 'relay'")]);
+            [("VEL-5", "Keys", "linked in this channel"), ("VEL-6", "Relay", "matches 'relay'")]);
         let asked = sent(&seen, "tasks:suggest");
         assert_eq!(asked.len(), 1);
         assert_eq!((asked[0].1["post"]["id"].clone(), asked[0].1["limit"].clone()), (json!("post_1"), json!(8)));

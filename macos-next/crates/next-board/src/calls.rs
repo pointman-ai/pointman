@@ -264,7 +264,7 @@ impl Button {
     pub fn help(&self) -> &'static str {
         match self {
             Button::Start => "Start a call here, with the agents you pick (⇧⌘H)",
-            Button::Join(_) => "Join this thread's call (⇧⌘H)",
+            Button::Join(_) => "Join this channel's call (⇧⌘H)",
             Button::Open(_) => "Open the call (⌥⌘3)",
         }
     }
@@ -837,7 +837,7 @@ mod tests {
         assert_eq!(s.toggle(Some("ch_1")), Some(Toggle::Join("call_1".into())));
         assert_eq!(s.toggle_title(Some("ch_1")), "Join the Call");
         assert_eq!(s.button("ch_1"), Button::Join("call_1".into()));
-        assert_eq!(s.button("ch_1").help(), "Join this thread's call (⇧⌘H)");
+        assert_eq!(s.button("ch_1").help(), "Join this channel's call (⇧⌘H)");
         s.joined_call(live("call_1", "ch_1", &[("mem_3", false), ("mem_2", false)]));
         assert_eq!(s.toggle(Some("ch_9")), Some(Toggle::Leave("call_1".into())), "leave from anywhere");
         assert_eq!(s.leave().as_deref(), Some("call_1"));

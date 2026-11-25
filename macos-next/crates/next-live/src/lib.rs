@@ -2883,7 +2883,7 @@ impl Board for LiveBoard {
         if let Some(thread) = tasks::known(&self.shared, task) {
             return Ok(thread);
         }
-        if let Some(why) = self.withheld("a task's thread", None) {
+        if let Some(why) = self.withheld("a task's channel", None) {
             return Err(why);
         }
         tasks::discuss(&self.shared, &self.client, task)
@@ -3006,14 +3006,14 @@ impl Board for LiveBoard {
     }
 
     fn rename_thread(&mut self, thread: &str, title: &str) -> Result<(), String> {
-        if let Some(why) = self.withheld("renaming the thread", Some(thread)) {
+        if let Some(why) = self.withheld("renaming the channel", Some(thread)) {
             return Err(why);
         }
         thread_writes::rename(&self.shared, &self.client, thread, title)
     }
 
     fn archive_thread(&mut self, thread: &str, archive: bool) -> Result<(), String> {
-        if let Some(why) = self.withheld(if archive { "archiving the thread" } else { "unarchiving the thread" }, Some(thread)) {
+        if let Some(why) = self.withheld(if archive { "archiving the channel" } else { "unarchiving the channel" }, Some(thread)) {
             return Err(why);
         }
         thread_writes::archive(&self.shared, &self.client, thread, archive)

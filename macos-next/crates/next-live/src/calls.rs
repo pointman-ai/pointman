@@ -201,7 +201,7 @@ pub(crate) fn start(shared: &Shared, thread: &str, agents: &[String]) {
                     // one live call a thread: that one, as core has it now
                     Err(e) if matches!(*e, E::Status { status: 409, .. }) => {
                         let live = live_in(c, &thread).map_err(|e| line("Couldn't start the call", &e))?;
-                        let Some(call) = live.into_iter().find(calls::is_live) else { return Err("Couldn't start the call: the thread's call has ended".into()) };
+                        let Some(call) = live.into_iter().find(calls::is_live) else { return Err("Couldn't start the call: the channel's call has ended".into()) };
                         let id = call.id.clone();
                         store(s).take(call);
                         return join_now(s, c, &id);
@@ -340,7 +340,7 @@ pub(crate) fn end(shared: &Shared) -> Result<(), String> {
 pub(crate) fn refresh_thread(shared: &Shared, thread: &str) {
     let thread = thread.to_string();
     on_writer(shared, move |s, c| {
-        let calls = live_in(c, &thread).map_err(|e| line("Couldn't load the thread's call", &e))?;
+        let calls = live_in(c, &thread).map_err(|e| line("Couldn't load the channel's call", &e))?;
         let join = store(s).took_thread(&thread, calls);
         s.changed();
         match join {

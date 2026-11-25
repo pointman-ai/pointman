@@ -141,7 +141,7 @@ fn health() -> Vec<pb::Health> {
                 // VEL-105 step 7 (dd-machines): a credential its node still needs, as a node reports one
                 // (node/src/extensions/mod.rs's credentials): its Add opens ext_forms' rota form
                 {"id": "extension/rota/account", "kind": "credential", "parent": "extension/rota", "name": "rota: Claude account",
-                 "state": "STATE_STOPPED", "needs": ["ACTION_AUTH"], "why": "No Claude account yet: /rota add in any thread"},
+                 "state": "STATE_STOPPED", "needs": ["ACTION_AUTH"], "why": "No Claude account yet: /rota add in any channel"},
                 {"id": "behavior/cve", "kind": "behavior", "name": "CVE findings", "version": "0.14.1", "state": "STATE_OK"},
                 {"id": "profile/reviewer", "kind": "profile", "name": "Reviewer", "version": "1.2.0", "pending": "1.3.0", "state": "STATE_OK"},
                 {"id": "mcp/linear", "kind": "mcp", "name": "Linear", "state": "STATE_OK", "needs": ["ACTION_AUTH"],
