@@ -4573,32 +4573,85 @@ mod tests {
         });
     }
 
-    /// The Inbox's too (VEL-183): opened from its list, an unread thread is read and leaves it, and stays open with the
-    /// side thread inside its panel. It closed as the board was next looked at, its posts still drawn.
+    /// The Inbox's too (VEL-183): opened from its list, an unread thread is read and leaves it, and stays open, J and K
+    /// stepping through its posts. It closed as the board was next looked at, its posts still drawn, with no keys.
     #[gpui::test]
-    fn a_thread_read_in_the_inbox_stays_open_with_its_side_thread(cx: &mut TestAppContext) {
+    fn a_thread_read_in_the_inbox_stays_open_and_keeps_its_keys(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        root.update_in(cx, |r, window, cx| {
-            for step in ["go.inbox", "list.first"] {
-                assert!(r.run(step, window, cx), "{step}");
-            }
+        let thread = read_in_the_inbox(&root, cx);
+        let last = board.borrow().posts(&thread).len() - 1;
+        assert!(last > 0, "posts to step through");
+        assert!(press(&root, cx, "k"), "k: its newest, picked first or stepped from");
+        assert!(press(&root, cx, "k"));
+        let from = root.read_with(cx, |r, _| r.post_ix).expect("a post picked");
+        assert!(from < last, "up it");
+        assert!(press(&root, cx, "j"));
+        assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(from + 1), "j: down its posts");
+    }
+
+    /// And a side thread inside its panel stays with it, with the keys: J and K step through its posts.
+    #[gpui::test]
+    fn a_side_thread_stays_open_in_a_thread_read_in_the_inbox(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        use next_board::Board as _;
+        let mut post = String::new();
+        let board = next_board::fixture_with(|b| {
+            let thread = b.inbox().first().expect("the Inbox's first thread").id.clone();
+            post = b.posts(&thread).last().expect("a post").id.clone();
+            b.add_side(&thread, &post, 2, "james", |i| format!("reply {i}"));
         });
-        let thread = root.read_with(cx, |r, _| r.current_thread()).expect("the Inbox's first thread");
-        let post = board.borrow().posts(&thread).last().expect("a post").id.clone();
-        root.update_in(cx, |r, window, cx| r.open_side(&thread, &post, None, panels::SidePlace::Inside, false, window, cx));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        // opened, its side thread inside, before the board's next looked at: the read takes it out of the list then
+        let thread = root.update_in(cx, |r, window, cx| {
+            assert!(r.run("go.inbox", window, cx) && r.run("list.first", window, cx));
+            let thread = r.current_thread().expect("the Inbox's first thread");
+            r.open_side(&thread, &post, None, panels::SidePlace::Inside, false, window, cx);
+            thread
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.update(cx, |r, cx| r.sync_board(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        root.read_with(cx, |r, _| {
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some(thread.as_str())), "read, it isn't in the Inbox now");
+            let inside: Vec<&str> = r.panels.inside.values().map(|s| s.root.as_str()).collect();
+            assert_eq!(inside, [post.as_str()], "its side thread stays");
+        });
+        let picked = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, cx| r.keyed_side().and_then(|(_, s)| s.posts.read(cx).selected()));
+        assert_eq!(picked(cx), Some(2), "with the keys, on its newest");
+        assert!(press(&root, cx, "k"));
+        assert_eq!(picked(cx), Some(1), "k: up it");
+        assert!(press(&root, cx, "j"));
+        assert_eq!(picked(cx), Some(2), "j: down it");
+    }
+
+    /// The Inbox's first thread opened from its list, and the board looked at once it's read: it has left the list and is
+    /// open still.
+    fn read_in_the_inbox(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext) -> String {
+        let thread = root.update_in(cx, |r, window, cx| {
+            assert!(r.run("go.inbox", window, cx) && r.run("list.first", window, cx));
+            r.area = Area::Thread;
+            window.focus(&r.focus);
+            r.current_thread().expect("the Inbox's first thread")
+        });
         cx.update(|window, cx| window.draw(cx).clear());
         root.update(cx, |r, cx| r.sync_board(cx));
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
             assert!(r.place == Place::Inbox && r.items.iter().all(|i| i.thread.as_deref() != Some(thread.as_str())), "read, it isn't in the Inbox now");
-            assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "it stays open beside it");
-            let inside: Vec<&str> = r.panels.inside.values().map(|s| s.root.as_str()).collect();
-            assert_eq!(inside, [post.as_str()], "and its side thread");
-            assert!(r.keyed_side().is_some(), "with the keys");
+            assert_eq!((r.current_thread().as_deref(), r.item_ix), (Some(thread.as_str()), None), "it stays open beside it");
         });
+        thread
+    }
+
+    /// A key as the Mac sends it to the window's monitor, then a frame.
+    fn press(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext, k: &str) -> bool {
+        let done = cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&gpui::Keystroke::parse(k).unwrap(), window, cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        done
     }
 
     /// A channel keeps the thread that's open too, as the Mac app does (picking a channel in its sidebar leaves
