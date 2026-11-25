@@ -3,6 +3,7 @@ import XCTest
 
 /// The threads you follow and the iPhone's tabs (MB-972): what the Threads list shows, what's kept on this device, and where
 /// each place is.
+@MainActor
 final class ThreadsAndTabsTests: XCTestCase {
     private func post(_ id: Int, at: Double) -> Message {
         Message(id: id, channelId: 9, author: nil, body: "p\(id)", kind: "message", meta: [:], createdAt: at, editedAt: nil, deleted: false,

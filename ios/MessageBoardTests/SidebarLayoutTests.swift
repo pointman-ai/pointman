@@ -146,9 +146,54 @@ final class TouchSidebarTests: XCTestCase {
         }
     }
 
-    /// On the iPhone, a ring's or a link's list that isn't one of your tabs opens in its sheet, its own stack, and a
-    /// channel opened from it opens there; one that is a tab goes to it, closing the sheet.
-    func testAHiddenListsLinkOpensItsSheet() {
+    /// On the iPhone a ring's or a link's place goes by the phone's own tabs, never the sidebar's (loupe, channel 2800
+    /// [77633]): a tab, to it; a row of Home's, Home with it pushed, as tapping the row does; anything else, You with it
+    /// pushed. A sheet only where neither Home nor You has it.
+    func testAPlaceThatIsntATabOpensWhereItsRowIs() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's tabs") }
+        func opened(_ tabs: [String], _ place: TodayPlace) -> AppModel {
+            let model = AppModel()
+            model.useColumns(false)
+            model.config = tabsConfig(tabs)
+            model.go(to: place)
+            return model
+        }
+        let four = PhoneTabs.standard
+        let asked = opened(four, .asked)                // Today's Asked ring (MB-849): the Inbox, at Asked of you
+        XCTAssertEqual(asked.tab, .inbox, "a tab")
+        XCTAssertTrue(asked.showAsked, "the Inbox goes to Asked of you, then sets it back")
+        XCTAssertNil(asked.listSheet)
+
+        let needs = opened(four, .needsYou)
+        XCTAssertEqual(needs.tab, .board, "Home's row, never the Inbox")
+        XCTAssertEqual(needs.paths[.board], [.list(.needsYou)], "pushed, as its row does")
+        XCTAssertNil(needs.listSheet, "never a sheet")
+
+        let machines = opened(four, .machines)
+        XCTAssertEqual(machines.tab, .you)
+        XCTAssertEqual(machines.paths[.you], [.list(.mac)])
+        XCTAssertNil(machines.listSheet)
+
+        XCTAssertEqual(opened(["needs_you", "machines"], .needsYou).tab, .needsYou, "a tab of yours")
+        XCTAssertEqual(opened(["needs_you", "machines"], .machines).tab, .mac)
+        let noHome = opened(["inbox", "you"], .needsYou)
+        XCTAssertEqual(noHome.tab, .you, "no Home: You has it (PhoneTabs.places)")
+        XCTAssertEqual(noHome.paths[.you], [.list(.needsYou)])
+
+        let neither = opened(["today", "board"], .machines)
+        XCTAssertEqual(neither.listSheet, .mac, "no You, and not Home's: its sheet")
+        XCTAssertNotEqual(neither.tab, .mac)
+        neither.open(.channel(40))                      // a row in it
+        XCTAssertEqual(neither.paths[.mac], [.channel(40)], "in the sheet's own stack")
+        neither.open(.channel(3), in: .board)           // a push: Home is a tab
+        XCTAssertNil(neither.listSheet, "a tab's route closes the sheet")
+        XCTAssertEqual(neither.paths[.board], [.channel(3)])
+    }
+
+    /// On an iPad narrowed to its tabs, a ring's or a link's list that isn't one of them opens in its sheet, its own stack,
+    /// and a channel opened from it opens there; one that is a tab goes to it, closing the sheet.
+    func testAHiddenListsLinkOpensItsSheet() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's; the iPhone's is testAPlaceThatIsntATabOpensWhereItsRowIs") }
         let model = AppModel()
         model.useColumns(false)
         model.config = tabsConfig(["today", "board"])
@@ -225,9 +270,10 @@ final class TouchSidebarTests: XCTestCase {
         model.useColumns(false)                      // narrowed: the channel goes to the Board's tab
         XCTAssertEqual(model.tab, .board)
         XCTAssertEqual(model.paths[.board], [.channel(3)])
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }      // an iPhone's lists go by its own tabs
         tiles.close(tiles.focused)                   // Needs you's tile gone
         model.go(to: .needsYou)
-        XCTAssertEqual(model.listSheet, .needsYou, "on the iPhone, its sheet")
+        XCTAssertEqual(model.listSheet, .needsYou, "narrowed, its sheet")
         let before = tiles.count
         model.useColumns(true)                       // widened: the sheet's list as a tile
         XCTAssertNil(model.listSheet)
