@@ -215,6 +215,8 @@ impl Root {
         }
         self.panels.keyed.insert(key.clone());
         self.area = Area::Thread;
+        // opened: its replies are read (a channel's are as it opens)
+        self.board.borrow_mut().read_thread(thread, root);
         self.side_keys(&key, typing, window, cx);
         cx.notify();
     }
