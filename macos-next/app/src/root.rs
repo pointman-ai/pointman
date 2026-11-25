@@ -175,6 +175,8 @@ pub struct Item {
     /// the folder or file it's auto-synced from
     pub sync: Option<String>,
     pub archived: bool,
+    /// Threads': the thread's first post; `thread` is its channel
+    pub root: Option<String>,
 }
 
 pub struct Root {
@@ -622,6 +624,7 @@ impl Root {
         match place {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(of).collect(),
             Place::Inbox => b.inbox().iter().map(of).collect(),
+            Place::Threads => b.followed().iter().map(|f| Item::followed(f, &*b, &me)).collect(),
             Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals => vec![],
             // the channel itself, as the one thread its place has (MB-821): no list beside it
             Place::Channel(id) => b.channel(id).iter().map(of).collect(),
@@ -667,7 +670,7 @@ impl Root {
             self.kept = self.item_ix.is_none().then(|| o.clone());
             return;
         }
-        if let Some(open) = open.filter(|_| self.place == Place::Today) {
+        if let Some(open) = open.filter(|_| matches!(self.place, Place::Today | Place::Threads)) {
             self.item_ix = self.items.iter().position(|i| i.thread == open.thread);
             self.kept = self.item_ix.is_none().then_some(open);
             return;
@@ -805,6 +808,11 @@ impl Root {
             }
         }
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
+        // Threads: by the thread, as a channel may have several
+        if self.place == Place::Threads {
+            let root = open_item.as_ref().and_then(|i| i.root.clone());
+            self.item_ix = root.and_then(|r| self.items.iter().position(|i| i.root.as_ref() == Some(&r)));
+        }
         // a thread Today kept beside its list is picked in it once it's there; else it stays kept
         if self.item_ix.is_some() {
             self.kept = None;
@@ -856,6 +864,13 @@ impl Root {
         self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
         // opened again before the view took it (a channel's first thread, then the same thread by id, as kept panels
         // come back): the count from before the first open marked it read
+        // a thread you follow: its channel, with the thread beside it at its newest (as the frame draws); the channel's own
+        // unread posts stay so
+        if let Some(root) = item.root {
+            self.opened_unread = None;
+            self.side_wanted = Some((id, root, None));
+            return;
+        }
         let unread = match &self.opened_unread {
             Some((t, u, _)) if *t == id => (*u).max(item.unread),
             _ => item.unread,
@@ -3636,6 +3651,7 @@ impl Root {
             Place::Today => "Today".into(),
             Place::Inbox => "Inbox".into(),
             Place::NeedsYou => "Needs you".into(),
+            Place::Threads => "Threads".into(),
             Place::Traces => "Traces".into(),
             Place::Telemetry => "Telemetry".into(),
             Place::Projects => "Projects".into(),
@@ -4356,6 +4372,31 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread, "with no list, its posts");
         root.update(cx, |r, _| r.open_place(Place::Inbox));
         assert!(root.read_with(cx, |r, _| r.list_shown()), "the Inbox has its list");
+    }
+
+    /// Threads (MB-972): the threads you follow; picking one opens its channel with the thread beside it, and the list and
+    /// its pick stay through the board changing.
+    #[gpui::test]
+    fn threads_lists_what_you_follow_and_opens_it_beside_its_channel(cx: &mut TestAppContext) {
+        let board = next_board::fixture();
+        for root in ["post_37436", "post_30065"] {
+            board.borrow_mut().follow(root, true).expect("followed");
+        }
+        let (root, cx) = list_window(cx, board.clone());
+        root.update(cx, |r, _| r.open_place(Place::Threads));
+        let rows = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.root.clone()).collect::<Vec<_>>());
+        let all = rows(cx);
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(root.read_with(cx, |r, _| r.list_shown() && r.item_ix.is_none()), "nothing opens until it's picked");
+        let ix = all.iter().position(|r| r == "post_37436").unwrap();
+        root.update(cx, |r, _| r.open_item(ix));
+        assert_eq!(root.read_with(cx, |r, _| r.side_wanted.clone()), Some(("ch_28818".into(), "post_37436".into(), None)));
+        list_draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| (r.place.clone(), r.current_thread())), (Place::Threads, Some("ch_28818".into())));
+        board.borrow_mut().create_channel("another", None).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        assert_eq!(root.read_with(cx, |r, _| r.item_ix), Some(ix), "the pick stays, by its thread");
+        list_draw(cx);
     }
 
     /// A channel the board hasn't yet (a link's): it opens when core says what it is.

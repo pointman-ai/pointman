@@ -78,6 +78,7 @@ impl Root {
     fn list_subtitle(&self) -> Option<String> {
         let b = self.board.borrow();
         match &self.place {
+            Place::Threads => Some(next_board::followed::badge(&b.followed())).filter(|n| *n > 0).map(|n| format!("{n} new")),
             Place::Inbox => Some(b.counts().inbox_unread).filter(|n| *n > 0).map(|n| format!("{n} new")),
             Place::NeedsYou => Some(b.counts().needs_you).filter(|n| *n > 0).map(|n| format!("{n} waiting")),
             _ => None,
@@ -100,7 +101,7 @@ impl Root {
 
     /// How far what the list shows has got: the places with a list have no load of their own here.
     pub(super) fn list_load(&self) -> ListLoad {
-        ListLoad::Loaded
+        if self.place == Place::Threads { self.board.borrow().followed_load() } else { ListLoad::Loaded }
     }
 
     /// What the list shows besides its rows, for the column's signature: the toolbar's count, its
@@ -156,6 +157,12 @@ impl Root {
                 "tray",
                 "Nothing for you yet",
                 "What's asked of you, mentions, direct messages, replies to you and threads you follow show up here.",
+            ),
+            Place::Threads if self.list_load() == ListLoad::Loading => return Some(loading(&p)),
+            Place::Threads => (
+                "bubble.left.and.bubble.right",
+                "No threads yet",
+                "Threads you reply in, are mentioned in or follow show up here, the newest reply first.",
             ),
             Place::NeedsYou => (
                 "checkmark.circle",
@@ -555,6 +562,26 @@ fn second_line(t: &next_board::Thread, b: &dyn next_board::Board, me: &str) -> S
 }
 
 impl Item {
+    /// a thread you follow: its first post's line (or, when core didn't say, its channel's name), then who last replied and
+    /// what, in which channel
+    pub(super) fn followed(f: &next_board::followed::Followed, b: &dyn next_board::Board, me: &str) -> Item {
+        let channel = b.channel(&f.channel).as_ref().map(next_board::title).unwrap_or_default();
+        let said = f.latest.as_ref().map(|l| {
+            let who = if !me.is_empty() && l.author == me { "You".to_string() } else { l.author_name.clone() };
+            format!("{who}: {}", flatten(&l.preview))
+        });
+        let sub = [said, Some(channel.clone()).filter(|c| !c.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+        Item {
+            thread: Some(f.channel.clone()),
+            root: Some(f.root.clone()),
+            title: if f.title.is_empty() { channel } else { flatten(&f.title) },
+            sub,
+            unread: f.unread,
+            at: f.at(),
+            ..Item::default()
+        }
+    }
+
     /// a thread's row, from the board's thread; `me`: your handle, for "You: …"
     pub(super) fn of(t: &next_board::Thread, b: &dyn next_board::Board, me: &str) -> Item {
         let last = t.last_post_at.as_option().map(|at| at.seconds).unwrap_or(0);
@@ -571,6 +598,7 @@ impl Item {
             files: 0,
             sync: t.sync.as_option().map(|s| s.path.clone()).filter(|p| !p.is_empty()),
             archived: t.archived_at.as_option().is_some(),
+            root: None,
         }
     }
 }

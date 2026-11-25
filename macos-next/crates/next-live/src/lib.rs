@@ -301,6 +301,8 @@ struct State {
     pins: Option<Vec<next_board::Pin>>,
     /// the roots whose side threads you follow (ListFollows); None until core has said
     follows: Option<Vec<String>>,
+    /// the same, as the Threads list shows them (next_board::followed)
+    followed: Option<Vec<next_board::followed::Followed>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
     /// MB-944: post id -> why core turned down your answer to its ask, said on its card (posts.rs `turned_down`)
@@ -1557,6 +1559,10 @@ fn apply(shared: &Shared, event: pb::Event) {
                     let line = Some(line).filter(|l| l.replies > 0);
                     sides::side_updated(shared, &thread, &root, line);
                     shared.changed();
+                    // one you follow: its row in Threads
+                    if shared.state.lock().unwrap().follows.as_ref().is_some_and(|l| l.iter().any(|r| *r == root)) {
+                        shared.want(Want::Follows);
+                    }
                 }
             }
         }
@@ -2353,6 +2359,14 @@ impl Board for LiveBoard {
 
     fn following(&self, root: &str) -> Option<bool> {
         self.shared.state.lock().unwrap().follows.as_ref().map(|l| l.iter().any(|r| r == root))
+    }
+
+    fn followed(&self) -> Vec<next_board::followed::Followed> {
+        self.shared.state.lock().unwrap().followed.clone().unwrap_or_default()
+    }
+
+    fn followed_load(&self) -> ListLoad {
+        if self.shared.state.lock().unwrap().followed.is_some() { ListLoad::Loaded } else { ListLoad::Loading }
     }
 
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {

@@ -55,6 +55,7 @@ pub mod search;
 pub mod secrets;
 pub mod profiles;
 pub mod project_writes;
+pub mod followed;
 pub mod sidebar_groups;
 pub mod task_close;
 pub mod task_writes;
@@ -1245,6 +1246,14 @@ pub trait Board {
     /// are read (`ListFollows`, kept current by `follow.updated`)
     fn following(&self, _root: &str) -> Option<bool> {
         None
+    }
+    /// the threads you follow, newest reply first (ListFollows; followed.rs)
+    fn followed(&self) -> Vec<followed::Followed> {
+        vec![]
+    }
+    /// how far they've got: Loading until core first answers
+    fn followed_load(&self) -> ListLoad {
+        ListLoad::Loaded
     }
     /// follows its side thread (`CreateFollow {post}`), or stops (`DeleteFollow {post}`)
     fn follow(&mut self, _root: &str, _on: bool) -> Result<(), String> {
@@ -3777,6 +3786,10 @@ impl Board for FixtureBoard {
 
     fn following(&self, root: &str) -> Option<bool> {
         Some(self.writes.follows.iter().any(|r| r == root))
+    }
+
+    fn followed(&self) -> Vec<followed::Followed> {
+        self.fixture_followed()
     }
 
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
