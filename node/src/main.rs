@@ -130,7 +130,7 @@ struct Cli {
 enum Cmd {
     /// This machine's node: its background service
     Node(NodeArgs),
-    /// Post a message: to '#channel' or '@handle', the text or stdin
+    /// Post a message: to a channel (ch_N) or '@handle', the text or stdin
     Post(PostArgs),
     /// The vault: add a secret, sealed here, or share one's chip in a channel (as you); agents run one without seeing it
     #[command(name = "secrets")]

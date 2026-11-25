@@ -98,7 +98,7 @@ pub struct ChannelArgs {
     #[arg(long, default_value = channel::NAME, hide_default_value = true,
           help = "the name it has in Claude Code's MCP config (default message-board-channel)")]
     pub name: String,
-    #[arg(long, help = "the node's socket, told each post's thread (default this machine's node)")]
+    #[arg(long, help = "the node's socket, told each post's channel (default this machine's node)")]
     pub socket: Option<PathBuf>,
 }
 
