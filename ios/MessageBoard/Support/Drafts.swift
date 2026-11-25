@@ -16,6 +16,15 @@ enum Drafts {
         (all()[place]?["text"] as? String) ?? ""
     }
 
+    static func place(channel: Int) -> String { "thread-\(channel)" }
+    static func place(thread root: Int) -> String { "side-\(root)" }
+
+    /// The other place a DM's thread is kept in: it was a thread of its own, with the root's number, before the DMs with
+    /// the same people became one channel. Not the DM's oldest, whose number the DM's own box has (flatter-board.md, "Old
+    /// DMs merge"); nor a channel's thread, whose root was never one. Ids come from one sequence, so no other channel has
+    /// a post's number.
+    static func before(thread root: Int, in channel: Int, dm: Bool) -> String? { dm && root != channel ? place(channel: root) : nil }
+
     /// Keeps what's typed for a place; empty forgets it, and so does a secret's value (`/secrets add NAME value`
     /// pasted whole), which the reply box seals at once and never keeps (James, channel 7431 [13773]).
     static func save(_ text: String, _ place: String) {

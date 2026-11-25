@@ -540,8 +540,8 @@ struct ChannelView: View {
             if openAsk == nil, focus == nil { openAsk = ChannelOpens.shared.fresh(channel: channelId) ?? pushed }   // you opened it
         }
         .task { await load() }
-        .keepsDraft($text, place: "thread-\(channelId)")      // what you were writing, back when you return (649 [2420])
-        .keepsDraftFiles($pending, place: "thread-\(channelId)")
+        .keepsDraft($text, place: Drafts.place(channel: channelId))      // what you were writing, back when you return (649 [2420])
+        .keepsDraftFiles($pending, place: Drafts.place(channel: channelId))
         .onChange(of: model.arrived[channelId]) { _, arrived in      // shown at once; the reload fills in the rest
             if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
                 show(merged)
@@ -701,10 +701,7 @@ struct ChannelView: View {
 
     /// The posts drawn: under a task card, all but the first (the item's words, which the card shows).
     private var shownPosts: [Message] {
-        guard lead != nil else { return posts }
-        var shown: [Message] = []
-        for m in posts where m.id != channelId { shown.append(m) }
-        return shown
+        lead == nil || earlier != nil ? posts : Array(posts.dropFirst())
     }
 
     private func header(_ t: Channel) -> some View {
