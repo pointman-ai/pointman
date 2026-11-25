@@ -212,12 +212,18 @@ pub fn is_ringed(ctx: &PostCtx, post: &str, item: &str) -> bool {
     ctx.ring.borrow().as_ref().is_some_and(|(p, i)| p == post && i == item)
 }
 
-/// The ring round a face, a chip or a file: over its edge, taking no room, with the ringed node's bounds. Its parent is
-/// `relative`.
-pub fn mark(ctx: &PostCtx, p: &Palette, round: bool) -> impl IntoElement + use<> {
+/// The ring's line, and the room between it and what it's round: what's behind shows there, so it's seen round a button
+/// of its own blue (VEL-178).
+pub const LINE: f32 = 2.;
+pub const GAP: f32 = 2.;
+
+/// The ring round a face, a chip, a file or a card's button, taking no room, with the ringed node's bounds. Its parent is
+/// `relative`, its border `edge` wide: an absolute child is placed from inside that.
+pub fn mark(ctx: &PostCtx, p: &Palette, round: bool, edge: f32) -> impl IntoElement + use<> {
+    let out = px(-(edge + GAP + LINE));
     // `post-ring`: where it's painted, for tests (one ring at a time)
-    let d = div().debug_selector(|| "post-ring".to_string()).absolute().top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.)).border_2().border_color(p.accent);
-    if round { d.rounded_full() } else { d.rounded(rems(0.6)) }.child(track(&ctx.rects, A_RING))
+    let d = div().debug_selector(|| "post-ring".to_string()).absolute().top(out).left(out).right(out).bottom(out).border(px(LINE)).border_color(p.accent);
+    if round { d.rounded_full() } else { d.rounded(rems(0.75)) }.child(track(&ctx.rects, A_RING))
 }
 
 #[cfg(test)]

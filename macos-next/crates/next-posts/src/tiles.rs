@@ -502,7 +502,7 @@ fn tile(e: &Entry, bx: &Bx, block_ix: usize, corners: Corners, plus: Option<usiz
     // VEL-120: what its menu's item is doing (Copied, its download, a failure with Retry), and its ⋯ while it's ringed
     let ringed = plus.is_none() && crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file));
     t.children(state_layer(e, bx, 10.))
-        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)))
+        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false, 0.)))
         .when(ringed, |d| d.child(more_on(e, bx, block_ix)))
         .into_any_element()
 }
@@ -662,7 +662,7 @@ fn card(e: &Entry, bx: &Bx, block_ix: usize) -> AnyElement {
         .child(title_bar(e, p, bar_at))
         // VEL-120: what its menu's item is doing, and its ⋯ while it's ringed
         .children(state_layer(e, bx, 12.))
-        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false)).child(more_on(e, bx, block_ix)));
+        .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {}", e.file)), |d| d.child(crate::ring::mark(ctx, p, false, 1.)).child(more_on(e, bx, block_ix)));
     div().flex().w_full().child(card).into_any_element()
 }
 
