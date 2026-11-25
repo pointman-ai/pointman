@@ -716,8 +716,9 @@ struct ChannelView: View {
                 if let item = t.item {
                     RefLink(item.url) {                                  // what it's for (MB-660)
                         Text(item.ref).foregroundStyle(Tone.new)
+                    }
+                    Text("·")
                 }
-                Text("·")
                 Text("Channel \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.postCount) post\(t.postCount == 1 ? "" : "s")")
