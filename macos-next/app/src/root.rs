@@ -1058,7 +1058,7 @@ impl Root {
                 }
             }
             Link::Post(post) => {
-                let Some(thread) = self.board.borrow().post_thread(&post) else {
+                let Some(thread) = self.board.borrow().post_channel(&post) else {
                     if self.board.borrow().post_gone(&post) {
                         self.status = gone_post(&post);
                         cx.notify();
@@ -1171,7 +1171,7 @@ impl Root {
     fn not_in_thread(&mut self, link: &str, thread: &str, post: &str, cx: &mut Context<Self>) -> bool {
         let (loaded, at, gone) = {
             let b = self.board.borrow();
-            (b.post_count(thread) > 0, b.post_thread(post), b.post_gone(post))
+            (b.post_count(thread) > 0, b.post_channel(post), b.post_gone(post))
         };
         match at {
             _ if gone => self.status = gone_post(post),
@@ -1245,13 +1245,15 @@ impl Root {
 
     /// The reply box sent a post (it's on the board): shows it at the end of the open thread.
     fn sent(&mut self, p: &next_board::Post, cx: &mut Context<Self>) {
-        // a side thread's reply: its side thread's views show it, the main stream doesn't
+        let channel = p.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
+        // a thread's reply: its thread's views show it, the channel only when it was sent there too
         if let Some(root) = p.in_thread.as_option().map(|r| r.id.clone()) {
-            let thread = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
-            self.side_sent(&thread, &root, cx);
-            return;
+            self.side_sent(&channel, &root, cx);
+            if !p.also_in_channel {
+                return;
+            }
         }
-        if self.current_thread().as_deref() != Some(p.thread.as_option().map(|t| t.id.as_str()).unwrap_or_default()) {
+        if self.current_thread().as_deref() != Some(channel.as_str()) {
             return;
         }
         self.posts.push(thread::Row::of(p));
