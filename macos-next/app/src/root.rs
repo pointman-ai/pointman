@@ -4413,9 +4413,9 @@ mod tests {
         assert_eq!(
             said,
             vec![
-                ("ch_17421", "New in #pm-velocity".to_string(), "tray.fill"),
-                ("ch_28818", "Mentioned you in #pm-velocity".to_string(), "at"),
-                ("ch_31001", "New in #pm-pointman".to_string(), "tray.fill"),
+                ("ch_17421", "New".to_string(), "tray.fill"),
+                ("ch_28818", "Mentioned you".to_string(), "at"),
+                ("ch_31001", "New".to_string(), "tray.fill"),
                 ("ch_35001", "Direct message".to_string(), "bubble.left.fill"),
             ],
             "the fixture's threads with something new"
@@ -4429,7 +4429,7 @@ mod tests {
         assert_eq!(row("ch_31001").number(), "#31,001");
 
         let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
-        assert_eq!(needs, vec![("ch_28818".into(), "needs", "#pm-velocity".into()), ("ch_35001".into(), "needs", "DM".into())]);
+        assert_eq!(needs, vec![("ch_28818".into(), "needs", String::new()), ("ch_35001".into(), "needs", "DM".into())]);
 
         // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it; the fixture has
         // core's items, so the panels have a row per item in place of these (notify.rs), which reading a thread
