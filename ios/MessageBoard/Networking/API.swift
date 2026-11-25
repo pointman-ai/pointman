@@ -426,7 +426,9 @@ struct API {
     /// `in:ch_12` in what's typed (the In chip) searches that channel: core takes it apart from the words.
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
         let channel = BoardSearch.filters(q).first { $0.key == "in" && $0.value.hasPrefix("ch_") }
-        return try await v1.search(channel == nil ? q : BoardSearch.clearing("in", in: q), channel: channel?.value, in: try await ws(), limit: limit)
+        let words = channel == nil ? q : BoardSearch.clearing("in", in: q).trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return SearchResults(messages: [], assets: []) }     // a channel with no words yet
+        return try await v1.search(words, channel: channel?.value, in: try await ws(), limit: limit)
     }
 
     /// A visit to a channel or a task starts (Support/Engagements.swift): its id, for the close.

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // A thread (docs/dev/replies.md): its root, then its replies in time order with their quotes, and a reply
-// box that answers in it, with "Also post in the channel", and Follow. It opens beside its channel inside the channel's
+// box that answers in it, with "Also show in channel", and Follow. It opens beside its channel inside the channel's
 // own panel on the Mac and tile on the iPad (InPanelSides, SideSplit; James, channel 649 [18017]), and moves to a panel
 // of its own from there (the channel panel kind with a `root`); it's pushed in on the iPhone. Shared with the Mac;
 // the rows and the reply box are each app's own.
@@ -202,7 +202,7 @@ enum Threads {
         typingIn = typing ? ref.root : nil
     }
 
-    /// Whether the reply box shows "Also post in the channel" on the iPhone and iPad: while you write a reply (the cursor in
+    /// Whether the reply box shows "Also show in channel" on the iPhone and iPad: while you write a reply (the cursor in
     /// the box, or something in it), or with it on. The rest of the time the posts have its row (James, channel 649 [20276]).
     static func showsAlso(typing: Bool, text: String, files: Bool, on: Bool) -> Bool {
         typing || on || files || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -281,7 +281,7 @@ struct ThreadView: View {
     #if os(macOS)
     @FocusState private var postsFocused: Bool
     #else
-    /// the cursor's in the reply box (Also post in the channel shows while you write)
+    /// the cursor's in the reply box (Also show in channel shows while you write)
     @State private var typing = false
     #endif
 
@@ -581,7 +581,7 @@ struct ThreadView: View {
         .foregroundStyle(.secondary)
     }
 
-    /// "Also post in the channel" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
+    /// "Also show in channel" over the reply box: always on the Mac; on the iPhone and iPad while you write a reply, so
     /// the rest of the time the posts have its row (SideThreads.showsAlso).
     private var showsAlso: Bool {
         #if os(macOS)
@@ -591,7 +591,7 @@ struct ThreadView: View {
         #endif
     }
 
-    /// The reply box: what it answers, "Also post in the channel", and the box itself.
+    /// The reply box: what it answers, "Also show in channel", and the box itself.
     private func replyBox(_ proxy: ScrollViewProxy) -> some View {
         let over = showsAlso || answer?.quote != nil
         return VStack(alignment: .leading, spacing: Space.xs) {
