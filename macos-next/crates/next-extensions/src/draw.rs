@@ -297,7 +297,7 @@ impl ManagerView {
                 v.market_press(cx);
             }))
         });
-        Some(div().flex().justify_center().items_center().gap(pt(Space::M)).pt(pt(Space::L)).children(words).children(button))
+        Some(div().flex().flex_wrap().justify_center().items_center().gap_x(pt(Space::M)).gap_y(pt(Space::XS)).pt(pt(Space::L)).children(words).children(button))
     }
 
     fn button_el(&self, ix: usize, b: &Button, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
