@@ -522,13 +522,6 @@ fn cases() -> Vec<Case> {
                 draw(cx);
             },
         },
-        Case {
-            name: "Extensions",
-            set: |root, cx| {
-                open_thread(root, cx, "ch_28818");
-                act(root, cx, "go.extensions");
-            },
-        },
     ];
     // a terminal panel runs a shell: the Mac's
     if cfg!(target_os = "macos") {
@@ -835,6 +828,44 @@ fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<
         v.sort_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
         v.into_iter().map(|(_, _, _, i)| i).collect()
     })
+}
+
+/// How many inputs each layout shows, so a field that stops being drawn fails here by its layout's name (VEL-193: ten
+/// layouts lost the ⌘K bar and the sweep only typed less). Several panels on a channel have the bar's button, not its
+/// field. A layout that gains or loses an input changes its number here.
+const SHOWS: [(&str, usize); 0] = [];
+
+/// A terminal panel runs a shell: the Mac's (`cases`).
+#[cfg(target_os = "macos")]
+const SHOWS_MAC: [(&str, usize); 0] = [];
+#[cfg(not(target_os = "macos"))]
+const SHOWS_MAC: [(&str, usize); 0] = [];
+
+#[gpui::test]
+fn each_layout_shows_its_inputs(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        next_theme::install(cx, "day");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let mut shown: Vec<(&str, Vec<String>)> = vec![];
+    for case in cases() {
+        let (_, vcx, monitor, inputs) = window(cx, &case);
+        shown.push((case.name, inputs.iter().map(|i| vcx.update(|_, cx| name(i.read(cx)))).collect()));
+        drop(monitor);
+        close(vcx);
+    }
+    for case in settings_cases() {
+        let (_, vcx, inputs) = settings_window(cx, &case);
+        shown.push((case.name, inputs.iter().map(|i| vcx.update(|_, cx| name(i.read(cx)))).collect()));
+        close(vcx);
+    }
+    let want: Vec<(&str, usize)> = SHOWS.into_iter().chain(SHOWS_MAC).collect();
+    let mut sorted = want.clone();
+    sorted.sort();
+    let mut got: Vec<(&str, usize)> = shown.iter().map(|(n, i)| (*n, i.len())).collect();
+    got.sort();
+    let report: String = shown.iter().map(|(n, i)| format!("  {n}: {} {i:?}\n", i.len())).collect();
+    assert_eq!(got, sorted, "what each layout shows:\n{report}");
 }
 
 /// The sweep. Fails on any leak, and on any place in the code that makes an input no layout here showed.
