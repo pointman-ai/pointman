@@ -5,7 +5,7 @@
 # extension's path, so there's one copy of each. Standard library only.
 [project]
 name = "pointman-extension"
-version = "0.5.0"
+version = "0.6.0"
 description = "Write a Pointman node extension: the extension side of its protocol (pointman_extension) and a stand-in node to test it against (pointman_extension_testing)"
 readme = "README.md"
 license = "MIT"
