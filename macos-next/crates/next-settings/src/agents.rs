@@ -245,8 +245,8 @@ impl SettingsView {
                 let r = self.board.borrow_mut().start_sign_in(&menu.id);
                 self.agents_done(r, cx);
             }
-            Item::Change(Choice { change: Change::Add(to), .. }) => {
-                let r = self.board.borrow_mut().change_extension(&menu.id, Change::Add(to));
+            Item::Change(Choice { change: change @ (Change::Add(_) | Change::Update(_)), .. }) => {
+                let r = self.board.borrow_mut().change_extension(&menu.id, change);
                 self.agents_done(r, cx);
             }
             Item::Change(Choice { change: Change::Remove(from), .. }) => {

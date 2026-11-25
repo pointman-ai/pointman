@@ -14,7 +14,7 @@ use pointman_client::Client;
 use serde_json::json;
 
 use crate::writes::{Job, not_found, send, words};
-use crate::{Shared, State, call};
+use crate::{Shared, State};
 
 /// What an update of a server changes: all of it (Swift's `McpServers.fields`), so it's as the form says.
 pub(crate) const FIELDS: [&str; 8] = ["transport", "url", "command", "args", "oauth", "headers", "env", "scope"];
@@ -39,7 +39,13 @@ pub(crate) fn extensions_of(shared: &Shared, client: &Client) -> Result<(), Stri
         if let Some(a) = &after {
             page["after"] = json!(a);
         }
-        let got: pb::ListExtensionsResponse = call(client, "ListExtensions", json!({"page": page}))?;
+        let got: pb::ListExtensionsResponse = match crate::call_as(client, "ListExtensions", json!({"page": page})) {
+            Ok(got) => got,
+            Err(e) => {
+                shared.state.lock().unwrap().extensions_load = Some(crate::failed(&e));
+                return Err(e.to_string());
+            }
+        };
         let linked = got.linked.as_option().cloned().unwrap_or_default();
         for mut e in got.extensions {
             named(&mut e.agents, &linked);
@@ -53,7 +59,9 @@ pub(crate) fn extensions_of(shared: &Shared, client: &Client) -> Result<(), Stri
             break;
         }
     }
-    shared.state.lock().unwrap().extensions = Some(all);
+    let mut st = shared.state.lock().unwrap();
+    st.extensions = Some(all);
+    st.extensions_load = Some(next_board::ListLoad::Loaded);
     Ok(())
 }
 

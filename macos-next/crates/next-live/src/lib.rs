@@ -315,6 +315,8 @@ struct State {
     epics: HashMap<String, Vec<Epic>>,
     /// everything added to the workspace (ListExtensions), MCP servers' saves shown at once; None until core has said
     extensions: Option<Vec<pb::Extension>>,
+    /// VEL-189: how the last ListExtensions went (None: no answer yet, Loading)
+    extensions_load: Option<ListLoad>,
     /// thread id -> its files, as ListChannelFiles gave them (files.rs)
     thread_files: HashMap<String, pb::ListChannelFilesResponse>,
     /// file id -> it, its notes and the posts it's on, as last read (files.rs)
@@ -2394,6 +2396,24 @@ impl Board for LiveBoard {
 
     fn extensions(&self) -> Vec<pb::Extension> {
         self.shared.state.lock().unwrap().extensions.clone().unwrap_or_default()
+    }
+
+    fn extensions_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().extensions_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    /// Retry after a failure with nothing here says Loading until the answer; otherwise the list stays while it's read
+    fn reload_extensions(&mut self) {
+        let mut st = self.shared.state.lock().unwrap();
+        if matches!(st.extensions_load, Some(ListLoad::Failed { .. })) && st.extensions.is_none() {
+            st.extensions_load = Some(ListLoad::Loading);
+        }
+        drop(st);
+        self.shared.want(Want::Extensions);
+    }
+
+    fn extension_change(&self, id: &str) -> Option<next_board::extensions::Changing> {
+        self.shared.state.lock().unwrap().approvals.changing.get(id).cloned()
     }
 
     fn save_mcp_server(&mut self, draft: next_board::McpDraft, adding: bool) -> Result<(), String> {

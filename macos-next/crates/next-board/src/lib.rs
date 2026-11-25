@@ -1086,6 +1086,16 @@ pub trait Board {
     fn extensions(&self) -> Vec<Extension> {
         vec![]
     }
+    /// VEL-189: how the last read of them went: Loading until the first, Failed keeping the list already here
+    fn extensions_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// VEL-189: the extensions read again (the manager showing, its Retry)
+    fn reload_extensions(&mut self) {}
+    /// VEL-189: an extension's last change from here (`change_extension`) and where it's got to
+    fn extension_change(&self, _id: &str) -> Option<extensions::Changing> {
+        None
+    }
     /// how many days core keeps agents' runs' words, 0 for good (`GetWorkspace`'s `workspace.trace_days`); None: not
     /// loaded yet
     fn trace_days(&self) -> Option<i32> {
@@ -3699,6 +3709,19 @@ impl Board for FixtureBoard {
 
     fn extensions(&self) -> Vec<Extension> {
         self.extensions.clone()
+    }
+
+    fn extensions_load(&self) -> ListLoad {
+        self.loads.get("extensions").cloned().unwrap_or(ListLoad::Loaded)
+    }
+
+    fn reload_extensions(&mut self) {
+        self.loads.remove("extensions");
+        self.changes += 1;
+    }
+
+    fn extension_change(&self, id: &str) -> Option<extensions::Changing> {
+        self.agents.changing.get(id).cloned()
     }
 
     fn trace_days(&self) -> Option<i32> {

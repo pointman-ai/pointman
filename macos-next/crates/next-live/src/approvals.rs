@@ -52,6 +52,8 @@ pub(crate) struct Approvals {
     pub profile: Option<pb::Member>,
     /// step 4: the last sign-in started, by its extension's id, and where it got to
     pub sign_in: Option<(String, Result<next_board::agents_writes::SignIn, String>)>,
+    /// VEL-189: each extension's last change from here, and where it's got to
+    pub changing: std::collections::HashMap<String, next_board::extensions::Changing>,
 }
 
 /// What forgets Next's kept token for the board (the Keychain item, or a test's stand-in).
@@ -428,22 +430,36 @@ pub(crate) fn set_avatar(shared: &Arc<Shared>, client: &Client, path: &std::path
 
 // ---------------------------------------------------------------- Settings › Agents (step 4)
 
-/// An extension added to machines (InstallExtension) or taken off them (UninstallExtension); the list read again once
-/// core says so, a refusal as a line.
+/// An extension added to machines or brought to its newest there (InstallExtension), or taken off them
+/// (UninstallExtension); the list read again once core says so, a refusal as a line. Where it's got to is kept
+/// (`extension_change`) until its next change.
 pub(crate) fn change_extension(shared: &Arc<Shared>, client: &Client, id: &str, change: next_board::agents_writes::Change) {
-    use next_board::agents_writes::{self as aw, Change};
-    let (method, machines, refused) = match change {
-        Change::Add(m) => ("InstallExtension", m, aw::ADD_REFUSED),
-        Change::Remove(m) => ("UninstallExtension", m, aw::REMOVE_REFUSED),
+    use next_board::extensions::Changing;
+    let (method, req, refused) = next_board::agents_writes::change_call(id, &change);
+    let made = Changing { change, since: next_board::unix_now(), taken: false, refused: None };
+    shared.state.lock().unwrap().approvals.changing.insert(id.to_string(), made.clone());
+    // the change this was, unless another has been made since
+    let still = move |st: &mut State, f: &dyn Fn(&mut Changing), id: &str, made: &Changing| {
+        if let Some(c) = st.approvals.changing.get_mut(id).filter(|c| *c == made) {
+            f(c);
+        }
     };
     let s2 = shared.clone();
+    let (i1, m1, i2, m2) = (id.to_string(), made.clone(), id.to_string(), made);
     send(shared, client, Job {
         method,
-        req: aw::change_request(id, &machines),
+        req,
         late: None,
-        back: Box::new(move |_, e| Some(format!("{refused}: {}", words(e)))),
-        took: Box::new(move |_, _| s2.want(crate::Want::Extensions)),
+        back: Box::new(move |st, e| {
+            still(st, &|c| c.refused = Some(words(e)), &i1, &m1);
+            Some(format!("{refused}: {}", words(e)))
+        }),
+        took: Box::new(move |st, _| {
+            still(st, &|c| c.taken = true, &i2, &m2);
+            s2.want(crate::Want::Extensions);
+        }),
     });
+    shared.changed();
 }
 
 /// Sign in to an extension or an MCP server (CreateSignIn): where it got to comes as `sign_in`.
@@ -866,7 +882,15 @@ mod tests {
         b.change_extension("linear", Change::Add(None)).unwrap();
         until("the line", || !b.shared.state.lock().unwrap().refused.is_empty());
         assert_eq!(b.take_refused(), vec![format!("{}: an owner's", next_board::agents_writes::ADD_REFUSED)]);
+        assert_eq!(b.extension_change("linear").unwrap().refused.as_deref(), Some("an owner's"), "kept for its page");
         status.store(200, Ordering::SeqCst);
+        // VEL-189: an update is an install of the newest, whatever the machine kept to
+        b.change_extension("linear", Change::Update(vec!["nixos".into()])).unwrap();
+        assert!(!b.extension_change("linear").unwrap().taken, "on its way");
+        until("taken", || b.extension_change("linear").unwrap().taken);
+        let update = writes(&seen).pop().unwrap();
+        assert_eq!(update.1, "/v1/workspaces/ws_1/extensions/linear:install");
+        assert_eq!((update.2["nodes"].clone(), update.2["want"].as_str()), (json!([{"name": "nixos"}]), Some("")));
         b.start_sign_in("linear").unwrap();
         until("the sign-in", || b.sign_in().is_some());
         assert_eq!(b.sign_in(), Some(("linear".to_string(), Ok(SignIn::Link("https://linear.app/oauth?x=1".into())))));

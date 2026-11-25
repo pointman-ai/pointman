@@ -143,7 +143,7 @@ impl ExtensionForm {
 }
 
 /// The machine a node is on: its machine's name, else its own.
-fn machine_of(n: &Node) -> String {
+pub(crate) fn machine_of(n: &Node) -> String {
     n.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| n.name.clone())
 }
 

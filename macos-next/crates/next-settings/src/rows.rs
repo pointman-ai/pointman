@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use next_actions::Keys;
-use next_board::extensions::{adds, ordered, place, problem};
+use next_board::extensions::{adds, kind_word, ordered, place, problem};
 use next_board::{Board, Connection, Device, DeviceState, Extension, Machine, Member, Node, RowAction, Terminal, pb};
 use next_theme::settings::Settings;
 
@@ -433,17 +433,6 @@ fn host(url: &str) -> String {
 /// "2026-11-07 08:10", from a timestamp's seconds
 fn at(secs: Option<i64>) -> Option<String> {
     secs.map(next_board::when)
-}
-
-fn kind_word(e: &Extension) -> &'static str {
-    use pb::extension::Kind::*;
-    match e.kind.as_known() {
-        Some(KIND_MCP) => "MCP server",
-        Some(KIND_CLIENT) => "Client",
-        Some(KIND_BEHAVIOUR) => "Behaviour",
-        Some(KIND_PROFILE) => "Agent profile",
-        _ => "Extension",
-    }
 }
 
 fn extension_row(e: &Extension, id: Option<String>) -> Row {
