@@ -1126,7 +1126,7 @@ impl Root {
     /// are still loading.
     fn threads_coming(&self) -> bool {
         let b = self.board.borrow();
-        !b.loaded() || b.channels().iter().any(|c| b.threads_load(&c.id) == next_board::ListLoad::Loading)
+        !b.loaded() || b.channels_load() == next_board::ListLoad::Loading
     }
 
     /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn (the posts view
