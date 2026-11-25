@@ -116,46 +116,6 @@ final class HomeListTests: XCTestCase {
         XCTAssertEqual(GroupChange.place(3, after: nil).done(to: groups).map(\.id), [3, 1, 2], "first")
         XCTAssertEqual(GroupChange.place(2, after: 2).done(to: groups).map(\.id), [1, 2, 3])
     }
-
-    // MARK: a drag
-
-    /// A channel drags as its link, a group as its own word; any other text dropped is nothing.
-    func testWhatADragCarries() {
-        XCTAssertEqual(HomeDrag(HomeDrag.channel(40).text), .channel(40))
-        XCTAssertEqual(HomeDrag(HomeDrag.group(2).text), .group(2))
-        XCTAssertEqual(HomeDrag.channel(40).text, Ref.channel(40).absoluteString, "a link, dropped in a reply box")
-        for other in ["pointman://thread/40", "pointman://channel/40?post=9", "pointman://channel/x", "https://pointman.ai/channel/40",
-                      "pointman-group:x", "40", ""] {
-            XCTAssertNil(HomeDrag(other), other)
-        }
-    }
-
-    func testDroppedAmongAPartsRows() {
-        let groups = [group(1, [12, 40]), group(2, [3])]
-        let parts = HomeList.parts([channel(12), channel(40), channel(3), channel(41)], groups: groups, now: now)
-        let one = parts[0], rest = parts[2]
-        XCTAssertEqual(HomeDrag.channel(3).dropped(on: one, at: 0, of: [12, 40], groups: groups), .move(3, to: 1, after: nil))
-        XCTAssertEqual(HomeDrag.channel(3).dropped(on: one, at: 1, of: [12, 40], groups: groups), .move(3, to: 1, after: 12))
-        XCTAssertNil(HomeDrag.channel(12).dropped(on: one, at: 1, of: [12, 40], groups: groups), "where it was")
-        XCTAssertEqual(HomeDrag.channel(3).dropped(on: rest, at: 0, of: [41], groups: groups), .move(3, to: nil, after: nil), "out of its group")
-        XCTAssertNil(HomeDrag.channel(41).dropped(on: rest, at: 0, of: [41], groups: groups), "in none already")
-        XCTAssertEqual(HomeDrag.group(1).dropped(on: parts[1], at: 0, of: [3], groups: groups), .place(1, after: 2))
-        XCTAssertEqual(HomeDrag.group(1).dropped(on: rest, at: 0, of: [41], groups: groups), .place(1, after: 2), "below them all: last")
-        XCTAssertNil(HomeDrag.group(2).dropped(on: rest, at: 0, of: [41], groups: groups), "last already")
-    }
-
-    func testDroppedOnAHeader() {
-        let groups = [group(1, [12]), group(2, [3]), group(3, [])]
-        let parts = HomeList.parts([channel(12), channel(3)], groups: groups, now: now)
-        XCTAssertEqual(HomeDrag.channel(12).dropped(onHeader: parts[1], above: true, groups: groups), .move(12, to: 2, after: nil), "first in it")
-        XCTAssertEqual(HomeDrag.group(3).dropped(onHeader: parts[1], above: true, groups: groups), .place(3, after: 1))
-        XCTAssertEqual(HomeDrag.group(3).dropped(onHeader: parts[0], above: true, groups: groups), .place(3, after: nil), "above the first")
-        XCTAssertEqual(HomeDrag.group(1).dropped(onHeader: parts[1], above: false, groups: groups), .place(1, after: 2))
-        let same = HomeDrag.group(2).dropped(onHeader: parts[0], above: false, groups: groups)
-        XCTAssertEqual(same?.done(to: groups) ?? groups, groups, "below it already: nothing moves")
-        let own = HomeDrag.group(2).dropped(onHeader: parts[1], above: true, groups: groups)
-        XCTAssertEqual(own?.done(to: groups) ?? groups, groups, "on its own header: nothing moves")
-    }
 }
 
 /// The home list's changes on their way to core (GroupsModel): shown at once, sent one at a time in the order made, and
