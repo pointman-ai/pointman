@@ -219,7 +219,7 @@ mod tests {
         let (root, cx) = window(cx);
         let before = thread(&root, cx);
         from_outside(&root, cx, &["pointman://channel/999999"]);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 999999…");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening channel 999999…");
         assert_eq!(root.read_with(cx, |r, _| r.outside.len()), 1, "it waits for the board");
         root.update(cx, |r, cx| {
             if let Some((_, Some(since))) = r.outside.first_mut() {
@@ -227,7 +227,7 @@ mod tests {
             }
             r.sync_board(cx);
         });
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find thread 999999 on this board");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't find channel 999999 on this board");
         assert!(root.read_with(cx, |r, _| r.outside.is_empty()));
         assert_eq!(thread(&root, cx), before, "nothing else opened");
     }
@@ -239,7 +239,7 @@ mod tests {
         let (root, cx) = window_on(next_board::fixture_with(|b| b.never_loads = true), cx);
         let before = thread(&root, cx);
         from_outside(&root, cx, &["pointman://channel/28818"]);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening channel 28818…");
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.outside.len()), 1, "still waiting");
         root.update(cx, |r, cx| {
@@ -250,13 +250,13 @@ mod tests {
         });
         assert_eq!(
             root.read_with(cx, |r, _| r.status.clone()),
-            "Couldn't open thread 28818: your board hasn't loaded (offline, or signed out)"
+            "Couldn't open channel 28818: your board hasn't loaded (offline, or signed out)"
         );
         assert!(root.read_with(cx, |r, _| r.outside.is_empty() && r.outside_unloaded.is_none()), "given up");
         assert_eq!(thread(&root, cx), before, "nothing opened");
         // a later link waits its own minute
         from_outside(&root, cx, &["pointman://channel/28818"]);
-        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening thread 28818…");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Opening channel 28818…");
     }
 
     /// A link to a reply in a side thread (pointman://channel/28818?post=<the reply>, as the board's own links name one)
