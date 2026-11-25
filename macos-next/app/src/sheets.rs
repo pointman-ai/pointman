@@ -1,15 +1,16 @@
-//! New Thread (⌘N), New Channel (⌥⌘N) and New Direct Message (⇧⌘N), keys.toml's `new.*`: the Mac app's NewThreadSheet,
-//! NewChannelSheet and NewDMSheet (Sheets.swift), each a sheet over the window that writes to the board.
+//! New Channel with a first post (⌘N), New Channel (⌥⌘N), New Direct Message (⇧⌘N), keys.toml's `new.*`, and Browse
+//! channels (the sidebar's row): each a sheet over the window (MB-821).
 //!
-//! - New Thread: its Title, then its text (Tab and ⇧Tab between them; Return in the title goes to the text, Return in
-//!   the text breaks the line), posted in the open channel, else the first channel that isn't a DM. ⌘↩ posts once
-//!   there's a title. Its files (dd-files, VEL-102): Attach Files…, a drop on the sheet, or ⌘V in its text, each a chip
-//!   going up at once as the reply box's do (Swift's PendingChip), × to take one off; Post waits while one goes up,
-//!   and the first post names them. Esc puts it away and keeps what's typed and its files for the next ⌘N (Swift's
-//!   keepsDraft and keepsDraftFiles); posting clears it.
+//! - ⌘N: its Name, then its first post's text (Tab and ⇧Tab between them; Return in the name goes to the text, Return in
+//!   the text breaks the line). ⌘↩ makes it once there's a name. Its files (dd-files, VEL-102): Attach Files…, a drop on
+//!   the sheet, or ⌘V in its text, each a chip going up at once as the reply box's do, × to take one off; Create waits
+//!   while one goes up, and the first post names them. Esc puts it away and keeps what's typed and its files for the next
+//!   ⌘N; making it clears it.
 //! - New Channel: Name and Topic (Tab between them). Return creates it, and does nothing while the name is blank.
 //! - New Direct Message: a field narrows everyone but you by name or @handle, people and agents first, then robots;
 //!   ↑↓ pick and Return opens the DM with them (the one you have, else a new one).
+//! - Browse channels: a field narrows the workspace's channels you're not in by name and topic (core's BrowseChannels),
+//!   newest first; ↑↓ pick and Return joins it and opens it.
 //!
 //! - Sign in (VEL-44): with `[board] url` set and no token kept for it, main.rs puts it up at launch, over the fixture.
 //!   It says where a pairing link comes from; ⌘V pastes one and Return (or Sign in) trades its code for Next's own
@@ -30,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, Window, div, prelude::*, rems};
 use next_reply::looks;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, alpha, pt};
-use next_board::{Attachment, Member, Outgoing, Source, pb};
+use next_board::{Attachment, Channel, Member, Outgoing, Source, pb};
 use next_live::sign_in;
 use next_theme::{Palette, palette};
 use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
@@ -116,17 +117,14 @@ pub(crate) fn over_window(p: &Palette, sheet: impl IntoElement) -> gpui::Div {
         .children(crate::terminals::Terminals::cover())
 }
 
-/// New Thread's Post in: a channel by its name with its #, a DM by its title (`Channel.title`, as the picker lists them)
-fn place_name(c: &next_board::Channel) -> String {
-    if next_board::is_dm(c) { next_board::title(c) } else { format!("#{}", next_board::title(c)) }
-}
-
 /// What the sheet makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Thread,
     Channel,
     Dm,
+    /// the channels you're not in, to join (MB-821)
+    Browse,
     /// Next's sign-in to `[board] url` (VEL-44), with a pairing link
     SignIn,
     /// a thread's new title (VEL-104; thread_writes.rs), as Swift's "Rename thread" alert: the thread in `Sheet::thread`
@@ -155,11 +153,12 @@ impl Kind {
 
     pub fn title(self) -> &'static str {
         match self {
-            Kind::Thread => "New thread",
+            Kind::Thread => "New channel",
             Kind::Channel => "New channel",
             Kind::Dm => "Message someone",
+            Kind::Browse => "Browse channels",
             Kind::SignIn => "Sign in",
-            Kind::Rename => "Rename thread",
+            Kind::Rename => "Rename channel",
             Kind::Credential => "Add a credential",
             Kind::Words => "Description",
             Kind::Agent => "How it runs",
@@ -189,7 +188,7 @@ pub enum Deferred {
     Cancel,
     /// New Thread's Attach Files…: the file picker
     Attach,
-    /// New DM: the DM with this handle
+    /// New DM: the DM with this handle; Browse: this channel
     Open(String),
     /// the keys to this field
     Field(usize),
@@ -198,16 +197,12 @@ pub enum Deferred {
 /// The sheet while it's up.
 pub struct Sheet {
     pub kind: Kind,
-    /// New Thread: where it's posted (the open channel, else the first that isn't a DM); None: nowhere to post
-    pub channel: Option<String>,
     /// its fields, in Tab's order: Title and the text; Name and Topic; who it's with
     pub fields: Vec<Entity<TextInput>>,
     /// the field with the keys
     pub at: usize,
-    /// New DM: the row picked, by handle; None: the first
+    /// New DM: the row picked, by handle; Browse: by channel; None: the first
     pub picked: Option<String>,
-    /// New Thread: Post in's list of channels is open
-    pub picking: bool,
     /// core's refusal of the last try, until the next
     pub error: Option<String>,
     /// the reply box had the keys: Esc gives them back to it
@@ -254,6 +249,24 @@ fn is_robot(m: &Member) -> bool {
     m.kind.as_known() == Some(pb::member::Kind::KIND_ROBOT)
 }
 
+/// Browse's second line for a channel: what it's for, else its topic, else when it was last posted in.
+pub fn browse_line(c: &Channel, now: i64) -> String {
+    next_board::sidebar_groups::second_line(c).unwrap_or_else(|| match c.last_post_at.as_option() {
+        Some(t) => format!("Last post {}", super::list::ago(t.seconds, now)),
+        None => "No posts yet".into(),
+    })
+}
+
+/// Why Browse has no rows: still looking, core's words when it couldn't, or nothing left to join.
+pub fn browse_empty(load: &next_board::ListLoad, query: &str) -> String {
+    match load {
+        next_board::ListLoad::Loading => "Loading\u{2026}".into(),
+        next_board::ListLoad::Failed { why, .. } => format!("Can't load: {why}"),
+        next_board::ListLoad::Loaded if query.trim().is_empty() => "You're in every channel".into(),
+        next_board::ListLoad::Loaded => "No channel matches".into(),
+    }
+}
+
 /// Who New DM lists for what's typed (Swift's `people`): everyone but you whose name or handle has it (an @ or not),
 /// people and agents first, then robots.
 pub fn people(members: &[Member], me: &str, query: &str) -> Vec<Member> {
@@ -287,11 +300,12 @@ impl Root {
             cx.new(|cx| if lines > 1 { TextInput::multiline(cx, placeholder, lines).plain() } else { TextInput::new(cx, placeholder).plain().prompt(looks::prompt) })
         };
         let fields = match kind {
-            Kind::Thread => vec![field(cx, "Title", 1), field(cx, "What's it about? @mention people or agents", 8)],
+            Kind::Thread => vec![field(cx, "Name", 1), field(cx, "What's it about? @mention people or agents", 8)],
             Kind::Channel => vec![field(cx, "e.g. thumbnails", 1), field(cx, "What it's for (optional)", 1)],
             Kind::Dm => vec![field(cx, "Name or @handle", 1)],
+            Kind::Browse => vec![field(cx, "Name or topic", 1)],
             Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
-            Kind::Rename => vec![field(cx, "Title", 1)],
+            Kind::Rename => vec![field(cx, "Name", 1)],
             // VEL-103: a credential's form puts its own fields in place of these as it opens (secret_form.rs)
             Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
             // VEL-105 step 6: Swift's TextEditor has no placeholder; what's there now is put in as it opens
@@ -299,10 +313,6 @@ impl Root {
             // VEL-105 step 6b: Machine, Folder, App, Model, Tools, Keep its session open and the three limits, filled as
             // the sheet opens (profile_sheets.rs)
             Kind::Agent => ["", "~/Documents/project", "", "its default", "", "", "0", "0", "0"].iter().map(|ph| field(cx, ph, 1)).collect(),
-        };
-        let channel = match kind {
-            Kind::Thread => self.sheet_channel(),
-            _ => None,
         };
         let mut files = vec![];
         if kind == Kind::Thread {
@@ -318,11 +328,17 @@ impl Root {
             cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedFiles, cx| r.sheet_attach_paths(&e.0, cx)).detach();
             cx.subscribe(&fields[1], |r: &mut Root, _, e: &PastedImage, cx| r.sheet_pasted(e, cx)).detach();
         }
-        if kind == Kind::Dm {
-            // what's typed picks the first again (Swift's onChange of the query)
-            cx.subscribe(&fields[0], |r: &mut Root, _, _: &Changed, cx| {
-                if let Some(s) = r.sheet.as_mut() {
-                    s.picked = None;
+        if kind == Kind::Browse {
+            self.board.borrow_mut().browse("");
+        }
+        if matches!(kind, Kind::Dm | Kind::Browse) {
+            // what's typed picks the first again (Swift's onChange of the query), and asks core for Browse's
+            cx.subscribe(&fields[0], |r: &mut Root, f, _: &Changed, cx| {
+                let Some(s) = r.sheet.as_mut() else { return };
+                s.picked = None;
+                if s.kind == Kind::Browse {
+                    let words = f.read(cx).value().to_string();
+                    r.board.borrow_mut().browse(&words);
                 }
                 cx.notify();
             })
@@ -332,7 +348,7 @@ impl Root {
         self.refs = None;
         self.status.clear();
         let going = !files.is_empty();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None });
+        self.sheet = Some(Sheet { kind, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None, thread: None, files, watching: false, secret: None, words: None, agent_form: None });
         if going {
             self.sheet_watch_uploads(cx);
         }
@@ -466,6 +482,7 @@ impl Root {
                 .map(|s| match (s.kind, s.thread.as_deref()) {
                     (Kind::Rename, Some(t)) if t.starts_with("ch_") => "Rename channel".to_string(),
                     (Kind::Rename, Some(t)) if t.starts_with("group:") => "Rename group".to_string(),
+                    (Kind::Rename, Some(t)) if t.starts_with("new-group:") => "New group".to_string(),
                     // VEL-105 step 6: what it changes (profile_sheets.rs)
                     (Kind::Words, _) => self.words_title(),
                     (Kind::Agent, _) => self.agent_title(),
@@ -534,15 +551,6 @@ impl Root {
         cx.notify();
     }
 
-    /// Where New Thread posts: the open channel (a DM too), else the first channel that isn't a DM (Swift's
-    /// `currentChannel`).
-    fn sheet_channel(&self) -> Option<String> {
-        if let Place::Channel(id) = &self.place {
-            return Some(id.clone());
-        }
-        self.board.borrow().channels().iter().find(|c| !next_board::is_dm(c)).map(|c| c.id.clone())
-    }
-
     /// What's in the sheet's fields now.
     pub fn sheet_values(&self, cx: &gpui::App) -> Vec<String> {
         self.sheet.as_ref().map(|s| s.fields.iter().map(|f| f.read(cx).value().to_string()).collect()).unwrap_or_default()
@@ -562,14 +570,28 @@ impl Root {
         picked.and_then(|h| list.iter().find(|m| m.handle == h).cloned()).or_else(|| list.first().cloned())
     }
 
-    /// Whether Post or Create would go now (Swift's canPost, and Create's disabled while the name is blank).
+    /// Browse's rows for what's typed, as core found them; None while it looks.
+    pub fn sheet_channels(&self, cx: &gpui::App) -> Option<Vec<Channel>> {
+        let s = self.sheet.as_ref().filter(|s| s.kind == Kind::Browse)?;
+        self.board.borrow().browsed(s.fields[0].read(cx).value())
+    }
+
+    /// Browse's row picked: the one ↑↓ went to, else the first.
+    pub fn sheet_picked_channel(&self, cx: &gpui::App) -> Option<Channel> {
+        let list = self.sheet_channels(cx)?;
+        let picked = self.sheet.as_ref().and_then(|s| s.picked.clone());
+        picked.and_then(|id| list.iter().find(|c| c.id == id).cloned()).or_else(|| list.first().cloned())
+    }
+
+    /// Whether Create would go now (Swift's canPost, and Create's disabled while the name is blank).
     pub fn sheet_can_go(&self, cx: &gpui::App) -> bool {
         let Some(s) = &self.sheet else { return false };
         let v = self.sheet_values(cx);
         match s.kind {
-            Kind::Thread => s.channel.is_some() && !v[0].trim().is_empty() && !self.sheet_uploading(),
+            Kind::Thread => !v[0].trim().is_empty() && !self.sheet_uploading(),
             Kind::Channel => !v[0].trim().is_empty(),
             Kind::Dm => self.sheet_picked(cx).is_some(),
+            Kind::Browse => self.sheet_picked_channel(cx).is_some(),
             Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
             Kind::Rename => !v[0].trim().is_empty(),
             Kind::Credential => self.credential_ready(&v),
@@ -611,7 +633,7 @@ impl Root {
             return;
         }
         let Some(s) = &self.sheet else { return };
-        let (kind, channel, sheet_files) = (s.kind, s.channel.clone(), s.files.clone());
+        let (kind, sheet_files) = (s.kind, s.files.clone());
         if kind == Kind::SignIn {
             return self.sign_in_go(window, cx);
         }
@@ -630,42 +652,37 @@ impl Root {
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
-                let channel = channel.unwrap_or_default();
                 let files: Vec<Attachment> = sheet_files.iter().map(|f| f.file.clone()).collect();
                 // their uploads, in their order: none where the board takes files as it posts
                 let tickets: Vec<u64> = sheet_files.iter().map_while(|f| f.ticket).collect();
                 let tickets = if tickets.len() == files.len() { tickets } else { vec![] };
                 let out = Outgoing { text: v[1].trim().to_string(), files, ..Default::default() };
-                let made = self.board.borrow_mut().start_thread_with(&channel, v[0].trim(), &out, &tickets);
-                made.map(|t| (channel, Some(t.id)))
+                self.board.borrow_mut().create_channel_with(v[0].trim(), None, &out, &tickets).map(|c| c.id)
             }
             Kind::Channel => {
                 let topic = Some(v[1].as_str()).filter(|t| !t.is_empty());
-                let made = self.board.borrow_mut().create_channel(&v[0], topic);
-                made.map(|c| (c.id, None))
+                self.board.borrow_mut().create_channel(v[0].trim(), topic).map(|c| c.id)
             }
             Kind::Dm => {
                 let handle = self.sheet_picked(cx).map(|m| m.handle).unwrap_or_default();
-                let made = self.board.borrow_mut().open_dm(&handle);
-                made.map(|c| (c.id, None))
+                self.board.borrow_mut().open_dm(&handle).map(|c| c.id)
+            }
+            Kind::Browse => {
+                let Some(c) = self.sheet_picked_channel(cx) else { return };
+                self.board.borrow_mut().join_channel(&c.id).map(|()| c.id)
             }
             Kind::SignIn | Kind::Rename | Kind::Credential | Kind::Words | Kind::Agent => return,
         };
         match made {
-            Ok((channel, thread)) => {
+            Ok(channel) => {
                 if kind == Kind::Thread {
                     DRAFT.with(|d| *d.borrow_mut() = Default::default());
                 }
                 self.sheet = None;
                 window.focus(&self.focus);
                 self.refresh_rows();
-                match thread {
-                    Some(t) if self.open_thread_found(&t) => self.area = Area::Thread,
-                    _ => {
-                        self.open_channel_by_id(&channel);
-                        self.area = Area::List;
-                    }
-                }
+                self.open_channel_by_id(&channel);
+                self.area = Area::Thread;
             }
             Err(why) => {
                 if let Some(s) = self.sheet.as_mut() {
@@ -676,19 +693,17 @@ impl Root {
         cx.notify();
     }
 
-    /// New Thread's Post in: the thread goes to channel `id`; the list closes.
-    fn sheet_pick(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(s) = self.sheet.as_mut() {
-            s.channel = Some(id.to_string());
-            s.picking = false;
-        }
-        cx.notify();
-    }
-
     /// New DM's ↑↓: the next (1) or previous (-1) person in the list, from the one picked (Swift's `move`).
     fn sheet_move(&mut self, by: i32, cx: &mut Context<Self>) {
-        let list: Vec<String> = self.sheet_people(cx).into_iter().map(|m| m.handle).collect();
-        let here = self.sheet_picked(cx).and_then(|m| list.iter().position(|h| *h == m.handle));
+        let list: Vec<String> = match self.sheet_channels(cx) {
+            Some(channels) => channels.into_iter().take(ROWS).map(|c| c.id).collect(),
+            None => self.sheet_people(cx).into_iter().map(|m| m.handle).collect(),
+        };
+        let here = self
+            .sheet_picked_channel(cx)
+            .map(|c| c.id)
+            .or_else(|| self.sheet_picked(cx).map(|m| m.handle))
+            .and_then(|k| list.iter().position(|h| *h == k));
         let Some(s) = self.sheet.as_mut() else { return };
         if list.is_empty() {
             return;
@@ -702,7 +717,7 @@ impl Root {
     /// you type, the editing keys, ⌘Q), and nothing under the sheet acts on it.
     pub(super) fn sheet_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let s = self.sheet.as_ref()?;
-        let (kind, at, n, picking) = (s.kind, s.at, s.fields.len(), s.picking);
+        let (kind, at, n) = (s.kind, s.at, s.fields.len());
         // VEL-103: a credential whose label comes first: Return there goes on to the value, as Swift's label field does
         let label_first = s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label());
         let field = s.fields.get(at).cloned()?;
@@ -730,13 +745,6 @@ impl Root {
             }
         }
         match ks.key.as_str() {
-            // Post in's list open: Esc closes it, as a pop-up button's menu
-            "escape" if plain && picking => {
-                if let Some(s) = self.sheet.as_mut() {
-                    s.picking = false;
-                }
-                cx.notify();
-            }
             "escape" if plain => self.close_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
@@ -751,8 +759,8 @@ impl Root {
                 }
                 _ => self.sheet_go(window, cx),
             },
-            "down" if plain && kind == Kind::Dm => self.sheet_move(1, cx),
-            "up" if plain && kind == Kind::Dm => self.sheet_move(-1, cx),
+            "down" if plain && matches!(kind, Kind::Dm | Kind::Browse) => self.sheet_move(1, cx),
+            "up" if plain && matches!(kind, Kind::Dm | Kind::Browse) => self.sheet_move(-1, cx),
             k if m.platform => return Some(!(cmd && (editing(k) || k == "q")) && !(m.shift && m.platform && m.number_of_modifiers() == 2 && k == "z")),
             _ if m.control => return Some(true),
             _ => return Some(false),
@@ -781,14 +789,14 @@ impl Root {
     /// sign-in that's done has nothing more to do.
     fn sheet_go_label(&self) -> Option<&'static str> {
         match self.sheet.as_ref()?.kind {
-            Kind::Thread => Some("Post"),
+            Kind::Thread => Some("Create"),
             Kind::Channel => Some("Create"),
             Kind::Rename => Some("Save"),
             Kind::Credential if self.sheet.as_ref().and_then(|s| s.secret.as_ref()).is_some_and(|a| a.busy) => Some("Adding\u{2026}"),
             Kind::Credential => Some("Add"),
             Kind::Words => Some("Save"),
             Kind::Agent => Some("Save"),
-            Kind::Dm => None,
+            Kind::Dm | Kind::Browse => None,
             Kind::SignIn => match self.sign_in_note() {
                 Some(SIGNED_IN) => None,
                 Some(_) => Some("Signing in…"),
@@ -842,91 +850,11 @@ impl Root {
                 .child(track(&self.rects, node))
                 .child(text.to_string())
         };
-        let mut body = div().flex().flex_col().gap(pt(if s.kind == Kind::Dm { Space::M } else { 14. })).p(pt(20.));
+        let mut body = div().flex().flex_col().gap(pt(if matches!(s.kind, Kind::Dm | Kind::Browse) { Space::M } else { 14. })).p(pt(20.));
         body = body.child(div().text_size(TypeStyle::Title3.rems()).font_weight(FontWeight::BOLD).child(self.sheet_title()));
         match s.kind {
             Kind::Thread => {
-                let channels = self.board.borrow().channels();
-                let place = s.channel.as_ref().and_then(|id| channels.iter().find(|c| &c.id == id)).map(place_name);
-                // Post in: Swift's Picker, a pop-up button with its label at the trailing edge of a column before it; a
-                // click lists the channels under it, the one it's in ticked
-                let mut popup = div()
-                    .id("sheet-where")
-                    .relative()
-                    .min_w(pt(137.))
-                    .flex()
-                    .items_center()
-                    .gap(pt(8.))
-                    .pl(pt(12.))
-                    .pr(pt(8.))
-                    .py(pt(3.))
-                    .rounded(pt(Radius::CHIP))
-                    .bg(looks::control_fill(&p))
-                    .cursor_pointer()
-                    .child(track(&self.rects, A_SHEET_WHERE))
-                    .child(div().flex_1().child(place.unwrap_or_else(|| "No channel".into())))
-                    .child(next_reply::icons::symbol("chevron.up.chevron.down", TypeStyle::Caption.size(), p.text))
-                    .on_click(cx.listener(|r, _, _, cx| {
-                        if let Some(s) = r.sheet.as_mut() {
-                            s.picking = !s.picking;
-                        }
-                        cx.notify();
-                    }));
-                if s.picking {
-                    let picked = s.channel.clone();
-                    let rows = channels.iter().enumerate().take(ROWS).map(|(pos, c)| {
-                        let (id, on) = (c.id.clone(), picked.as_deref() == Some(c.id.as_str()));
-                        div()
-                            .id(("sheet-where-row", pos))
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .gap(pt(6.))
-                            .px(pt(8.))
-                            .py(pt(2.))
-                            .rounded(pt(5.))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(p.accent).text_color(p.ink))
-                            .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
-                            .child(div().w(pt(12.)).flex_none().when(on, |d| d.child("\u{2713}")))
-                            .child(place_name(c))
-                            .on_click(cx.listener(move |r, _, _, cx| r.sheet_pick(&id, cx)))
-                    });
-                    let menu = div()
-                        .id("sheet-where-menu")
-                        .absolute()
-                        .top(pt(26.))
-                        .left_0()
-                        .min_w_full()
-                        .max_h(pt(300.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .p(pt(5.))
-                        .rounded(pt(8.))
-                        .border_1()
-                        .border_color(p.edge)
-                        .bg(looks::sheet_fill(&p))
-                        .shadow_md()
-                        .occlude()
-                        .children(rows)
-                        .on_mouse_down_out(cx.listener(|r, _, _, cx| {
-                            if let Some(s) = r.sheet.as_mut().filter(|s| s.picking) {
-                                s.picking = false;
-                                cx.notify();
-                            }
-                        }));
-                    popup = popup.child(gpui::deferred(menu).with_priority(1));
-                }
-                let post_in = div()
-                    .flex()
-                    .items_center()
-                    .gap(pt(9.))
-                    .text_size(TypeStyle::Body.rems())
-                    .child(div().w(pt(108.)).flex_none().flex().justify_end().child("Post in"))
-                    .child(popup);
                 body = body
-                    .child(post_in)
                     // Sheets.swift:34 `.font(.title3)`: the app's title3 is semibold (Type.swift), prompt and words alike
                     .child(div().text_size(TypeStyle::Title3.rems()).font_weight(TypeStyle::Title3.weight())
                         .child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
@@ -1055,6 +983,64 @@ impl Root {
                 }
                 if list.is_empty() {
                     rows = rows.child(div().p(pt(Space::M)).text_color(p.dim).child("Nobody matches"));
+                }
+                body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(rows);
+            }
+            Kind::Browse => {
+                let list = self.sheet_channels(cx);
+                let picked = self.sheet_picked_channel(cx).map(|c| c.id);
+                let load = self.board.borrow().browse_load(s.fields[0].read(cx).value());
+                let mut rows = div()
+                    .id("sheet-rows")
+                    .flex()
+                    .flex_col()
+                    .p(pt(Space::XS))
+                    .min_h(pt(280.))
+                    .max_h(rems(20.))
+                    .overflow_y_scroll()
+                    .rounded(pt(Radius::CHIP))
+                    .border_1()
+                    .border_color(edge)
+                    .bg(looks::text_field_fill(&p));
+                let now = next_board::unix_now();
+                for (pos, c) in list.iter().flatten().enumerate().take(ROWS) {
+                    let on = picked.as_deref() == Some(c.id.as_str());
+                    let id = c.id.clone();
+                    rows = rows.child(
+                        div()
+                            .id(("sheet-row", pos))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(pt(10.))
+                            .px(pt(Space::S))
+                            .py(pt(4.))
+                            .rounded(pt(Radius::CONTROL))
+                            .cursor_pointer()
+                            .when(on, |d| d.bg(alpha(p.highlight, Fill::CHIP)))
+                            .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
+                            .child(next_theme::icon(crate::sidebar::CHANNEL_ICON).size(TypeStyle::Body.size()).color(p.dim))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(pt(2.))
+                                    .child(div().text_size(TypeStyle::Body.rems()).font_weight(FontWeight::MEDIUM).truncate().child(next_board::title(c)))
+                                    .child(caption(browse_line(c, now)).line_clamp(1)),
+                            )
+                            .child(caption("Join".into()))
+                            .on_click(cx.listener(move |r, _, window, cx| {
+                                if let Some(s) = r.sheet.as_mut() {
+                                    s.picked = Some(id.clone());
+                                }
+                                r.sheet_go(window, cx);
+                            })),
+                    );
+                }
+                if list.as_ref().is_none_or(|l| l.is_empty()) {
+                    rows = rows.child(div().p(pt(Space::M)).text_color(p.dim).child(browse_empty(&load, s.fields[0].read(cx).value())));
                 }
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(rows);
             }
@@ -1238,11 +1224,12 @@ impl Root {
             kids.push(NodeId(id));
         };
         let names: &[&str] = match s.kind {
-            Kind::Thread => &["Title", "Text"],
+            Kind::Thread => &["Name", "Text"],
             Kind::Channel => &["Name", "Topic"],
             Kind::Dm => &["Name or @handle"],
+            Kind::Browse => &["Name or topic"],
             Kind::SignIn => &["Pairing link"],
-            Kind::Rename => &["Title"],
+            Kind::Rename => &["Name"],
             Kind::Credential if s.secret.as_ref().and_then(|a| a.form.as_ref()).is_some_and(|f| f.form.asks_label()) => &["Label", "Value", "Who else may use it"],
             Kind::Credential => &["Value", "Who else may use it"],
             Kind::Words if self.words_field() == "Notes" => &["Notes"],
@@ -1251,31 +1238,6 @@ impl Root {
         };
         // what each field draws: a masked one's dots, never a secret's words (dd-files)
         let values: Vec<String> = s.fields.iter().map(|f| f.read(cx).shown().to_string()).collect();
-        if s.kind == Kind::Thread {
-            // Post in: a pop-up button, its channel as its value; open, its channels as menu items
-            let channels = self.board.borrow().channels();
-            let here = s.channel.as_ref().and_then(|id| channels.iter().find(|c| &c.id == id));
-            let mut n = Node::new(Role::ComboBox);
-            n.set_label(match here {
-                Some(c) => format!("Post in {}", next_board::title(c)),
-                None => "No channel to post in".into(),
-            });
-            n.set_value(here.map(place_name).unwrap_or_default());
-            n.add_action(A11yAction::Click);
-            if s.picking {
-                n.set_expanded(true);
-            }
-            add(A_SHEET_WHERE, n, nodes);
-            if s.picking {
-                for (pos, c) in channels.iter().enumerate().take(ROWS) {
-                    let mut item = Node::new(Role::MenuItem);
-                    item.set_label(place_name(c));
-                    item.set_selected(s.channel.as_deref() == Some(c.id.as_str()));
-                    item.add_action(A11yAction::Click);
-                    add(A_SHEET_ROW0 + pos as u64, item, nodes);
-                }
-            }
-        }
         if s.kind == Kind::SignIn {
             let mut n = Node::new(Role::Label);
             n.set_label(format!("{}.", sign_in::WHERE));
@@ -1347,6 +1309,21 @@ impl Root {
                 add(id, row, nodes);
             }
         }
+        if s.kind == Kind::Browse {
+            let picked = self.sheet_picked_channel(cx).map(|c| c.id);
+            let now = next_board::unix_now();
+            for (pos, c) in self.sheet_channels(cx).into_iter().flatten().enumerate().take(ROWS) {
+                let id = A_SHEET_ROW0 + pos as u64;
+                if !rects.contains_key(&id) {
+                    continue;
+                }
+                let mut row = Node::new(Role::ListItem);
+                row.set_label(format!("{}, {}, join", next_board::title(&c), browse_line(&c, now)));
+                row.set_selected(picked.as_deref() == Some(c.id.as_str()));
+                row.add_action(A11yAction::Click);
+                add(id, row, nodes);
+            }
+        }
         if let Some(e) = &s.error {
             let mut n = Node::new(Role::Label);
             n.set_label(e.clone());
@@ -1396,18 +1373,17 @@ impl Root {
             (A11yAction::Focus, Some(i)) => s.deferred = Some(Deferred::Field(i)),
             (A11yAction::Click, _) if id == A_SHEET_CANCEL => s.deferred = Some(Deferred::Cancel),
             (A11yAction::Click, _) if id == A_SHEET_GO => s.deferred = Some(Deferred::Go),
-            (A11yAction::Click, _) if id == A_SHEET_WHERE && s.kind == Kind::Thread => s.picking = !s.picking,
             (A11yAction::Click, _) if id == A_SHEET_NOTE && s.kind == Kind::Thread => s.deferred = Some(Deferred::Attach),
             (A11yAction::Click, _) if (A_SHEET_CHIP_CLEAR0..A_SHEET_CHIP_CLEAR0 + CHIPS as u64).contains(&id) && s.kind == Kind::Thread => {
                 let Some(f) = s.files.get((id - A_SHEET_CHIP_CLEAR0) as usize).map(|f| f.id) else { return false };
                 self.sheet_remove_file(f, cx);
                 return true;
             }
-            (A11yAction::Click, _) if id >= A_SHEET_ROW0 && s.kind == Kind::Thread => {
-                let channels = self.board.borrow().channels();
-                let Some(c) = channels.get((id - A_SHEET_ROW0) as usize) else { return false };
-                let c = c.id.clone();
-                self.sheet_pick(&c, cx);
+            (A11yAction::Click, _) if id >= A_SHEET_ROW0 && s.kind == Kind::Browse => {
+                let Some(c) = self.sheet_channels(cx).and_then(|l| l.get((id - A_SHEET_ROW0) as usize).map(|c| c.id.clone())) else { return false };
+                if let Some(s) = self.sheet.as_mut() {
+                    s.deferred = Some(Deferred::Open(c));
+                }
             }
             (A11yAction::Click, _) if id >= A_SHEET_ROW0 => {
                 let list = self.sheet_people(cx);
