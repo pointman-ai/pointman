@@ -6,7 +6,42 @@ import XCTest
 /// from core's lists once the Undo's run out. Against a local core with two posts asking you something and a blocked and a done record:
 ///   TEST_RUNNER_NEEDS_SERVER=http://127.0.0.1:8861 TEST_RUNNER_NEEDS_TOKEN=mb_… [TEST_RUNNER_NEEDS_CALLS=1] \
 ///   xcodebuild test-without-building … -only-testing:MessageBoardUITests/NeedsActionsUITests
+/// testATapOnAWordOpensThePost (MB-982) wants an Asked of you row, a Needs you row and an Inbox row in one channel, whose words
+/// hold @names and a web link, and what finds each: NEEDS_ROWS="can you read|pick for|the plan by", NEEDS_CHANNEL="Its title".
 final class NeedsActionsUITests: XCTestCase {
+    /// A tap on an @name or a link in a row's words opens the row's post, not the profile or the web page.
+    func testATapOnAWordOpensThePost() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"], let rows = env["NEEDS_ROWS"], let channel = env["NEEDS_CHANNEL"] else {
+            throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER, _TOKEN, _ROWS and _CHANNEL")
+        }
+        let app = XCUIApplication()
+        func row(_ words: String) -> XCUIElement {
+            app.terminate()
+            app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "inbox"]
+            app.launch()
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20), words)
+            Thread.sleep(forTimeInterval: 5)                             // the list comes in parts: each moves the ones under it
+            for _ in 0..<5 where row.frame.maxY > app.tabBars.firstMatch.frame.minY - 10 {
+                app.swipeUp(velocity: .slow)
+                Thread.sleep(forTimeInterval: 2)
+            }
+            return row
+        }
+        for words in rows.split(separator: "|").map(String.init) {
+            let links = row(words).links.allElementsBoundByIndex.count
+            XCTAssertGreaterThan(links, 1, "\(words): its words have links")
+            for i in 0..<links {
+                let link = row(words).links.element(boundBy: i), name = link.label, f = link.frame
+                // a link over two lines: the end of its first
+                let at = f.height > 30 ? CGPoint(x: f.maxX - 20, y: f.minY + 10) : CGPoint(x: f.midX, y: f.midY)
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.x, dy: at.y)).tap()
+                XCTAssertTrue(app.navigationBars[channel].waitForExistence(timeout: 8), "\(words): a tap on \(name) at \(at) opens its post")
+            }
+        }
+    }
+
     func testSwipeLongPressAndUndo() throws {
         let env = ProcessInfo.processInfo.environment
         guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"] else {
