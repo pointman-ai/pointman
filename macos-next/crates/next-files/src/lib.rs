@@ -1,6 +1,6 @@
 //! Files and media: the Mac app's files browser and file viewer (AssetDetailView.swift, AssetPager, FileBrowserView).
 //!
-//! One screen, two columns. On the left, a thread's files (each at the version its post attached, as ListThreadFiles
+//! One screen, two columns. On the left, a channel's files (each at the version its post attached, as ListChannelFiles
 //! gives them) or the Mac's watched folder (GetFolder), as a list. On the right, the open file's page: its viewer, its
 //! name and path, its versions, what the publisher said of it, its notes (timed on a video, pinned on an image) with
 //! a box to add one, the posts it's on, and its details.
@@ -17,14 +17,14 @@
 //! zooms in its own view (`native`). An image, a 3D model,
 //! a video or a timeline with versions compares one with another (`compare`): the two pictures, a divider you drag.
 //!
-//! Share to a Thread… posts the open file in a thread with a few words, and Delete from Board… deletes it after asking
+//! Share to a Channel… posts the open file in a channel with a few words, and Delete from Board… deletes it after asking
 //! (`share`): each written to the board, shown at once, and put back with core's words if core turns it down.
 //!
 //! More (`more`) has the rest of the Mac's More menu: Save As… (the Mac's save panel, then the file's bytes copied
 //! there), Open in Browser, Copy Link (at the playhead's moment too), Copy Path, and Republish from the Mac or Render a
 //! Fresh Preview, which ask the Mac for work (`Board::create_request`).
 //!
-//! Keys: keys.toml's files.* (← → or h l step through the thread's files, ⇧F shows the file in Finder) while the screen
+//! Keys: keys.toml's files.* (← → or h l step through the channel's files, ⇧F shows the file in Finder) while the screen
 //! has the keys, never while you type a note. Node ids: 180000–189999.
 
 pub mod compare;
@@ -111,19 +111,15 @@ const A_DONE: u64 = 182_006;
 pub const A_ASK: u64 = 182_100;
 pub const A_ASK_CANCEL: u64 = 182_101;
 pub const A_ASK_YES: u64 = 182_102;
-/// Share to a Thread…'s sheet: its channel, its words, a new thread's title, Cancel, Post, New thread, what's wrong,
-/// its keys, the list of threads and each of them
+/// Share to a Channel…'s sheet: its words, Cancel, Post, what's wrong, its keys, and the list of channels (each of them:
+/// `A_SHEET_CHANNEL0`)
 pub const A_SHEET: u64 = 182_200;
-pub const A_SHEET_CHANNEL: u64 = 182_201;
 pub const A_SHEET_WORDS: u64 = 182_202;
-pub const A_SHEET_TITLE: u64 = 182_203;
 pub const A_SHEET_CANCEL: u64 = 182_204;
 pub const A_SHEET_POST: u64 = 182_205;
-pub const A_SHEET_NEW: u64 = 182_206;
 pub const A_SHEET_PROBLEM: u64 = 182_207;
 pub const A_SHEET_KEYS: u64 = 182_208;
-pub const A_SHEET_THREADS: u64 = 182_210;
-pub const A_SHEET_THREAD0: u64 = 182_220;
+pub const A_SHEET_CHANNELS: u64 = 182_210;
 /// More: its button, its menu, and each of its rows (`more::More::node`)
 pub const A_MORE: u64 = 182_300;
 pub const A_MORE_MENU: u64 = 182_301;
@@ -134,6 +130,8 @@ pub const A_COPY_LINK_AT: u64 = 182_313;
 pub const A_COPY_PATH: u64 = 182_314;
 pub const A_RENDER: u64 = 182_315;
 pub const A_REPUBLISH: u64 = 182_316;
+/// the share sheet's channels, up to `A_END`
+pub const A_SHEET_CHANNEL0: u64 = 184_000;
 const A_END: u64 = 190_000;
 
 /// the Mac view the open file plays in: each screen's is this and its number (two panels' videos are two players)
@@ -146,10 +144,10 @@ pub enum Source {
     Mac,
 }
 
-/// A row of the list: one of the thread's files, a folder, or a file in the Mac's folder.
+/// A row of the list: one of the channel's files, a folder, or a file in the Mac's folder.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    /// a thread's file at the version its post attached
+    /// a channel's file at the version its post attached
     Posted {
         summary: Box<FileSummary>,
         post: String,
@@ -203,9 +201,10 @@ impl Item {
 /// What the screen asks of the app.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilesEvent {
-    /// open a post where it is (a post the file is on, a note's discussion)
-    OpenPost { thread: String, post: String },
-    /// VEL-166: a file panel's file menu, at `at` in the window: the thread's own (the app's file_menu.rs), for the
+    /// open a post where it is (a post the file is on, a note's discussion): its channel (`thread`), and the thread
+    /// it's a reply in, by that thread's first post
+    OpenPost { thread: String, in_thread: Option<String>, post: String },
+    /// VEL-166: a file panel's file menu, at `at` in the window: the channel's own (the app's file_menu.rs), for the
     /// version shown
     Menu { file: String, version: Option<String>, at: Point<Pixels> },
 }
@@ -287,13 +286,13 @@ pub struct FilesView {
     born: Instant,
     /// Delete from Board…'s question, up for this file: (its id, its name)
     asking_delete: Option<(String, String)>,
-    /// Share to a Thread…'s sheet while it's up, its words and a new thread's title, and why Post didn't go
+    /// Share to a Channel…'s sheet while it's up, its words, its channels' scroll, and why Post didn't go
     sharing: Option<share::ShareSheet>,
     words: Entity<TextInput>,
-    title: Entity<TextInput>,
+    sheet_list: ScrollHandle,
     sheet_problem: Option<String>,
-    /// one of the sheet's fields takes the keys at the next render: true its words, false the title
-    focus_field: Option<bool>,
+    /// the sheet's words take the keys at the next render
+    focus_words: bool,
     /// More's menu is open under its button
     more_open: bool,
     /// What the app asked the first file opened to show (`show_at_launch`), for a still taken without keys or a pointer:
@@ -363,7 +362,7 @@ fn same_row(a: &Item, b: &Item) -> bool {
     }
 }
 
-/// A row's thumbnail, if it has one (one of the thread's images, or a video's poster): its key, and the rendition
+/// A row's thumbnail, if it has one (one of the channel's images, or a video's poster): its key, and the rendition
 /// whose bytes it's made from.
 fn thumb_of(item: &Item) -> Option<(thumbs::Key, Rendition)> {
     let Item::Posted { summary, .. } = item else { return None };
@@ -395,13 +394,12 @@ pub fn page_action(id: &str) -> bool {
     matches!(id, "files.share" | "files.delete") || More::of_action(id).is_some()
 }
 
-/// The screen, on a thread's files (the first of them open).
+/// The screen, on a channel's files (the first of them open).
 pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView> {
     let thread = thread.to_string();
     cx.new(|cx| {
         let composer = cx.new(|cx| TextInput::new(cx, "Add a note… (@ an agent to ask it)").plain());
         let words = cx.new(|cx| TextInput::new(cx, "e.g. @scene can you fix the halo here?"));
-        let title = cx.new(|cx| TextInput::new(cx, "Title"));
         cx.subscribe(&composer, |v: &mut FilesView, _, e: &Submitted, cx| {
             v.add_note(&e.0, cx);
         })
@@ -455,9 +453,9 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             asking_delete: None,
             sharing: None,
             words,
-            title,
+            sheet_list: ScrollHandle::new(),
             sheet_problem: None,
-            focus_field: None,
+            focus_words: false,
             more_open: false,
             launch_show: launch_show(cx),
             file_only: false,
@@ -527,7 +525,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
 pub fn actions() -> Vec<Action> {
     let mut all = vec![
         Action::custom("files.mac_folder", "Show the Mac's Folder", &[]),
-        Action::custom("files.share", "Share to a Thread…", &[]),
+        Action::custom("files.share", "Share to a Channel…", &[]),
         Action::custom("files.delete", "Delete from Board…", &[]),
     ];
     all.extend(More::ALL.iter().map(|m| Action::custom(m.action(), m.title(), &[])));
@@ -608,11 +606,11 @@ impl FilesView {
             Source::Thread => {
                 let r = board.thread_files(&self.thread);
                 let linked = r.linked.as_option().map(|l| l.files.clone()).unwrap_or_default();
-                r.thread_files
+                r.channel_files
                     .iter()
-                    .filter_map(|tf| {
-                        let id = &tf.file.as_option()?.id;
-                        let ver = tf.version.as_option().map(|v| v.id.clone());
+                    .filter_map(|cf| {
+                        let id = &cf.file.as_option()?.id;
+                        let ver = cf.version.as_option().map(|v| v.id.clone());
                         let s = linked
                             .iter()
                             .find(|s| {
@@ -621,7 +619,7 @@ impl FilesView {
                             .or_else(|| linked.iter().find(|s| &s.id == id))?;
                         Some(Item::Posted {
                             summary: Box::new(s.clone()),
-                            post: tf.post.as_option().map(|p| p.id.clone()).unwrap_or_default(),
+                            post: cf.post.as_option().map(|p| p.id.clone()).unwrap_or_default(),
                         })
                     })
                     .collect()
@@ -654,7 +652,7 @@ impl FilesView {
         };
     }
 
-    /// Shows a thread's files, or the Mac's folder.
+    /// Shows the channel's files, or the Mac's folder.
     pub fn set_source(&mut self, source: Source, cx: &mut Context<Self>) {
         if self.source == source {
             return;
@@ -666,7 +664,7 @@ impl FilesView {
         cx.notify();
     }
 
-    /// Shows another thread's files, the first open.
+    /// Shows another channel's files, the first open.
     pub fn open_thread(&mut self, thread: &str, cx: &mut Context<Self>) {
         self.thread = thread.to_string();
         self.source = Source::Mac; // so set_source loads it
@@ -782,7 +780,7 @@ impl FilesView {
         cx.notify();
     }
 
-    /// The thread's next or previous file (files.next, files.previous): false at either end.
+    /// The channel's next or previous file (files.next, files.previous): false at either end.
     pub fn step(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let files: Vec<usize> = (0..self.items.len()).filter(|i| !matches!(self.items[*i], Item::Dir { .. })).collect();
         // from the selected row (VoiceOver's, when it points at one: a folder's too), else from either end
@@ -1070,6 +1068,10 @@ impl FilesView {
     /// fingers pan and a wheel or ⌘ zooms (zoom::ScrollUse::in_panel), and a scroll over its image is never anything
     /// else's: at fit, two fingers do nothing at all.
     fn scrolled(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        // the share sheet's channels scroll over the image: it's theirs
+        if self.modal() {
+            return false;
+        }
         let Some((fit, bx, b)) = self.image_geometry() else { return false };
         let over = self.over_image(e.position, b);
         let (dx, dy, precise) = match e.delta {
@@ -1105,7 +1107,7 @@ impl FilesView {
     }
 
     /// An arrow on a zoomed-in image pans it, as a drag does (zoom::arrow_pan; ⌥ further): true, taken. At fit, or with
-    /// no image, the arrows are the screen's as ever (← → the thread's files).
+    /// no image, the arrows are the screen's as ever (← → the channel's files).
     fn arrow_key(&mut self, key: &str, option: bool, cx: &mut Context<Self>) -> bool {
         if self.pin_mode || !self.zoom.zoomed_in() {
             return false;
@@ -1117,7 +1119,7 @@ impl FilesView {
     }
 
     /// VEL-166: the file's menu asked for in a file panel (a right-click on its image or its video, the post menu's
-    /// key, VoiceOver's Show Menu): the app opens the thread's file menu for the version shown, at `at`, else at the
+    /// key, VoiceOver's Show Menu): the app opens the channel's file menu for the version shown, at `at`, else at the
     /// viewer's middle. False: not a panel, a question's up, or no file.
     pub fn ask_menu(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) -> bool {
         if !self.file_only || self.modal() {
@@ -1130,7 +1132,7 @@ impl FilesView {
         true
     }
 
-    /// The post menu's key (keys.toml's post.menu, `.`): in a thread it opens a ringed file's menu, so in a file panel
+    /// The post menu's key (keys.toml's post.menu, `.`): in a channel it opens a ringed file's menu, so in a file panel
     /// it opens its file's.
     fn is_menu_key(&self, stroke: &Stroke) -> bool {
         self.keys.keys("post.menu").iter().any(|t| t.steps.len() == 1 && t.steps[0] == *stroke)
@@ -1210,32 +1212,31 @@ impl FilesView {
         cx.notify();
     }
 
-    /// Share to a Thread… (files.share): the sheet, for the open file at the version shown, on the channel of the
-    /// thread you came from. False: no file open.
+    /// Share to a Channel… (files.share): the sheet, for the open file at the version shown, on the channel you came
+    /// from. False: no file open.
     pub fn open_share(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(f) = &self.file else {
             self.status = "Open a file to share it".into();
             cx.notify();
             return false;
         };
-        // the thread you came from's channel, as the posts the file is on say it; else the newest of theirs
-        let channel_of = |fp: &FilePost| fp.thread.as_option().and_then(|t| t.channel.as_option()).map(|c| c.id.clone());
-        let here = self
-            .posts
-            .iter()
-            .find(|fp| fp.thread.as_option().is_some_and(|t| t.id == self.thread))
-            .and_then(channel_of)
-            .or_else(|| self.posts.first().and_then(channel_of));
         let version = self.shown_version().map(|v| v.id.clone());
-        let sheet = share::ShareSheet::new(&*self.board.borrow(), &f.id, version.as_deref(), &f.name, here.as_deref());
-        let name = f.name.clone();
+        let board = self.board.borrow();
+        // the channel you came from, when it's one of yours; else the one of the newest post the file is on
+        let here = if board.channels().iter().any(|c| c.id == self.thread) {
+            Some(self.thread.clone())
+        } else {
+            self.posts.first().and_then(|fp| fp.channel.as_option()).map(|c| c.id.clone())
+        };
+        let sheet = share::ShareSheet::new(&*board, &f.id, version.as_deref(), &f.name, here.as_deref());
+        drop(board);
+        self.sheet_list.scroll_to_item(sheet.channel);
         self.words.update(cx, |t, cx| t.set_text("", cx));
-        self.title.update(cx, |t, cx| t.set_text(&name, cx));
         self.sharing = Some(sheet);
         self.asking_delete = None;
         self.more_open = false;
         self.sheet_problem = None;
-        self.focus_field = Some(true);
+        self.focus_words = true;
         cx.notify();
         true
     }
@@ -1252,49 +1253,41 @@ impl FilesView {
         cx.notify();
     }
 
-    /// ↑↓ in the sheet (in its words, not a new thread's title): the thread picked.
+    /// ↑↓ in the sheet: the channel above or below.
     pub fn share_step(&mut self, by: i32, cx: &mut Context<Self>) {
-        if let Some(s) = self.sharing.as_mut()
-            && s.step_pick(by)
-        {
-            self.sheet_problem = None;
-            // off a new thread its title goes: the words have the keys
-            if s.pick == 1 && by > 0 {
-                self.focus_field = Some(true);
-            }
-            cx.notify();
+        if self.sharing.as_mut().is_some_and(|s| s.step(by)) {
+            self.share_picked(cx);
         }
     }
 
-    /// ⌥↑↓ in the sheet: the channel.
-    pub fn share_channel(&mut self, by: i32, cx: &mut Context<Self>) {
-        let board = self.board.clone();
-        if let Some(s) = self.sharing.as_mut()
-            && s.step_channel(by, &*board.borrow())
-        {
-            self.sheet_problem = None;
-            cx.notify();
+    /// A click on one of the sheet's channels: it's picked.
+    pub fn share_pick(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.sharing.as_mut().is_some_and(|s| s.pick(ix)) {
+            self.share_picked(cx);
         }
     }
 
-    /// The sheet's Post (↩): to the board (`Board::share_file`), shown in its thread at once; the sheet goes and the
+    /// The channel picked is in sight, and the words keep the keys.
+    fn share_picked(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = &self.sharing {
+            self.sheet_list.scroll_to_item(s.channel);
+        }
+        self.sheet_problem = None;
+        self.focus_words = true;
+        cx.notify();
+    }
+
+    /// The sheet's Post (↩): to the board (`Board::share_file`), shown in its channel at once; the sheet goes and the
     /// status says where. What's missing, or the board's refusal, stays on the sheet.
     pub fn post_share(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(s) = self.sharing.clone() else { return false };
-        let title = self.title.read(cx).value().to_string();
-        let to = match s.target(&title) {
-            Ok(to) => to,
-            Err(why) => {
-                self.sheet_problem = Some(why.into());
-                if s.pick == 0 {
-                    self.focus_field = Some(false);
-                }
-                cx.notify();
-                return false;
-            }
+        let Some(channel) = s.channel_id() else {
+            self.sheet_problem = Some("Pick a channel".into());
+            cx.notify();
+            return false;
         };
         let words = self.words.read(cx).value().to_string();
-        let done = self.board.borrow_mut().share_file(&s.file, s.version.as_deref(), to, &words);
+        let done = self.board.borrow_mut().share_file(&s.file, s.version.as_deref(), channel, &words);
         if let Err(why) = done {
             self.sheet_problem = Some(format!("{}: {why}", next_board::SHARE_REFUSED));
             cx.notify();
@@ -1304,7 +1297,7 @@ impl FilesView {
         self.sheet_problem = None;
         self.leave_composer = true;
         self.reload(cx);
-        self.status = format!("Shared to {}", s.place(&title));
+        self.status = format!("Shared to {}", s.channel_name());
         cx.notify();
         true
     }
@@ -1352,7 +1345,7 @@ impl FilesView {
     }
 
     /// What the board says now, when it's moved on since it was last read (a live board's answers come after it's
-    /// asked, and others' changes with its events): the list again, the same row selected (the thread's first when
+    /// asked, and others' changes with its events): the list again, the same row selected (the channel's first when
     /// nothing is open yet, as when the screen opens); a file asked for opened once it's come; the open file's
     /// versions, notes and posts as they are now, the page staying where it is. A file asked for that hasn't come
     /// after a moment isn't on the board.
@@ -1746,22 +1739,13 @@ impl FilesView {
         true
     }
 
-    /// ⇥ in the sheet: between the words and a new thread's title.
-    fn share_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let new = self.sharing.as_ref().is_some_and(|s| s.pick == 0);
-        let in_words = self.words.focus_handle(cx).is_focused(window);
-        self.focus_field = Some(!(new && in_words));
-        cx.notify();
-    }
-
-    /// ↩ and Esc in one of the sheet's fields: the sheet's (Post, Cancel), before the field has them (its ↩ would
-    /// clear it, or do nothing with no words; its Esc would only leave it). Anywhere else they go on.
+    /// ↩ and Esc in the sheet's words: the sheet's (Post, Cancel), before the field has them (its ↩ would clear it, or
+    /// do nothing with no words; its Esc would only leave it). Anywhere else they go on.
     fn sheet_field_key(&mut self, enter: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = [&self.words, &self.title];
-        if self.sharing.is_none() || !fields.iter().any(|f| f.focus_handle(cx).is_focused(window)) {
+        if self.sharing.is_none() || !self.words.focus_handle(cx).is_focused(window) {
             return;
         }
-        if fields.iter().any(|f| f.read(cx).is_composing()) {
+        if self.words.read(cx).is_composing() {
             return; // ↩ and Esc are the IME's
         }
         if enter {
@@ -1784,25 +1768,19 @@ impl FilesView {
             cx.stop_propagation();
             return;
         }
-        // so is the share sheet: ↑↓ the thread, ⌥↑↓ the channel, ⇥ the fields, ↩ Post, Esc Cancel; what's typed goes in
-        // the field that has the keys (its ↩ and Esc come by `sheet_field_key`)
+        // so is the share sheet: ↑↓ the channel, ↩ Post, Esc Cancel; ⇥ has nowhere else to go, and what's typed goes in
+        // the words (their ↩ and Esc come by `sheet_field_key`)
         if self.sharing.is_some() {
-            let alt = e.keystroke.modifiers.alt && mods == 1;
-            let by = if key == "up" { -1 } else { 1 };
             match key {
-                // a new thread's title is a form field: ↑↓ move its caret, as any Mac text field's, and never the thread
-                // picked (that would take the title away, and what's typed in it)
-                "up" | "down" if mods == 0 && self.title.focus_handle(cx).is_focused(window) => self.title.update(cx, |t, cx| {
-                    let at = if by < 0 { 0 } else { t.value().len() };
-                    t.select(at..at, cx);
-                }),
-                "up" | "down" if mods == 0 => self.share_step(by, cx),
-                "up" | "down" if alt => self.share_channel(by, cx),
+                "up" | "down" if mods == 0 => self.share_step(if key == "up" { -1 } else { 1 }, cx),
                 "enter" if mods == 0 => {
                     self.post_share(cx);
                 }
                 "escape" if mods == 0 => self.cancel_share(cx),
-                "tab" if mods == 0 || (e.keystroke.modifiers.shift && mods == 1) => self.share_tab(window, cx),
+                "tab" if mods == 0 || (e.keystroke.modifiers.shift && mods == 1) => {
+                    self.focus_words = true;
+                    cx.notify();
+                }
                 _ => return,
             }
             cx.stop_propagation();
@@ -1835,14 +1813,14 @@ impl FilesView {
             cx.stop_propagation();
             return;
         }
-        // VEL-165: zoomed in, the arrows pan the image (⌥ further), before they're the thread's files
+        // VEL-165: zoomed in, the arrows pan the image (⌥ further), before they're the channel's files
         let option = e.keystroke.modifiers.alt;
         if (mods == 0 || (option && mods == 1)) && self.arrow_key(key, option, cx) {
             cx.stop_propagation();
             return;
         }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
-        // VEL-166: in a file panel, `.` is its file's menu, as on a file ringed in a thread
+        // VEL-166: in a file panel, `.` is its file's menu, as on a file ringed in a channel
         if self.is_menu_key(&stroke) && self.ask_menu(None, cx) {
             cx.stop_propagation();
             return;
@@ -1992,10 +1970,10 @@ impl FilesView {
                     }
                 }))
         };
-        let thread_n = if self.source == Source::Thread {
-            format!("In this thread ({})", self.items.len())
+        let channel_n = if self.source == Source::Thread {
+            format!("In this channel ({})", self.items.len())
         } else {
-            "In this thread".into()
+            "In this channel".into()
         };
         // a segmented control: the picked segment raised on the quaternary's track
         let tabs = div()
@@ -2004,7 +1982,7 @@ impl FilesView {
             .p(pt(2.))
             .rounded(pt(Radius::CONTROL))
             .bg(alpha(p.quaternary, 0.6))
-            .child(tab(A_SRC_THREAD, &thread_n, self.source == Source::Thread, Source::Thread, cx))
+            .child(tab(A_SRC_THREAD, &channel_n, self.source == Source::Thread, Source::Thread, cx))
             .child(tab(A_SRC_MAC, "On the Mac", self.source == Source::Mac, Source::Mac, cx));
         let crumbs = (self.source == Source::Mac).then(|| {
             let root = self.folder.as_ref().and_then(|f| f.root.clone()).unwrap_or_default();
@@ -2065,7 +2043,7 @@ impl FilesView {
         };
         let empty = self.items.is_empty().then(|| {
             div().p(pt(Space::S)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(match self.source {
-                Source::Thread => "No files in this thread",
+                Source::Thread => "No files in this channel",
                 Source::Mac => "Nothing here, or the Mac hasn't sent its list",
             })
         });
@@ -2331,7 +2309,7 @@ impl FilesView {
         self.asking_delete.is_some() || self.sharing.is_some()
     }
 
-    /// The thread's position and arrows over the page (AssetDetailView.swift:716-732): a capsule centred at its top, 8 down,
+    /// The channel's position and arrows over the page (AssetDetailView.swift:716-732): a capsule centred at its top, 8 down,
     /// that stays while the page scrolls under it.
     fn pager(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = palette(cx).clone();
@@ -2810,11 +2788,11 @@ impl FilesView {
                                     .text_color(p.dim)
                                     .child(format!("{author} · {when}"))
                                     .when_some(discussion, |d, post| {
-                                        let thread = self
+                                        let (thread, in_thread) = self
                                             .posts
                                             .iter()
                                             .find(|fp| fp.post.as_option().is_some_and(|x| x.id == post))
-                                            .and_then(|fp| fp.thread.as_option().map(|t| t.id.clone()))
+                                            .map(where_is)
                                             .unwrap_or_default();
                                         d.child(
                                             div()
@@ -2829,6 +2807,7 @@ impl FilesView {
                                                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                                     cx.emit(FilesEvent::OpenPost {
                                                         thread: thread.clone(),
+                                                        in_thread: in_thread.clone(),
                                                         post: post.clone(),
                                                     });
                                                 })),
@@ -2880,6 +2859,15 @@ impl FilesView {
             .into_any_element()
     }
 
+    /// The channel a post the file is on is in, as its row says it: its name, or who a DM is with.
+    fn channel_of(&self, fp: &FilePost) -> String {
+        let Some(c) = fp.channel.as_option() else { return String::new() };
+        match c.name.as_deref() {
+            Some(n) if !n.is_empty() => n.to_string(),
+            _ => self.board.borrow().channel(&c.id).map_or_else(|| "Direct message".into(), |c| next_board::title(&c)),
+        }
+    }
+
     fn posts_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.posts.is_empty() {
             return None;
@@ -2891,11 +2879,11 @@ impl FilesView {
             .enumerate()
             .map(|(i, fp)| {
                 let post = fp.post.as_option().cloned().unwrap_or_default();
-                let t = fp.thread.as_option().cloned().unwrap_or_default();
+                let channel = self.channel_of(fp);
                 let author = post.author.as_option().map(|a| a.name.clone()).unwrap_or_default();
                 let when = post.created_at.as_option().map(fmt::day).unwrap_or_default();
                 let text: String = post_text(&post).chars().take(140).collect();
-                let (thread, pid) = (t.id.clone(), post.id.clone());
+                let ((thread, in_thread), pid) = (where_is(fp), post.id.clone());
                 // AssetDetailView.swift:314-333: who, where and when over the words, a chevron at its end, on the
                 // quaternary at 0.35, radius 8
                 div()
@@ -2922,7 +2910,7 @@ impl FilesView {
                                     .items_baseline()
                                     .gap(pt(6.))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(author))
-                                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(t.title.clone()))
+                                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(channel))
                                     .child(div().flex_1())
                                     .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(when)),
                             )
@@ -2930,7 +2918,7 @@ impl FilesView {
                     )
                     .child(icon("chevron.right").size(TypeStyle::Caption.size()).color(p.faint))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.emit(FilesEvent::OpenPost { thread: thread.clone(), post: pid.clone() });
+                        cx.emit(FilesEvent::OpenPost { thread: thread.clone(), in_thread: in_thread.clone(), post: pid.clone() });
                     }))
                     .into_any_element()
             })
@@ -3245,91 +3233,69 @@ impl FilesView {
         Self::modal_el("files-ask", card, p)
     }
 
-    /// Share to a Thread…'s sheet (ShareToThreadSheet): the words, the channel, New thread (its title) or one of the
-    /// channel's threads, what's wrong, its keys, Cancel and Post (↩).
+    /// Share to a Channel…'s sheet (ShareToChannelSheet): the words, your channels, what's wrong, its keys, Cancel and
+    /// Post (↩).
     fn sheet_el(&self, s: &share::ShareSheet, p: &next_theme::Palette, cx: &mut Context<Self>) -> AnyElement {
-        let field = |a: u64, input: &Entity<TextInput>| {
-            let input = input.clone();
-            div()
-                .relative()
-                .p_1()
-                .px_2()
-                .rounded_md()
-                .border_1()
-                .border_color(p.edge)
-                .bg(p.surface)
-                .child(track(&self.rects, a))
-                .on_mouse_down(MouseButton::Left, {
-                    let input = input.clone();
-                    move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| window.focus(&input.focus_handle(cx))
-                })
-                .child(input)
-        };
-        let label = |t: &'static str| div().pt_1().typed(TypeStyle::Caption, p).text_color(p.dim).child(t);
-        let arrow = |id: &'static str, glyph: &'static str, by: i32, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .px_2()
-                .rounded_md()
-                .cursor_pointer()
-                .border_1()
-                .border_color(p.edge)
-                .child(glyph)
-                .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.share_channel(by, cx)))
-        };
-        let channel = div()
+        let words = self.words.clone();
+        let field = div()
             .relative()
+            .p_1()
+            .px_2()
+            .rounded_md()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.surface)
+            .child(track(&self.rects, A_SHEET_WORDS))
+            .on_mouse_down(MouseButton::Left, {
+                let words = words.clone();
+                move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| window.focus(&words.focus_handle(cx))
+            })
+            .child(words);
+        let label = |t: &'static str| div().pt_1().typed(TypeStyle::Caption, p).text_color(p.dim).child(t);
+        // the rows alone are the scroll's children, so a row's place is its channel's
+        let mut rows = div()
+            .id("files-sheet-channels")
+            .max_h(rems(SHEET_LIST))
+            .overflow_y_scroll()
+            .track_scroll(&self.sheet_list)
             .flex()
-            .items_center()
-            .gap_2()
-            .child(track(&self.rects, A_SHEET_CHANNEL))
-            .child(arrow("files-sheet-ch-prev", "‹", -1, cx))
-            .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(s.channel_name().to_string()))
-            .child(arrow("files-sheet-ch-next", "›", 1, cx));
-        let row = |id: (&'static str, usize), a: u64, title: String, on: bool, pick: usize, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .relative()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .cursor_pointer()
-                .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
-                .child(track(&self.rects, a))
-                .child(div().flex_1().truncate().child(title))
-                .when(on, |d| d.child(div().text_color(p.accent).child("✓")))
-                .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
-                    if let Some(s) = v.sharing.as_mut() {
-                        s.pick = pick;
-                        v.sheet_problem = None;
-                        v.focus_field = Some(pick != 0);
-                        cx.notify();
-                    }
-                }))
-        };
-        let mut threads = div().relative().flex().flex_col().gap_0p5().child(track(&self.rects, A_SHEET_THREADS));
-        threads = threads.child(row(("files-sheet-new", 0), A_SHEET_NEW, "New thread".into(), s.pick == 0, 0, cx));
-        if s.pick == 0 {
-            threads = threads.child(field(A_SHEET_TITLE, &self.title));
+            .flex_col()
+            .gap_0p5();
+        for (i, (_, name)) in s.channels.iter().enumerate() {
+            let on = s.channel == i;
+            rows = rows.child(
+                div()
+                    .id(("files-sheet-channel", i))
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
+                    .child(track(&self.rects, A_SHEET_CHANNEL0 + i as u64))
+                    .child(div().flex_1().truncate().child(name.clone()))
+                    .when(on, |d| d.child(div().text_color(p.accent).child("✓")))
+                    .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.share_pick(i, cx))),
+            );
         }
-        for (i, (_, t)) in s.threads.iter().enumerate() {
-            threads = threads.child(row(("files-sheet-thread", i), A_SHEET_THREAD0 + i as u64, t.clone(), s.pick == i + 1, i + 1, cx));
-        }
-        if s.threads.is_empty() {
-            threads = threads.child(div().px_2().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("No threads in this channel yet"));
-        }
+        let channels = div()
+            .relative()
+            .child(track(&self.rects, A_SHEET_CHANNELS))
+            .child(rows)
+            .when(s.channels.is_empty(), |d| {
+                d.child(div().px_2().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("You're in no channels yet"))
+            });
         let card = self
             .card(p, A_SHEET, 28.)
             .child(div().font_weight(FontWeight::BOLD).truncate().child(format!("Share {}", s.name)))
             .child(label("Say something (optional)"))
-            .child(field(A_SHEET_WORDS, &self.words))
+            .child(field)
             .child(label("Channel"))
-            .child(channel)
-            .child(label("Thread"))
-            .child(threads)
+            .child(channels)
             .children(self.sheet_problem.clone().map(|why| {
                 div().relative().typed(TypeStyle::Subheadline, p).text_color(p.alert).child(track(&self.rects, A_SHEET_PROBLEM)).child(why)
             }))
@@ -3362,7 +3328,18 @@ impl FilesView {
 }
 
 /// The sheet's keys, as its foot says them.
-pub const SHEET_KEYS: &str = "↑↓ thread · ⌥↑↓ channel · ⇥ title · ↩ post · Esc cancel";
+pub const SHEET_KEYS: &str = "↑↓ channel · ↩ post · Esc cancel";
+
+/// The most of the sheet its channels take, in rems: the rest scroll.
+const SHEET_LIST: f32 = 16.;
+
+/// Where a post the file is on is: its channel, and the thread it's a reply in, by that thread's first post.
+fn where_is(fp: &FilePost) -> (String, Option<String>) {
+    (
+        fp.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(),
+        fp.post.as_option().and_then(|p| p.in_thread.as_option()).map(|p| p.id.clone()),
+    )
+}
 
 /// The scrolls and drags on the screen, before anything in it has them (MediaEvents.swift's monitor): a scroll over the
 /// image is its zoom's before it's the page's, and a drag that pans the image or moves the divider follows the pointer
@@ -3496,9 +3473,8 @@ impl Render for FilesView {
             self.leave_composer = false;
             window.focus(&self.focus);
         }
-        if let Some(words) = self.focus_field.take() {
-            let field = if words || self.sharing.as_ref().is_some_and(|s| s.pick != 0) { &self.words } else { &self.title };
-            window.focus(&field.focus_handle(cx));
+        if std::mem::take(&mut self.focus_words) {
+            window.focus(&self.words.focus_handle(cx));
         }
         let p = palette(cx).clone();
         let left = (!self.file_only).then(|| self.left(cx));
@@ -3561,7 +3537,7 @@ impl Render for FilesView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|v, _, window, cx| {
-                    if ![&v.composer, &v.words, &v.title].iter().any(|t| t.focus_handle(cx).is_focused(window)) {
+                    if ![&v.composer, &v.words].iter().any(|t| t.focus_handle(cx).is_focused(window)) {
                         window.focus(&v.focus);
                     }
                 }),
@@ -3585,10 +3561,8 @@ impl Screen for FilesView {
         if self.composer.focus_handle(cx).is_focused(window) {
             return Some(NodeId(A_COMPOSER));
         }
-        for (id, field) in [(A_SHEET_WORDS, &self.words), (A_SHEET_TITLE, &self.title)] {
-            if self.sharing.is_some() && field.focus_handle(cx).is_focused(window) {
-                return Some(NodeId(id));
-            }
+        if self.sharing.is_some() && self.words.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(A_SHEET_WORDS));
         }
         // the question's default button, as an alert's: ↩ presses it
         if self.asking_delete.is_some() && self.focus.contains_focused(window, cx) {
@@ -3604,7 +3578,6 @@ impl Screen for FilesView {
         vec![
             (NodeId(A_COMPOSER), self.composer.focus_handle(cx)),
             (NodeId(A_SHEET_WORDS), self.words.focus_handle(cx)),
-            (NodeId(A_SHEET_TITLE), self.title.focus_handle(cx)),
         ]
     }
 
@@ -3623,9 +3596,9 @@ impl Screen for FilesView {
             true
         };
         let mut kids: Vec<NodeId> = vec![];
-        let thread_label = if self.source == Source::Thread { "In this thread (selected)" } else { "In this thread" };
+        let channel_label = if self.source == Source::Thread { "In this channel (selected)" } else { "In this channel" };
         let mac_label = if self.source == Source::Mac { "On the Mac (selected)" } else { "On the Mac" };
-        for (id, label) in [(A_SRC_THREAD, thread_label), (A_SRC_MAC, mac_label)] {
+        for (id, label) in [(A_SRC_THREAD, channel_label), (A_SRC_MAC, mac_label)] {
             if add(id, Role::Button, label.into(), true, &mut nodes) {
                 kids.push(NodeId(id));
             }
@@ -3672,7 +3645,7 @@ impl Screen for FilesView {
             }
             let mut list = Node::new(Role::List);
             list.set_label(match self.source {
-                Source::Thread => format!("Files in the thread ({})", self.items.len()),
+                Source::Thread => format!("Files in the channel ({})", self.items.len()),
                 Source::Mac => {
                     format!("The Mac's folder: {}", if self.folder_path.is_empty() { "/" } else { &self.folder_path })
                 }
@@ -3724,7 +3697,7 @@ impl Screen for FilesView {
             if self.here.is_some() && add(A_FINDER, Role::Button, "Show in Finder".into(), true, &mut nodes) {
                 page.push(NodeId(A_FINDER));
             }
-            for (id, label) in [(A_SHARE, "Share to a Thread…"), (A_DELETE, "Delete from Board…")] {
+            for (id, label) in [(A_SHARE, "Share to a Channel…"), (A_DELETE, "Delete from Board…")] {
                 if add(id, Role::Button, label.into(), true, &mut nodes) {
                     page.push(NodeId(id));
                 }
@@ -3838,7 +3811,7 @@ impl Screen for FilesView {
                 let label = format!(
                     "@{} in {}: {}",
                     post.and_then(|p| p.author.as_option()).map(|a| a.name.clone()).unwrap_or_default(),
-                    fp.thread.as_option().map(|t| t.title.clone()).unwrap_or_default(),
+                    self.channel_of(fp),
                     post.map(post_text).unwrap_or_default()
                 );
                 if add(A_POST + i as u64, Role::Link, label, true, &mut nodes) {
@@ -3925,58 +3898,41 @@ impl Screen for FilesView {
             nodes.push((NodeId(A_ASK), n));
             kids.push(NodeId(A_ASK));
         }
-        // the share sheet: its fields, the channel, the threads to pick from, what's wrong, its keys, Cancel and Post
+        // the share sheet: its words, the channels to pick from, what's wrong, its keys, Cancel and Post
         if let Some(s) = &self.sharing
             && let Some(b) = rects.get(&A_SHEET)
         {
             let mut parts = vec![];
-            let field = |id: u64, label: &str, input: &Entity<TextInput>, nodes: &mut Vec<(NodeId, Node)>| {
-                let b = rects.get(&id)?;
+            if let Some(b) = rects.get(&A_SHEET_WORDS) {
                 let mut n = Node::new(Role::TextInput);
-                n.set_label(label);
-                n.set_value(input.read(cx).value().to_string());
+                n.set_label("Say something (optional)");
+                n.set_value(self.words.read(cx).value().to_string());
                 n.add_action(A11yAction::SetValue);
                 n.add_action(A11yAction::Focus);
                 n.set_bounds(arect(*b));
-                nodes.push((NodeId(id), n));
-                Some(NodeId(id))
-            };
-            parts.extend(field(A_SHEET_WORDS, "Say something (optional)", &self.words, &mut nodes));
-            if let Some(b) = rects.get(&A_SHEET_CHANNEL) {
-                let mut n = Node::new(Role::Button);
-                n.set_label(format!("Channel: {}", s.channel_name()));
-                for a in [A11yAction::Click, A11yAction::Increment, A11yAction::Decrement] {
-                    n.add_action(a);
-                }
-                n.set_bounds(arect(*b));
-                nodes.push((NodeId(A_SHEET_CHANNEL), n));
-                parts.push(NodeId(A_SHEET_CHANNEL));
+                nodes.push((NodeId(A_SHEET_WORDS), n));
+                parts.push(NodeId(A_SHEET_WORDS));
             }
             let mut picks = vec![];
-            let radio = |id: u64, label: String, on: bool, nodes: &mut Vec<(NodeId, Node)>| {
-                let b = rects.get(&id)?;
+            for (i, (_, name)) in s.channels.iter().enumerate() {
+                let id = A_SHEET_CHANNEL0 + i as u64;
+                let Some(b) = rects.get(&id) else { continue };
                 let mut n = Node::new(Role::RadioButton);
-                n.set_label(label);
-                n.set_selected(on);
+                n.set_label(name.clone());
+                n.set_selected(s.channel == i);
                 n.add_action(A11yAction::Click);
+                n.add_action(A11yAction::ScrollIntoView);
                 n.set_bounds(arect(*b));
                 nodes.push((NodeId(id), n));
-                Some(NodeId(id))
-            };
-            picks.extend(radio(A_SHEET_NEW, "New thread".into(), s.pick == 0, &mut nodes));
-            if s.pick == 0 {
-                picks.extend(field(A_SHEET_TITLE, "Title", &self.title, &mut nodes));
+                picks.push(NodeId(id));
             }
-            for (i, (_, t)) in s.threads.iter().enumerate() {
-                picks.extend(radio(A_SHEET_THREAD0 + i as u64, t.clone(), s.pick == i + 1, &mut nodes));
-            }
-            if let Some(b) = rects.get(&A_SHEET_THREADS) {
+            if let Some(b) = rects.get(&A_SHEET_CHANNELS) {
                 let mut n = Node::new(Role::RadioGroup);
-                n.set_label(format!("Thread in {}", s.channel_name()));
+                n.set_label(format!("Channel: {}", s.channel_name()));
                 n.set_children(picks);
                 n.set_bounds(arect(*b));
-                nodes.push((NodeId(A_SHEET_THREADS), n));
-                parts.push(NodeId(A_SHEET_THREADS));
+                nodes.push((NodeId(A_SHEET_CHANNELS), n));
+                parts.push(NodeId(A_SHEET_CHANNELS));
             }
             for (id, role, label, click) in [
                 (A_SHEET_PROBLEM, Role::Status, self.sheet_problem.clone().unwrap_or_default(), false),
@@ -4035,31 +3991,19 @@ impl Screen for FilesView {
             }
             return true;
         }
-        if let Some(s) = &self.sharing {
-            let n = s.channels.len();
-            let at = s.channel;
+        if self.sharing.is_some() {
             match (req.action, id) {
                 (A11yAction::Click, A_SHEET_CANCEL) => self.cancel_share(cx),
                 (A11yAction::Click, A_SHEET_POST) => {
                     self.post_share(cx);
                 }
-                // a click goes on to the next channel, after the last the first
-                (A11yAction::Click, A_SHEET_CHANNEL) if n > 0 => self.share_channel(if at + 1 < n { 1 } else { -(at as i32) }, cx),
-                (A11yAction::Increment, A_SHEET_CHANNEL) => self.share_channel(1, cx),
-                (A11yAction::Decrement, A_SHEET_CHANNEL) => self.share_channel(-1, cx),
-                (A11yAction::Click, i) if i == A_SHEET_NEW || (A_SHEET_THREAD0..A_SHEET_THREAD0 + share::MOST_THREADS as u64).contains(&i) => {
-                    let pick = if i == A_SHEET_NEW { 0 } else { (i - A_SHEET_THREAD0) as usize + 1 };
-                    if let Some(s) = self.sharing.as_mut()
-                        && pick <= s.threads.len()
-                    {
-                        s.pick = pick;
-                        self.sheet_problem = None;
-                    }
+                (A11yAction::Click, i) if (A_SHEET_CHANNEL0..A_END).contains(&i) => self.share_pick((i - A_SHEET_CHANNEL0) as usize, cx),
+                (A11yAction::ScrollIntoView, i) if (A_SHEET_CHANNEL0..A_END).contains(&i) => {
+                    self.sheet_list.scroll_to_item((i - A_SHEET_CHANNEL0) as usize);
                 }
-                (A11yAction::SetValue, A_SHEET_WORDS | A_SHEET_TITLE) => {
+                (A11yAction::SetValue, A_SHEET_WORDS) => {
                     let Some(ActionData::Value(v)) = &req.data else { return false };
-                    let field = if id == A_SHEET_WORDS { &self.words } else { &self.title };
-                    field.update(cx, |t, cx| t.set_text(v, cx));
+                    self.words.update(cx, |t, cx| t.set_text(v, cx));
                 }
                 _ => return false,
             }
@@ -4156,9 +4100,9 @@ impl Screen for FilesView {
             (A11yAction::Click, i) if (A_SEEK..A_POSTS).contains(&i) => self.seek_note((i - A_SEEK) as usize, cx),
             (A11yAction::Click, i) if (A_POST..A_DETAILS).contains(&i) => {
                 if let Some(fp) = self.posts.get((i - A_POST) as usize) {
-                    let thread = fp.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+                    let (thread, in_thread) = where_is(fp);
                     let post = fp.post.as_option().map(|p| p.id.clone()).unwrap_or_default();
-                    cx.emit(FilesEvent::OpenPost { thread, post });
+                    cx.emit(FilesEvent::OpenPost { thread, in_thread, post });
                 }
             }
             _ => return false,
@@ -4183,7 +4127,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_threads_files_open_the_first(cx: &mut TestAppContext) {
+    fn a_channels_files_open_the_first(cx: &mut TestAppContext) {
         let v = open(cx);
         v.read_with(cx, |v, _| {
             assert_eq!(v.items().len(), 5);
@@ -4192,7 +4136,7 @@ mod tests {
             assert_eq!(v.shown_version().unwrap().number, 2, "the version its post attached");
             assert_eq!(v.notes().len(), 3);
             assert_eq!(v.pin_numbers(), [(2, 1)], "v2's one pin; v1's two aren't on it");
-            assert_eq!(v.posts().len(), 3, "two in the spike thread, one in Every block");
+            assert_eq!(v.posts().len(), 3, "two in Spike results, one in Every block");
         });
         v.update(cx, |v, cx| v.choose_version("ver_9101", cx));
         v.read_with(cx, |v, _| assert_eq!(v.pin_numbers(), [(0, 1), (1, 2)]));
@@ -4746,7 +4690,7 @@ mod tests {
         got
     }
 
-    /// VEL-166: in a file panel, a right-click on the image, `.` (the post menu's key, a ringed file's menu in a thread)
+    /// VEL-166: in a file panel, a right-click on the image, `.` (the post menu's key, a ringed file's menu in a channel)
     /// and VoiceOver's Show Menu on the viewer each ask the app for the file's menu, for the version shown; on the Files
     /// screen they don't (its More menu is its own).
     #[gpui::test]
@@ -4991,102 +4935,124 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_share_sheet_by_keys_posts_the_words_and_the_file_in_the_thread_picked(cx: &mut TestAppContext) {
+    fn the_share_sheet_by_keys_posts_the_words_and_the_file_in_the_channel_picked(cx: &mut TestAppContext) {
         let (v, board, cx) = on_fixture(cx);
-        let threads = board.borrow().threads("grp_2");
-        let channel = next_board::title(&board.borrow().channels().into_iter().find(|c| c.id == "grp_2").unwrap());
+        let all = board.borrow().channels();
+        let here = all.iter().position(|c| c.id == "ch_30002").expect("the channel you came from, yours");
         assert!(v.update(cx, |v, cx| v.run("files.share", cx)));
         cx.run_until_parked();
         v.read_with(cx, |v, _| {
             let s = v.sharing().expect("the sheet");
-            assert_eq!((s.channel_id(), s.pick, s.version.as_deref()), (Some("grp_2"), 0, Some("ver_9102")), "your channel, a new thread, the version shown");
+            assert_eq!((s.channel_id(), s.version.as_deref()), (Some("ch_30002"), Some("ver_9102")), "your channel, the version shown");
         });
         cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words have the keys"));
         assert_eq!(node(&v, cx, A_SHEET).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Share render.jpg"));
-        assert_eq!(node(&v, cx, A_SHEET_TITLE).and_then(|n| n.value().map(str::to_string)).as_deref(), Some("render.jpg"), "a new thread's title, the file's name");
+        let rows = v.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().filter(|(_, n)| n.role() == Role::RadioButton).count());
+        assert_eq!(rows, all.len(), "every channel of yours");
         cx.simulate_input("Look at the halo");
-        // ↓ ↓ ↑: the channel's first thread; its title field goes
-        cx.simulate_keystrokes("down down up");
-        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 1);
-        assert!(node(&v, cx, A_SHEET_TITLE).is_none());
-        assert_eq!(node(&v, cx, A_SHEET_THREAD0).map(|n| n.is_selected()), Some(Some(true)));
+        // the arrows pick a channel and the words keep the keys: to the first, then the one under it
+        for _ in 0..here {
+            cx.simulate_keystrokes("up");
+        }
+        cx.simulate_keystrokes("up down");
+        let to = all[1].clone();
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().channel), 1, "stops at the first");
+        assert_eq!(node(&v, cx, A_SHEET_CHANNEL0 + 1).map(|n| n.is_selected()), Some(Some(true)));
+        assert_eq!(node(&v, cx, A_SHEET_CHANNELS).and_then(|n| n.label().map(str::to_string)), Some(format!("Channel: {}", next_board::title(&to))));
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "⇥ stays in the words"));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        let to = &threads[0];
         assert_eq!(board.borrow().acts(), [format!("CreatePost {} file_9001", to.id)]);
         let posted = board.borrow().posts(&to.id).last().cloned().unwrap();
         assert!(next_board::post_text(&posted).starts_with("Look at the halo"), "{}", next_board::post_text(&posted));
         v.read_with(cx, |v, _| {
             assert!(v.sharing().is_none(), "the sheet goes");
-            assert_eq!(v.status(), format!("Shared to {} in #{channel}", to.title));
+            assert_eq!(v.status(), format!("Shared to {}", next_board::title(&to)), "by its name, with no # before it");
         });
     }
 
-    /// VEL-153: a new thread's Title is a form field: ↓ ↑ move its caret, and the Title keeps the keys, its words and the
-    /// thread picked (New thread), so the next letter goes in it; ⇥ back to the words, ↓ there picks a thread as before.
+    /// A click on a channel picks it, the words keeping the keys; the list scrolls to the channel it opened on.
     #[gpui::test]
-    fn the_share_sheets_title_keeps_its_arrows_and_its_words(cx: &mut TestAppContext) {
-        let (v, _board, cx) = on_fixture(cx);
-        v.update(cx, |v, cx| v.open_share(cx));
-        cx.run_until_parked();
-        cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
-        let title = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| {
-                let t = v.read(cx).title.read(cx);
-                (v.read(cx).title.focus_handle(cx).is_focused(window), t.value().to_string(), t.cursor())
-            })
-        };
-        assert!(title(&v, cx).0, "⇥: the title");
-        v.update(cx, |v, cx| v.title.update(cx, |t, cx| t.select(0..0, cx)));
-        cx.simulate_keystrokes("down");
-        assert_eq!(title(&v, cx), (true, "render.jpg".to_string(), 10), "↓: the caret to the end, the title keeping the keys");
-        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 0, "still New thread");
-        assert!(node(&v, cx, A_SHEET_TITLE).is_some(), "its title still there");
-        cx.simulate_input("s");
-        assert_eq!(title(&v, cx), (true, "render.jpgs".to_string(), 11), "the next letter goes in the title");
-        cx.simulate_keystrokes("up");
-        assert_eq!(title(&v, cx), (true, "render.jpgs".to_string(), 0), "↑: the caret to the start");
-        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 0);
-        // ⇥: back to the words, where ↓ picks the channel's first thread
-        cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
-        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "⇥: the words"));
-        cx.simulate_keystrokes("down");
-        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 1, "↓ in the words: a thread");
-        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words keep the keys"));
-    }
-
-    #[gpui::test]
-    fn the_share_sheets_new_thread_needs_a_title_and_esc_sends_nothing(cx: &mut TestAppContext) {
+    fn the_share_sheets_channels_are_clicked_and_esc_sends_nothing(cx: &mut TestAppContext) {
         let (v, board, cx) = on_fixture(cx);
         v.update(cx, |v, cx| v.open_share(cx));
         cx.run_until_parked();
-        // Esc in the words: the sheet goes, nothing sent
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (list, row) = (rect(&v, cx, A_SHEET_CHANNELS).expect("the list"), rect(&v, cx, A_SHEET_CHANNEL0 + v.read_with(cx, |v, _| v.sharing().unwrap().channel) as u64).expect("the channel picked"));
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom(), "in sight: {row:?} in {list:?}");
+        v.update(cx, |v, cx| v.share_pick(0, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let second = rect(&v, cx, A_SHEET_CHANNEL0 + 1).expect("the second channel");
+        cx.simulate_click(second.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().channel), 1);
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words keep the keys"));
         cx.simulate_keystrokes("escape");
         assert!(v.read_with(cx, |v, _| v.sharing().is_none()));
-        assert!(board.borrow().acts().is_empty());
-        // ⇥ to the title, emptied: Post says what's missing
-        v.update(cx, |v, cx| v.open_share(cx));
-        cx.run_until_parked();
-        cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
-        cx.update(|window, cx| assert!(v.read(cx).title.focus_handle(cx).is_focused(window), "⇥: the title"));
-        v.update(cx, |v, cx| v.title.update(cx, |t, cx| t.set_text("", cx)));
+        assert!(board.borrow().acts().is_empty(), "Cancel sends nothing");
+    }
+
+    /// A share the board turns down at once stays on the sheet, saying why.
+    #[gpui::test]
+    fn a_share_the_board_wont_take_stays_on_the_sheet(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        v.update(cx, |v, cx| {
+            v.open_share(cx);
+            v.sharing.as_mut().unwrap().channels = vec![];
+        });
         cx.simulate_keystrokes("enter");
-        assert_eq!(v.read_with(cx, |v, _| v.sheet_problem.clone()).as_deref(), Some("Give the new thread a title"));
-        assert!(board.borrow().acts().is_empty());
-        cx.simulate_input("Renders");
+        assert_eq!(v.read_with(cx, |v, _| v.sheet_problem.clone()).as_deref(), Some("Pick a channel"));
+        v.update(cx, |v, _| v.sharing.as_mut().unwrap().channels = vec![("ch_999999".into(), "Gone".into())]);
+        v.update(cx, |v, _| v.sharing.as_mut().unwrap().channel = 0);
         cx.simulate_keystrokes("enter");
+        let why = v.read_with(cx, |v, _| v.sheet_problem.clone()).expect("why it didn't go");
+        assert!(why.starts_with("Couldn't share it: "), "{why}");
+        assert!(v.read_with(cx, |v, _| v.sharing().is_some()) && board.borrow().acts().is_empty());
+    }
+
+    /// A post the file is on opens where it is: its channel, and for a reply the thread it's in.
+    #[gpui::test]
+    fn a_post_the_file_is_on_opens_in_its_channel_and_a_reply_in_its_thread(cx: &mut TestAppContext) {
+        let (v, _board, cx) = on_fixture(cx);
+        let seen: std::rc::Rc<std::cell::RefCell<Vec<FilesEvent>>> = Default::default();
+        let to = seen.clone();
+        let _sub = cx.update(|_, cx| cx.subscribe(&v, move |_, e: &FilesEvent, _| to.borrow_mut().push(e.clone())));
+        let post = |n: u32, in_thread: Option<&str>| -> FilePost {
+            let mut p = serde_json::json!({"post": {"id": format!("post_{n}"), "channel": {"id": "ch_30002"}}, "channel": {"id": "ch_30002", "name": "Spike results"}});
+            if let Some(t) = in_thread {
+                p["post"]["inThread"] = serde_json::json!({"id": t});
+            }
+            serde_json::from_value(p).unwrap()
+        };
+        v.update(cx, |v, cx| {
+            v.posts = vec![post(50402, None), post(70099, Some("post_50402"))];
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let label = node(&v, cx, A_POST).and_then(|n| n.label().map(str::to_string)).expect("its row");
+        assert!(label.contains(" in Spike results: "), "{label}");
+        for i in 0..2 {
+            let req = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_POST + i), data: None };
+            assert!(v.update(cx, |v, cx| v.act(&req, cx)));
+        }
         cx.run_until_parked();
-        assert_eq!(board.borrow().acts(), ["CreateThread grp_2 file_9001"]);
-        assert_eq!(board.borrow().threads("grp_2")[0].title, "Renders", "first in its channel");
-        // ⌥↓: another channel, its own threads
-        v.update(cx, |v, cx| v.open_share(cx));
-        cx.run_until_parked();
-        let before = v.read_with(cx, |v, _| v.sharing().unwrap().channel);
-        cx.simulate_keystrokes("alt-down");
-        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().channel), before + 1);
+        let open = |in_thread: Option<&str>, post: &str| FilesEvent::OpenPost { thread: "ch_30002".into(), in_thread: in_thread.map(str::to_string), post: post.into() };
+        assert_eq!(*seen.borrow(), [open(None, "post_50402"), open(Some("post_50402"), "post_70099")]);
+    }
+
+    /// A DM has no name: its row says who it's with.
+    #[gpui::test]
+    fn a_dms_post_says_who_its_with(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let dm = board.borrow().channels().into_iter().find(next_board::is_dm).expect("the fixture's DM");
+        let fp = |id: &str| -> FilePost { serde_json::from_value(serde_json::json!({"post": {"id": "post_1"}, "channel": {"id": id}})).unwrap() };
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.channel_of(&fp(&dm.id)), next_board::title(&dm));
+            assert_eq!(v.channel_of(&fp("ch_999999")), "Direct message", "one that isn't here");
+        });
     }
 
     // ---- More (more.rs)
@@ -5350,9 +5316,8 @@ mod tests {
         fn projects(&self) -> Vec<next_board::Project> { self.fixture.projects() }
         fn channels(&self) -> Vec<next_board::Channel> { self.fixture.channels() }
         fn groups(&self) -> Vec<next_board::Group> { self.fixture.groups() }
-        fn threads(&self, c: &str) -> Vec<next_board::Thread> { self.fixture.threads(c) }
-        fn inbox(&self) -> Vec<next_board::Thread> { self.fixture.inbox() }
-        fn needs_you(&self) -> Vec<next_board::Thread> { self.fixture.needs_you() }
+        fn inbox(&self) -> Vec<next_board::Channel> { self.fixture.inbox() }
+        fn needs_you(&self) -> Vec<next_board::Channel> { self.fixture.needs_you() }
         fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fixture.tasks(p) }
         fn panes(&self) -> Vec<next_board::Pane> { self.fixture.panes() }
         fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fixture.posts(t) }
@@ -5560,7 +5525,7 @@ mod tests {
         assert!(!page_action("files.next") && !page_action("files.mac_folder"), "those are the screen's keys");
     }
 
-    /// `n` images of a test's own (made in a temp dir, each its own colour), on a post in a thread of their own, the
+    /// `n` images of a test's own (made in a temp dir, each its own colour), on a post in a channel of their own, the
     /// screen on them in a window 1000×600, drawn; with the log of the bytes it asked the board for (each rendition's
     /// sha256 and the size asked: None for the original), each row's picture's sha256, and the dir (to remove).
     fn images<'a>(
@@ -5738,7 +5703,7 @@ mod tests {
         let last = *drawn.last().unwrap();
         // every row, each with its place in the 200
         let (list, rows) = list_rows(&v, cx);
-        assert_eq!((list.role(), list.label()), (Role::List, Some("Files in the thread (200)")));
+        assert_eq!((list.role(), list.label()), (Role::List, Some("Files in the channel (200)")));
         assert_eq!(rows.len(), 200, "the rows not drawn too");
         for (i, (id, n)) in rows.iter().enumerate() {
             assert_eq!(*id, A_ROW + i as u64);
@@ -5961,9 +5926,8 @@ mod tests {
         fn projects(&self) -> Vec<next_board::Project> { self.fixture.projects() }
         fn channels(&self) -> Vec<next_board::Channel> { self.fixture.channels() }
         fn groups(&self) -> Vec<next_board::Group> { self.fixture.groups() }
-        fn threads(&self, c: &str) -> Vec<next_board::Thread> { self.fixture.threads(c) }
-        fn inbox(&self) -> Vec<next_board::Thread> { self.fixture.inbox() }
-        fn needs_you(&self) -> Vec<next_board::Thread> { self.fixture.needs_you() }
+        fn inbox(&self) -> Vec<next_board::Channel> { self.fixture.inbox() }
+        fn needs_you(&self) -> Vec<next_board::Channel> { self.fixture.needs_you() }
         fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fixture.tasks(p) }
         fn panes(&self) -> Vec<next_board::Pane> { self.fixture.panes() }
         fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fixture.posts(t) }
