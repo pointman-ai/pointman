@@ -2,7 +2,7 @@ import SwiftUI
 
 // The home list on the iPhone and iPad (MB-827, docs/dev/flatter-board.md): your groups in your order, the channels in
 // none, your direct messages, then Browse channels. What's new is bold with a blue count, a mention of you a red @count
-// (CountBadge). A channel has an icon, never "#", and a second line (Channel.secondLine). It opens on what it showed
+// (CountBadge). A channel has #, and a second line (Channel.secondLine). It opens on what it showed
 // last (AppModel's channels and groups, kept on this device) and refreshes underneath. Its shape and what you do to it
 // are in Support/GroupsModel.swift; its sheets and prompts are `homeAsks`.
 
@@ -273,12 +273,10 @@ struct HomeRow: View {
     }
 }
 
-/// A DM's face (two people's and more: the group's icon); a channel's icon. Never "#".
+/// A DM's face (two people's and more: the group's icon); a channel's #.
 struct HomeIcon: View {
     @Environment(AppModel.self) private var model
     let channel: Channel
-
-    static let channel = "bubble.left.and.bubble.right"
 
     private var others: [Member] {
         let all = channel.members ?? []
@@ -291,7 +289,7 @@ struct HomeIcon: View {
             if channel.isDM, others.count == 1 {
                 Avatar(member: others.first, size: HomeRow.icon)
             } else {
-                Image(systemName: channel.isDM ? "person.2" : HomeIcon.channel)
+                Image(systemName: channel.isDM ? "person.2" : Replies.channelSymbol)
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: HomeRow.icon, height: HomeRow.icon)
                     .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
