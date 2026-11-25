@@ -648,7 +648,7 @@ impl Root {
             Hit::Thread { thread, post, .. } => {
                 let link = match post {
                     Some(post) => format!("messageboard://post/{post}"),
-                    None => format!("messageboard://thread/{thread}"),
+                    None => format!("messageboard://channel/{thread}"),
                 };
                 if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
                     self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("ch_"));

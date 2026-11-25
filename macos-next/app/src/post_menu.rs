@@ -231,11 +231,6 @@ pub struct PostMenu {
 /// An item pressed through the accessibility tree, run on the next frame (where there's a window)
 pub type Deferred = (PostMenu, Run);
 
-/// A post's link, as Swift's PostActions.link: its thread's, with the post (pointman://thread/40?post=12).
-pub fn post_link(thread: &str, post: &str) -> String {
-    format!("pointman://thread/{}?post={}", thread.trim_start_matches("ch_"), post.trim_start_matches("post_"))
-}
-
 /// Where React's six open beside its row `b` (window points), as an NSMenu's submenu does: their top-left a hair past
 /// the menu's right edge, their first emoji level with React; or, with no room for their width `w` before the window's
 /// edge `room`, their top-right at the menu's left edge.
@@ -563,7 +558,7 @@ impl Root {
                 }
             }
             Run::CopyLink => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(post_link(thread, post)));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.post_link(thread, post)));
                 self.status = "Copied the post's link".into();
             }
             // Swift's says nothing
@@ -863,7 +858,6 @@ mod tests {
         assert_eq!(items(&Facts { has_side: true, pinned: Some(Some(false)), ..f.clone() }).iter().filter(|i| i.run == Run::Pin(Some(true))).count(), 1);
         let unknown = items(&Facts { pinned: None, ..f.clone() });
         assert!(!unknown.iter().any(|i| matches!(i.run, Run::Pin(_))));
-        assert_eq!(post_link("ch_28818", "post_46595"), "pointman://thread/28818?post=46595");
     }
 
     /// A side thread's reply: Reply, not Reply in Side Thread, no Quote in Thread (a side thread has no thread of its
@@ -1075,7 +1069,7 @@ mod tests {
         let clip = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
         emit(&root, cx, next_posts::PostEvent::Menu { post: mine.clone(), at });
         press(&root, cx, "Copy Link");
-        assert_eq!(clip(cx), Some(post_link(&thread, &mine)));
+        assert_eq!(clip(cx), Some(crate::links::post(&thread, &mine, None)));
         assert_eq!(status(&root, cx), "Copied the post's link");
         emit(&root, cx, next_posts::PostEvent::Menu { post: mine.clone(), at });
         press(&root, cx, "Copy Text");

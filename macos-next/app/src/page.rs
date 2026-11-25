@@ -797,7 +797,7 @@ mod tests {
         assert_eq!(panel_link("http://example.com/"), None, "http: the browser");
         assert_eq!(panel_link("https://console.pointman.ai/keys"), None, "the console: the browser, where its sign-in is");
         assert_eq!(panel_link("https://Console.Pointman.ai"), None);
-        assert_eq!(panel_link("pointman://thread/1"), None);
+        assert_eq!(panel_link("pointman://channel/1"), None);
     }
 
     #[test]

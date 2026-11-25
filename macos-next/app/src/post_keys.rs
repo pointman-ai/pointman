@@ -17,7 +17,7 @@ use gpui::{Context, Window};
 use next_board::Post;
 
 use super::Root;
-use super::post_menu::{REACTIONS, post_link};
+use super::post_menu::REACTIONS;
 
 /// the keys.toml actions this module does
 pub const KEYS: [&str; 10] = [
@@ -73,7 +73,7 @@ impl Root {
                 self.status = "Copied the post".into();
             }
             "post.copy_link" => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(post_link(thread, post)));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.post_link(thread, post)));
                 self.status = "Copied the post's link".into();
             }
             "post.react" => {
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(clip(cx).as_deref(), Some("yank me"));
         assert_eq!(status(&root, cx), "Copied the post");
         assert!(run(&root, cx, "post.copy_link"));
-        assert_eq!(clip(cx), Some(post_link(&thread, &post)));
+        assert_eq!(clip(cx), Some(crate::links::post(&thread, &post, None)));
         assert_eq!(status(&root, cx), "Copied the post's link");
     }
 

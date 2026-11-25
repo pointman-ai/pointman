@@ -507,9 +507,9 @@ impl Root {
             Open::Post { thread, post, .. } if post.is_empty() => {
                 self.show_thread(&thread, cx);
             }
-            // a post in a side thread opens inside its thread's panel at it (open_link's `not_in_thread`)
-            Open::Post { thread, post, .. } => {
-                self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+            // a reply opens in its thread, inside its channel's panel
+            Open::Post { thread, post, in_thread } => {
+                self.open_link(&crate::links::post(&thread, &post, in_thread.as_deref()), cx);
             }
             Open::Link(link) => {
                 self.open_link(&link, cx);
@@ -526,8 +526,8 @@ impl Root {
             Open::Post { thread, post, .. } if post.is_empty() => {
                 self.show_thread(&thread, cx);
             }
-            Open::Post { thread, post, .. } => {
-                self.open_link(&format!("pointman://thread/{thread}?post={post}"), cx);
+            Open::Post { thread, post, in_thread } => {
+                self.open_link(&crate::links::post(&thread, &post, in_thread.as_deref()), cx);
             }
             Open::Link(link) => {
                 self.open_link(&link, cx);

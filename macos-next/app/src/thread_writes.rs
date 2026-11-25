@@ -192,11 +192,6 @@ pub fn needs_said(dismissed: bool, n: usize) -> String {
     }
 }
 
-/// A thread's link (RefLink.thread: pointman://thread/40), as Copy Link has it.
-pub fn thread_link(thread: &str) -> String {
-    format!("pointman://thread/{}", thread.trim_start_matches("ch_"))
-}
-
 impl Root {
     /// Rename…, Archive, Stop Auto-Sync, Stop the Agent, and ⌘↩ ⌘⌫ on the open thread (Root::run's `RUNS`).
     pub(super) fn run_thread_write(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1039,7 +1034,7 @@ impl Root {
                 }
             }
             "row.copy_link" => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(thread_link(thread)));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::links::channel(thread, None, None)));
                 self.status = "Copied the thread's link".into();
             }
             // dd-calls (VEL-109): a row's call items (calls.rs)

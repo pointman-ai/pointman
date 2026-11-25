@@ -303,7 +303,7 @@ fn s01g_decision_number_keys(cx: &mut TestAppContext) {
         (thread, ask, side_root, side_ask)
     };
     s.update(|r, cx| r.sync_board(cx));
-    let link = |p: &str| format!("messageboard://thread/{}?post={}", thread.trim_start_matches("ch_"), p.trim_start_matches("post_"));
+    let link = |p: &str| format!("messageboard://channel/{}?post={}", thread.trim_start_matches("ch_"), p.trim_start_matches("post_"));
     let state = |s: &mut harness::Smoke, root: Option<&str>, id: &str| {
         let b = s.fixture.borrow();
         let posts = match root {
@@ -3719,7 +3719,7 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     let jumps = item_of(&mut s, "ch_5000");
     s.update(|r, _| r.open_item(jumps));
     s.press("opt+cmd+up");
-    tap_link(&mut s, "pointman://thread/5000?post=5400");
+    tap_link(&mut s, "pointman://channel/5000?post=5400");
     s.draw();
     assert_eq!(side_inside(&mut s), Some(("ch_5000".into(), "post_5255".into())), "a link to a post in a side thread: its side thread, inside the thread's panel");
     let at = s.read(|r| r.keyed_side().map(|(_, x)| x.posts.clone())).map(|v| s.cx.read_entity(&v, |v, _| v.selected().map(|i| v.posts()[i].id.clone())));
@@ -3742,7 +3742,7 @@ fn g_jumps_side_threads(cx: &mut TestAppContext) {
     assert_eq!(side_inside(&mut s), Some(("ch_5000".into(), "post_5255".into())), "the replies chip opens its side thread inside the panel");
 }
 
-/// jumps: a link to a post (pointman://thread/N?post=M, messageboard:// too) lands on it, on screen in its scroll
+/// jumps: a link to a post (pointman://channel/N?post=M, messageboard:// too) lands on it, on screen in its scroll
 /// view, marked with the bar on its leading edge: in the thread that's open; the same link again after ⌘J scrolled it
 /// away; a post further back than a page of ListPosts, and forward again; a post in another panel's thread (that
 /// panel focused); a post that's gone (the status line says so). The side threads' half: g_jumps_side_threads
@@ -3760,13 +3760,13 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
 
     // a link to a post in the open thread, not on screen: there
     assert!(!shown(&mut s, "post_5262"), "post 5262 is out of sight to start");
-    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: a link to a post in the open thread scrolls to it");
 
     // scrolled away, the same link again: back to it
     s.press("cmd+j");
     assert!(shown(&mut s, "post_5299") && !shown(&mut s, "post_5262"), "⌘J: to the newest post, 5262 out of sight");
-    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
     // the post it lands on is where you are (VEL-75's c): the mark's 3 pt bar down its leading edge, in the accent as
@@ -3803,10 +3803,10 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     assert!(on_edge(keys_bar, next) && jumped.is_none(), "j: the bar on 5263, nothing landed: bar {keys_bar:?}, landed {jumped:?}, 5263 {next:?}");
 
     // a post further back than a page of ListPosts (200: 290 posts after it), by an older post's messageboard://: there
-    tap_link(&mut s, "messageboard://thread/5000?post=5010");
+    tap_link(&mut s, "messageboard://channel/5000?post=5010");
     assert!(landed(&mut s, "post_5010"), "jump: a post further back than what's loaded loads back to it and lands");
     // and from there forward again, over 250 posts not drawn yet
-    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    tap_link(&mut s, "pointman://channel/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: forward from far back, over posts not drawn yet, lands");
 
     // a post in another panel's thread: that panel focused, at the post
@@ -3818,7 +3818,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     assert_eq!((ps.len(), s.thread().as_deref()), (2, Some("ch_6000")), "a second panel, on thread 6000");
     s.press("ctrl+w>h");
     assert_eq!((s.focused_panel(), s.thread().as_deref()), (ps[0], Some("ch_5000")), "⌃W h: back to Jumps' panel");
-    tap_link(&mut s, "pointman://thread/6000?post=6003");
+    tap_link(&mut s, "pointman://channel/6000?post=6003");
     assert_eq!(
         (s.panels(), s.focused_panel(), s.thread().as_deref()),
         (ps.clone(), ps[1], Some("ch_6000")),
@@ -3827,7 +3827,7 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     assert!(landed(&mut s, "post_6003"), "jump: a post in another panel's thread, at the post");
 
     // a post that's gone: a line says so
-    tap_link(&mut s, "pointman://thread/5000?post=5401");
+    tap_link(&mut s, "pointman://channel/5000?post=5401");
     assert_eq!(s.read(|r| r.status.clone()), "Post 5401 isn't there: it was deleted, or isn't yours to see", "jump: a post that's gone says so");
     assert_eq!((s.focused_panel(), s.thread().as_deref()), (ps[0], Some("ch_5000")), "in its thread's panel");
 }
