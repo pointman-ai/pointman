@@ -29,7 +29,7 @@ pub fn task_of(thread: &str) -> Option<&str> {
 
 /// The task's own thread, once it has one (`work.thread`).
 pub fn thread_of(t: &Task) -> Option<String> {
-    t.work.as_option().and_then(|w| w.thread.as_option()).map(|r| r.id.clone()).filter(|id| !id.is_empty())
+    t.work.as_option().and_then(|w| w.channel.as_option()).map(|r| r.id.clone()).filter(|id| !id.is_empty())
 }
 
 /// Where a task's comments go: its thread, else the address that makes it (`task:<id>`).
@@ -77,7 +77,7 @@ impl FixtureBoard {
             .iter()
             .enumerate()
             .map(|(i, (id, name, at, text))| {
-                from(json!({"id": format!("post_3003{i}"), "thread": {"id": thread}, "author": {"id": id, "name": name},
+                from(json!({"id": format!("post_3003{i}"), "channel": {"id": thread}, "author": {"id": id, "name": name},
                     "createdAt": at, "blocks": [{"id": format!("block_3003{i}"), "text": {"markdown": text}}]}))
             })
             .collect();
@@ -97,7 +97,7 @@ impl FixtureBoard {
             .flat_map(|(th, ps)| ps.iter().map(move |p| (th, p)))
             .filter(|(_, p)| p.tasks.iter().any(|r| r.id == t.id || r.name == t.r#ref))
             .map(|(th, p)| {
-                let title = self.threads.iter().find(|(_, x)| x.id == *th).map(|(_, x)| x.title.clone()).unwrap_or_else(|| th.clone());
+                let title = self.channels.iter().find(|x| x.id == *th).map(|x| x.title.clone()).unwrap_or_else(|| th.clone());
                 (p.clone(), title)
             })
             .collect();
@@ -176,7 +176,7 @@ mod tests {
         assert!(b.writes.acts.is_empty(), "opening it posts nothing");
         let sent = b.send(&at, Outgoing { text: "On it".into(), ..Default::default() }).expect("sent");
         let thread = thread_of(&task(&b, "VEL-40")).expect("its thread now");
-        assert_eq!(sent.thread.as_option().map(|r| r.id.clone()), Some(thread.clone()));
+        assert_eq!(sent.channel.as_option().map(|r| r.id.clone()), Some(thread.clone()));
         assert_eq!(words(&b, &thread), ["On it"]);
         assert_eq!(b.writes.acts, ["DiscussTask VEL-40"]);
         // its address now is the thread, and a second comment makes no other

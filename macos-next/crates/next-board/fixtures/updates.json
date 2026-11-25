@@ -1963,32 +1963,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 50,
-        "last": {
-          "id": "post_17500"
-        },
-        "lastAt": "2026-10-21T13:29:15.002Z",
-        "people": [
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          },
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          },
-          {
-            "id": "mem_20396",
-            "name": "nixtest"
-          },
-          {
-            "id": "mem_2",
-            "name": "james"
-          }
-        ],
-        "unread": 50
-      },
       "refs": [
         {
           "block": {
@@ -2019,7 +1993,36 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17425"
+        },
+        "replies": 50,
+        "lastReply": {
+          "id": "post_17500"
+        },
+        "lastReplyAt": "2026-10-21T13:29:15.002Z",
+        "people": [
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          },
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          },
+          {
+            "id": "mem_20396",
+            "name": "nixtest"
+          },
+          {
+            "id": "mem_2",
+            "name": "james"
+          }
+        ],
+        "unread": 50
+      }
     },
     {
       "post": {
@@ -2068,20 +2071,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_17678"
-        },
-        "lastAt": "2026-10-21T23:12:12.921Z",
-        "people": [
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2097,7 +2086,24 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17675"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_17678"
+        },
+        "lastReplyAt": "2026-10-21T23:12:12.921Z",
+        "people": [
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -2114,20 +2120,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_17679"
-        },
-        "lastAt": "2026-10-21T23:12:14.811Z",
-        "people": [
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2143,7 +2135,24 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17676"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_17679"
+        },
+        "lastReplyAt": "2026-10-21T23:12:14.811Z",
+        "people": [
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -2160,32 +2169,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 17,
-        "last": {
-          "id": "post_17745"
-        },
-        "lastAt": "2026-10-22T00:29:56.703Z",
-        "people": [
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          },
-          {
-            "id": "mem_2",
-            "name": "james"
-          },
-          {
-            "id": "mem_20396",
-            "name": "nixtest"
-          },
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          }
-        ],
-        "unread": 17
-      },
       "refs": [
         {
           "block": {
@@ -2216,7 +2199,36 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17682"
+        },
+        "replies": 17,
+        "lastReply": {
+          "id": "post_17745"
+        },
+        "lastReplyAt": "2026-10-22T00:29:56.703Z",
+        "people": [
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          },
+          {
+            "id": "mem_2",
+            "name": "james"
+          },
+          {
+            "id": "mem_20396",
+            "name": "nixtest"
+          },
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          }
+        ],
+        "unread": 17
+      }
     },
     {
       "post": {
@@ -2387,24 +2399,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 3,
-        "last": {
-          "id": "post_17725"
-        },
-        "lastAt": "2026-10-22T00:18:23.981Z",
-        "people": [
-          {
-            "id": "mem_20396",
-            "name": "nixtest"
-          },
-          {
-            "id": "mem_514",
-            "name": "pm-cli"
-          }
-        ],
-        "unread": 3
-      },
       "refs": [
         {
           "block": {
@@ -2435,7 +2429,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17718"
+        },
+        "replies": 3,
+        "lastReply": {
+          "id": "post_17725"
+        },
+        "lastReplyAt": "2026-10-22T00:18:23.981Z",
+        "people": [
+          {
+            "id": "mem_20396",
+            "name": "nixtest"
+          },
+          {
+            "id": "mem_514",
+            "name": "pm-cli"
+          }
+        ],
+        "unread": 3
+      }
     },
     {
       "post": {
@@ -2531,12 +2546,32 @@
           ]
         }
       ],
-      "side": {
-        "count": 12,
-        "last": {
+      "refs": [
+        {
+          "block": {
+            "id": "block_19831"
+          },
+          "start": 49,
+          "end": 56,
+          "written": "@pm-cli",
+          "object": {
+            "member": {
+              "id": "mem_514",
+              "name": "pm-cli"
+            }
+          },
+          "state": "STATE_OPEN"
+        }
+      ],
+      "thread": {
+        "post": {
+          "id": "post_17746"
+        },
+        "replies": 12,
+        "lastReply": {
           "id": "post_18077"
         },
-        "lastAt": "2026-10-22T04:33:33.052Z",
+        "lastReplyAt": "2026-10-22T04:33:33.052Z",
         "people": [
           {
             "id": "mem_370",
@@ -2556,24 +2591,7 @@
           }
         ],
         "unread": 12
-      },
-      "refs": [
-        {
-          "block": {
-            "id": "block_19831"
-          },
-          "start": 49,
-          "end": 56,
-          "written": "@pm-cli",
-          "object": {
-            "member": {
-              "id": "mem_514",
-              "name": "pm-cli"
-            }
-          },
-          "state": "STATE_OPEN"
-        }
-      ]
+      }
     },
     {
       "post": {
@@ -2590,20 +2608,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18226"
-        },
-        "lastAt": "2026-10-22T06:47:40.509Z",
-        "people": [
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2619,7 +2623,24 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18225"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18226"
+        },
+        "lastReplyAt": "2026-10-22T06:47:40.509Z",
+        "people": [
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -2641,28 +2662,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 39,
-        "last": {
-          "id": "post_22440"
-        },
-        "lastAt": "2026-10-26T08:59:11.811Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          },
-          {
-            "id": "mem_370",
-            "name": "patchbay"
-          },
-          {
-            "id": "mem_30",
-            "name": "shipwright"
-          }
-        ],
-        "unread": 39
-      },
       "refs": [
         {
           "block": {
@@ -2767,7 +2766,32 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18228"
+        },
+        "replies": 39,
+        "lastReply": {
+          "id": "post_22440"
+        },
+        "lastReplyAt": "2026-10-26T08:59:11.811Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          },
+          {
+            "id": "mem_370",
+            "name": "patchbay"
+          },
+          {
+            "id": "mem_30",
+            "name": "shipwright"
+          }
+        ],
+        "unread": 39
+      }
     },
     {
       "post": {
@@ -2789,20 +2813,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18239"
-        },
-        "lastAt": "2026-10-22T06:51:46.529Z",
-        "people": [
-          {
-            "id": "mem_20442",
-            "name": "tuiprobe"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -2893,7 +2903,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18238"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18239"
+        },
+        "lastReplyAt": "2026-10-22T06:51:46.529Z",
+        "people": [
+          {
+            "id": "mem_20442",
+            "name": "tuiprobe"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3015,20 +3042,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 2,
-        "last": {
-          "id": "post_18318"
-        },
-        "lastAt": "2026-10-22T07:15:18.516Z",
-        "people": [
-          {
-            "id": "mem_20443",
-            "name": "tuilog"
-          }
-        ],
-        "unread": 2
-      },
       "refs": [
         {
           "block": {
@@ -3119,7 +3132,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18316"
+        },
+        "replies": 2,
+        "lastReply": {
+          "id": "post_18318"
+        },
+        "lastReplyAt": "2026-10-22T07:15:18.516Z",
+        "people": [
+          {
+            "id": "mem_20443",
+            "name": "tuilog"
+          }
+        ],
+        "unread": 2
+      }
     },
     {
       "post": {
@@ -3146,20 +3176,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18514"
-        },
-        "lastAt": "2026-10-22T08:45:01.620Z",
-        "people": [
-          {
-            "id": "mem_20448",
-            "name": "tuilog2"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3250,7 +3266,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18513"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18514"
+        },
+        "lastReplyAt": "2026-10-22T08:45:01.620Z",
+        "people": [
+          {
+            "id": "mem_20448",
+            "name": "tuilog2"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3304,20 +3337,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_18599"
-        },
-        "lastAt": "2026-10-22T11:57:54.111Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3334,7 +3353,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18598"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_18599"
+        },
+        "lastReplyAt": "2026-10-22T11:57:54.111Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3351,12 +3387,32 @@
           ]
         }
       ],
-      "side": {
-        "count": 53,
-        "last": {
+      "refs": [
+        {
+          "block": {
+            "id": "block_21246"
+          },
+          "start": 2,
+          "end": 11,
+          "written": "@tuishare",
+          "object": {
+            "member": {
+              "id": "mem_20441",
+              "name": "tuishare"
+            }
+          },
+          "state": "STATE_DONE"
+        }
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18710"
+        },
+        "replies": 53,
+        "lastReply": {
           "id": "post_20100"
         },
-        "lastAt": "2026-10-24T00:12:18.103Z",
+        "lastReplyAt": "2026-10-24T00:12:18.103Z",
         "people": [
           {
             "id": "mem_370",
@@ -3380,24 +3436,7 @@
           }
         ],
         "unread": 53
-      },
-      "refs": [
-        {
-          "block": {
-            "id": "block_21246"
-          },
-          "start": 2,
-          "end": 11,
-          "written": "@tuishare",
-          "object": {
-            "member": {
-              "id": "mem_20441",
-              "name": "tuishare"
-            }
-          },
-          "state": "STATE_DONE"
-        }
-      ]
+      }
     },
     {
       "post": {
@@ -3419,24 +3458,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 13,
-        "last": {
-          "id": "post_19116"
-        },
-        "lastAt": "2026-10-23T01:24:11.049Z",
-        "people": [
-          {
-            "id": "mem_20454",
-            "name": "signinkeep"
-          },
-          {
-            "id": "mem_290",
-            "name": "loupe"
-          }
-        ],
-        "unread": 13
-      },
       "refs": [
         {
           "block": {
@@ -3600,7 +3621,28 @@
           },
           "state": "STATE_OPEN"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_18752"
+        },
+        "replies": 13,
+        "lastReply": {
+          "id": "post_19116"
+        },
+        "lastReplyAt": "2026-10-23T01:24:11.049Z",
+        "people": [
+          {
+            "id": "mem_20454",
+            "name": "signinkeep"
+          },
+          {
+            "id": "mem_290",
+            "name": "loupe"
+          }
+        ],
+        "unread": 13
+      }
     },
     {
       "post": {
@@ -3774,20 +3816,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_19254"
-        },
-        "lastAt": "2026-10-23T03:57:58.024Z",
-        "people": [
-          {
-            "id": "mem_20462",
-            "name": "tuilog3"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3878,7 +3906,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_19253"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_19254"
+        },
+        "lastReplyAt": "2026-10-23T03:57:58.024Z",
+        "people": [
+          {
+            "id": "mem_20462",
+            "name": "tuilog3"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3900,20 +3945,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 1,
-        "last": {
-          "id": "post_20245"
-        },
-        "lastAt": "2026-10-24T03:59:45.378Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 1
-      },
       "refs": [
         {
           "block": {
@@ -3930,7 +3961,24 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_20244"
+        },
+        "replies": 1,
+        "lastReply": {
+          "id": "post_20245"
+        },
+        "lastReplyAt": "2026-10-24T03:59:45.378Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 1
+      }
     },
     {
       "post": {
@@ -3947,24 +3995,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 2,
-        "last": {
-          "id": "post_21104"
-        },
-        "lastAt": "2026-10-25T04:02:20.692Z",
-        "people": [
-          {
-            "id": "mem_30",
-            "name": "shipwright"
-          },
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 2
-      },
       "refs": [
         {
           "block": {
@@ -3981,7 +4011,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_21102"
+        },
+        "replies": 2,
+        "lastReply": {
+          "id": "post_21104"
+        },
+        "lastReplyAt": "2026-10-25T04:02:20.692Z",
+        "people": [
+          {
+            "id": "mem_30",
+            "name": "shipwright"
+          },
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 2
+      }
     },
     {
       "post": {
@@ -3998,24 +4049,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 3,
-        "last": {
-          "id": "post_22431"
-        },
-        "lastAt": "2026-10-26T08:55:38.981Z",
-        "people": [
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          },
-          {
-            "id": "mem_2",
-            "name": "james"
-          }
-        ],
-        "unread": 3
-      },
       "refs": [
         {
           "block": {
@@ -4032,7 +4065,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_22086"
+        },
+        "replies": 3,
+        "lastReply": {
+          "id": "post_22431"
+        },
+        "lastReplyAt": "2026-10-26T08:55:38.981Z",
+        "people": [
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          },
+          {
+            "id": "mem_2",
+            "name": "james"
+          }
+        ],
+        "unread": 3
+      }
     },
     {
       "post": {
@@ -4054,24 +4108,6 @@
           ]
         }
       ],
-      "side": {
-        "count": 4,
-        "last": {
-          "id": "post_22438"
-        },
-        "lastAt": "2026-10-26T08:58:46.572Z",
-        "people": [
-          {
-            "id": "mem_20586",
-            "name": "tuicheck"
-          },
-          {
-            "id": "mem_20441",
-            "name": "tuishare"
-          }
-        ],
-        "unread": 4
-      },
       "refs": [
         {
           "block": {
@@ -4162,7 +4198,28 @@
           },
           "state": "STATE_DONE"
         }
-      ]
+      ],
+      "thread": {
+        "post": {
+          "id": "post_22434"
+        },
+        "replies": 4,
+        "lastReply": {
+          "id": "post_22438"
+        },
+        "lastReplyAt": "2026-10-26T08:58:46.572Z",
+        "people": [
+          {
+            "id": "mem_20586",
+            "name": "tuicheck"
+          },
+          {
+            "id": "mem_20441",
+            "name": "tuishare"
+          }
+        ],
+        "unread": 4
+      }
     },
     {
       "post": {
@@ -4433,19 +4490,9 @@
     ],
     "channels": [
       {
-        "id": "grp_17",
-        "kind": "KIND_CHANNEL",
-        "name": "extensions"
-      }
-    ],
-    "threads": [
-      {
         "id": "ch_17421",
-        "title": "pointman-tuis",
-        "channel": {
-          "id": "grp_17",
-          "name": "extensions"
-        }
+        "kind": "KIND_CHANNEL",
+        "name": "pointman-tuis"
       }
     ],
     "posts": [

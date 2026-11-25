@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Command, Device, Epic, Extension, Group, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal};
+pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal};
 /// The flatter board (docs/dev/flatter-board.md): what Next's own names call a thread is core's channel, and a side
 /// thread is core's thread, until the names follow (VEL-186). Nothing a person reads or a call sends says so.
 pub type Thread = Channel;
@@ -108,6 +108,7 @@ pub use search::{SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask
 pub use pins::Pin;
 pub use mcp_writes::McpDraft;
 pub use file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, ShareTo};
+pub use sidebar_groups::{Group, Spot};
 pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
@@ -708,8 +709,8 @@ pub trait Board {
     }
     /// your groups (ListGroups), in your order, each with its channels in order; a channel in none is listed after them
     fn groups(&self) -> Vec<Group>;
-    /// New Group (CreateGroup), last: the group, or the error line in core's words
-    fn create_group(&mut self, _name: &str) -> Result<Group, String> {
+    /// New Group (CreateGroup), last, with `channel` in it (MoveChannel): shown once core has given it its id
+    fn create_group(&mut self, _name: &str, _channel: Option<&str>) -> Result<(), String> {
         Err(writes::CANT.into())
     }
     /// UpdateGroup's name
@@ -729,7 +730,7 @@ pub trait Board {
         Err(writes::CANT.into())
     }
     /// MoveChannel: into one of your groups after another of its channels (`after` None: first), or (`group` None) in none
-    fn move_channel(&mut self, _channel: &str, _group: Option<&str>, _after: Option<&str>) -> Result<(), String> {
+    fn move_channel(&mut self, _channel: &str, _spot: &Spot) -> Result<(), String> {
         Err(writes::CANT.into())
     }
     /// JoinChannel: it's in your sidebar then
@@ -740,15 +741,10 @@ pub trait Board {
     fn leave_channel(&mut self, _channel: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
-    /// Asks core for the workspace's channels you're not in, by name and topic (BrowseChannels); "" is all of them
-    fn browse(&mut self, _query: &str) {}
-    /// what BrowseChannels found for these words, newest first; None until it has answered them
-    fn browsed(&self, _query: &str) -> Option<Vec<Channel>> {
-        None
-    }
-    /// how far that has got
-    fn browse_load(&self, _query: &str) -> ListLoad {
-        ListLoad::Loading
+    /// The workspace's channels you're not in with these words in their name or topic (BrowseChannels; "" is all of
+    /// them), newest first, and how far that has got: what it showed before stays until core answers.
+    fn browse(&self, _query: &str) -> (Vec<Channel>, ListLoad) {
+        (vec![], ListLoad::Failed { why: "This board can't browse channels.".into(), offline: false })
     }
     /// the Inbox: threads with something new for you
     fn inbox(&self) -> Vec<Thread>;
@@ -2135,7 +2131,7 @@ pub struct FixtureBoard {
     groups: Vec<Group>,
     projects: Vec<Project>,
     members: Vec<Member>,
-    threads: Vec<(String, Thread)>, // (its group's id, "" for a DM or one in no group; the channel)
+    channels: Vec<Channel>,
     posts: Vec<(String, std::sync::Arc<Vec<Post>>)>,
     tasks: Vec<Task>,
     epics: Vec<Epic>,
@@ -2377,7 +2373,7 @@ impl FixtureBoard {
             FixtureMode::Full => {}
             FixtureMode::Empty => {
                 self.pins = Some(vec![]);
-                self.threads.clear();
+                self.channels.clear();
                 for g in &mut self.groups {
                     g.channels.clear();
                 }
@@ -2390,7 +2386,7 @@ impl FixtureBoard {
             FixtureMode::Loading => {
                 self.pins = None;
                 // the channels not sent yet
-                self.threads.clear();
+                self.channels.clear();
                 self.groups.clear();
                 self.today_unread = true;
                 // what a live board says meanwhile (ListLoad): Today, the projects and your channels still coming
@@ -2466,7 +2462,8 @@ impl FixtureBoard {
         .map(|(id, kind, handle, name, online)| from(json!({"id": id, "kind": kind, "handle": handle, "name": name, "online": online})))
         .collect();
 
-        let mut threads: Vec<(String, Thread)> = vec![];
+        let mut channels: Vec<Channel> = vec![];
+        let mut grouped: Vec<(String, String)> = vec![];
         let mut posts: Vec<(String, std::sync::Arc<Vec<Post>>)> = vec![];
         let mut add = |channel: &str, id: &str, title: &str, started_by: &str, unread: i32, mentions: i32, list: Vec<Post>| {
             let last = list.last().and_then(|p| p.created_at.as_option().map(|t| t.seconds)).unwrap_or(0);
@@ -2486,7 +2483,8 @@ impl FixtureBoard {
                     c["group"] = json!({"id": g});
                 }
             }
-            threads.push((if channel == "dm" { String::new() } else { channel.to_string() }, from(c)));
+            channels.push(from(c));
+            grouped.push((channel.to_string(), id.to_string()));
             posts.push((id.to_string(), std::sync::Arc::new(list)));
         };
         add("grp_2", "ch_28818", "Planning", "james", 2, 1, posts_of(PLANNING));
@@ -2513,7 +2511,7 @@ impl FixtureBoard {
         add("dm", "ch_36001", "airlane", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
         let (files, more) = files::Fixture::new();
         for (thread, list) in more {
-            if let Some((_, t)) = threads.iter_mut().find(|(_, t)| t.id == thread) {
+            if let Some(t) = channels.iter_mut().find(|t| t.id == thread) {
                 t.post_count += list.len() as i32;
             }
             if let Some((_, ps)) = posts.iter_mut().find(|(t, _)| *t == thread) {
@@ -2522,12 +2520,16 @@ impl FixtureBoard {
         }
         let groups: Vec<Group> = [("grp_2", "pm-velocity"), ("grp_3", "pm-pointman"), ("grp_1", "general"), ("grp_5", "random")]
             .iter()
-            .map(|(id, name)| from(json!({"id": id, "name": name,
-                "channels": threads.iter().filter(|(g, _)| g == id).map(|(_, t)| json!({"id": t.id})).collect::<Vec<_>>()})))
+            .map(|(id, name)| Group {
+                id: id.to_string(),
+                name: name.to_string(),
+                channels: grouped.iter().filter(|(g, _)| g == id).map(|(_, c)| c.clone()).collect(),
+                folded: false,
+            })
             .collect();
         let context = vec![("ch_28818".to_string(), response_of(PLANNING)), ("ch_17421".to_string(), response_of(UPDATES)),
             ("ch_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
+        FixtureBoard { channels, groups, projects, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2713,7 +2715,7 @@ impl FixtureBoard {
         let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
         let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
         // where it is, as a card says it: #its-channel, or DM
-        let channel = self.threads.iter().find(|(_, t)| t.id == thread).map(|(_, t)| t);
+        let channel = self.channels.iter().find(|t| t.id == thread).map(|t| t);
         let context = match channel {
             Some(c) if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "DM".to_string(),
             Some(c) => format!("#{}", c.name.clone().unwrap_or_default().to_lowercase()),
@@ -2775,7 +2777,7 @@ impl FixtureBoard {
 
     /// Someone's post coming in at the end of its thread, as the stream would bring it.
     pub fn arrive(&mut self, post: Post) {
-        let thread = post.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+        let thread = post.channel.as_option().map(|t| t.id.clone()).unwrap_or_default();
         // a side thread's reply goes there, and in the main stream only when it's sent also in the thread
         if let Some(root) = post.in_thread.as_option().map(|r| r.id.clone()) {
             let also = post.also_in_channel;
@@ -2804,7 +2806,7 @@ impl FixtureBoard {
     pub fn add_side(&mut self, thread: &str, root: &str, n: usize, who: &str, words: impl Fn(usize) -> String) {
         for i in 0..n {
             self.next_post += 1;
-            let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+            let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": thread},
                 "author": {"id": format!("mem_{who}"), "name": who}, "createdAt": format!("2026-11-07T08:{:02}:00Z", i.min(59)),
                 "inThread": {"id": root}, "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": words(i)}}]}));
             self.side_reply(thread, root, post);
@@ -2824,7 +2826,7 @@ impl FixtureBoard {
     /// Needs you's threads from now on: as they are, kept apart from the counts that reading zeroes (VEL-160).
     pub(crate) fn needs_kept(&mut self) -> &mut Vec<String> {
         if self.needs.is_none() {
-            self.needs = Some(self.threads.iter().filter(|(_, t)| t.mentions > 0).map(|(_, t)| t.id.clone()).collect());
+            self.needs = Some(self.channels.iter().filter(|t| t.mentions > 0).map(|t| t.id.clone()).collect());
         }
         self.needs.get_or_insert_default()
     }
@@ -2834,7 +2836,7 @@ impl FixtureBoard {
     pub fn add_ask(&mut self, thread: &str, who: &str, words: &str, options: &[&str]) -> String {
         self.next_post += 1;
         let id = format!("post_{}", self.next_post);
-        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+        let post: Post = from(json!({"id": id, "channel": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
             "createdAt": "2026-11-16T08:40:00Z", "blocks": [
                 {"id": format!("block_{}", self.next_post), "text": {"markdown": words}},
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
@@ -2848,7 +2850,7 @@ impl FixtureBoard {
     pub fn add_form(&mut self, thread: &str, who: &str, name: &str, title: &str, why: &str, fields: Value) -> String {
         self.next_post += 1;
         let id = format!("post_{}", self.next_post);
-        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+        let post: Post = from(json!({"id": id, "channel": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
             "createdAt": "2026-11-25T01:40:00Z", "blocks": [
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
                     "decides": [{"id": "mem_2", "name": "james"}], "secret": {"name": name, "title": title, "why": why, "fields": fields}}}]}));
@@ -2862,7 +2864,7 @@ impl FixtureBoard {
         self.next_post += 1;
         let id = format!("post_{}", self.next_post);
         let opts: Vec<Value> = options.iter().enumerate().map(|(i, o)| json!({"key": (i + 1).to_string(), "label": o})).collect();
-        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+        let post: Post = from(json!({"id": id, "channel": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
             "createdAt": "2026-11-18T06:45:03Z", "blocks": [
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
                     "question": {"text": text, "options": opts, "id": format!("q_{}", self.next_post), "kind": "KIND_PERMISSION",
@@ -2876,7 +2878,7 @@ impl FixtureBoard {
     pub fn add_side_permission(&mut self, thread: &str, root: &str, who: &str, rule: &str) -> String {
         self.next_post += 1;
         let id = format!("post_{}", self.next_post);
-        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+        let post: Post = from(json!({"id": id, "channel": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
             "createdAt": "2026-11-24T01:30:00Z", "inThread": {"id": root}, "blocks": [
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
                     "permission": {"id": format!("perm_{}", self.next_post), "rule": rule, "list": "permissions.allow",
@@ -2891,7 +2893,7 @@ impl FixtureBoard {
     pub fn add_side_ask(&mut self, thread: &str, root: &str, who: &str, words: &str, options: &[&str]) -> String {
         self.next_post += 1;
         let id = format!("post_{}", self.next_post);
-        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+        let post: Post = from(json!({"id": id, "channel": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
             "createdAt": "2026-11-16T08:40:00Z", "inThread": {"id": root}, "blocks": [
                 {"id": format!("block_{}", self.next_post), "text": {"markdown": words}},
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
@@ -2909,7 +2911,7 @@ impl FixtureBoard {
 
     /// The threads held back by `threads_later` come into their channels' lists, as a live board's ListThreads answers.
     pub fn threads_come(&mut self) {
-        self.threads_later.clear();
+        self.channels_later.clear();
         self.changes += 1;
     }
 
@@ -2939,13 +2941,13 @@ impl FixtureBoard {
                                 "blocks": [{"id": format!("block_{id}"), "text": {"markdown": format!("Post {id} of the long thread.")}}]}))
                 })
                 .collect();
-            self.threads.push(("grp_3".into(), from(json!({
+            self.channels.push(from(json!({
                 "id": format!("ch_{thread}"), "kind": "KIND_CHANNEL", "name": title, "createdBy": {"id": "mem_2", "name": "james"},
                 "createdAt": iso(at(thread)), "postCount": n, "joined": true, "group": {"id": "grp_3"},
                 "lastPostAt": iso(at(thread + n - 1)),
-            }))));
+            })));
             if let Some(g) = self.groups.iter_mut().find(|g| g.id == "grp_3") {
-                g.channels.push(pb::ChannelRef { id: format!("ch_{thread}"), ..Default::default() });
+                g.channels.push(format!("ch_{thread}"));
             }
             self.posts.push((format!("ch_{thread}"), std::sync::Arc::new(list)));
         }
@@ -3076,7 +3078,7 @@ fn synth_trace(row: &pb::traces_view::Row) -> pb::WaterfallView {
     let totals = row.totals.as_option().map(|t| json!({"ms": end_all, "costUsd": t.cost_usd, "tokens": t.tokens,
         "tokensCached": t.tokens_cached, "llmCalls": t.llm_calls, "toolCalls": t.tool_calls, "errors": t.errors}));
     from(json!({"title": row.title, "state": "STATE_DONE", "started": iso(start), "totals": totals,
-        "thread": {"id": row.thread.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
+        "thread": {"id": row.channel.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
 }
 
 fn synth(author: &str, texts: &[&str]) -> Vec<Post> {
@@ -3115,17 +3117,17 @@ impl Board for FixtureBoard {
 
     fn channels(&self) -> Vec<Channel> {
         let mut out: Vec<Channel> =
-            self.threads.iter().filter(|(_, t)| t.joined && !self.threads_later.contains(&t.id) && !thread_writes::archived(t)).map(|(_, t)| t.clone()).collect();
+            self.channels.iter().filter(|t| t.joined && !self.channels_later.contains(&t.id) && !thread_writes::archived(t)).map(|t| t.clone()).collect();
         out.sort_by_key(|c| std::cmp::Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
         out
     }
 
     fn channels_load(&self) -> ListLoad {
-        if self.threads_later.is_empty() { self.load("channels") } else { ListLoad::Loading }
+        if self.channels_later.is_empty() { self.load("channels") } else { ListLoad::Loading }
     }
 
     fn channel(&self, id: &str) -> Option<Channel> {
-        self.threads.iter().map(|(_, t)| t).find(|t| t.id == id).cloned()
+        self.channels.iter().find(|t| t.id == id).cloned()
     }
 
     fn members(&self) -> Vec<Member> {
@@ -3137,11 +3139,11 @@ impl Board for FixtureBoard {
     }
 
     fn inbox(&self) -> Vec<Thread> {
-        self.threads.iter().filter(|(_, t)| t.unread > 0).map(|(_, t)| t.clone()).collect()
+        self.channels.iter().filter(|t| t.unread > 0).map(|t| t.clone()).collect()
     }
 
     fn needs_you(&self) -> Vec<Thread> {
-        self.threads.iter().filter(|(_, t)| self.waiting(t)).map(|(_, t)| t.clone()).collect()
+        self.channels.iter().filter(|t| self.waiting(t)).map(|t| t.clone()).collect()
     }
 
     fn tasks(&self, project: &str) -> Vec<Task> {
@@ -3411,9 +3413,6 @@ impl Board for FixtureBoard {
         self.posts_coming.iter().any(|t| t == thread)
     }
 
-    fn load_first(&self, channels: &[String]) {
-        *self.in_view.borrow_mut() = channels.to_vec();
-    }
 
     /// The thread's newest post once it has a reply (core's `last_post`: none until there's one), its author by the
     /// fixture's members, by id then handle (a post's `author.name` is its handle), then the thread's `linked` ones,
@@ -3639,7 +3638,7 @@ impl Board for FixtureBoard {
             }
         }
         self.changes += 1;
-        if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
+        if let Some(t) = self.channels.iter_mut().find(|t| t.id == thread) {
             // posting puts you in it; a reply in a thread alone isn't one of its own posts
             t.joined = true;
             if out.in_thread.is_none() || out.also_in_channel {
@@ -3893,7 +3892,7 @@ impl Board for FixtureBoard {
         !self.never_loads
     }
 
-    fn post_thread(&self, post: &str) -> Option<String> {
+    fn post_channel(&self, post: &str) -> Option<String> {
         self.posts
             .iter()
             .find(|(_, ps)| ps.iter().any(|p| p.id == post))
@@ -3925,7 +3924,7 @@ impl Board for FixtureBoard {
         if thread == trace_pages::THREAD {
             return Some(trace_pages::page(self.made, 0));
         }
-        let row = self.traces(7).items.into_iter().find(|r| r.thread.as_option().is_some_and(|t| t.id == thread))?;
+        let row = self.traces(7).items.into_iter().find(|r| r.channel.as_option().is_some_and(|t| t.id == thread))?;
         Some(synth_trace(&row))
     }
 
@@ -4050,7 +4049,7 @@ impl Board for FixtureBoard {
     fn read(&mut self, thread: &str) {
         // VEL-160: what's waiting on you stays, as core keeps it: reading a thread zeroes its counts only
         self.needs_kept();
-        if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
+        if let Some(t) = self.channels.iter_mut().find(|t| t.id == thread) {
             t.unread = 0;
             t.mentions = 0;
         }
@@ -4239,10 +4238,37 @@ impl Board for FixtureBoard {
         self.write_archive(channel, false)
     }
     fn read_channel(&mut self, channel: &str) -> Result<(), String> {
-        self.read(channel);
-        Ok(())
+        self.needs_kept();
+        self.fixture_read_channel(channel)
     }
     // vel29-term2 (MB-827; sidebar_groups.rs): your groups, joining and leaving, Browse
+    fn create_group(&mut self, name: &str, channel: Option<&str>) -> Result<(), String> {
+        self.fixture_create_group(name, channel)
+    }
+    fn rename_group(&mut self, group: &str, name: &str) -> Result<(), String> {
+        self.fixture_rename_group(group, name)
+    }
+    fn fold_group(&mut self, group: &str, folded: bool) -> Result<(), String> {
+        self.fixture_fold_group(group, folded)
+    }
+    fn delete_group(&mut self, group: &str) -> Result<(), String> {
+        self.fixture_delete_group(group)
+    }
+    fn move_group(&mut self, group: &str, after: Option<&str>) -> Result<(), String> {
+        self.fixture_move_group(group, after)
+    }
+    fn move_channel(&mut self, channel: &str, spot: &Spot) -> Result<(), String> {
+        self.fixture_move_channel(channel, spot)
+    }
+    fn join_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_join_channel(channel)
+    }
+    fn leave_channel(&mut self, channel: &str) -> Result<(), String> {
+        self.fixture_leave_channel(channel)
+    }
+    fn browse(&self, query: &str) -> (Vec<Channel>, ListLoad) {
+        (self.fixture_browse(query), ListLoad::Loaded)
+    }
     fn archive_project(&mut self, key: &str, archive: bool) -> Result<(), String> {
         self.write_archive_project(key, archive)
     }
@@ -4267,7 +4293,7 @@ impl Board for FixtureBoard {
         // VEL-160: a decision answered leaves its row too
         self.notify_needs()
             .into_iter()
-            .filter(|i| self.needs_shown(&i.post) && self.threads.iter().any(|(_, t)| t.id == i.thread && self.waiting(t)))
+            .filter(|i| self.needs_shown(&i.post) && self.channels.iter().any(|t| t.id == i.thread && self.waiting(t)))
             .collect()
     }
 
@@ -4878,7 +4904,7 @@ mod tests {
         let b = FixtureBoard::new();
         let a = b.activity("ch_28818");
         assert!(a.iter().any(|a| !a.reactions.is_empty()), "reactions");
-        assert!(a.iter().any(|a| a.side.as_option().is_some()), "side threads");
+        assert!(a.iter().any(|a| a.thread.as_option().is_some()), "side threads");
         assert!(!b.linked("ch_28818").members.is_empty());
         assert!(b.activity("ch_30001").is_empty());
         assert_eq!(b.posts("ch_30003").len(), 11, "every block");
@@ -5217,8 +5243,8 @@ mod tests {
         let b = FixtureBoard::new();
         assert_eq!(b.links_open(), LinksOpen::Pane);
         let first = b.posts("ch_28818")[0].id.clone();
-        assert_eq!(b.post_thread(&first).as_deref(), Some("ch_28818"));
-        assert_eq!(b.post_thread("post_1"), None, "not on this board");
+        assert_eq!(b.post_channel(&first).as_deref(), Some("ch_28818"));
+        assert_eq!(b.post_channel("post_1"), None, "not on this board");
         let set = fixture_with(|f| f.links_open = LinksOpen::Browser);
         assert_eq!(set.borrow().links_open(), LinksOpen::Browser);
     }
@@ -5380,7 +5406,7 @@ mod tests {
         assert_eq!(&words[1..], ["reply 0", "reply 1", "reply 2", "mine"], "then its replies, oldest first");
         assert_eq!(b.posts("ch_30001").len(), main, "none in the main stream");
         assert!(!b.posts("ch_30001").iter().any(|p| p.id == mine.id));
-        let count = b.activity("ch_30001").iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.side.as_option().map(|s| s.count));
+        let count = b.activity("ch_30001").iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.thread.as_option().map(|s| s.count));
         assert_eq!(count, Some(4), "its activity counts the replies");
         let mut also: Post = from(json!({"id": "post_also", "channel": {"id": "ch_30001"}, "author": {"id": "mem_2", "name": "james"},
             "createdAt": "2026-11-07T10:00:00Z", "inThread": {"id": root}, "alsoInChannel": true, "blocks": []}));

@@ -186,15 +186,15 @@ impl FixtureBoard {
         let now = iso(unix_now());
         let me = self.me();
         let post_of = |thread: &str| -> Post {
-            from(json!({"id": format!("post_{n}"), "thread": {"id": thread}, "author": {"id": "mem_2", "name": me},
+            from(json!({"id": format!("post_{n}"), "channel": {"id": thread}, "author": {"id": "mem_2", "name": me},
                         "createdAt": now, "blocks": blocks}))
         };
         let (act, shared) = match to {
             ShareTo::Thread(thread) => {
-                let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) else {
+                let Some(t) = self.channels.iter_mut().find(|t| t.id == thread) else {
                     return Err("That thread isn't on this board".into());
                 };
-                t.replies += 1;
+                t.post_count += 1;
                 let post = post_of(&thread);
                 match self.posts.iter_mut().find(|(t, _)| *t == thread) {
                     Some((_, list)) => std::sync::Arc::make_mut(list).push(post),
@@ -216,7 +216,7 @@ impl FixtureBoard {
                 let thread: Thread = from(json!({"id": id, "channel": {"id": channel}, "title": title,
                     "startedBy": {"id": "mem_2", "name": me}, "createdAt": now, "replies": 0,
                     "preview": if preview.is_empty() { None } else { Some(preview) }, "lastPostAt": now}));
-                self.threads.insert(0, (channel.clone(), thread));
+                self.channels.insert(0, (channel.clone(), thread));
                 self.posts.push((id.clone(), std::sync::Arc::new(vec![post_of(&id)])));
                 (
                     format!("CreateThread {channel} {file}"),
@@ -251,14 +251,14 @@ impl FixtureBoard {
         match s.made_in {
             Some(channel) if list.is_empty() => {
                 self.posts.remove(at);
-                self.threads.retain(|(_, t)| t.id != s.thread);
+                self.channels.retain(|t| t.id != s.thread);
                 if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
                     c.thread_count = (c.thread_count - 1).max(0);
                 }
             }
             _ => {
-                if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == s.thread) {
-                    t.replies = (t.replies - 1).max(0);
+                if let Some(t) = self.channels.iter_mut().find(|t| t.id == s.thread) {
+                    t.post_count = (t.post_count - 1).max(0);
                 }
             }
         }
@@ -355,7 +355,7 @@ mod tests {
     fn a_share_to_a_thread_shows_there_at_once_with_the_words_and_the_file() {
         let mut b = FixtureBoard::new();
         let before = b.posts("ch_28818").len();
-        let replies = b.threads.iter().find(|(_, t)| t.id == "ch_28818").unwrap().1.replies;
+        let replies = b.channels.iter().find(|t| t.id == "ch_28818").unwrap().post_count;
         b.share_file("file_9001", Some("ver_9101"), ShareTo::Thread("ch_28818".into()), "  The first cut  ").unwrap();
         let posts = b.posts("ch_28818");
         assert_eq!(posts.len(), before + 1, "at the thread's end at once");
@@ -364,7 +364,7 @@ mod tests {
         assert!(shows(p, "file_9001"));
         let Some(F::Files(f)) = &p.blocks[1].family else { panic!("the file after the words") };
         assert_eq!(f.files[0].version.as_option().map(|v| v.id.as_str()), Some("ver_9101"), "at the version open");
-        assert_eq!(b.threads.iter().find(|(_, t)| t.id == "ch_28818").unwrap().1.replies, replies + 1);
+        assert_eq!(b.channels.iter().find(|t| t.id == "ch_28818").unwrap().post_count, replies + 1);
         assert!(ids(&b, "ch_28818").contains(&"file_9001".to_string()), "in the thread's files");
         assert_eq!(b.acts(), ["CreatePost ch_28818 file_9001"]);
         assert!(b.take_refused().is_empty());

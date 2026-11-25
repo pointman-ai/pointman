@@ -396,7 +396,7 @@ impl FixtureBoard {
             ids.push(id);
         }
         self.next_post += 1;
-        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": thread},
             "author": {"id": "mem_30", "name": "vel29-files"}, "createdAt": "2026-11-08T00:00:00Z",
             "blocks": [{"id": format!("block_{}", self.next_post), "files": {"files": attached}}]}));
         match self.posts.iter_mut().find(|(t, _)| t == thread) {
@@ -429,7 +429,7 @@ impl FixtureBoard {
                 }
             }
         }
-        let mut r = ListThreadFilesResponse { thread_files: out, ..Default::default() };
+        let mut r = ListThreadFilesResponse { channel_files: out, ..Default::default() };
         r.linked = Linked { files: linked, ..Default::default() }.into();
         r
     }
@@ -437,10 +437,10 @@ impl FixtureBoard {
     pub(crate) fn fixture_file_posts(&self, file: &str) -> Vec<FilePost> {
         let mut out: Vec<(i64, FilePost)> = vec![];
         for (thread, ps) in &self.posts {
-            let Some((ch, t)) = self.threads.iter().find(|(_, t)| &t.id == thread) else { continue };
+            let Some(t) = self.channels.iter().find(|t| &t.id == thread) else { continue };
             for p in ps.iter().filter(|p| attached(p).any(|(f, _)| f == file)) {
                 let at = p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
-                let mut fp: FilePost = from(json!({"thread": {"id": t.id, "title": t.title, "channel": {"id": ch}}}));
+                let mut fp: FilePost = from(json!({"channel": {"id": t.id, "kind": t.kind.to_i32(), "name": t.name}}));
                 fp.post = p.clone().into();
                 out.push((at, fp));
             }
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(ps.len(), 3);
         assert_eq!(ps[0].post.as_option().unwrap().id, "post_70008", "newest first");
         assert_eq!(ps[1].post.as_option().unwrap().id, "post_50402");
-        assert_eq!(ps[1].thread.as_option().unwrap().title, "Spike results");
+        assert_eq!(ps[1].channel.as_option().unwrap().title, "Spike results");
         let root = b.folder("").unwrap();
         assert_eq!(root.root.as_deref(), Some("/Users/james/Pointman"));
         assert!(root.entries[0].dir);

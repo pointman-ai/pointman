@@ -208,32 +208,21 @@ pub fn words_of(p: &Post) -> String {
 /// `post` as an item: names from `linked` (core's, beside the list), else from `thread` (the board's own copy of its
 /// thread) and `channels`; its author by their id, else by their handle.
 pub fn item(post: &Post, why: Why, unread: bool, alert: bool, linked: &pb::Linked, thread: Option<&Thread>, channels: &[Channel]) -> Item {
-    // a post that doesn't say its thread: the board's, else a thread's first post's own id is its thread's number
+    // a post that doesn't say its channel: the board's
     let thread_id = post
-        .thread
+        .channel
         .as_option()
         .map(|t| t.id.clone())
         .filter(|t| !t.is_empty())
         .or_else(|| thread.map(|t| t.id.clone()))
-        .unwrap_or_else(|| post.id.replace("post_", "ch_"));
-    let summary = linked.threads.iter().find(|t| t.id == thread_id);
-    let thread_title = summary
-        .map(|t| t.title.clone())
-        .filter(|t| !t.is_empty())
-        .or_else(|| thread.map(|t| t.title.clone()))
         .unwrap_or_default();
-    let channel = summary
-        .and_then(|t| t.channel.as_option().map(|c| c.id.clone()))
-        .or_else(|| thread.and_then(|t| t.channel.as_option().map(|c| c.id.clone())))
-        .unwrap_or_default();
-    let (channel_name, dm) = match (linked.channels.iter().find(|c| c.id == channel), channels.iter().find(|c| c.id == channel)) {
-        (_, Some(c)) => (if crate::is_dm(c) { String::new() } else { crate::title(c) }, crate::is_dm(c)),
-        (Some(c), None) => {
-            let dm = c.kind.to_i32() == 2;
-            (if dm { String::new() } else { c.name.clone().unwrap_or_default() }, dm)
-        }
-        (None, None) => (String::new(), false),
-    };
+    // the channel's name and whether it's a DM: the board's own, else core's beside the list
+    let mine = thread.or_else(|| channels.iter().find(|c| c.id == thread_id));
+    let summary = linked.channels.iter().find(|c| c.id == thread_id);
+    let dm = mine.map(crate::is_dm).or_else(|| summary.map(|c| c.kind.to_i32() == 2)).unwrap_or(false);
+    let thread_title = mine.map(crate::title).or_else(|| summary.and_then(|c| c.name.clone())).unwrap_or_default();
+    let channel = thread_id.clone();
+    let channel_name = if dm { String::new() } else { thread_title.clone() };
     let by = post.author.as_option();
     let who = by.and_then(|by| {
         linked.members.iter().find(|m| !by.id.is_empty() && m.id == by.id).or_else(|| linked.members.iter().find(|m| !by.name.is_empty() && m.handle == by.name))
@@ -381,7 +370,7 @@ impl Record {
             at: r.updated_at.as_option().map(|t| t.seconds).unwrap_or(0),
             agent_handle: agent_handle.filter(|h| !h.is_empty()),
             node: r.node.as_option().map(|n| n.name.clone()).filter(|n| !n.is_empty()),
-            thread: r.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
+            thread: r.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()),
             post: r.post.as_option().map(|p| p.id.clone()).filter(|p| !p.is_empty()),
             button,
         }
@@ -785,7 +774,7 @@ impl crate::FixtureBoard {
 
     /// `thread`'s first or last post in its main stream, as an item
     fn notify_item(&self, thread: &str, why: Why, first: bool) -> Option<Item> {
-        let t = self.threads.iter().find(|(_, t)| t.id == thread).map(|(_, t)| t)?;
+        let t = self.channels.iter().find(|t| t.id == thread)?;
         let posts = crate::Board::posts_shared(self, thread);
         let main = posts.iter().filter(|p| p.in_thread.as_option().is_none());
         let at = |p: &&Post| p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);

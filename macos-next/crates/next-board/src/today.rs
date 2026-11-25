@@ -307,9 +307,9 @@ impl TodayFixture {
                     .filter_map(|t| {
                         let CardPost { id: post, author, text, context, at } = last_post(&t.id)?;
                         let num = |s: &str| s.rsplit('_').next().unwrap_or(s).to_string();
-                        let mut item = json!({"id": post, "title": t.title, "subtitle": text, "who": {"name": author},
+                        let mut item = json!({"id": post, "title": crate::title(t), "subtitle": text, "who": {"name": author},
                             "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision", "context": context,
-                            "link": format!("messageboard://thread/{}?post={}", num(&t.id), num(&post)),
+                            "link": format!("pointman://channel/{}?post={}", num(&t.id), num(&post)),
                             "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]});
                         if let Some(at) = at {
                             item["at"] = json!(at);
@@ -473,7 +473,7 @@ impl TodayFixture {
             let (d, todos) = PAST.iter().find(|(d, _)| ymd(d.0, d.1, d.2) == day)?;
             let at = format!("{:04}-{:02}-{:02}T17:00:00Z", d.0, d.1, d.2);
             let open = todos.iter().enumerate().filter(|(_, t)| !t.1).map(|(n, t)| todo(&format!("todo_9{n}"), t.0, None)).collect();
-            let done = todos.iter().enumerate().filter(|(_, t)| t.1).map(|(n, t)| todo(&format!("todo_9{n}"), t.0, Some(&at))).collect();
+            let done = todos.iter().enumerate().filter(|t| t.1).map(|(n, t)| todo(&format!("todo_9{n}"), t.0, Some(&at))).collect();
             (*d, open, done)
         };
         Some(from(json!({"day": date(d), "open": open, "done": done})))

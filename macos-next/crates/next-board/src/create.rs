@@ -62,13 +62,13 @@ impl FixtureBoard {
         let text = text.trim();
         self.next_post += 1;
         let blocks = if text.is_empty() { json!([]) } else { json!([{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]) };
-        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": id},
+        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "channel": {"id": id},
             "author": {"id": "mem_2", "name": me}, "createdAt": now, "blocks": blocks}));
         let preview: String = text.chars().take(90).collect();
         let thread: Thread = from(json!({"id": id, "channel": {"id": channel}, "title": title,
             "startedBy": {"id": "mem_2", "name": me}, "createdAt": now, "replies": 0,
             "preview": if preview.is_empty() { None } else { Some(preview) }, "lastPostAt": now}));
-        self.threads.insert(0, (channel.to_string(), thread.clone()));
+        self.channels.insert(0, (channel.to_string(), thread.clone()));
         self.posts.push((id, std::sync::Arc::new(vec![post])));
         if let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) {
             c.thread_count += 1;

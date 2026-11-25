@@ -58,12 +58,11 @@ impl FixtureBoard {
         // where they post most: the channels of the threads their posts are in, most first
         let mut by: Vec<(String, String, i32)> = vec![];
         for p in posts.iter().take(FIXTURE_PAGE) {
-            let thread = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
-            let Some((c, _)) = self.threads.iter().find(|(_, t)| t.id == thread) else { continue };
-            let name = self.channels.iter().find(|x| x.id == *c).and_then(|x| x.name.clone()).unwrap_or_default();
-            match by.iter_mut().find(|(id, _, _)| id == c) {
+            let thread = p.channel.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            let Some(c) = self.channels.iter().find(|t| t.id == thread) else { continue };
+            match by.iter_mut().find(|(id, _, _)| *id == c.id) {
                 Some(e) => e.2 += 1,
-                None => by.push((c.clone(), name, 1)),
+                None => by.push((c.id.clone(), crate::title(c), 1)),
             }
         }
         by.sort_by_key(|e| std::cmp::Reverse(e.2));
@@ -202,9 +201,9 @@ mod tests {
 
     /// A post by `handle` in the first thread, `n` seconds old: enough of them for more than a page.
     fn add_posts(b: &mut FixtureBoard, handle: &str, n: usize) {
-        let thread = b.threads[0].1.id.clone();
+        let thread = b.channels[0].id.clone();
         let posts: Vec<Post> = (0..n)
-            .map(|i| from(json!({"id": format!("post_old{i}"), "thread": {"id": thread}, "author": {"id": "mem_x", "name": handle},
+            .map(|i| from(json!({"id": format!("post_old{i}"), "channel": {"id": thread}, "author": {"id": "mem_x", "name": handle},
                                  "createdAt": format!("2026-01-01T00:{:02}:{:02}Z", i / 60, i % 60),
                                  "blocks": [{"text": {"markdown": format!("Old post {i}")}}]})))
             .collect();
