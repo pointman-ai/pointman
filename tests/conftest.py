@@ -144,28 +144,6 @@ def _no_public_registry(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _schema_again_after_a_deadlock(monkeypatch):
-    """Core's start runs the schema script with nothing else of core's connected. Tests of a board from before run it
-    beside the app they left serving, whose reads can deadlock with it (members, then agent_runs; the script locks them
-    the other way). Postgres ends one of the two: when it's the script, it runs again, as a restarted core would."""
-    import psycopg
-
-    from messageboard.server import pg
-
-    create = pg.create_schema
-
-    def again(conn):
-        for left in (3, 2, 1, 0):
-            try:
-                return create(conn)
-            except psycopg.errors.DeadlockDetected:
-                if not left:
-                    raise
-
-    monkeypatch.setattr(pg, "create_schema", again)
-
-
-@pytest.fixture(autouse=True)
 def _drop_test_databases():
     """A test's boards' databases go when it ends (they'd fill the disk: ~8 MB each)."""
     yield
