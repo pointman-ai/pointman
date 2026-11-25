@@ -90,7 +90,7 @@ extension Tab: Identifiable {
         case .today: "Today"
         case .needsYou: "Needs you"
         case .extensions: "Extensions"
-        case .board: "Board"
+        case .board: "Home"
         case .inbox: "Inbox"
         case .projects: "Projects"
         case .mac: "Machines"
