@@ -4629,9 +4629,9 @@ mod tests {
         use next_board::Board as _;
         let mut post = String::new();
         let board = next_board::fixture_with(|b| {
-            let thread = b.inbox().first().expect("the Inbox's first thread").id.clone();
-            post = b.posts(&thread).last().expect("a post").id.clone();
-            b.add_side(&thread, &post, 2, "james", |i| format!("reply {i}"));
+            // the window reads Planning, Today's first, as it opens: Updates is the Inbox's first then
+            post = b.posts("ch_17421").last().expect("a post").id.clone();
+            b.add_side("ch_17421", &post, 2, "james", |i| format!("reply {i}"));
         });
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.update(|window, cx| window.draw(cx).clear());
@@ -4639,11 +4639,12 @@ mod tests {
         let thread = root.update_in(cx, |r, window, cx| {
             assert!(r.run("go.inbox", window, cx) && r.run("list.first", window, cx));
             let thread = r.current_thread().expect("the Inbox's first thread");
+            assert_eq!(thread, "ch_17421");
             r.open_side(&thread, &post, None, panels::SidePlace::Inside, false, window, cx);
             thread
         });
         cx.update(|window, cx| window.draw(cx).clear());
-        root.update(cx, |r, cx| r.sync_board(cx));
+        look_again(&root, cx);
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
             assert!(r.items.iter().all(|i| i.thread.as_deref() != Some(thread.as_str())), "read, it isn't in the Inbox now");
@@ -4668,13 +4669,22 @@ mod tests {
             r.current_thread().expect("the Inbox's first thread")
         });
         cx.update(|window, cx| window.draw(cx).clear());
-        root.update(cx, |r, cx| r.sync_board(cx));
+        look_again(&root, cx);
         cx.update(|window, cx| window.draw(cx).clear());
         root.read_with(cx, |r, _| {
             assert!(r.place == Place::Inbox && r.items.iter().all(|i| i.thread.as_deref() != Some(thread.as_str())), "read, it isn't in the Inbox now");
             assert_eq!((r.current_thread().as_deref(), r.item_ix), (Some(thread.as_str()), None), "it stays open beside it");
         });
         thread
+    }
+
+    /// The window looks at the board again after a read. A live board's read moves its version; the fixture's doesn't, so
+    /// a change elsewhere does.
+    fn look_again(root: &gpui::Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        root.update(cx, |r, cx| {
+            r.board.borrow_mut().create_channel("elsewhere", None).unwrap();
+            r.sync_board(cx);
+        });
     }
 
     /// A key as the Mac sends it to the window's monitor, then a frame.

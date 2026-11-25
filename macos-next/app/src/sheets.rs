@@ -306,8 +306,8 @@ impl Root {
             Kind::Browse => vec![field(cx, "Name or topic", 1)],
             Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
             Kind::Rename => vec![field(cx, "Name", 1)],
-            // VEL-103: a credential's form puts its own fields in place of these as it opens (secret_form.rs)
-            Kind::Credential => vec![cx.new(|cx| TextInput::new(cx, "Value").plain().prompt(looks::prompt).masked()), field(cx, "@handles, e.g. @boardsmith", 1)],
+            // VEL-103: never shown: a credential's form puts its own fields in place of this as it opens (secret_form.rs)
+            Kind::Credential => vec![field(cx, "", 1)],
             // VEL-105 step 6: Swift's TextEditor has no placeholder; what's there now is put in as it opens
             Kind::Words => vec![field(cx, "", 8)],
             // VEL-105 step 6b: Machine, Folder, App, Model, Tools, Keep its session open and the three limits, filled as
