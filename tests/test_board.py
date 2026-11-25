@@ -1345,6 +1345,7 @@ def test_a_woken_runs_own_session_never_becomes_a_member(env):
     conn.execute("""INSERT INTO members (handle, name, kind, created_at, wake, session_id, parent_id)
                     VALUES ('board-scene-thread-5', 'board @scene thread 5', 'agent', 0, 1, 'R0', 1)""")
     conn.commit()
+    c.__exit__(None, None, None)   # core stops first (MB-986)
     _db.migrate(conn)
     row = conn.execute("SELECT wake, despawned_at FROM members WHERE handle = 'board-scene-thread-5'").fetchone()
     assert row[0] == 0 and row[1] is not None

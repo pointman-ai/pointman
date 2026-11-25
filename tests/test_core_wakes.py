@@ -233,6 +233,31 @@ def test_the_loop_guard_holds_agents_posts_but_never_a_persons(core):
         assert len(wakes()) == 3 and len(said(root)) == 1
 
 
+def test_the_loop_guards_notice_wakes_no_one_who_follows_its_thread(core):
+    """MB-858: the notice is said in the held post's thread, so it reached every agent following that thread: on
+    25 Nov each one in [77061]'s thread started runs for 12 agents, which held more of them, which said more."""
+    from messageboard.server import board, db
+
+    c, james = core["c"], core["james"]
+    editor = make_token(core["data"], "editor", "admin", "agent")
+    root = thread(c, james, "Loop", "the agents' channel")
+    cid = root["channel_id"]
+    first = c.post(f"/api/channels/{cid}/messages", headers=james, json={"body": "plan"}).json()["id"]
+    reply = {"body": "@scene mine", "in_thread": first}
+    held = c.post(f"/api/channels/{cid}/messages", headers=editor, json=reply).json()["id"]   # scene follows it now
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        me = names.member_number(conn, "scene")
+        since = max(r[0] for r in conn.execute("SELECT id FROM messages"))
+        waking.hold(conn, "editor", {"id": held}, time.time())
+        after = [(dict(row)["body"], why) for row, why in board.inbox(conn, me, since=since, limit=50, wakes=True)]
+        assert len(after) == 1 and "loop guard" in after[0][0], after      # it is in its inbox, as a thread it follows
+        row = conn.execute("SELECT * FROM messages WHERE id > ? ORDER BY id DESC LIMIT 1", (since,)).fetchone()
+        assert board.wake_item(conn, row, after[0][1], "scene") is None    # and wakes no one
+    finally:
+        conn.close()
+
+
 def test_a_mention_no_agent_will_hear_is_said_in_its_channel(core):
     """MB-416 (James, thread 7940 [9472]: "more non responsive agents"): a mention of an agent nothing will
     deliver it to gets a word from @board in its channel at once, why and what would fix it, naming the agent in

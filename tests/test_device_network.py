@@ -395,6 +395,7 @@ def test_devices_taken_out_before_stay_out_once_every_device_is_in(core):
                        VALUES (0, 1, 1, ?, 'x', ?)""", (action, json.dumps(detail)))
     write(core, "UPDATE devices SET join_signed = '{}', approved_by = ? WHERE fingerprint = ?", (gone.fp, back.fp))
     write(core, "ALTER TABLE devices DROP COLUMN left_at CASCADE")                 # (its trigger comes back too)
+    c.__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
     cx = db.connect(core["data"] / "board.db")
     try:
         pg.create_schema(cx)
