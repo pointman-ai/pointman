@@ -5,7 +5,7 @@ import SwiftUI
 // its channels; Channels, those in none; Direct messages, those in none. Groups are yours alone, kept by core
 // (ListGroups, MoveChannel, UpdateGroup…); AppModel has them and your channels, and core's events keep both current.
 // A change shows at once, over what AppModel has (`GroupChange`), and goes to core one at a time in the order made: two
-// quick drags land as you made them. One core doesn't take goes away again, with its words in the notice.
+// quick moves land as you made them. One core doesn't take goes away again, with its words in the notice.
 
 // MARK: - what the list shows
 
@@ -125,67 +125,6 @@ enum GroupChange: Hashable {
         case .delete(let id): try await api.deleteGroup(id)
         case .move(let channel, let to, let after): _ = try await api.moveChannel(channel, to: to, after: after)
         }
-    }
-}
-
-// MARK: - a drag
-
-/// What a row of the home list drags: a channel (its link, so dropped in a reply box it's one) or one of your groups.
-enum HomeDrag: Hashable {
-    case channel(Int), group(Int)
-
-    private static let groupPrefix = "pointman-group:"
-
-    var text: String {
-        switch self {
-        case .channel(let id): "pointman://channel/\(id)"
-        case .group(let id): "\(Self.groupPrefix)\(id)"
-        }
-    }
-
-    /// Nil for any other text dropped here.
-    init?(_ text: String) {
-        if text.hasPrefix(Self.groupPrefix) {
-            guard let id = Int(text.dropFirst(Self.groupPrefix.count)) else { return nil }
-            self = .group(id)
-        } else {
-            guard let url = URL(string: text), url.scheme == "pointman", url.host() == "channel", url.query() == nil,
-                  let id = Int(url.lastPathComponent) else { return nil }
-            self = .channel(id)
-        }
-    }
-
-    /// What dropping it among a part's rows does, at `index` of `shown` (0: before the first); nil for nothing.
-    /// A channel goes after the row above it; or in none, from Channels and Direct messages, which keep their own order.
-    /// A group goes after the one it's dropped in, and last below them all.
-    func dropped(on part: HomePart, at index: Int, of shown: [Int], groups: [ChannelGroup]) -> GroupChange? {
-        switch self {
-        case .channel(let id):
-            guard let to = part.group else { return out(id, of: groups) }
-            let above = shown.prefix(max(0, index)).last
-            return above == id ? nil : .move(id, to: to, after: above)     // dropped where it was
-        case .group(let id):
-            let after = part.group ?? groups.last?.id
-            return after == id ? nil : .place(id, after: after)
-        }
-    }
-
-    /// What dropping it on a part's header does: a channel goes first in it; a group above it (`above`) or below it.
-    func dropped(onHeader part: HomePart, above: Bool, groups: [ChannelGroup]) -> GroupChange? {
-        switch self {
-        case .channel(let id):
-            guard let to = part.group else { return out(id, of: groups) }
-            return .move(id, to: to, after: nil)
-        case .group(let id):
-            guard let at = groups.firstIndex(where: { $0.id == part.group }) else { return dropped(on: part, at: 0, of: [], groups: groups) }
-            let after = above ? groups.prefix(at).last?.id : groups[at].id
-            return after == id || groups[at].id == id ? nil : .place(id, after: after)
-        }
-    }
-
-    /// A channel out of its group; nil when it's in none.
-    private func out(_ channel: Int, of groups: [ChannelGroup]) -> GroupChange? {
-        groups.contains { $0.channels.contains(channel) } ? .move(channel, to: nil, after: nil) : nil
     }
 }
 
