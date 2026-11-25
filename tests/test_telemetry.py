@@ -59,20 +59,22 @@ def test_a_board_from_before_keeps_its_layout_under_the_tables_new_name(tmp_path
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "member", "human")
         c.put("/api/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "full"}]}, headers=james)
-        conn = db.connect(tmp_path / "board.db")
-        try:
-            before = ("telemetry_layout", "telemetry_layout_pkey", "telemetry_layout_id_check")
-            conn.execute(f"ALTER TABLE telemetry_layouts RENAME TO {before[0]}")      # the board as it was
-            conn.execute(f"ALTER TABLE {before[0]} RENAME CONSTRAINT telemetry_layouts_pkey TO {before[1]}")
-            conn.execute(f"ALTER TABLE {before[0]} RENAME CONSTRAINT telemetry_layouts_id_check TO {before[2]}")
-            pg.create_schema(conn)
-            pg.create_schema(conn)
-            assert conn.execute(f"SELECT to_regclass('{before[0]}')").fetchone()[0] is None
-            assert {r[0] for r in conn.execute("SELECT conname FROM pg_constraint WHERE conrelid = 'telemetry_layouts'"
-                                               "::regclass")} == {"telemetry_layouts_pkey", "telemetry_layouts_id_check"}
-            assert telemetry.layout(conn) == [{"panel": "cpu", "size": "full"}]
-        finally:
-            conn.close()
+    # core has stopped, as before any restart: its reads can deadlock with the script
+    conn = db.connect(tmp_path / "board.db")
+    try:
+        before = ("telemetry_layout", "telemetry_layout_pkey", "telemetry_layout_id_check")
+        conn.execute(f"ALTER TABLE telemetry_layouts RENAME TO {before[0]}")      # the board as it was
+        conn.execute(f"ALTER TABLE {before[0]} RENAME CONSTRAINT telemetry_layouts_pkey TO {before[1]}")
+        conn.execute(f"ALTER TABLE {before[0]} RENAME CONSTRAINT telemetry_layouts_id_check TO {before[2]}")
+        pg.create_schema(conn)
+        pg.create_schema(conn)
+        assert conn.execute(f"SELECT to_regclass('{before[0]}')").fetchone()[0] is None
+        assert {r[0] for r in conn.execute("SELECT conname FROM pg_constraint WHERE conrelid = 'telemetry_layouts'"
+                                           "::regclass")} == {"telemetry_layouts_pkey", "telemetry_layouts_id_check"}
+        assert telemetry.layout(conn) == [{"panel": "cpu", "size": "full"}]
+    finally:
+        conn.close()
+
 
 def test_each_machines_newest_sample_is_kept_for_otel(tmp_path, monkeypatch):
     """Thread 15619: record() keeps each machine's newest sample (by `t`), `disk` too, which the table
