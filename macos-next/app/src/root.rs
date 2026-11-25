@@ -2186,8 +2186,8 @@ impl Root {
                 r.open_row_in(i, window, cx);
                 cx.notify();
             }));
-        // a channel dragged onto a group, or onto a channel in it (after that one), goes there; onto the
-        // Channels heading, out of its group (sidebar_menu.rs)
+        // a channel dragged onto a group, or onto a channel in it (after that one), goes there; onto Channels or Direct
+        // messages, out of its group (sidebar_menu.rs)
         let drop = self.side_drop(i);
         let over = alpha(p.accent, Fill::CHIP);
         let base = match row {

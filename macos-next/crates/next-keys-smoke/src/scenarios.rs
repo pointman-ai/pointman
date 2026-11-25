@@ -1480,7 +1480,7 @@ fn g_sidebar_keys(cx: &mut TestAppContext) {
     let before = s.read(|r| r.rows.len());
     s.update(|r, _| r.cursor = board);
     s.press("f");
-    assert!(s.read(|r| r.rows.len()) < before, "f folds Channels");
+    assert!(s.read(|r| r.rows.len()) < before, "f folds Board");
     s.press("f");
     assert_eq!(s.read(|r| r.rows.len()), before, "f unfolds it");
     s.a_channel();
