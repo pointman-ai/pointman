@@ -319,10 +319,19 @@ fn cases() -> Vec<Case> {
             },
         },
         Case {
-            name: "an agent's ask for a secret",
+            name: "an agent's form",
             set: |root, cx| {
                 open_thread(root, cx, "thr_28818");
-                root.update(cx, |r, cx| r.want_secret_form("post_sweep", "OPENAI_API_KEY", "boardsmith", None, cx));
+                let field = |name: &str, plain| next_posts::secret_ask::FormField { name: name.into(), label: name.into(), plain, optional: false };
+                let form = next_posts::secret_ask::FormAsk {
+                    post: "post_sweep".into(),
+                    name: "browser.zoom".into(),
+                    title: "Zoom login".into(),
+                    by: "boardsmith".into(),
+                    fields: vec![field("EMAIL", true), field("PASSWORD", false)],
+                    ..Default::default()
+                };
+                root.update(cx, |r, cx| r.want_form(form, None, cx));
                 draw(cx);
                 draw(cx);
             },

@@ -168,6 +168,7 @@ pub struct FixtureAccount {
     pub pairings_made: u32,
     pub apps_out: Vec<String>,
     pub signed_out_here: bool,
+    pub sign_outs: u64,
     pub refuse: Option<String>,
     /// your picture as set here: Some(Some(url)) set, Some(None) taken off, None as the fixture has it
     pub avatar: Option<Option<String>>,

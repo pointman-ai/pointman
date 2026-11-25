@@ -4007,6 +4007,8 @@ impl Root {
                 What::Terminal(spec)
             }
             Panel::Kept(c) => return Some(c.clone()),
+            // VEL-181: never kept (what's typed in it stays in memory): the next launch's panel there asks what goes in it
+            Panel::Card(task_panels::Card::Form(_)) => return None,
             Panel::Card(c) => return Some(c.content(cx)),
         };
         let mut c = kept::content(&what)?;
@@ -4396,10 +4398,10 @@ impl Root {
                         let thread = thread.clone();
                         let _ = root.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
                     }
-                    // dd-files: a secret ask's Add it (secret_form.rs)
-                    next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                    // VEL-181: an agent's form (form_panel.rs)
+                    next_posts::ctx::PostEvent::Form(form) => {
                         let thread = thread.clone();
-                        let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
+                        let _ = root.update(cx, |r, cx| r.want_form(form, Some(thread), cx));
                     }
                     next_posts::ctx::PostEvent::Pressed => {
                         let _ = root.update(cx, |r, cx| {

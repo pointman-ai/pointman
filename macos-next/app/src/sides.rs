@@ -84,10 +84,10 @@ impl Root {
                     let thread = side_thread.clone();
                     let _ = me.update(cx, |r, cx| r.open_chart_window(Some(thread), &post, &block, cx));
                 }
-                // dd-files: a secret ask's Add it (secret_form.rs)
-                next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
+                // VEL-181: an agent's form (form_panel.rs)
+                next_posts::ctx::PostEvent::Form(form) => {
                     let thread = side_thread.clone();
-                    let _ = me.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, Some(thread), cx));
+                    let _ = me.update(cx, |r, cx| r.want_form(form, Some(thread), cx));
                 }
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));

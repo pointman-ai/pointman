@@ -974,7 +974,7 @@ impl SettingsView {
             self.leave_field(0, cx);
         }
         let value = self.mcp.value.read(cx).value().to_string();
-        let draft = SecretDraft { name: n.name.clone(), value, request: None, thread: None, access: handles(&n.access) };
+        let draft = SecretDraft { name: n.name.clone(), value, access: handles(&n.access), ..Default::default() };
         let r = self.board.borrow_mut().store_secret(draft);
         if r.is_ok() {
             self.mcp.storing = Some(n.name.clone());

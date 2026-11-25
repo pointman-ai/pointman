@@ -46,6 +46,8 @@ pub(crate) struct Approvals {
     /// Sign Out of this Mac: what forgets the kept token (None: the Keychain's item); and that it's been done
     pub forget_token: Option<TokenForget>,
     pub signed_out_here: bool,
+    /// VEL-181: how many times (`Board::sign_outs`)
+    pub sign_outs: u64,
     /// you as GetMe has you, read with your devices and after your picture changes (Settings › Account's card)
     pub profile: Option<pb::Member>,
     /// step 4: the last sign-in started, by its extension's id, and where it got to
@@ -527,7 +529,11 @@ pub(crate) fn sign_out_here(shared: &Shared, client: &Client, address: &str) -> 
         }
     }
     client.set_token("");
-    shared.state.lock().unwrap().approvals.signed_out_here = true;
+    {
+        let mut st = shared.state.lock().unwrap();
+        st.approvals.signed_out_here = true;
+        st.approvals.sign_outs += 1;
+    }
     shared.changed();
     Ok(())
 }
@@ -836,7 +842,9 @@ mod tests {
             Ok(())
         });
         assert!(!b.signed_out());
+        assert_eq!(b.sign_outs(), 0);
         b.sign_out_here().unwrap();
+        assert_eq!(b.sign_outs(), 1, "chosen: the window's forms go");
         assert_eq!(*forgot.lock().unwrap(), 1, "the token forgotten");
         assert!(b.signed_out(), "the app asks to sign in again");
     }

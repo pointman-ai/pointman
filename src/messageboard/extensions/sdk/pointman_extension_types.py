@@ -333,6 +333,25 @@ class CommandRef(Message):
     id: str = ""
 
 
+# ---------------------------------------------------------------- pointman/v1/secrets.proto
+
+
+@dataclass(kw_only=True)
+class SecretField(Message):
+    """One value an agent asks for by name (ask_secret's `fields`, MB-926): the card's form starts with it as a
+    row, and the item is sealed as one record, {"kind":"env","vars":{name: value},"plain":[shown names]}.
+    """
+
+    # The variable it's kept as in the record: URL, EMAIL, PASSWORD.
+    name: str = ""
+    # What the form calls it: Sign-in page; unset: its name.
+    title: str | None = None
+    # Shown as it's typed (a URL, an email); hidden otherwise.
+    plain: bool = False
+    # May be left empty, and an empty one isn't stored.
+    optional: bool = False
+
+
 # ---------------------------------------------------------------- pointman/v1/waterfall.proto
 
 
@@ -831,6 +850,10 @@ class Ask(Message):
 
         name: str = ""
         why: str = ""
+        # The values it asked for by name (MB-926): the form's first rows.
+        fields: list[SecretField] = _field(default_factory=list)
+        # What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.
+        title: str | None = None
 
     @dataclass(kw_only=True)
     class Question(Message):
@@ -2238,6 +2261,7 @@ SignInRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 PaneRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 ExtensionRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 CommandRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+SecretField._SPEC = (('name', 'name', 'string', None, 'one', None), ('title', 'title', 'string', None, 'opt', None), ('plain', 'plain', 'bool', None, 'one', None), ('optional', 'optional', 'bool', None, 'one', None))
 WaterfallView.Totals._SPEC = (('ms', 'ms', 'int64', None, 'one', None), ('cost_usd', 'costUsd', 'double', None, 'one', None), ('tokens', 'tokens', 'int64', None, 'one', None), ('tokens_cached', 'tokensCached', 'int64', None, 'one', None), ('llm_calls', 'llmCalls', 'int64', None, 'one', None), ('tool_calls', 'toolCalls', 'int64', None, 'one', None), ('errors', 'errors', 'int64', None, 'one', None))
 WaterfallView.Span._SPEC = (('id', 'id', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('kind', 'kind', 'enum', WaterfallView.Span.Kind, 'one', None), ('name', 'name', 'string', None, 'one', None), ('detail', 'detail', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('model', 'model', 'string', None, 'opt', None), ('service', 'service', 'string', None, 'opt', None), ('start_ms', 'startMs', 'int64', None, 'one', None), ('end_ms', 'endMs', 'int64', None, 'opt', None), ('cost_usd', 'costUsd', 'double', None, 'opt', None), ('tokens_in', 'tokensIn', 'int64', None, 'opt', None), ('tokens_out', 'tokensOut', 'int64', None, 'opt', None), ('tokens_cached', 'tokensCached', 'int64', None, 'opt', None), ('state', 'state', 'enum', WaterfallView.Span.State, 'one', None), ('input', 'input', 'string', None, 'opt', None), ('output', 'output', 'string', None, 'opt', None), ('withheld', 'withheld', 'bool', None, 'one', None))
 WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
@@ -2273,7 +2297,7 @@ Layout._ONEOFS = {'kind': ('stack', 'tabs')}
 Ask.Answer._SPEC = (('by', 'by', 'message', MemberRef, 'opt', None), ('choice', 'choice', 'int32', None, 'opt', None), ('text', 'text', 'string', None, 'opt', None), ('at', 'at', 'timestamp', None, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('how', 'how', 'enum', Ask.Answer.How, 'one', None))
 Ask.Choice._SPEC = (('options', 'options', 'string', None, 'rep', None), ('pick', 'pick', 'int32', None, 'opt', None))
 Ask.Permission._SPEC = (('rule', 'rule', 'string', None, 'one', None), ('list', 'list', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('why', 'why', 'string', None, 'one', None), ('result', 'result', 'string', None, 'opt', None), ('id', 'id', 'string', None, 'one', None), ('file', 'file', 'string', None, 'one', None), ('device', 'device', 'string', None, 'opt', None))
-Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None))
+Ask.Secret._SPEC = (('name', 'name', 'string', None, 'one', None), ('why', 'why', 'string', None, 'one', None), ('fields', 'fields', 'message', SecretField, 'rep', None), ('title', 'title', 'string', None, 'opt', None))
 Ask.Question.Option._SPEC = (('key', 'key', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None))
 Ask.Question._SPEC = (('text', 'text', 'string', None, 'one', None), ('options', 'options', 'message', Ask.Question.Option, 'rep', None), ('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'enum', Ask.Question.Kind, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('pane', 'pane', 'string', None, 'opt', None))
 Ask._SPEC = (('state', 'state', 'enum', Ask.State, 'one', None), ('asker', 'asker', 'message', MemberRef, 'opt', None), ('decides', 'decides', 'message', MemberRef, 'rep', None), ('answer', 'answer', 'message', Ask.Answer, 'opt', None), ('choice', 'choice', 'message', Ask.Choice, 'opt', 'kind'), ('permission', 'permission', 'message', Ask.Permission, 'opt', 'kind'), ('secret', 'secret', 'message', Ask.Secret, 'opt', 'kind'), ('question', 'question', 'message', Ask.Question, 'opt', 'kind'))

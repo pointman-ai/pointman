@@ -990,6 +990,11 @@ pub trait Board {
     fn signed_out(&self) -> bool {
         false
     }
+    /// VEL-181: how many times you've signed out of this Mac since launch (Settings' Sign Out): not core refusing the
+    /// sign-in
+    fn sign_outs(&self) -> u64 {
+        0
+    }
     /// signed in again (a pairing kept a new token): the board takes it and carries on, no relaunch; false: it had
     /// none to take
     fn sign_in_again(&mut self) -> bool {
@@ -2151,6 +2156,8 @@ pub struct FixtureBoard {
     /// a test's (VEL-170): core hasn't said who you are, as a live board's whose first load failed (`me` and `me_id`
     /// empty) until a load gets through
     pub me_unknown: bool,
+    /// a test's (VEL-181): the member signed in, in place of mem_2 (`sign_in_as`)
+    signed_in_as: Option<String>,
     /// MB-944: posts whose ask closes as your answer goes (`closes_before_answer`), and the answers core turned down,
     /// by post, as the card says them
     closing: Vec<String>,
@@ -2507,7 +2514,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), media_folders: None, terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, your_keys: Default::default(), config_device: Some("mac-m4".into()), never_loads: false, me_unknown: false, signed_in_as: None, closing: vec![], answers_refused: Default::default(), sides_later: false, threads_later: vec![], tasks_later: vec![], tasks_asked: Default::default(), tasks_failing: 0,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), extension_forms: ext_forms::fixture(), layout_saves: vec![], pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2728,6 +2735,12 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// VEL-181: `member` signs in, as a live board's is once core has said who the new token is.
+    pub fn sign_in_as(&mut self, member: &str) {
+        self.signed_in_as = Some(member.to_string());
+        self.changes += 1;
+    }
+
     /// A thread's status lines from now on, as core's thread.status would bring them (an empty list: none).
     pub fn set_status(&mut self, thread: &str, lines: Vec<StatusLine>) {
         self.status_lines.insert(thread.to_string(), lines);
@@ -2813,6 +2826,19 @@ impl FixtureBoard {
                 {"id": format!("block_{}", self.next_post), "text": {"markdown": words}},
                 {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
                     "decides": [{"id": "mem_2", "name": "james"}], "choice": {"options": options, "pick": 1}}}]}));
+        self.arrive(post);
+        id
+    }
+
+    /// VEL-181: `who`'s form in `thread`'s main stream, its newest post, as ask_secret's card comes: what the vault calls it,
+    /// its plain title, why, and its values as core's SecretField says them (none: the item is one value). Its post's id.
+    pub fn add_form(&mut self, thread: &str, who: &str, name: &str, title: &str, why: &str, fields: Value) -> String {
+        self.next_post += 1;
+        let id = format!("post_{}", self.next_post);
+        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+            "createdAt": "2026-11-25T01:40:00Z", "blocks": [
+                {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
+                    "decides": [{"id": "mem_2", "name": "james"}], "secret": {"name": name, "title": title, "why": why, "fields": fields}}}]}));
         self.arrive(post);
         id
     }
@@ -3055,7 +3081,11 @@ impl Board for FixtureBoard {
     }
 
     fn me_id(&self) -> String {
-        if self.me_unknown { String::new() } else { "mem_2".into() }
+        match &self.signed_in_as {
+            Some(id) => id.clone(),
+            None if self.me_unknown => String::new(),
+            None => "mem_2".into(),
+        }
     }
 
     fn counts(&self) -> Counts {
@@ -4439,6 +4469,7 @@ impl Board for FixtureBoard {
 
     fn sign_out_here(&mut self) -> Result<(), String> {
         self.account.signed_out_here = true;
+        self.account.sign_outs += 1;
         self.changes += 1;
         Ok(())
     }
@@ -4446,6 +4477,10 @@ impl Board for FixtureBoard {
     // signed out of this Mac (Sign Out of This Mac…): the app asks to sign in again, as after core refused the token
     fn signed_out(&self) -> bool {
         self.account.signed_out_here
+    }
+
+    fn sign_outs(&self) -> u64 {
+        self.account.sign_outs
     }
 
     fn set_avatar(&mut self, path: &std::path::Path) -> Result<(), String> {

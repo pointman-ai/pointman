@@ -1226,8 +1226,8 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 col = col.child(small(p, r));
             }
         }
-        // dd-files (VEL-102): the Mac's SecretRequestCard, its Add it opening the store form (secret_ask.rs)
-        Some(Kind::Secret(s)) => return crate::secret_ask::card(a, &s.name, &s.why, &asker, bx, key),
+        // VEL-181: an agent's form, its Continue opening it in a panel beside the thread (secret_ask.rs)
+        Some(Kind::Secret(_)) => return crate::secret_ask::card(a, bx, key),
         Some(Kind::Question(q)) => {
             col = col.child(div().text_size(rems(0.875)).child(q.text.clone()));
             let (answer, chosen) = (a.answer.as_option(), next_board::posts::question_chosen(a));

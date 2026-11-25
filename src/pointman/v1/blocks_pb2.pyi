@@ -7,6 +7,7 @@ from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import refs_pb2 as _refs_pb2
+from pointman.v1 import secrets_pb2 as _secrets_pb2
 from pointman.v1 import traces_pb2 as _traces_pb2
 from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
@@ -551,12 +552,16 @@ class Ask(_message.Message):
         device: str
         def __init__(self, rule: _Optional[str] = ..., list: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., why: _Optional[str] = ..., result: _Optional[str] = ..., id: _Optional[str] = ..., file: _Optional[str] = ..., device: _Optional[str] = ...) -> None: ...
     class Secret(_message.Message):
-        __slots__ = ("name", "why")
+        __slots__ = ("name", "why", "fields", "title")
         NAME_FIELD_NUMBER: _ClassVar[int]
         WHY_FIELD_NUMBER: _ClassVar[int]
+        FIELDS_FIELD_NUMBER: _ClassVar[int]
+        TITLE_FIELD_NUMBER: _ClassVar[int]
         name: str
         why: str
-        def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ...) -> None: ...
+        fields: _containers.RepeatedCompositeFieldContainer[_secrets_pb2.SecretField]
+        title: str
+        def __init__(self, name: _Optional[str] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ..., title: _Optional[str] = ...) -> None: ...
     class Question(_message.Message):
         __slots__ = ("text", "options", "id", "kind", "machine", "pane")
         class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):

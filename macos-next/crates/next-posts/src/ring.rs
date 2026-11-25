@@ -44,11 +44,18 @@ pub fn option_id(n: i32) -> String {
 pub const OTHER_ID: &str = "button other";
 pub const APPROVE_ID: &str = "button approve";
 pub const DECLINE_ID: &str = "button decline";
+/// an agent's form's Continue, or its Change once filled in (VEL-181)
+pub const FORM_ID: &str = "button form";
 
 /// The buttons `post`'s card draws, while they work (open, and it waits on you), in the order drawn.
 fn buttons(post: &Post, ctx: &PostCtx) -> Vec<Item> {
     use next_board::pb::__buffa::oneof::ask::Kind as A;
     let mut out = vec![];
+    // VEL-181: an agent's form to fill in, or one you filled in to change (secret_ask.rs)
+    if let Some(form) = crate::secret_ask::of(post, ctx) {
+        let label = crate::secret_ask::button(form.change).to_string();
+        out.push(Item { id: FORM_ID.into(), kind: Kind::Button, opens: PostEvent::Form(form), label });
+    }
     for b in &post.blocks {
         let Some(Family::Ask(a)) = &b.family else { continue };
         if a.state.to_i32() != 1 || !crate::blocks::decides_me(&a.decides, ctx) {

@@ -7,15 +7,28 @@ use serde_json::Value;
 
 use crate::FixtureBoard;
 
-/// What a store sends: the item's name and value, the ask it answers (its post), the thread it was added in (core says
-/// there that it's in), and who else may use it (handles).
+/// One named value of a form with several (MB-926); `plain`: shown as it's typed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SecretVar {
+    pub name: String,
+    pub value: String,
+    pub plain: bool,
+}
+
+/// What a store sends: the item's name and value (or `vars`, several values in one record), when to use it (agents
+/// read it: it isn't sealed), the ask it answers (its post), the thread it was added in (core says there that it's in),
+/// who else may use it (handles), and who typed it (their member id): not stored once core says someone else is signed
+/// in (empty: whoever is).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretDraft {
     pub name: String,
     pub value: String,
+    pub vars: Vec<SecretVar>,
+    pub note: Option<String>,
     pub request: Option<String>,
     pub thread: Option<String>,
     pub access: Vec<String>,
+    pub person: String,
 }
 
 /// Never its value.
@@ -24,9 +37,12 @@ impl std::fmt::Debug for SecretDraft {
         f.debug_struct("SecretDraft")
             .field("name", &self.name)
             .field("value", &"…")
+            .field("vars", &self.vars.iter().map(|v| &v.name).collect::<Vec<_>>())
+            .field("note", &self.note)
             .field("request", &self.request)
             .field("thread", &self.thread)
             .field("access", &self.access)
+            .field("person", &self.person)
             .finish()
     }
 }
@@ -72,7 +88,7 @@ impl FixtureBoard {
     /// The fixture's store: it's asked of core (never with the value) and answered at once, the ask it names answered
     /// by you, as core's card says once it's in. With writes turned down, core's words come back instead.
     pub(crate) fn fixture_store_secret(&mut self, d: SecretDraft) -> Result<(), String> {
-        if d.name.trim().is_empty() || d.value.is_empty() {
+        if d.name.trim().is_empty() || (d.value.is_empty() && d.vars.is_empty()) {
             return Err("A secret needs a name and a value.".into());
         }
         let mut act = format!("StoreSecret {}", d.name);
@@ -81,6 +97,12 @@ impl FixtureBoard {
         }
         if !d.access.is_empty() {
             act.push_str(&format!(" access {}", d.access.join(",")));
+        }
+        if !d.vars.is_empty() {
+            act.push_str(&format!(" vars {}", d.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(",")));
+        }
+        if let Some(n) = &d.note {
+            act.push_str(&format!(" note {n}"));
         }
         self.writes.acts.push(act);
         let result = match self.writes.refuse.clone() {
@@ -141,7 +163,8 @@ mod tests {
 
     #[test]
     fn a_drafts_value_is_never_printed() {
-        let d = SecretDraft { name: "GRAFANA_API_KEY".into(), value: "s3cret".into(), ..Default::default() };
+        let vars = vec![SecretVar { name: "PASSWORD".into(), value: "s3cret".into(), plain: false }];
+        let d = SecretDraft { name: "GRAFANA_API_KEY".into(), value: "s3cret".into(), vars, ..Default::default() };
         assert!(!format!("{d:?}").contains("s3cret"));
     }
 

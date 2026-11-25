@@ -75,7 +75,7 @@ impl Root {
     /// The keys a selected post takes before keys.toml's: a decision's 1–9 ↩ Esc (VEL-158) and a permission card's A
     /// and N first, so ↩ on a ringed option sends it and Esc lets go of it as the decision's own keys say (VEL-178: the
     /// pick is the ring); then ↩ and Esc on any other item h/l ringed (a button presses as a click does), a secret
-    /// chip's V and C; then, in a side thread's posts, Esc back to its post in the thread. False: none of them.
+    /// chip's V and C; ↩ on an agent's form (VEL-181); then, in a side thread's posts, Esc back to its post in the thread. False: none of them.
     pub(super) fn post_first_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let plain = ks.modifiers.number_of_modifiers() == 0;
         if self.card_key(ks, cx) {
@@ -96,6 +96,14 @@ impl Root {
             return true;
         }
         if self.secret_key(ks, cx) {
+            return true;
+        }
+        // VEL-181: an agent's form on it: ↩ is its card's Continue
+        if plain
+            && ks.key == "enter"
+            && let Some(v) = self.keyed_view()
+            && v.update(cx, |v, cx| v.open_form(cx))
+        {
             return true;
         }
         plain && ks.key == "escape" && self.keyed_side().is_some() && self.go_side_root(window, cx)

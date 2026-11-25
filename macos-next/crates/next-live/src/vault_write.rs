@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use next_board::vault::{SecretDraft, SecretStored, Stored};
+use next_board::vault::{SecretDraft, SecretStored, SecretVar, Stored};
 use pointman_client::Client;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -15,6 +15,9 @@ use crate::Shared;
 
 /// The vault's seal's domain for a secret (VaultSeal.info).
 pub(crate) const SECRET_INFO: &[u8] = b"messageboard secret v1";
+
+/// A form filled in by someone who has since signed out.
+pub(crate) const SOMEONE_ELSE: &str = "Someone else is signed in now. Fill it in again.";
 
 /// `d` stored: sealed here and sent, on a thread; its answer goes in the board's state.
 pub(crate) fn store(shared: &Arc<Shared>, client: &Client, d: SecretDraft) -> Result<(), String> {
@@ -38,6 +41,24 @@ pub(crate) fn payload(name: &str, value: &str) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(serde_json::to_vec(&json!({"kind": "env", "vars": vars})).unwrap_or_default())
 }
 
+/// What a form with several values seals (Swift's `VaultSeal.payload(vars:plain:)`): one record of the filled ones, the
+/// shown ones' names in `plain`, sorted, theirs without the whitespace around them.
+pub(crate) fn record(vars: &[SecretVar]) -> Zeroizing<Vec<u8>> {
+    let (mut out, mut plain) = (serde_json::Map::new(), vec![]);
+    for v in vars {
+        let value = if v.plain { v.value.trim() } else { v.value.as_str() };
+        if value.is_empty() {
+            continue;
+        }
+        out.insert(v.name.clone(), Value::from(value));
+        if v.plain {
+            plain.push(v.name.clone());
+        }
+    }
+    plain.sort();
+    Zeroizing::new(serde_json::to_vec(&json!({"kind": "env", "vars": out, "plain": plain})).unwrap_or_default())
+}
+
 /// The item's ref: the vault keys items by name today (SecretRef's id is new with TYPES-19).
 fn secret_ref(name: &str) -> Value {
     json!({"id": name, "name": name})
@@ -45,10 +66,17 @@ fn secret_ref(name: &str) -> Value {
 
 fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
     let me: Value = crate::call(client, "GetMe", json!({}))?;
+    // typed by whoever was signed in then: never stored as someone else
+    if !d.person.is_empty() && me["me"]["id"].as_str() != Some(d.person.as_str()) {
+        return Err(SOMEONE_ELSE.into());
+    }
     let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or("You're in no workspace here.")?.to_string();
     let mut ask = json!({"workspace": {"id": ws}, "secret": secret_ref(&d.name)});
     if !d.access.is_empty() {
         ask["access"] = d.access.iter().map(|h| json!({"id": h})).collect();
+    }
+    if let Some(n) = &d.note {
+        ask["note"] = Value::from(n.as_str());
     }
     if let Some(p) = &d.request {
         ask["request"] = json!({"id": p});
@@ -61,7 +89,7 @@ fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
     let id = v["id"].as_str().filter(|i| !i.is_empty()).ok_or("Core's answer had no secret version.")?;
     let number = id.rsplit('_').next().filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).ok_or("Core's answer had no secret number.")?;
     let item = v["secret"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&d.name).to_string();
-    let payload = payload(&d.name, &d.value);
+    let payload = if d.vars.is_empty() { payload(&d.name, &d.value) } else { record(&d.vars) };
     let seals = made["sealTo"]
         .as_array()
         .into_iter()
@@ -112,6 +140,16 @@ mod tests {
         assert_eq!(payload("GRAFANA_API_KEY", "glc_1/2").as_slice(), br#"{"kind":"env","vars":{"GRAFANA_API_KEY":"glc_1/2"}}"#);
     }
 
+    /// VEL-181: several values are one record as the vault and Swift write it: an empty one left out, a shown one named
+    /// in `plain` and trimmed, a hidden one as typed.
+    #[test]
+    fn several_values_are_one_record_naming_the_shown_ones() {
+        let v = |name: &str, value: &str, plain| SecretVar { name: name.into(), value: value.into(), plain };
+        let sealed = record(&[v("URL", " https://zoom.us ", true), v("EMAIL", "a@b.c", true), v("PASSWORD", " p w ", false), v("CODE", "", false)]);
+        let got: Value = serde_json::from_slice(&sealed).unwrap();
+        assert_eq!(got, json!({"kind": "env", "vars": {"URL": "https://zoom.us", "EMAIL": "a@b.c", "PASSWORD": " p w "}, "plain": ["EMAIL", "URL"]}));
+    }
+
     /// An ask's secret stored: core makes the version for the ask and its thread, with who else may use it, never
     /// hearing the value; each machine core names gets a seal it opens with its key for that version's number.
     #[test]
@@ -125,7 +163,7 @@ mod tests {
         });
         let mut b = crate::LiveBoard::open(&url, "tok");
         let value = "lin_api_s3cret";
-        let d = SecretDraft { name: "linear.work".into(), value: value.into(), request: Some("post_70007".into()), thread: Some("thr_30003".into()), access: vec!["patchbay".into()] };
+        let d = SecretDraft { name: "linear.work".into(), value: value.into(), note: Some("Filing issues only".into()), request: Some("post_70007".into()), thread: Some("thr_30003".into()), access: vec!["patchbay".into()], ..Default::default() };
         b.store_secret(d).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         let got = loop {
@@ -142,6 +180,7 @@ mod tests {
         assert_eq!(path, "/v1/workspaces/ws_1/secrets/linear.work/versions");
         assert_eq!((made["request"]["id"].as_str(), made["thread"]["id"].as_str()), (Some("post_70007"), Some("thr_30003")));
         assert_eq!(made["access"], json!([{"id": "patchbay"}]));
+        assert_eq!(made["note"], "Filing issues only", "when to use: core keeps it, agents read it");
         assert!(seen.iter().all(|(_, _, r)| !r.to_string().contains(value)), "core never hears the value");
         let (path, seal) = body(":seal");
         assert_eq!(path, "/v1/workspaces/ws_1/secrets/linear.work/versions/sec_12:seal");
@@ -171,5 +210,31 @@ mod tests {
         };
         assert!(got.result.as_ref().is_err_and(|e| e.contains("Only the board's owner stores secrets")), "{:?}", got.result);
         assert!(!seen.lock().unwrap().iter().any(|(_, p, _)| p.ends_with(":seal")));
+    }
+
+    /// VEL-181: filled in by one person and Done once core says another is signed in: nothing is made or sealed. Its own
+    /// person's goes through.
+    #[test]
+    fn what_one_person_typed_isnt_stored_as_another() {
+        let (url, seen) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_2", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("POST", p) if p.ends_with("/versions") => (200, json!({"secretVersion": {"id": "sec_12", "secret": {"name": "X"}, "version": 1}, "sealTo": []})),
+            _ => (200, json!({})),
+        });
+        let mut b = crate::LiveBoard::open(&url, "tok");
+        let mut store = |person: &str| {
+            b.store_secret(SecretDraft { name: "X".into(), value: "y".into(), person: person.into(), ..Default::default() }).unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(s) = b.take_secret_stored() {
+                    break s.result;
+                }
+                assert!(Instant::now() < end, "timed out waiting for the store");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert_eq!(store("mem_7"), Err(SOMEONE_ELSE.into()));
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && (p.ends_with("/versions") || p.ends_with(":seal"))), "nothing sent");
+        assert!(store("mem_2").is_ok());
     }
 }
