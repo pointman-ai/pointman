@@ -145,7 +145,7 @@ impl Trace {
             totals: v.totals.as_option().map(Totals::from_pb).unwrap_or_default(),
             spans,
             compact: v.compact,
-            thread: v.thread.as_option().map(|t| t.id.clone()),
+            thread: v.channel.as_option().map(|t| t.id.clone()),
         }
     }
 

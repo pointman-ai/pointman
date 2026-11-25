@@ -283,7 +283,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                 ago(Some(end(last)), now)
             ),
             at: Some(end(last)),
-            route: last.thread.as_option().map(|t| Route::Thread(t.id.clone())),
+            route: last.channel.as_option().map(|t| Route::Thread(t.id.clone())),
             // its run (failed), then its agent (RefMenuItems: "Open …")
             refs: vec![
                 (format!("Open {who}'s run · failed"), format!("pointman://run/{}", last.id)),
