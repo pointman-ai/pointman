@@ -2,10 +2,13 @@
 people write it, and core finds what it names when it's written or edited, stores each as a span beside it
 (`text_refs`), and sends them with the text as Refs (refs.py), so no client guesses.
 
-- **What's found:** `@handle`, `#channel`, a task ref whose project exists here (`MB-12`), a post number (`[18715]`),
-  a bare id of a kind in IDS (`flow_12`, `flowrun_40`; MB-657), `pointman://` addresses, and `https://` links. A
-  Markdown link is one span over the whole `[…](…)`, labelled with the text written (loupe, 2141 [18837]). Nothing
-  inside `code` or a fenced block is a reference, and neither is a name that matches nothing here.
+- **What's found:** `@handle`, a task ref whose project exists here (`MB-12`), a post number (`[18715]`), a bare id
+  of a kind in IDS (`flow_12`, `flowrun_40`; MB-657), `pointman://` addresses, and `https://` links. A Markdown link
+  is one span over the whole `[…](…)`, labelled with the text written (loupe, 2141 [18837]). Nothing inside `code` or
+  a fenced block is a reference, and neither is a name that matches nothing here. A `#name` is only words: channels'
+  names repeat (docs/dev/flatter-board.md), so a channel is named by its link.
+- **A channel's link** (board_links.py) names the channel, or the post it's at (`?post=`), or the post whose thread
+  it opens (`?thread=`). There's no `thread/` address: an old one names nothing.
 - **Offsets** are UTF-16 code units, as Swift's NSRange and JavaScript count them.
 - **Stored** per owner (`post`, `item`, `move`) and field, replaced whole on each write; by kind and target the same
   rows are each object's backlinks."""
@@ -15,13 +18,12 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, unquote
 
-from . import board, db, projects, refkinds
+from . import board, board_links, db, projects, refkinds
 
 FENCE = re.compile(r"```[\s\S]*?(?:```|$)|(`+)[^`\n][\s\S]*?\1")
 MDLINK = re.compile(r"\[([^\]\n]{1,300})\]\(((?:pointman|messageboard|dailies)://[^)\s]+|https://[^)\s]+)\)")
 URL = re.compile(r"(?:pointman|messageboard|dailies)://[^\s)\]>\"'`]+|https://[^\s)\]>\"'`]+")
 MENTION = board.MENTION
-CHANNEL = re.compile(r"(?<![\w&/#])#([a-z0-9][a-z0-9_-]{0,63})\b")
 ITEM = re.compile(r"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w-])")
 # three digits at least: [1]–[99] are a list's citations far more often than a post (patchbay, 2141 [18970])
 POST = re.compile(r"(?<![\w\\\[\]])\[([1-9]\d{2,11})\](?![(\[\]])")
@@ -50,15 +52,13 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
     if host == "item" and path:
         iid = projects.ref_item(conn, ws, path)          # a ref it had before opens it too (MB-625)
         return ("item", str(iid)) if iid else None
-    if host in ("thread", "message") and path.isdigit():
-        post = (query.get("post") or [""])[0]
-        if host == "thread" and not post.isdigit():
-            return ("thread", path) if _message(conn, ws, int(path)) else None
-        pid = int(post) if host == "thread" else int(path)
-        return ("post", str(pid)) if _message(conn, ws, pid) else None
-    if host == "channel" and path.isdigit():
-        row = conn.execute("SELECT id FROM channels WHERE id = ? AND workspace_id = ?", (int(path), ws)).fetchone()
-        return ("channel", path) if row else None
+    if host == "message" and path.isdigit():
+        return ("post", path) if _message(conn, ws, int(path)) else None
+    if host == "channel" and (link := board_links.parse(url)):
+        if post := link.post or link.thread:            # at a post, or a post's thread open beside it
+            return ("post", str(post)) if _message(conn, ws, post) else None
+        row = conn.execute("SELECT id FROM channels WHERE id = ? AND workspace_id = ?", (link.channel, ws)).fetchone()
+        return ("channel", str(link.channel)) if row else None
     if host == "asset" and (n := path.removeprefix("file_")).isdigit():     # asset/12, or its id (file_12; MB-923)
         return ("file", n)
     if host == "workflow" and path:
@@ -153,13 +153,6 @@ def find(conn, workspace_id: int, text: str) -> list[dict]:
     for m in MENTION.finditer(text):
         if free(*m.span()) and (row := _member(conn, ws, m[1])):
             add(m.start(), m.end(), row[1], str(row[0]))
-    for m in CHANNEL.finditer(text):
-        if free(*m.span()):
-            row = conn.execute("""SELECT c.id FROM channels c LEFT JOIN channel_names n ON n.channel_id = c.id
-                                  WHERE c.workspace_id = ? AND (c.name = ? OR n.name = ?) LIMIT 1""",
-                               (ws, m[1].lower(), m[1].lower())).fetchone()
-            if row:
-                add(m.start(), m.end(), "channel", str(row[0]))
     for m in ITEM.finditer(text):
         if free(*m.span()):
             if iid := projects.ref_item(conn, ws, m[0]):

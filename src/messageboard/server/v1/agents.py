@@ -21,7 +21,7 @@ from .. import (agent_moves, agent_registry, answer, audit, board, extension_rel
                sessions, spawning, vault, waking)
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
-from .conversations import actor, thread_row, visible
+from .conversations import actor, visible
 from .jobs import job_out
 from .models import (AgentChanges, AgentLimits, AgentMove, AgentOut, AgentRegistration, AgentSessionOut, AtWorkOut,
                      AuthorOut, AvailableOut, JobOut, LastSeenOut, NodeAgentRegistration, NodeLiveSession, Page,
@@ -37,8 +37,8 @@ MOVE_KIND = agent_moves.KIND            # a node moves an agent's session into i
 
 
 def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
-    return ("""c.workspace_id = ? AND c.deleted_at IS NULL AND (c.kind = 'channel'
-               OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""", (w.id, p.member_id))
+    """Runs in the channels a member may see (board.visible_sql), in the workspace: SQL on `c`, and its args."""
+    return f"c.workspace_id = ? AND {board.visible_sql('c', p.member_id)}", (w.id,)
 
 
 def runs_listed(w: Workspace, p) -> tuple[str, tuple]:
@@ -47,7 +47,7 @@ def runs_listed(w: Workspace, p) -> tuple[str, tuple]:
     couldn't see or stop one). Where the person can't see its channel, its place and words are left out
     (`hidden_channels`), as at-work does. Everyone else gets the runs in channels they can see (`runs_seen`)."""
     if p.kind == "human" and w.role != "guest":
-        return "c.workspace_id = ? AND c.deleted_at IS NULL", (w.id,)
+        return "c.workspace_id = ?", (w.id,)
     return runs_seen(w, p)
 
 
@@ -63,18 +63,18 @@ def hidden_channels(c: sqlite3.Connection, w: Workspace, p, rows) -> set[int]:
 
 
 def run_items(c: sqlite3.Connection, rows) -> dict[int, RunItemOut]:
-    """The project item each run is working on (MB-212): the item whose own thread it's in, else the one
-    it last changed (item_runs), else the first the post that woke it names (MB-123)."""
+    """The project item each run is working on (MB-212): the item of the channel it's in (channels.item_id), else
+    the one it last changed (item_runs), else the first the post that woke it names (MB-123)."""
     found: dict[int, tuple[int, str]] = {}
-    by_thread: dict[int, list[int]] = {}
+    by_channel: dict[int, list[int]] = {}
     for r in rows:
-        if r["thread_id"]:
-            by_thread.setdefault(r["thread_id"], []).append(r["id"])
-    if by_thread:
-        for iid, tid in c.execute(f"SELECT id, thread_id FROM items WHERE thread_id IN ({marks(by_thread)})",
-                                  list(by_thread)):
-            for rid in by_thread[tid]:
-                found.setdefault(rid, (iid, "thread"))
+        if r["channel_id"]:
+            by_channel.setdefault(r["channel_id"], []).append(r["id"])
+    if by_channel:
+        for cid, iid in c.execute(f"SELECT id, item_id FROM channels WHERE id IN ({marks(by_channel)}) "
+                                  "AND item_id IS NOT NULL", list(by_channel)):
+            for rid in by_channel[cid]:
+                found.setdefault(rid, (iid, "channel"))
     left = [r["id"] for r in rows if r["id"] not in found]
     if left:
         for rid, iid in c.execute(f"SELECT run_id, item_id FROM item_runs WHERE run_id IN ({marks(left)}) ORDER BY at",
@@ -135,8 +135,7 @@ def run_out(r: sqlite3.Row, item: RunItemOut | None = None, hidden: bool = False
     return RunOut(id=encode("run", r["id"]),
                   agent=AuthorOut(id=encode("member", r["member_id"]), handle=r["handle"], name=r["name"],
                                   kind=r["member_kind"]),
-                  status=r["status"], channel=encode("channel", r["channel_id"]),
-                  thread=shown(encode("thread", r["thread_id"])),
+                  status=r["status"], channel=shown(encode("channel", r["channel_id"])),
                   trigger=shown(encode("post", r["trigger_message_id"])),
                   started_at=iso(r["started_at"]), finished_at=iso(r["finished_at"]), activity=shown(r["activity"]),
                   steps=r["steps"], summary=shown(r["summary"]), error=shown(r["error"]), cost_usd=r["cost_usd"],
@@ -153,8 +152,8 @@ def runs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, RunOut]:
 # ---------------------------------------------------------------- at work (MB-212)
 
 SESSION_SEEN = 600          # an open session is at work while it's been seen in the last 10 minutes
-SESSION_THREAD = 1800       # its thread: the newest it read or did something in, in the last 30 minutes
-SESSION_MOVED = 7200        # its item, when its thread has none: the one it last moved, in the last 2 hours
+SESSION_CHANNEL = 1800      # its channel: the newest it read or did something in, in the last 30 minutes
+SESSION_MOVED = 7200        # its item, when its channel has none: the one it last moved, in the last 2 hours
 RECENT = 3                  # earlier activities on each row (loupe, MB-212: the faded lines under "doing")
 SESSION_STATE = {"busy": "working", "waiting": "waiting"}                       # else idle
 RESIDENT_STATE = {"working": "working", "blocked": "waiting", "idle": "idle"}   # the rest have stopped
@@ -184,12 +183,15 @@ def _items_out(c: sqlite3.Connection, found: dict) -> dict:
 def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids: list[int] | None = None) -> list[AtWorkOut]:
     """Everyone at work in the workspace, busiest first (MB-212): each running run, then each open session
     with none (a terminal's, or a resident pane's). Where one is in a channel the viewer can't see, its
-    channel, thread, activity and item are left out. `member_ids` narrows it to those agents."""
+    channel, activity and item are left out. `member_ids` narrows it to those agents."""
     now = core_db.now()
-    seen = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND deleted_at IS NULL
-                                       AND (kind = 'channel'
-                                       OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
-                                    (workspace_id, viewer_id))}
+
+    def seen(channel_ids) -> set[int]:
+        """Those of these channels the viewer may see."""
+        ids = sorted({i for i in channel_ids if i})
+        return {r[0] for r in c.execute(f"""SELECT c.id FROM channels c WHERE c.id IN ({marks(ids)})
+                                            AND c.workspace_id = ? AND {board.visible_sql('c', viewer_id)}""",
+                                        (*ids, workspace_id))} if ids else set()
     only = f" AND m.id IN ({marks(member_ids)})" if member_ids else ""
     agents = {r["id"]: r for r in c.execute(
         f"""SELECT m.*, {names.member_machines('m')} FROM members m JOIN workspace_members w ON w.member_id = m.id
@@ -202,18 +204,16 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     def author(m) -> AuthorOut:
         return AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"])
 
-    def place(channel_id, thread_id, title, activity, item, recent=()):
-        if channel_id in seen:
-            return dict(channel=encode("channel", channel_id), thread=encode("thread", thread_id), thread_title=title,
-                        activity=activity, item=item, recent=list(recent)[:RECENT])
+    def place(channel_id, activity, item, recent=()):
+        if channel_id in shown:
+            return dict(channel=encode("channel", channel_id), activity=activity, item=item, recent=list(recent)[:RECENT])
         return {}
 
     runs = c.execute(RUN_SELECT + f""" WHERE r.status IN ('running', 'cancelling') AND c.workspace_id = ?
                                       AND r.member_id IN ({marks(agents)}) ORDER BY r.started_at""",
                      (workspace_id, *agents)).fetchall()
     run_item = run_items(c, runs)
-    titles = dict(c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(runs)})",
-                            [r["thread_id"] for r in runs]).fetchall()) if runs else {}
+    shown = seen(r["channel_id"] for r in runs)
     earlier: dict[int, list[RecentOut]] = {}       # each run's activities before the one it's on, the latest first
     if runs:
         lines: dict[int, list] = {}
@@ -231,8 +231,7 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
             agent=author(m), machine=m["machine"], how="run", state="working", run=encode("run", r["id"]),
             since=iso(r["started_at"]), active_at=iso(max(x for x in (r["activity_at"], r["started_at"], m["session_seen"])
                                                           if x)),
-            **place(r["channel_id"], r["thread_id"], titles.get(r["thread_id"]), r["activity"], run_item.get(r["id"]),
-                    earlier.get(r["id"], ())))))
+            **place(r["channel_id"], r["activity"], run_item.get(r["id"]), earlier.get(r["id"], ())))))
     busy = {r["member_id"] for r in runs}
 
     # open sessions nobody woke: a session member's own (sessions.py), or a resident pane's (waking.py)
@@ -241,7 +240,7 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
         if m["id"] not in busy and m["session_id"] and m["session_status"] in sessions.OPEN \
                 and (m["session_seen"] or 0) > now - SESSION_SEEN:
             opened[m["id"]] = dict(state=SESSION_STATE.get(m["session_status"], "idle"), machine=m["machine"],
-                                   since=m["created_at"], active_at=m["session_seen"], thread=None)
+                                   since=m["created_at"], active_at=m["session_seen"], channel=None)
     if opened:        # when each started, as its machine reported it
         sids = {agents[i]["session_id"]: i for i in opened}
         for sid, machine, started in c.execute(f"""SELECT s.session_id, mc.name, s.started_at FROM machine_sessions s
@@ -255,39 +254,39 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
                                           JOIN machines mc ON mc.id = r.machine_id JOIN members m ON m.id = r.member_id
                                           WHERE m.handle IN ({marks(by_handle)})""",
                                       list(by_handle)) if s["state"] in RESIDENT_STATE]
-        # an agent's one session is in no thread of its own (James, thread 1018 [5655]): where it is, is
-        # where it was last seen, else the thread of its latest run
-        ran = {r["member_id"]: r["thread_id"] for r in c.execute(
-            f"""SELECT member_id, thread_id FROM agent_runs WHERE id IN (SELECT MAX(id) FROM agent_runs
+        # an agent's one session is in no channel of its own (James, thread 1018 [5655]): where it is, is
+        # where it was last seen, else the channel of its latest run
+        ran = {r["member_id"]: r["channel_id"] for r in c.execute(
+            f"""SELECT member_id, channel_id FROM agent_runs WHERE id IN (SELECT MAX(id) FROM agent_runs
                 WHERE member_id IN ({marks(panes)}) GROUP BY member_id)""",
             [by_handle[s["handle"]] for s in panes])} if panes else {}
         # an agent with sessions on two machines: its busiest, then the latest
         for s in sorted(panes, key=lambda s: (-BUSIEST[RESIDENT_STATE[s["state"]]], s["updated_at"])):
             opened[by_handle[s["handle"]]] = dict(state=RESIDENT_STATE[s["state"]], machine=s["machine"],
                                                   since=s["since"] or s["state_since"], active_at=s["updated_at"],
-                                                  thread=ran.get(by_handle[s["handle"]]))
+                                                  channel=ran.get(by_handle[s["handle"]]))
     if opened:
         ids = list(opened)
-        where = {}          # member -> (thread, channel, title, doing): the newest thread it was in, here
-        visits: dict[int, list] = {}            # and each thread it was in, the latest first
-        for p in c.execute(f"""SELECT tp.member_id, tp.thread_id, tp.doing, tp.seen_at, x.channel_id, x.title
-                               FROM thread_presence tp JOIN messages x ON x.id = tp.thread_id
-                               JOIN channels ch ON ch.id = x.channel_id
-                               WHERE tp.member_id IN ({marks(ids)}) AND tp.seen_at > ? AND ch.workspace_id = ?
-                               ORDER BY tp.seen_at DESC""", (*ids, now - SESSION_THREAD, workspace_id)):
-            where.setdefault(p["member_id"], (p["thread_id"], p["channel_id"], p["title"], p["doing"]))
+        where = {}          # member -> (channel, doing): the newest channel it was in, here
+        visits: dict[int, list] = {}            # and each channel it was in, the latest first
+        for p in c.execute(f"""SELECT cp.member_id, cp.channel_id, cp.doing, cp.seen_at
+                               FROM channel_presence cp JOIN channels ch ON ch.id = cp.channel_id
+                               WHERE cp.member_id IN ({marks(ids)}) AND cp.seen_at > ? AND ch.workspace_id = ?
+                               ORDER BY cp.seen_at DESC""", (*ids, now - SESSION_CHANNEL, workspace_id)):
+            where.setdefault(p["member_id"], (p["channel_id"], p["doing"]))
             visits.setdefault(p["member_id"], []).append(p)
         for i, s in opened.items():
-            if s["thread"] is not None and i not in where:
-                row = c.execute("""SELECT x.channel_id, x.title FROM messages x JOIN channels ch ON ch.id = x.channel_id
-                                   WHERE x.id = ? AND ch.workspace_id = ?""", (s["thread"], workspace_id)).fetchone()
-                where[i] = (s["thread"], row["channel_id"], row["title"], None) if row else None
+            if s["channel"] is not None and i not in where:
+                row = c.execute("SELECT id FROM channels WHERE id = ? AND workspace_id = ?",
+                                (s["channel"], workspace_id)).fetchone()
+                where[i] = (s["channel"], None) if row else None
+        shown = seen([w[0] for w in where.values() if w] + [v["channel_id"] for vs in visits.values() for v in vs])
         found = {}
-        threads = {w[0]: i for i, w in where.items() if w}
-        if threads:
-            for iid, tid in c.execute(f"SELECT id, thread_id FROM items WHERE workspace_id = ? AND thread_id IN "
-                                      f"({marks(threads)})", (workspace_id, *threads)):
-                found[threads[tid]] = (iid, "thread")
+        channels = {w[0]: i for i, w in where.items() if w}
+        if channels:
+            for cid, iid in c.execute(f"SELECT id, item_id FROM channels WHERE workspace_id = ? AND item_id IS NOT NULL "
+                                      f"AND id IN ({marks(channels)})", (workspace_id, *channels)):
+                found[channels[cid]] = (iid, "channel")
         left = [i for i in ids if i not in found]
         if left:
             for by, iid in c.execute(f"""SELECT by_id, item_id FROM item_moves WHERE workspace_id = ? AND at > ?
@@ -297,12 +296,12 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
         items = _items_out(c, found)
         for i, s in opened.items():
             w = where.get(i)
-            # what it did in the other threads it was in, where the viewer can see them
+            # what it did in the other channels it was in, where the viewer can see them
             recent = [RecentOut(text=v["doing"], at=iso(v["seen_at"])) for v in visits.get(i, [])
-                      if v["doing"] and v["channel_id"] in seen and (not w or v["thread_id"] != w[0])]
+                      if v["doing"] and v["channel_id"] in shown and (not w or v["channel_id"] != w[0])]
             out.append((i, AtWorkOut(agent=author(agents[i]), machine=s["machine"], how="session", state=s["state"],
                                      since=iso(s["since"]), active_at=iso(s["active_at"] or s["since"]),
-                                     **(place(w[1], w[0], w[2], w[3], items.get(i), recent) if w else {}))))
+                                     **(place(w[0], w[1], items.get(i), recent) if w else {}))))
     out.sort(key=lambda x: x[1].active_at, reverse=True)           # the latest sign of life first,
     out.sort(key=lambda x: BUSIEST[x[1].state])                     # within working, waiting, idle
     return [o for _, o in out]
@@ -319,42 +318,40 @@ def run_row(c: sqlite3.Connection, w: Workspace, p, run: str, listed: bool = Fal
 
 
 @router.get("/workspaces/{ws}/available", response_model=list[AvailableOut], tags=["agents"])
-def list_available(thread: str | None = None, channel: str | None = None, w: Workspace = Depends(workspace),
+def list_available(channel: str | None = None, w: Workspace = Depends(workspace),
                    p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Everyone you could @mention, best first by `score`: whoever's in the thread (or channel) you name,
+    """Everyone you could @mention, best first by `score`: whoever's in the channel you name,
     who you and everyone mention and answer, who posted lately, and agents that would answer now
     (working, live, or woken by a node when mentioned)."""
-    thread_id = thread_row(c, w, p, thread)["id"] if thread else None
     channel_id = visible(c, w, p, decode("channel", channel))["id"] if channel else None
-    return available_out(c, w, p, thread_id, channel_id)
+    return available_out(c, w, p, channel_id)
 
 
-def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
-                  channel_id: int | None) -> list[AvailableOut]:
-    """GET …/available's answer for a thread and channel already found and checked (a thread's own answer
-    carries it too: include=available)."""
+def available_out(c: sqlite3.Connection, w: Workspace, p, channel_id: int | None,
+                  in_thread: int | None = None) -> list[AvailableOut]:
+    """GET …/available's answer for a channel already found and checked (a channel's own answer carries it too:
+    include=available); `in_thread`: best for that post's thread first."""
     members = {r[0] for r in c.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ?", (w.id,))}
-    public = c.execute("SELECT id, kind, name, workspace_id FROM channels WHERE workspace_id = ? AND kind = 'channel' "
-                       "AND deleted_at IS NULL", (w.id,)).fetchall()
+    rows = [m for m in board.available_members(c, p.member_id, in_thread=in_thread, channel_id=channel_id)
+            if m["id"] in members]
+    # where each last posted (an open channel: anyone in the workspace may see it), for a typed answer's Linked
+    lasts = sorted({m["last_post"]["channel_id"] for m in rows if m.get("last_post")})
+    public = c.execute(f"SELECT id, kind, name, workspace_id FROM channels WHERE workspace_id = ? AND kind = 'channel' "
+                       f"AND id IN ({marks(lasts)})", (w.id, *lasts)).fetchall() if lasts else []
     channels = {r["id"] for r in public}
-    answer.channels(public)     # (the workspace's channels: anyone in it may see them; for a typed answer's Linked)
+    answer.channels(public)
     out, shown = [], {h: n for n, h in board.shown_names(c, w.id)}
-    for m in board.available_members(c, p.member_id, thread_id=thread_id, channel_id=channel_id):
-        if m["id"] not in members:
-            continue
+    for m in rows:
         answer.members([m], w.id)
         last = m.get("last_post")
-        if last and m.get("last_thread_deleted") is not None:
-            answer.messages([{"id": last["thread_id"], "thread_id": None, "channel_id": last["channel_id"],
-                              "deleted": m["last_thread_deleted"], "title": last["title"]}])
         out.append(AvailableOut(
             member=AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"]),
             status=m["status"], registered=m["registered"] if m["kind"] == "agent" else None,
             activity=m["activity"], description=m.get("description"),
             machine=m.get("machine") if m.get("session_id") else None, last_active_at=iso(m["last_active"]),
-            in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
-            last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
-                                  title=last["title"], at=iso(last["at"]))
+            in_channel_at=iso(m["last_in_channel"]),
+            last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), name=last["channel"],
+                                  at=iso(last["at"]))
             if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"],
             mention=shown.get(m["handle"])))
     return out
@@ -395,7 +392,7 @@ def list_runs(active: bool = Query(False, description="only those running (or st
 @router.get("/workspaces/{ws}/at-work", response_model=list[AtWorkOut], tags=["agents"])
 def list_at_work(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
-    (a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live."""
+    (a terminal, a resident pane), with its channel and project item. `work.updated` events keep it live."""
     return at_work(c, w.id, p.member_id)
 
 
@@ -419,7 +416,7 @@ def get_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sq
 @router.get("/workspaces/{ws}/runs/{run}/activity", response_model=list[RunActivityOut], tags=["agents"])
 def run_activity(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
-    [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way)."""
+    [2725]: behind an agent's line in a channel's status, to see whether it's heading the right way)."""
     row = run_row(c, w, p, run)
     return [RunActivityOut(at=iso(r["at"]), activity=r["activity"], steps=r["steps"])
             for r in c.execute("SELECT at, activity, steps FROM run_activity WHERE run_id = ? ORDER BY at",
@@ -722,15 +719,15 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                     machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
                     c: sqlite3.Connection = Depends(conn)) -> dict:
     """An agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions"), as the voice extension
-    starts it through its node: a run, in the call's thread, for the person whose call pane it joins, in a fresh
+    starts it through its node: a run, in the call's channel, for the person whose call pane it joins, in a fresh
     session (VOICE-49). The answer is what an `agent.wake` carries but `resident` (waking.wake_params), with the agent's
     voice; its `prompt` is the call's primer (waking.call_primer), first in the session's system prompt. While
     the run goes, the agent's new posts wait (waking.tick); its node ends it as any run, and a person's Stop stops it.
     Only one of the node's own machine's agents, registered and not despawned (else 404), in an open call pane on
-    that machine (else 404) whose person can see the thread (else 403), on a client that can go live and with no run
+    that machine (else 404) whose person can see the channel (else 403), on a client that can go live and with no run
     going (else 409). Or, with `call` in place of `pane` (VOICE-23, its words relayed through core): a live call
     hosted on another machine (else 404, or 409 for one hosted here), the agent asked into it and the call in that
-    thread (else 403; with no thread, the call's own), and the run its starter's, who must see the thread (else
+    channel (else 403; with no channel, the call's own), and the run its starter's, who must see the channel (else
     403)."""
     if not node_binding.is_node(p):
         raise ApiError(403, "forbidden", "this is a node's, with its node's token")
@@ -751,21 +748,20 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
     if (body.pane is None) == (body.call is None):
         raise ApiError(422, "invalid_request", "a live session joins a call pane on this machine (pane) or a call "
                                                "hosted on another one (call): exactly one")
-    if body.pane is not None and body.thread is None:
-        raise ApiError(422, "invalid_request", "a live session in a call pane names the call's thread")
+    if body.pane is not None and body.channel is None:
+        raise ApiError(422, "invalid_request", "a live session in a call pane names the call's channel")
     call = c.execute(f"{names.CALLS} WHERE id = ? AND workspace_id = ? AND state = 'live'",
                      (int(body.call.removeprefix("call_")), ws)).fetchone() if body.call is not None else None
     if body.call is not None and call is None:
         raise not_found("live call")
-    post = c.execute("SELECT id, thread_id, channel_id FROM messages WHERE id = ? AND deleted = 0",
-                     (body.thread or call["thread_id"],)).fetchone()
+    cid = body.channel or call["channel_id"]
     if call is not None:            # a call hosted elsewhere, its words relayed (VOICE-23): the run is its starter's
         if call["machine"] == machine:
             raise ApiError(409, "conflict", f"{body.call} is hosted on {machine}: its agents join through its pane")
         if agent["id"] not in (core_db.loads(call["agents"], []) or []):
             raise ApiError(403, "forbidden", f"@{h} wasn't asked into {body.call}")
-        if post is None or (post["thread_id"] or post["id"]) != call["thread_id"]:
-            raise ApiError(403, "forbidden", f"{body.call} isn't in thread {body.thread or call['thread_id']}")
+        if cid != call["channel_id"]:
+            raise ApiError(403, "forbidden", f"{body.call} isn't in channel {cid}")
         person, where = call["started_by"], body.call
     else:
         pane = c.execute(f"""SELECT id, member_id FROM panes WHERE id = ? AND {names.machine_is('machine_id')} AND workspace_id = ?
@@ -774,19 +770,17 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
         if pane is None:
             raise not_found("call pane")
         person, where = pane["member_id"], encode("pane", pane["id"])
-    ch = c.execute("""SELECT id, kind, name FROM channels WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
-                      AND (kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
-                   (post["channel_id"], ws, person)).fetchone() if post else None
+    ch = c.execute(f"""SELECT c.id, c.kind, c.name FROM channels c WHERE c.id = ? AND c.workspace_id = ?
+                       AND {board.visible_sql('c', person)}""", (cid, ws)).fetchone()
     if ch is None:
-        raise ApiError(403, "forbidden", f"the call's person can't see thread {body.thread}")
+        raise ApiError(403, "forbidden", f"the call's person can't see channel {cid}")
     a = waking.settings_of(c, agent["id"])
     if not spawning.live_client(c, getattr(request.app.state.ctx, "registry", None), ws, a["client"]):
         raise ApiError(409, "conflict", f"@{h} runs on {spawning.TYPES.get(a['client'], a['client'])}, which can't take "
                                         "words mid-turn, so it can't join a call")
-    root = post["thread_id"] or post["id"]
     with core_db.transaction(c):
         c.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (agent["id"],))     # one run at a time, as the waker
-        going = c.execute("""SELECT id, thread_id FROM agent_runs WHERE member_id = ?
+        going = c.execute("""SELECT id, channel_id FROM agent_runs WHERE member_id = ?
                              AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                           (agent["id"],)).fetchone()
         if going is None:
@@ -794,21 +788,21 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
             # words wait while all of it loaded (735k tokens: 36 of call_15's first 39 s). It starts from the agent's
             # newest posts instead, and is kept as its one session from then on, as MB-684's fresh ones are
             session = waking.start_session(c, h, None, core_db.now())
-            run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
-                                         "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
+            run = waking.create_live_run(c, agent["id"], ch["id"], session[0],
+                                         "In a call in a DM" if ch["kind"] == "dm" else f"In a call in “{ch['name']}”",
                                          where, person, machine)
-            params = waking.wake_params(c, agent["id"], h, a, run, root, session)
+            params = waking.wake_params(c, agent["id"], h, a, run, ch["id"], session)
     if going is not None:
         # it joins once that run ends, as the words say: core's tick invites it then (VOICE-39; James, 22556 [23195])
         from ...typed import calls as typed_calls
 
         typed_calls.wait_for_run(c, call["id"] if call is not None else typed_calls.call_of_pane(c, body.pane),
                                  agent["id"])
-        raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in thread {going['thread_id']}): "
+        raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in channel {going['channel_id']}): "
                                         "it joins the call once that ends",
-                       more={"run": going["id"], "thread": going["thread_id"]})
+                       more={"run": going["id"], "channel": going["channel_id"]})
     # the call's primer, read once the run is committed, so the agent's row isn't held while it's built (cairn, 22556
-    # [42723]: an inbox read and a thread read a post)
+    # [42723]: an inbox read and one of what came before each post)
     return {**params, "prompt": waking.call_primer(c, agent["id"], h, ws), "voice": agent["voice"],
             "voice_speed": agent["voice_speed"]}
 

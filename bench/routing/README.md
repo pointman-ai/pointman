@@ -7,6 +7,9 @@ on the board's own history (thread 868).
 
 ## Run it
 
+Since MB-823 a post's conversation is its thread when it's a reply, else its channel (each old thread is
+a channel now). The results below are from before, on threads.
+
 ```bash
 # 1. the posts, read-only from the live board (people's posts with no @mention, their thread and who answered)
 ssh -i ~/.ssh/hetzner root@james.pointman.network 'cd /opt/message-board/deploy && docker compose exec -T board python -' \

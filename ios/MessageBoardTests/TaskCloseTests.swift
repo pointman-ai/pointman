@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Closing a task as done, not needed or a duplicate, and deleting one (MB-576; James, thread 2141 [17201]): the
+/// Closing a task as done, not needed or a duplicate, and deleting one (MB-576; James, channel 2141 [17201]): the
 /// request each choice sends core, what the card shows after, core's refusals in its words, and who sees Delete….
 @MainActor
 final class TaskCloseTests: XCTestCase {

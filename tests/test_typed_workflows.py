@@ -7,7 +7,7 @@ import pytest
 from messageboard.server import db, workflow_runs
 from messageboard.server import workflows as wf
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_workflows import CANARY
+from tests.test_workflows import CANARY, made_channels
 
 NEXT = "/v1/workspaces/ws_1"
 FLOWS = f"{NEXT}/workflows"
@@ -19,7 +19,7 @@ verify = "secret-url"
 where = [{ field = "event.status", is = "failed" }]
 [[step]]
 id = "say"
-post = { channel = "#general", text = "CI failed on {{ event.branch }}" }
+post = { channel = "ch_9102", text = "CI failed on {{ event.branch }}" }
 [[step]]
 id = "ask"
 ask = { person = "james", text = "Rerun {{ event.branch }}?", options = ["Yes", "No"] }
@@ -30,7 +30,7 @@ on = true
 kind = "webhook"
 [[step]]
 id = "say"
-post = { channel = "#general", text = "Reply to this" }
+post = { channel = "ch_9102", text = "Reply to this" }
 [[step]]
 id = "w"
 wait = { for = "reply", in = "steps.say.post", from = "james", minutes = 30 }
@@ -43,7 +43,10 @@ def save(c, who, name, text, **more):
 
 @pytest.fixture
 def conn(env):  # noqa: F811
+    """Core's database, with the test channels the files post in (test_workflows.CHANNELS)."""
     cx = db.connect(env["data"] / "board.db")
+    with db.transaction(cx):
+        made_channels(cx, cx.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
     yield cx
     cx.close()
 
@@ -105,14 +108,14 @@ def test_a_workflow_tried_proposed_rekeyed_and_deleted(env, conn):  # noqa: F811
     got = r.json()
     assert got["event"]["memo"] == "aws keys on mac-m4"
     assert got["steps"][0] == {"step": "say", "kind": "WORKFLOW_STEP_KIND_POST",
-                               "would": "post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7"}
+                               "would": "post in ch_9101: Decoy aws keys on mac-m4 used from 203.0.113.7"}
     assert [s["kind"] for s in got["steps"]][1:] == ["WORKFLOW_STEP_KIND_WAKE", "WORKFLOW_STEP_KIND_ASK",
                                                      "WORKFLOW_STEP_KIND_NEEDS_YOU"]
     got = c.post(f"{FLOWS}/unsaved:test", headers=james,
                  json={"text": CI, "event": {"status": "failed", "branch": "dev"}})
-    assert [s["would"] for s in got.json()["steps"]][0] == "post in #general: CI failed on dev"
+    assert [s["would"] for s in got.json()["steps"]][0] == "post in ch_9102: CI failed on dev"
     got = c.post(f"{FLOWS}/unsaved:test", headers=james, json={"text": CI, "event": {"status": "failed", "branch": 42}})
-    assert [s["would"] for s in got.json()["steps"]][0] == "post in #general: CI failed on 42"   # not 42.0
+    assert [s["would"] for s in got.json()["steps"]][0] == "post in ch_9102: CI failed on 42"   # not 42.0
     # proposed to a person, by handle or id: a decision card in their DM
     r = c.post(f"{FLOWS}/{flow}:propose", headers=scene, json={"person": {"name": "james"}})
     assert r.status_code == 200, r.text
@@ -211,7 +214,7 @@ def test_the_schema_the_editor_reads(env):  # noqa: F811
     ask = next(t for t in s["steps"] if t["kind"] == "WORKFLOW_STEP_KIND_ASK")
     assert ask["gives"] == ["choice", "answer", "by", "post"]
     assert {"name": "text", "required": True, "help": "the question"} in ask["fields"]
-    assert {"name": "thread", "help": "steps.<id>.post: asked there, else in the workflow's thread"} in ask["fields"]
+    assert {"name": "thread", "help": "steps.<id>.post: asked in its thread, else in the DM with them"} in ask["fields"]
     assert s["tests"] == list(wf.TESTS) and s["boardEvents"] == list(wf.BOARD_EVENTS)
 
 

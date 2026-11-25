@@ -963,7 +963,7 @@ mod tests {
         assert!(beat.due(&info, at(30)), "30 s on, core stores it again");
 
         let running = json!({"version": "0.4.5", "disk_free_gb": 75.0,
-                             "wake": {"running": [{"handle": "loupe", "run_id": 7, "thread": 1}]}});
+                             "wake": {"running": [{"handle": "loupe", "run_id": 7, "channel": 1}]}});
         assert!(beat.due(&running, at(10)), "a run started: at once");
         assert!(beat.due(&json!({"version": "0.4.5", "wake": {"running": []}}), at(10)), "no disk any more");
 

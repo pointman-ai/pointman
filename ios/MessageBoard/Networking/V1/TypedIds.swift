@@ -8,18 +8,22 @@ extension Components.Schemas.InitiativeRef: TypedRef { static let prefix: String
 extension Components.Schemas.EpicRef: TypedRef { static let prefix: String? = "epic" }
 extension Components.Schemas.TaskRef: TypedRef { static let prefix: String? = "task" }
 extension Components.Schemas.ItemRef: TypedRef { static let prefix: String? = nil }
-extension Components.Schemas.ChannelRef: TypedRef { static let prefix: String? = "ch" }
 extension Components.Schemas.WorkflowRef: TypedRef { static let prefix: String? = "flow" }
 extension Components.Schemas.MachineRef: TypedRef { static let prefix: String? = "machine" }
 extension Components.Schemas.SecretRef: TypedRef { static let prefix: String? = "secret" }
 extension Components.Schemas.DeviceRef: TypedRef { static let prefix: String? = "dev" }
-extension Components.Schemas.ThreadRef: TypedRef {
-    static let prefix: String? = "thr"
+extension Components.Schemas.ChannelRef: TypedRef {
+    static let prefix: String? = "ch"
     var name: String? { nil }
     init(id: String?, name: String?) { self.init(id: id ?? name) }
 }
 extension Components.Schemas.PostRef: TypedRef {
     static let prefix: String? = "post"
+    var name: String? { nil }
+    init(id: String?, name: String?) { self.init(id: id ?? name) }
+}
+extension Components.Schemas.GroupRef: TypedRef {
+    static let prefix: String? = "grp"
     var name: String? { nil }
     init(id: String?, name: String?) { self.init(id: id ?? name) }
 }

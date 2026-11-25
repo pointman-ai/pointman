@@ -305,7 +305,7 @@ impl App {
             "nonce": format!("{nonce:032x}"), "extension": "voice", "open": "call", "target": target,
             "open_id": open_id, "sealed_key_sha256": sha256_hex(&B64.decode(&self.sealed).unwrap())});
         json!({"t": "command", "id": job, "kind": "pane.open", "params": {
-            "pane": pane, "extension": "voice", "open": "call", "target": target, "context": {"thread": "thr_1"},
+            "pane": pane, "extension": "voice", "open": "call", "target": target, "context": {"channel": "ch_1"},
             "viewer": {"person": "james"}, "open_id": open_id, "sealed_key": self.sealed,
             "signed": phone.sign(&payload)}})
     }

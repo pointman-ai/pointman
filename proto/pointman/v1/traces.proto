@@ -1,5 +1,5 @@
 // A run's events, kept in core (MB-669), and the traces block's view (docs/dev/panes.md, "The traces block"; EXT-70,
-// typed in TYPES-9): a row per thread agents worked in over the last days, for the trace navigator.
+// typed in TYPES-9): a row per channel agents worked in over the last days, for the trace navigator.
 syntax = "proto3";
 
 package pointman.v1;
@@ -49,8 +49,8 @@ message RunEvent {
   // a reader groups a call's events and counts its tokens once.
   optional string request = 17 [(buf.validate.field).string.max_len = 128];
   // Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results)
-  // are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can
-  // read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
+  // are for the person whose agent it is and the workspace's owners and admins, since a run in an open channel can
+  // read a DM. Everyone else who sees its channel gets the rest: kinds, tools, timings, tokens, cost.
   bool withheld = 18;
 
   enum Kind {
@@ -65,7 +65,7 @@ message RunEvent {
   }
 }
 
-// A thread's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.
+// A channel's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.
 message Trace {
   option (google.api.resource) = { type: "pointman.ai/Trace" pattern: "workspaces/{workspace}/trace" };
   WaterfallView view = 1;
@@ -92,12 +92,13 @@ message TracesView {
   // id.
   repeated Row items = 4 [(buf.validate.field).repeated.max_items = 1000];
 
-  // A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).
+  // A channel's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).
   message Row {
     option (google.api.resource) = { type: "pointman.ai/TraceRow" pattern: "workspaces/{workspace}/traces/{trace}" plural: "traces" };
     string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
-    ThreadRef thread = 2;
-    string title = 3;
+    reserved 2;
+    reserved "thread";
+    string title = 3;  // its channel's name
     WaterfallView.State state = 4;
     // Its first and last agent activity; no end while it's live.
     google.protobuf.Timestamp start = 5;
@@ -107,5 +108,6 @@ message TracesView {
     // The machine the row is from; merged rows join theirs.
     repeated MachineRef machines = 8;
     WaterfallView.Totals totals = 9;
+    ChannelRef channel = 10;
   }
 }

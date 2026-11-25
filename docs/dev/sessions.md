@@ -79,7 +79,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.stop` | `handle`, `thread` | `{ok}`: the session is closed (its conversation stays resumable); `stopped: true` when there was one |
 | `session.list` | | `{ok, sessions: [{agent: {id, name}, pane, state, since, state_since}]}`; `since` is when the session began, `state_since` when the node first saw it in its state (what it tells core, so Chat and Agents agree); `agent` is left out for a session whose agent the node doesn't know |
 | `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
-| `session.thread` | `agent`, `thread` | `{ok, moved}`: the board's channel put a post from `thread` into the agent's session, so that's its latest thread (extensions' `agents.sessions`, EXT-131), as a prompt's is; `moved` false when it was there already or the node didn't start the agent |
+| `session.channel` | `agent`, `channel` | `{ok, moved}`: the board's channel put a post from `channel` into the agent's session, so that's its latest channel (extensions' `agents.sessions`, EXT-131), as a prompt's is; `moved` false when it was there already or the node didn't start the agent |
 | `session.screen` | `pane` | `{ok, screen, state, cols, rows, paste}`: its terminal now, row by row with its colours (ANSI), rows joined by `\n`; `paste` when its program has bracketed paste on |
 | `session.keys` | `pane`, `keys` | `{ok, state}`: `keys` typed in as a keyboard sends them; refused once the session has exited |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |

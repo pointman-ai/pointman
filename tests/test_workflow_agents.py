@@ -17,11 +17,10 @@ from messageboard.server.app import create_app
 from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_workflow_graph import FIXTURES
-from tests.test_workflows import CANARY
+from tests.test_workflows import CANARY, ch, made_channels
 
 URL = "/v1/workspaces/ws_1/workflows"
 AGENTS = ("shipwright", "triage", "oncall", "reviewer", "security")
-CHANNELS = ("security", "eng", "alerts", "tasks", "deploys")
 
 
 @pytest.fixture
@@ -34,8 +33,7 @@ def env(tmp_path, monkeypatch):
             make_token(tmp_path, a, "member", "agent")
         conn = db.connect(tmp_path / "board.db")
         with db.transaction(conn):
-            for ch in CHANNELS:
-                board.create_channel(conn, ch, None, board.member_by_handle(conn, "james")["id"])
+            made_channels(conn, board.member_by_handle(conn, "james")["id"])
         yield {"c": c, "data": tmp_path, "james": james, "scene": scene, "conn": conn}
         conn.close()
 
@@ -106,7 +104,7 @@ def test_the_schema_has_a_working_example_for_every_node_kind(env):
 
 def test_validate_takes_a_step_list_an_old_file_or_a_graph_and_saves_nothing(env):
     steps = {"name": "Morning", "trigger": {"kind": "schedule", "with": {"cron": "0 9 * * 1-5"}},
-             "steps": [{"id": "say", "kind": "post", "with": {"channel": "#eng", "text": "Morning {{ t.at }}"}}]}
+             "steps": [{"id": "say", "kind": "post", "with": {"channel": ch("eng"), "text": "Morning {{ t.at }}"}}]}
     text = tool(env, "validate_workflow", steps=steps)
     assert "problems" not in text and "[[node]]" in text and 'from = "t.fire"' in text
     assert "problems" not in tool(env, "validate_workflow", text=CANARY)               # the old step list
@@ -128,7 +126,7 @@ def test_an_agents_save_is_a_draft_with_its_diff_and_test_shows_each_wire(env):
     # check taken out, step4's title changed, a note added after it
     live = graph.read(kept(env, "canary")).graph
     draft = {"nodes": [n for n in live["nodes"] if n["id"] != "check"]
-             + [{"id": "note", "kind": "post", "with": {"channel": "#eng", "text": "Canary {{ t.memo }}"}}],
+             + [{"id": "note", "kind": "post", "with": {"channel": ch("eng"), "text": "Canary {{ t.memo }}"}}],
              "edges": [e for e in live["edges"] if "check" not in e[0] + e[1]] + [["say.done", "ask.in"],
                                                                                  ["step4.done", "note.in"]]}
     step4 = next(n for n in draft["nodes"] if n["id"] == "step4")
@@ -138,7 +136,7 @@ def test_an_agents_save_is_a_draft_with_its_diff_and_test_shows_each_wire(env):
     assert "nodes_added:\n    - id: note\n      kind: post" in text and "nodes_removed:\n    - id: check" in text
     got = c.get(f"{URL}/canary", headers=env["james"]).json()["diff"]
     assert got["against"] == 1
-    assert got["nodesAdded"] == [{"id": "note", "kind": "post", "with": {"channel": "#eng", "text": "Canary {{ t.memo }}"}}]
+    assert got["nodesAdded"] == [{"id": "note", "kind": "post", "with": {"channel": ch("eng"), "text": "Canary {{ t.memo }}"}}]
     assert got["nodesRemoved"] == [{"id": "check", "kind": "wake", "with": {
         "agent": "shipwright", "instructions": "A decoy fired. Check the machine its memo names, and report."}}]
     assert got["nodesChanged"] == [{"id": "step4", "kind": "needs_you", "with": {"person": "james",
@@ -180,11 +178,11 @@ def test_a_person_turns_a_draft_down_and_its_agent_is_told(env):
 
 def test_a_step_list_saves_as_the_graph_it_expands_to(env):
     steps = {"name": "Morning", "on": True, "trigger": {"kind": "schedule", "with": {"cron": "0 9 * * 1-5"}},
-             "steps": [{"id": "say", "kind": "post", "with": {"channel": "#eng", "text": "Morning {{ t.at }}"}}]}
+             "steps": [{"id": "say", "kind": "post", "with": {"channel": ch("eng"), "text": "Morning {{ t.at }}"}}]}
     r = env["c"].post(f"{URL}/morning:save", headers=env["james"], json={"steps": steps})
     assert r.status_code == 200 and r.json()["workflow"]["on"], r.text
     assert graph.read(kept(env, "morning")).graph == graph.read_steps(steps).graph
-    bad = {**steps, "steps": [{"id": "say", "kind": "post", "with": {"channel": "#eng"}}]}
+    bad = {**steps, "steps": [{"id": "say", "kind": "post", "with": {"channel": ch("eng")}}]}
     r = env["c"].post(f"{URL}/morning:save", headers=env["james"], json={"steps": bad})
     assert r.status_code == 422 and r.json()["error"]["problems"][0]["code"] == "E_MISSING_INPUT"
     assert env["c"].post(f"{URL}/morning:save", headers=env["james"], json={}).status_code == 422
@@ -202,7 +200,7 @@ def target(n: int) -> str:
 
 def test_a_chain_from_a_step_list(env):
     steps = {"name": "Morning check", "on": True, "trigger": {"kind": "schedule", "with": {"cron": "0 9 * * 1-5"}},
-             "steps": [{"id": "p", "kind": "post", "with": {"channel": "#eng", "text": "Daily check at {{ t.at }}"}},
+             "steps": [{"id": "p", "kind": "post", "with": {"channel": ch("eng"), "text": "Daily check at {{ t.at }}"}},
                        {"id": "w", "kind": "wake", "with": {"agent": "triage", "instructions": "Look at open work.",
                                                             "thread": "{{ p.post }}"}}]}
     assert "problems" not in tool(env, "validate_workflow", steps=steps)
@@ -218,7 +216,7 @@ def test_a_branch_from_a_step_list(env):
              "steps": [{"id": "i", "kind": "if", "with": {"test": "is", "a": "{{ event.severity }}", "b": "high"}},
                        {"id": "w", "kind": "wake", "with": {"agent": "oncall", "instructions": "Handle this alert."}},
                        {"id": "p", "kind": "post", "after": "i.false",
-                        "with": {"channel": "#alerts", "text": "Alert: {{ event.title }}"}}]}
+                        "with": {"channel": ch("alerts"), "text": "Alert: {{ event.title }}"}}]}
     tool(env, "save_workflow", workflow="alerts", steps=steps)
     assert wires_of(kept(env, "alerts"), {"event_severity": "sev", "event_title": "ttl"}) == wires_of(target(2))
     switched_on(env, "alerts")

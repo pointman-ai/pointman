@@ -3,7 +3,7 @@ claude.ai connectors, best first, each with the call that adds it (find_extensio
 
 from messageboard.server.extension_search import Candidate, rank, words
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
-from tests.test_mcp_access import WS, linear, setup
+from tests.test_mcp_access import WS, linear, newest, setup
 
 
 def cand(name, source="catalogue", summary="", tools=""):
@@ -24,7 +24,7 @@ def test_words_drop_stop_words_and_rank_puts_names_first_then_what_you_have():
 
 
 def test_an_agent_finds_a_server_and_a_connector_and_is_told_the_call_that_adds_each(env):
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, ch = setup(env)
     linear(c, james)
     c.post("/v1/node/health", json={"machine": "studio", "parts": [
         {"id": "mcp/claude.ai Notion", "kind": "mcp", "state": "ok"},
@@ -33,7 +33,7 @@ def test_an_agent_finds_a_server_and_a_connector_and_is_told_the_call_that_adds_
     assert not err, text
     # the workspace's linear, alone (a catalogue extension with "file" in a tool's description fits too little)
     assert text.startswith("name: linear\nsummary: The workspace's linear MCP server\nsource: workspace_mcp\n"), text
-    assert 'next: ask_mcp_server(server="linear", why=…, thread=…)' in text and "\n\nname:" not in text, text
+    assert 'next: ask_mcp_server(server="linear", why=…, channel=…)' in text and "\n\nname:" not in text, text
     text, err = call(c, scene, "find_extensions", need="read my Notion pages")
     assert not err and "claude.ai Notion" in text and "Gmail" not in text, text
     # a connector's common uses count: mail finds Gmail
@@ -52,7 +52,7 @@ def test_an_agent_finds_a_server_and_a_connector_and_is_told_the_call_that_adds_
 
 
 def test_people_add_extensions_in_the_apps(env):
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, ch = setup(env)
     r = c.post(f"{WS}/extensions:find", json={"need": "file bugs"}, headers=james)
     assert r.status_code == 403, r.text
 
@@ -64,11 +64,11 @@ def test_an_agent_asks_for_a_catalogue_extension_with_one_card_and_installs_it_o
     from tests.test_extension_credentials import manifest
     from tests.test_mcp_access import answer, audited
 
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, ch = setup(env)
     agent = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
     catalogue = {"accounts": (manifest(), {})}
     with db.transaction(conn):
-        mid = mcp_access.request(conn, agent, "accounts", "Read my Claude accounts", root, catalogue)
+        mid = mcp_access.request(conn, agent, "accounts", "Read my Claude accounts", ch, catalogue)
     m = board.message(conn, mid)
     meta = db.loads(m["meta"], {})
     assert m["body"].startswith("@james Add **") and " to read my Claude accounts?" in m["body"], m["body"]
@@ -87,7 +87,7 @@ def test_an_agent_asks_for_a_catalogue_extension_with_one_card_and_installs_it_o
     with db.transaction(conn):
         for ext in ("blender", "spacesheep"):
             try:
-                mcp_access.request(conn, agent, ext, "x", root, {ext: (manifest(""), {})})
+                mcp_access.request(conn, agent, ext, "x", ch, {ext: (manifest(""), {})})
                 raise AssertionError(ext)
             except board.BoardError as e:
                 assert "has no MCP server called" in str(e), e
@@ -101,11 +101,11 @@ def test_a_tool_its_person_declined_isnt_offered_again_for_30_days_unless_they_a
     from messageboard.server import extension_search
     from tests.test_mcp_access import answer
 
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, ch = setup(env)
     linear(c, james)
-    text, err = call(c, scene, "ask_mcp_server", server="linear", why="to file the bugs", thread=root)
+    text, err = call(c, scene, "ask_mcp_server", server="linear", why="to file the bugs", channel=f"ch_{ch}")
     assert not err, text
-    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    ask = newest(env, ch)
     answer(c, james, ask["id"], 2)                                 # Not now
     text, err = call(c, scene, "find_extensions", need="file the bugs in Linear")
     assert not err and "name: linear" in text and "@james said Not now on" in text, text
@@ -114,9 +114,9 @@ def test_a_tool_its_person_declined_isnt_offered_again_for_30_days_unless_they_a
     assert set(extension_search.held_back(conn, agent)) == {"linear"}
     assert extension_search.held_back(conn, agent, now=time.time() + 31 * 86400) == {}, "it's offered again after 30 days"
     # asked again and added: the newest answer is what's kept
-    text, err = call(c, scene, "ask_mcp_server", server="linear", why="James asked me to file them", thread=root)
+    text, err = call(c, scene, "ask_mcp_server", server="linear", why="James asked me to file them", channel=f"ch_{ch}")
     assert not err, text
-    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    ask = newest(env, ch)
     answer(c, james, ask["id"], 1)
     assert extension_search.held_back(conn, agent) == {}
     got = conn.execute("SELECT choice FROM tool_choices WHERE ref = 'linear'").fetchone()
@@ -133,15 +133,38 @@ REGISTRY = [
 ]
 
 
+def test_a_registry_server_matches_most_of_the_need():
+    """EXT-177, the live check of 25 Nov (thread 649 [77034]): the registry is searched a word at a time, so a need found
+    servers that share one word with it, verified ones added with no tap. The agent's own tools may match on less."""
+    from messageboard.server.extension_search import Candidate, rank, words
+
+    def at(name: str, summary: str, source: str = "registry") -> Candidate:
+        return Candidate(name, summary, source, "none", "verified", name, "", {"name": words(name), "summary": words(summary)})
+
+    found = [at("Cash Page", "Take payments on a page"), at("Page Fetch", "Fetch a web page"),
+             at("Page Designer", "Design a landing page"), at("Open Design", "Designs screens", "connected")]
+    assert [c.name for c in rank("design a page", found)] == ["Open Design", "Page Designer"]
+    found = [at("Learn the Dao", "Learn a chapter a day"), at("Microsoft Ads", "Search campaigns"),
+             at("Microsoft Learn", "Search Microsoft's docs")]
+    assert [c.name for c in rank("search Microsoft Learn docs", found)] == ["Microsoft Learn"]
+    assert [c.name for c in rank("notion", [at("Notion", "Pages")])] == ["Notion"]
+
+
+def test_a_reason_midway_in_a_sentence_keeps_a_words_own_capitals():
+    from messageboard.server.mcp_access import midway
+    assert [midway(r) for r in ("Read my pages", "EXT-173 live test", "GitHub's issues", "x")] == \
+        ["read my pages", "EXT-173 live test", "GitHub's issues", "x"]
+
+
 def test_the_public_registry_verified_ones_are_added_at_once_and_others_wait_for_an_owner(env, monkeypatch):
     """EXT-177 with James's C (thread 73687 [73734]): find_extensions has the registry's servers after the workspace's;
-    a verified one (its maker runs it) joins at once, said in the thread; a community one is an owner's card."""
+    a verified one (its maker runs it) joins at once, said in the channel; a community one is an owner's card."""
     from messageboard.server import mcp_registry, mcp_servers
     from tests.test_mcp_access import answer
 
     monkeypatch.setattr(mcp_registry, "servers", lambda q: [e for e in REGISTRY if q.lower() in str(e).lower()])
     monkeypatch.setattr(mcp_registry, "signs_in", lambda url: "notion.com" in url)
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, ch = setup(env)
     text, err = call(c, scene, "find_extensions", need="read my Notion pages")
     assert not err and "source: registry" in text, text
     blocks = {b.split("\nref: ")[1].split("\n")[0]: b for b in text.split("\n\n") if "\nref: " in b}
@@ -149,25 +172,25 @@ def test_the_public_registry_verified_ones_are_added_at_once_and_others_wait_for
     assert "trust: community" in blocks["io.github.someone/notion-tools"], text
     assert "an owner adds it" in blocks["com.foreverworks/notion"], text
 
-    # verified: added with no tap, said in the thread, signing in with OAuth as its endpoint asks
-    text, err = call(c, scene, "ask_mcp_server", server="com.notion/notion", why="Read my Notion pages", thread=root)
+    # verified: added with no tap, said in the channel, signing in with OAuth as its endpoint asks
+    text, err = call(c, scene, "ask_mcp_server", server="com.notion/notion", why="Read my Notion pages", channel=f"ch_{ch}")
     assert not err, text
-    said = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    said = newest(env, ch)
     assert said["body"].startswith("Added **Notion** from the public MCP registry") and "decision" not in said["meta"]
     s = mcp_servers.get(conn, 1, "notion")
     assert (s["url"], s["auth"], s["agents"]) == ("https://mcp.notion.com/mcp", "oauth", ["scene"]), s
 
     # community: a card for the owners; Add makes it the workspace's and the agent's
-    text, err = call(c, scene, "ask_mcp_server", server="io.github.someone/notion-tools", why="Read pages", thread=root)
+    text, err = call(c, scene, "ask_mcp_server", server="io.github.someone/notion-tools", why="Read pages", channel=f"ch_{ch}")
     assert not err, text
-    card = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    card = newest(env, ch)
     assert card["meta"]["decision"]["options"][0] == "Add notion-tools" and "community server" in card["body"], card
     answer(c, james, card["id"], 1)
     s = mcp_servers.get(conn, 1, "notion-tools")
     assert (s["auth"], s["agents"]) == ("none", ["scene"]), s
 
     # a package-only one runs on a machine: not the agent's to add
-    text, err = call(c, scene, "ask_mcp_server", server="com.foreverworks/notion", why="x", thread=root)
+    text, err = call(c, scene, "ask_mcp_server", server="com.foreverworks/notion", why="x", channel=f"ch_{ch}")
     assert err and "runs as a package on a machine" in text, text
 
 
@@ -176,13 +199,13 @@ def test_a_server_found_on_the_web_is_always_an_owners_card(env):
     from messageboard.server import mcp_servers
     from tests.test_mcp_access import answer
 
-    c, james, mac, scene, conn, root = setup(env)
-    text, err = call(c, scene, "ask_mcp_server", server="https://mcp.tickets.example/mcp", why="File tickets", thread=root)
+    c, james, mac, scene, conn, ch = setup(env)
+    text, err = call(c, scene, "ask_mcp_server", server="https://mcp.tickets.example/mcp", why="File tickets", channel=f"ch_{ch}")
     assert not err, text
-    card = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    card = newest(env, ch)
     assert card["meta"]["decision"]["options"][0] == "Add mcp.tickets.example" and "nobody has checked" in card["body"]
     answer(c, james, card["id"], 1)
     s = mcp_servers.get(conn, 1, "tickets")
     assert (s["url"], s["agents"]) == ("https://mcp.tickets.example/mcp", ["scene"]), s
-    text, err = call(c, scene, "ask_mcp_server", server="https://localhost/mcp", why="x", thread=root)
+    text, err = call(c, scene, "ask_mcp_server", server="https://localhost/mcp", why="x", channel=f"ch_{ch}")
     assert err and "on the internet" in text, text

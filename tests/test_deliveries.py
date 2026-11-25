@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server import db, deliveries, mcp_tools, names
 from messageboard.server.app import create_app
+from tests import fake_waker
 from tests.test_board import call, channel_id, line
 from tests.test_node_sessions import command, node
 from tests.test_server import make_token, upload
@@ -95,14 +96,15 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     where, and they aren't stored bytes), and a post in the thread, attached, that @mentions editor."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO) as s, node(c, mac, MAC) as d:
-        r = deliver(c, studio, into="renders/C0028", thread_id=tid, text="the grade", by="xfer")
+        r = deliver(c, studio, into="renders/C0028", in_thread=tid, text="the grade", by="xfer")
         assert r.status_code == 200, r.text
         started = r.json()
         one = started["id"]
         assert started == {"id": one, "from": "studio", "to_machine": "mac-m4", "to_agent": "editor"}
         cmd = command(s)
         assert (cmd["id"], cmd["kind"], cmd["machine"]) == (one, "file.offer", "studio")
-        delivery = {"to": "@editor", "to_machine": "mac-m4", "into": "renders/C0028", "post": {"thread_id": tid},
+        delivery = {"to": "@editor", "to_machine": "mac-m4", "into": "renders/C0028",
+                    "post": {"channel_id": core["general"], "in_thread": tid},
                     "caption": "the grade", "by": "xfer", "path": SENT}
         assert cmd["params"] == {"path": SENT, "delivery": delivery}
         follow = lambda: c.get(f"/v1/node/deliveries/{one}", headers=studio).json()      # noqa: E731
@@ -143,7 +145,8 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
 
     post = message(c, james, landed["message_id"])
     assert post["body"] == f"@editor the grade\n→ mac-m4:{LANDED} · 12.0 GB · direct, 112 MB/s"
-    assert (post["thread_id"], post["author"]["handle"], post["mentions"]) == (tid, "studio", ["editor"])
+    assert (post["channel_id"], post["in_thread"], post["author"]["handle"], post["mentions"]) == (
+        core["general"], tid, "studio", ["editor"])
     assert [a["asset"]["id"] for a in post["attachments"]] == [landed["asset_id"]]
 
     asset = c.get(f"/api/assets/{landed['asset_id']}", headers=james).json()
@@ -208,13 +211,13 @@ def test_a_fetch_that_fails_goes_by_the_relay_and_the_upload_clears_held_on(core
     sha = hashlib.sha256(data).hexdigest()
     with node(c, studio, STUDIO), node(c, mac, MAC):
         # the first time, directly: held on both machines
-        one = deliver(c, studio, thread_id=tid).json()["id"]
+        one = deliver(c, studio, in_thread=tid).json()["id"]
         finish(c, studio, one, **offered(sha, len(data), "short.mov"))
         finish(c, mac, jobs(conn)[-1]["id"], path="/Users/j/Pointman/Inbox/short.mov", sha256=sha, via="direct")
         assert conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (sha,)).fetchone()[0] is not None
 
         # the second time, into another folder, mac-m4 can't reach studio
-        two = deliver(c, studio, into="again", thread_id=tid, text="again").json()["id"]
+        two = deliver(c, studio, into="again", in_thread=tid, text="again").json()["id"]
         finish(c, studio, two, **offered(sha, len(data), "short.mov"))
         fetch = jobs(conn)[-1]
         finish(c, mac, fetch["id"], "failed", "couldn't reach studio: 8 tries over 61 s")
@@ -250,7 +253,7 @@ def relayed(c, conn, studio, mac, tid, data: bytes) -> tuple[int, dict, dict]:
     """A small file by the relay, to its post: the offer, a fetch that fails, the upload, the fetch from core. Job 1's
     id, the upload and the last fetch."""
     sha = hashlib.sha256(data).hexdigest()
-    one = deliver(c, studio, thread_id=tid).json()["id"]
+    one = deliver(c, studio, in_thread=tid).json()["id"]
     finish(c, studio, one, **offered(sha, len(data), "pt14.txt"))
     finish(c, mac, jobs(conn)[-1]["id"], "failed", "couldn't reach studio: 8 tries over 61 s")
     up = jobs(conn)[-1]
@@ -262,8 +265,14 @@ def relayed(c, conn, studio, mac, tid, data: bytes) -> tuple[int, dict, dict]:
     return one, jobs(conn)[-2], jobs(conn)[-1]
 
 
-def posted(c, james, tid) -> list[str]:
-    return [m["body"] for m in c.get(f"/api/threads/{tid}", headers=james).json()["posts"] if m["id"] != tid]
+def in_thread(core) -> list[dict]:
+    """The replies in the thread of James's post `tid`, as GET /api/messages/{id} gives them."""
+    return [m for m in fake_waker.posts_in(core["c"], core["data"], core["james"], core["general"])
+            if m["in_thread"] == core["tid"]]
+
+
+def posted(core) -> list[str]:
+    return [m["body"] for m in in_thread(core)]
 
 
 def test_a_report_after_an_uploads_end_neither_opens_it_again_nor_posts_twice(core):
@@ -284,7 +293,7 @@ def test_a_report_after_an_uploads_end_neither_opens_it_again_nor_posts_twice(co
         finish(c, studio, up["id"], sha256=up["result"]["sha256"], size=up["result"]["size"])
         assert jobs(conn) == before, "no job changed, and none was added"
     assert c.get(f"/api/deliveries/{one}", headers=james).json()["jobs"] == 4
-    assert len(posted(c, james, tid)) == 1
+    assert len(posted(core)) == 1
 
 
 def test_a_delivery_posts_once_though_a_job_of_it_ends_again(core):
@@ -294,14 +303,14 @@ def test_a_delivery_posts_once_though_a_job_of_it_ends_again(core):
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
         one, up, fetch = relayed(c, conn, studio, mac, tid, b"pt14 at 80x24 " * 1000)
-        [first] = posted(c, james, tid)
+        [first] = posted(core)
         conn.execute("UPDATE requests SET status = 'running', result = NULL WHERE id = ?", (up["id"],))
         finish(c, studio, up["id"], sha256=up["result"]["sha256"], size=up["result"]["size"])
         again = jobs(conn)[-1]
         assert again["kind"] == "file.fetch" and again["id"] != fetch["id"]
         finish(c, mac, again["id"], path="/Users/j/Pointman/Inbox/pt14.txt", sha256=up["result"]["sha256"],
                via="already")
-    assert posted(c, james, tid) == [first]
+    assert posted(core) == [first]
     assert jobs(conn)[-1]["result"]["delivered"]["message_id"] == fetch["result"]["delivered"]["message_id"]
 
 
@@ -310,18 +319,18 @@ def test_no_relay_when_the_receiver_says_so_and_a_failure_wakes_nobody(core):
     so in its thread with no mention. A failed offer posts the same way."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
-        one = deliver(c, studio, thread_id=tid).json()["id"]
+        one = deliver(c, studio, in_thread=tid).json()["id"]
         finish(c, studio, one, **offered())
         fetch = jobs(conn)[-1]
         finish(c, mac, fetch["id"], "failed", "needs 22.0 GB free in ~/Pointman/Inbox, has 9.1 GB", relay=False)
         assert [j["kind"] for j in jobs(conn)] == ["file.offer", "file.fetch"]
         assert c.get(f"/api/deliveries/{one}", headers=james).json()["status"] == "failed"
 
-        two = deliver(c, studio, thread_id=tid).json()["id"]
+        two = deliver(c, studio, in_thread=tid).json()["id"]
         finish(c, studio, two, "failed", f"{SENT} isn't under root or a send folder")
         assert [j["kind"] for j in jobs(conn)] == ["file.offer", "file.fetch", "file.offer"]
 
-    lines = [m for m in c.get(f"/api/threads/{tid}", headers=james).json()["posts"] if m["id"] != tid]
+    lines = in_thread(core)
     assert [(m["body"], m["mentions"]) for m in lines] == [
         ("couldn't deliver C0028.mov to editor on mac-m4: needs 22.0 GB free in ~/Pointman/Inbox, has 9.1 GB", []),
         (f"couldn't deliver C0028.mov to editor on mac-m4: {SENT} isn't under root or a send folder", [])]
@@ -333,26 +342,26 @@ def test_a_failure_share_file_is_waiting_on_is_said_by_the_tool_not_posted(core)
     tool stops waiting, a failure is posted as before."""
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
-        one = deliver(c, studio, thread_id=tid).json()["id"]
+        one = deliver(c, studio, in_thread=tid).json()["id"]
         with db.transaction(conn):
             deliveries.follow(conn, one, True)
         finish(c, studio, one, "failed", f"{SENT} is outside the folders this may publish from (~/Documents/youtube)")
         assert c.get(f"/api/deliveries/{one}", headers=james).json()["status"] == "failed"
 
-        two = deliver(c, studio, thread_id=tid).json()["id"]          # waited on, then let go: posted
+        two = deliver(c, studio, in_thread=tid).json()["id"]          # waited on, then let go: posted
         with db.transaction(conn):
             deliveries.follow(conn, two, True)
             deliveries.follow(conn, two, False)
         finish(c, studio, two, "failed", "the disk is full")
 
-        three = deliver(c, studio, thread_id=tid).json()["id"]        # a lease that ran out: posted
+        three = deliver(c, studio, in_thread=tid).json()["id"]        # a lease that ran out: posted
         with db.transaction(conn):
             deliveries.follow(conn, three, True)
             params = db.loads(conn.execute("SELECT params FROM requests WHERE id = ?", (three,)).fetchone()[0])
             conn.execute("UPDATE requests SET params = ? WHERE id = ?",
                          (db.dumps({**params, "followed_until": db.now() - 1}), three))
         finish(c, studio, three, "failed", "studio went to sleep")
-    lines = [m["body"] for m in c.get(f"/api/threads/{tid}", headers=james).json()["posts"] if m["id"] != tid]
+    lines = posted(core)
     assert lines == ["couldn't deliver C0028.mov to editor on mac-m4: the disk is full",
                      "couldn't deliver C0028.mov to editor on mac-m4: studio went to sleep"]
 
@@ -391,9 +400,11 @@ def test_bad_deliveries_are_refused(core):
             assert said(deliver(c, studio, into="/".join("abcdefghi"))) == (
                 400, "into: 'a/b/c/d/e/f/g/h/i' is 9 folders deep; at most 8")
             assert deliver(c, studio, into="a/b/c/d/e/f/g/h").status_code == 200
-            assert deliver(c, studio, thread_id=999999).status_code == 404
-            assert said(deliver(c, studio, channel_id=core["general"])) == (
-                400, "a new thread needs a title (or give thread_id)")
+            assert deliver(c, studio, in_thread=999999).status_code == 404
+            elsewhere = fake_waker.channel(core["data"], "elsewhere", "james", "not here")
+            other = fake_waker.kept(core["data"], "SELECT MIN(id) FROM messages WHERE channel_id = ?", elsewhere)
+            assert said(deliver(c, studio, channel_id=core["general"], in_thread=other)) == (
+                400, f"in_thread: post {other} isn't in channel {core['general']}")
             assert c.post("/api/deliveries", headers=james, json={"path": SENT, "to": "@editor"}).status_code == 403
     with node(c, mac, MAC):
         # studio's node doesn't offer files
@@ -408,10 +419,11 @@ def test_share_file_to_an_agent_is_a_delivery_from_the_callers_machine(core):
     refused."""
     c, conn, studio, mac, james, tid, scene = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid", "scene"))
     with node(c, studio, STUDIO), node(c, mac, MAC):
-        text, err = call(c, scene, "share_file", path="renders/x.mov", to_agent="editor", thread=f"thr_{tid}", wait="0")
+        text, err = call(c, scene, "share_file", path="renders/x.mov", to_agent="editor", in_thread=f"post_{tid}",
+                         wait="0")
         assert err and "give it absolute or as ~/…" in text, text
         text, err = call(c, scene, "share_file", path="~/renders/C0028.mov", to_agent="editor", into="renders",
-                         thread=f"thr_{tid}", text="for the edit", wait="0")
+                         in_thread=f"post_{tid}", text="for the edit", wait="0")
         assert not err, text
         (one,) = jobs(conn)
         # sending: the delivery's job, not landed yet (no post, nowhere delivered to)
@@ -419,16 +431,16 @@ def test_share_file_to_an_agent_is_a_delivery_from_the_callers_machine(core):
         assert "delivered_to" not in text and "post:" not in text, text
         assert (one["kind"], one["machine"], one["created_by"]) == ("file.offer", "studio", "scene")
         assert one["params"]["path"] == "~/renders/C0028.mov"
-        assert one["params"]["delivery"]["post"] == {"thread_id": tid}
+        assert one["params"]["delivery"]["post"] == {"channel_id": core["general"], "in_thread": tid}
         assert one["params"]["delivery"]["by"] == "scene"     # whose own folders studio's node may send from too
         assert "followed_until" not in one["params"]          # it didn't wait, so a failure is posted
-        text, err = call(c, scene, "share_file", path="~/renders/C0029.mov", to_agent="editor", thread=f"thr_{tid}",
+        text, err = call(c, scene, "share_file", path="~/renders/C0029.mov", to_agent="editor", in_thread=f"post_{tid}",
                          wait="1s")
         waited = jobs(conn)[-1]
         assert not err and line(text, "job") == f"job_{waited['id']}" and "delivered_to" not in text, text
         assert waited["params"]["followed_until"] == 0        # it stopped waiting: a failure now is posted
         finish(c, studio, waited["id"], "failed", "the disk is full")
-        assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["body"] == \
+        assert posted(core)[-1] == \
             "couldn't deliver C0029.mov to editor on mac-m4: the disk is full"
         assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'publish'").fetchone()[0] == 0
         finish(c, studio, one["id"], **offered(path="/home/j/renders/C0028.mov"))   # ~ as studio's node found it
@@ -478,7 +490,7 @@ def test_a_delivery_to_a_machine_names_nobody_and_one_within_a_machine_is_local(
     c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
     other = make_token(core["data"], "other", "agent")
     with node(c, studio, STUDIO), node(c, mac, MAC), node(c, other, {**MAC, "node": "o-rs", "machine": "other"}):
-        one = deliver(c, studio, to="mac-m4", thread_id=tid, text="for the machine").json()
+        one = deliver(c, studio, to="mac-m4", in_thread=tid, text="for the machine").json()
         assert (one["to_machine"], one["to_agent"]) == ("mac-m4", None)
         finish(c, studio, one["id"], **offered())
         finish(c, mac, jobs(conn)[-1]["id"], path=LANDED, sha256=SHA, via="direct", mb_s=5.5)
@@ -489,7 +501,7 @@ def test_a_delivery_to_a_machine_names_nobody_and_one_within_a_machine_is_local(
         finish(c, studio, quiet, **offered("e5" * 32, 10, "quiet.mov"))
         finish(c, mac, jobs(conn)[-1]["id"], path="/Users/j/Pointman/Inbox/quiet.mov", sha256="e5" * 32, via="direct")
 
-        here = deliver(c, studio, to="studio", thread_id=tid).json()["id"]
+        here = deliver(c, studio, to="studio", in_thread=tid).json()["id"]
         finish(c, studio, here, **offered("d4" * 32, 10, "x.mov"))
         local = jobs(conn)[-1]
         assert (local["kind"], local["machine"], local["params"]["from"]) == ("file.fetch", "studio", "studio")
@@ -505,7 +517,7 @@ def test_a_delivery_to_a_machine_names_nobody_and_one_within_a_machine_is_local(
         {"machine": "studio", "path": "/home/j/Pointman/Inbox/x.mov"}, {"machine": "studio", "path": SENT}]
 
 
-# ---------------------------------------------------------------- shared into a thread from the caller's machine (MB-873)
+# --------------------------------------------------------------- shared into a channel from the caller's machine (MB-873)
 
 ROOT = "/Users/j/Documents/youtube"                 # the Mac's watched folder, as its node says it (file_index.root)
 OWN = "/home/j/agents/scene/out/ssapi-12.html"      # a file in scene's own folder on studio, its machine
@@ -543,10 +555,11 @@ def test_share_file_under_the_watched_folder_is_still_the_macs_publish(core):
     with node(c, studio, STUDIO):
         for path in (f"{ROOT}/ssapi/page.html", "~/Documents/youtube/ssapi/page.html", "ssapi/page.html",
                      f"{ROOT}/x/../ssapi/page.html", "x/../ssapi/page.html"):
-            text, err = call(c, scene, "share_file", path=path, thread=f"thr_{tid}", wait="0")
+            text, err = call(c, scene, "share_file", path=path, in_thread=f"post_{tid}", wait="0")
             assert not err, (path, text)
     published = [db.loads(r[0]) for r in conn.execute("SELECT params FROM requests WHERE kind = 'publish' ORDER BY id")]
-    assert [(p["path"], p["thread_id"]) for p in published] == [("ssapi/page.html", tid)] * 5
+    assert [(p["path"], p["channel_id"], p["in_thread"]) for p in published] == \
+        [("ssapi/page.html", core["general"], tid)] * 5
     assert jobs(conn) == []
 
 
@@ -554,20 +567,20 @@ def test_share_file_from_the_callers_own_folder_goes_from_its_machine_and_is_pos
     """MB-873 (sheepglm's four refused shares, thread 19090): any other file, by its full path, goes as it is from the
     caller's own machine: one file.upload job on studio (scene's), by scene, whose node sends only from its own folders
     and scene's own there. Once it's up, core records shared/scene/<name> and posts it in the thread as scene, with
-    what it said and its link, and share_file, waiting, answers with that post: no publish, no fetch. Into a channel
-    with no title, the new thread is the file's name."""
+    what it said and its link, and share_file, waiting, answers with that post: no publish, no fetch. Into a channel,
+    it's a post in the channel itself."""
     c, conn, studio, james, tid, scene = (core[k] for k in ("c", "conn", "studio", "james", "tid", "scene"))
     watching(conn)
     data = b"<html>SSAPI-12, the night's plan</html>"
     sha = hashlib.sha256(data).hexdigest()
     figma = {"url": "https://www.figma.com/file/abc", "label": "Open in Figma"}
     with node(c, studio, STUDIO) as s:
-        th, got = waiting(c, scene, path=OWN, thread=f"thr_{tid}", text="SSAPI-12's page", link=figma["url"],
+        th, got = waiting(c, scene, path=OWN, in_thread=f"post_{tid}", text="SSAPI-12's page", link=figma["url"],
                           wait="30s")
         up = job_of(conn)
         assert (up["kind"], up["machine"], up["created_by"]) == ("file.upload", "studio", "scene")
         assert {k: v for k, v in up["params"].items() if k != "followed_until"} == {"path": OWN, "delivery": {
-            "by": "scene", "path": OWN, "post": {"thread_id": tid, "text": "SSAPI-12's page", "link": figma}}}
+            "by": "scene", "path": OWN, "post": {"channel_id": core["general"], "in_thread": tid, "text": "SSAPI-12's page", "link": figma}}}
         assert up["params"]["followed_until"] > db.now()        # waited on: a failure now is the tool's to say
         cmd = command(s)
         assert (cmd["id"], cmd["kind"], cmd["params"]["delivery"]["by"]) == (up["id"], "file.upload", "scene")
@@ -580,7 +593,7 @@ def test_share_file_from_the_callers_own_folder_goes_from_its_machine_and_is_pos
         landed = up["result"]["delivered"]
         assert not err and line(text, "post") == f"post_{landed['message_id']}", text
         post = message(c, james, landed["message_id"])
-        assert (post["body"], post["thread_id"], post["author"]["handle"]) == ("SSAPI-12's page", tid, "scene")
+        assert (post["body"], post["in_thread"], post["author"]["handle"]) == ("SSAPI-12's page", tid, "scene")
         assert [a["asset"]["id"] for a in post["attachments"]] == [landed["asset_id"]]
         asset = c.get(f"/api/assets/{landed['asset_id']}", headers=james).json()
         assert (asset["path"], asset["kind"], asset["project"]["slug"]) == ("shared/scene/ssapi-12.html", "other",
@@ -593,10 +606,9 @@ def test_share_file_from_the_callers_own_folder_goes_from_its_machine_and_is_pos
         assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind IN ('publish', 'file.fetch', 'file.offer')"
                             ).fetchone()[0] == 0
 
-        text, err = call(c, scene, "share_file", path=OWN, channel="#general", wait="0")
+        text, err = call(c, scene, "share_file", path=OWN, channel=f"ch_{core['general']}", wait="0")
         assert not err and line(text, "job") == f"job_{jobs(conn)[-1]['id']}", text
-        assert jobs(conn)[-1]["params"]["delivery"]["post"] == {"channel_id": core["general"],
-                                                                "title": "ssapi-12.html"}
+        assert jobs(conn)[-1]["params"]["delivery"]["post"] == {"channel_id": core["general"]}
 
 
 def test_a_file_outside_both_its_node_refuses_is_said_by_the_tool_or_posted_once_nobody_waits(core):
@@ -608,16 +620,16 @@ def test_a_file_outside_both_its_node_refuses_is_said_by_the_tool_or_posted_once
                f"/home/j/agents/scene, {ROOT}")
     watching(conn)
     with node(c, studio, STUDIO):
-        th, got = waiting(c, scene, path="/etc/hosts", thread=f"thr_{tid}", wait="30s")
+        th, got = waiting(c, scene, path="/etc/hosts", in_thread=f"post_{tid}", wait="30s")
         finish(c, studio, job_of(conn)["id"], "failed", refusal)
         th.join(30)
         text, err = got["said"]
         assert err and f"studio couldn't share hosts: {refusal}" in text, text
 
-        text, err = call(c, scene, "share_file", path="/etc/hosts", thread=f"thr_{tid}", wait="0")
+        text, err = call(c, scene, "share_file", path="/etc/hosts", in_thread=f"post_{tid}", wait="0")
         assert not err and line(text, "job") == f"job_{jobs(conn)[-1]['id']}", text
         finish(c, studio, jobs(conn)[-1]["id"], "failed", refusal)
-    assert posted(c, james, tid) == [f"couldn't share hosts from studio: {refusal}"]
+    assert posted(core) == [f"couldn't share hosts from studio: {refusal}"]
     assert conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0] == 0
 
 
@@ -627,11 +639,11 @@ def test_a_path_outside_the_watched_folder_that_isnt_a_full_one_is_refused_namin
     c, conn, studio, scene, tid = (core[k] for k in ("c", "conn", "studio", "scene", "tid"))
     watching(conn)
     with node(c, studio, STUDIO):
-        text, err = call(c, scene, "share_file", path="../renders/x.png", thread=f"thr_{tid}", wait="0")
+        text, err = call(c, scene, "share_file", path="../renders/x.png", in_thread=f"post_{tid}", wait="0")
         assert err and (f"../renders/x.png is /Users/j/Documents/renders/x.png, outside the Mac's watched folder "
                         f"({ROOT}): share a file under there, or any of yours on your machine by its full path (/…)"
                         ) in text, text
-        text, err = call(c, scene, "share_file", path="~/notes/x.png", thread=f"thr_{tid}", wait="0")
+        text, err = call(c, scene, "share_file", path="~/notes/x.png", in_thread=f"post_{tid}", wait="0")
         assert err and "~/notes/x.png: give its full path (/…)" in text and f"({ROOT})" in text, text
         assert "~/Documents" not in text
     assert jobs(conn) == []

@@ -29,7 +29,7 @@ from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__
 from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/github.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\x98\x01\n\x06Github\x12\x11\n\tconnected\x18\x01 \x01(\x08\x12\x10\n\x08hook_url\x18\x02 \x01(\t\x12\x0e\n\x06\x65vents\x18\x03 \x03(\t\x12(\n\x03\x61pp\x18\x04 \x01(\x0b\x32\x16.pointman.v1.GithubAppH\x00\x88\x01\x01:\'\xea\x41$\n\x12pointman.ai/Github\x12\x06github*\x06githubB\x06\n\x04_app\"\xa4\x01\n\tGithubApp\x12\x12\n\x04slug\x18\x01 \x01(\tB\x04\xe2\x41\x01\x08\x12\x12\n\x05owner\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x10\n\x03url\x18\x03 \x01(\tH\x01\x88\x01\x01:K\xea\x41H\n\x15pointman.ai/GithubApp\x12/workspaces/{workspace}/github/apps/{github_app}B\x08\n\x06_ownerB\x06\n\x04_url\"\xce\x02\n\x0cGithubFollow\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^ghf_[1-9][0-9]*$\xd8\x01\x01\x12?\n\x04repo\x18\x02 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$\x12\x30\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x17.pointman.v1.ChannelRefB\x06\xbaH\x03\xc8\x01\x01\x12\x39\n\ncreated_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01:T\xea\x41Q\n\x18pointman.ai/GithubFollow\x12\x35workspaces/{workspace}/github/follows/{github_follow}B\r\n\x0b_created_at\"\xb0\x04\n\x12GithubInstallation\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^ghi_[1-9][0-9]*$\xd8\x01\x01\x12\x0f\n\x07\x61\x63\x63ount\x18\x02 \x01(\t\x12\x41\n\x0c\x61\x63\x63ount_kind\x18\x03 \x01(\x0e\x32+.pointman.v1.GithubInstallation.AccountKind\x12\x34\n\x05repos\x18\x04 \x01(\x0e\x32%.pointman.v1.GithubInstallation.Repos\x12\x11\n\tsuspended\x18\x05 \x01(\x08\x12\x33\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\"a\n\x0b\x41\x63\x63ountKind\x12\x1c\n\x18\x41\x43\x43OUNT_KIND_UNSPECIFIED\x10\x00\x12\x15\n\x11\x41\x43\x43OUNT_KIND_USER\x10\x01\x12\x1d\n\x19\x41\x43\x43OUNT_KIND_ORGANIZATION\x10\x02\"A\n\x05Repos\x12\x15\n\x11REPOS_UNSPECIFIED\x10\x00\x12\r\n\tREPOS_ALL\x10\x01\x12\x12\n\x0eREPOS_SELECTED\x10\x02:f\xea\x41\x63\n\x1epointman.ai/GithubInstallation\x12\x41workspaces/{workspace}/github/installations/{github_installation}B\r\n\x0b_created_at\">\n\x12GithubConnectLinks\x12\x13\n\x0binstall_url\x18\x01 \x01(\t\x12\x13\n\x0b\x63onnect_url\x18\x02 \x01(\t\"\xc0\x01\n\nGithubRepo\x12\x12\n\x04repo\x18\x01 \x01(\tB\x04\xe2\x41\x01\x08\x12\x0f\n\x07private\x18\x02 \x01(\x08\x12\x0f\n\x07\x61\x63\x63ount\x18\x03 \x01(\t\x12,\n\x0b\x66ollowed_in\x18\x04 \x03(\x0b\x32\x17.pointman.v1.ChannelRef:N\xea\x41K\n\x16pointman.ai/GithubRepo\x12\x31workspaces/{workspace}/github/repos/{github_repo}\"\xc4\x07\n\nGithubLink\x12\x0c\n\x04repo\x18\x01 \x01(\t\x12*\n\x04kind\x18\x02 \x01(\x0e\x32\x1c.pointman.v1.GithubLink.Kind\x12\x31\n\x05state\x18\x03 \x01(\x0e\x32\x1d.pointman.v1.GithubLink.StateH\x00\x88\x01\x01\x12\x12\n\x05title\x18\x04 \x01(\tH\x01\x88\x01\x01\x12\x13\n\x06number\x18\x05 \x01(\x05H\x02\x88\x01\x01\x12\x33\n\x06\x63hecks\x18\x06 \x01(\x0e\x32\x1e.pointman.v1.GithubLink.ChecksH\x03\x88\x01\x01\x12\x10\n\x03sha\x18\x07 \x01(\tH\x04\x88\x01\x01\x12\x16\n\tadditions\x18\x08 \x01(\x05H\x05\x88\x01\x01\x12\x16\n\tdeletions\x18\t \x01(\x05H\x06\x88\x01\x01\x12\x1a\n\rchanged_files\x18\n \x01(\x05H\x07\x88\x01\x01\x12*\n\x04show\x18\x0b \x03(\x0e\x32\x1c.pointman.v1.GithubLink.Part\"L\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\r\n\tKIND_PULL\x10\x01\x12\x0e\n\nKIND_ISSUE\x10\x02\x12\x0f\n\x0bKIND_COMMIT\x10\x03\"z\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_OPEN\x10\x01\x12\x0f\n\x0bSTATE_DRAFT\x10\x02\x12\x10\n\x0cSTATE_MERGED\x10\x03\x12\x10\n\x0cSTATE_CLOSED\x10\x04\x12\x15\n\x11STATE_NOT_PLANNED\x10\x05\"\\\n\x06\x43hecks\x12\x16\n\x12\x43HECKS_UNSPECIFIED\x10\x00\x12\x12\n\x0e\x43HECKS_PASSING\x10\x01\x12\x12\n\x0e\x43HECKS_FAILING\x10\x02\x12\x12\n\x0e\x43HECKS_PENDING\x10\x03\"\x8b\x01\n\x04Part\x12\x14\n\x10PART_UNSPECIFIED\x10\x00\x12\x0e\n\nPART_STATE\x10\x01\x12\x0f\n\x0bPART_NUMBER\x10\x02\x12\x0c\n\x08PART_SHA\x10\x03\x12\x0e\n\nPART_TITLE\x10\x04\x12\x0f\n\x0bPART_CHECKS\x10\x05\x12\x0e\n\nPART_LINES\x10\x06\x12\r\n\tPART_REPO\x10\x07:K\xea\x41H\n\x16pointman.ai/GithubLink\x12\"workspaces/{workspace}/github/link2\ngithubLinkB\x08\n\x06_stateB\x08\n\x06_titleB\t\n\x07_numberB\t\n\x07_checksB\x06\n\x04_shaB\x0c\n\n_additionsB\x0c\n\n_deletionsB\x10\n\x0e_changed_files\"\x98\x01\n\x0bGithubIssue\x12\x0b\n\x03url\x18\x01 \x01(\t\x12\x0e\n\x06number\x18\x02 \x01(\x05\x12\x0c\n\x04repo\x18\x03 \x01(\t:^\xea\x41[\n\x17pointman.ai/GithubIssue\x12@workspaces/{workspace}/tasks/{task}/github-issues/{github_issue}b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/github.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\x98\x01\n\x06Github\x12\x11\n\tconnected\x18\x01 \x01(\x08\x12\x10\n\x08hook_url\x18\x02 \x01(\t\x12\x0e\n\x06\x65vents\x18\x03 \x03(\t\x12(\n\x03\x61pp\x18\x04 \x01(\x0b\x32\x16.pointman.v1.GithubAppH\x00\x88\x01\x01:\'\xea\x41$\n\x12pointman.ai/Github\x12\x06github*\x06githubB\x06\n\x04_app\"\xa4\x01\n\tGithubApp\x12\x12\n\x04slug\x18\x01 \x01(\tB\x04\xe2\x41\x01\x08\x12\x12\n\x05owner\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x10\n\x03url\x18\x03 \x01(\tH\x01\x88\x01\x01:K\xea\x41H\n\x15pointman.ai/GithubApp\x12/workspaces/{workspace}/github/apps/{github_app}B\x08\n\x06_ownerB\x06\n\x04_url\"\xd7\x02\n\x0cGithubFollow\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^ghf_[1-9][0-9]*$\xd8\x01\x01\x12?\n\x04repo\x18\x02 \x01(\tB1\xbaH.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$\x12-\n\x07\x63hannel\x18\x03 \x01(\x0b\x32\x17.pointman.v1.ChannelRefH\x00\x88\x01\x01\x12\x39\n\ncreated_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01:T\xea\x41Q\n\x18pointman.ai/GithubFollow\x12\x35workspaces/{workspace}/github/follows/{github_follow}B\n\n\x08_channelB\r\n\x0b_created_at\"\xb0\x04\n\x12GithubInstallation\x12+\n\x02id\x18\x01 \x01(\tB\x1f\xe2\x41\x01\x08\xbaH\x18r\x13\x32\x11^ghi_[1-9][0-9]*$\xd8\x01\x01\x12\x0f\n\x07\x61\x63\x63ount\x18\x02 \x01(\t\x12\x41\n\x0c\x61\x63\x63ount_kind\x18\x03 \x01(\x0e\x32+.pointman.v1.GithubInstallation.AccountKind\x12\x34\n\x05repos\x18\x04 \x01(\x0e\x32%.pointman.v1.GithubInstallation.Repos\x12\x11\n\tsuspended\x18\x05 \x01(\x08\x12\x33\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\"a\n\x0b\x41\x63\x63ountKind\x12\x1c\n\x18\x41\x43\x43OUNT_KIND_UNSPECIFIED\x10\x00\x12\x15\n\x11\x41\x43\x43OUNT_KIND_USER\x10\x01\x12\x1d\n\x19\x41\x43\x43OUNT_KIND_ORGANIZATION\x10\x02\"A\n\x05Repos\x12\x15\n\x11REPOS_UNSPECIFIED\x10\x00\x12\r\n\tREPOS_ALL\x10\x01\x12\x12\n\x0eREPOS_SELECTED\x10\x02:f\xea\x41\x63\n\x1epointman.ai/GithubInstallation\x12\x41workspaces/{workspace}/github/installations/{github_installation}B\r\n\x0b_created_at\">\n\x12GithubConnectLinks\x12\x13\n\x0binstall_url\x18\x01 \x01(\t\x12\x13\n\x0b\x63onnect_url\x18\x02 \x01(\t\"\xc0\x01\n\nGithubRepo\x12\x12\n\x04repo\x18\x01 \x01(\tB\x04\xe2\x41\x01\x08\x12\x0f\n\x07private\x18\x02 \x01(\x08\x12\x0f\n\x07\x61\x63\x63ount\x18\x03 \x01(\t\x12,\n\x0b\x66ollowed_in\x18\x04 \x03(\x0b\x32\x17.pointman.v1.ChannelRef:N\xea\x41K\n\x16pointman.ai/GithubRepo\x12\x31workspaces/{workspace}/github/repos/{github_repo}\"\xc4\x07\n\nGithubLink\x12\x0c\n\x04repo\x18\x01 \x01(\t\x12*\n\x04kind\x18\x02 \x01(\x0e\x32\x1c.pointman.v1.GithubLink.Kind\x12\x31\n\x05state\x18\x03 \x01(\x0e\x32\x1d.pointman.v1.GithubLink.StateH\x00\x88\x01\x01\x12\x12\n\x05title\x18\x04 \x01(\tH\x01\x88\x01\x01\x12\x13\n\x06number\x18\x05 \x01(\x05H\x02\x88\x01\x01\x12\x33\n\x06\x63hecks\x18\x06 \x01(\x0e\x32\x1e.pointman.v1.GithubLink.ChecksH\x03\x88\x01\x01\x12\x10\n\x03sha\x18\x07 \x01(\tH\x04\x88\x01\x01\x12\x16\n\tadditions\x18\x08 \x01(\x05H\x05\x88\x01\x01\x12\x16\n\tdeletions\x18\t \x01(\x05H\x06\x88\x01\x01\x12\x1a\n\rchanged_files\x18\n \x01(\x05H\x07\x88\x01\x01\x12*\n\x04show\x18\x0b \x03(\x0e\x32\x1c.pointman.v1.GithubLink.Part\"L\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\r\n\tKIND_PULL\x10\x01\x12\x0e\n\nKIND_ISSUE\x10\x02\x12\x0f\n\x0bKIND_COMMIT\x10\x03\"z\n\x05State\x12\x15\n\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n\nSTATE_OPEN\x10\x01\x12\x0f\n\x0bSTATE_DRAFT\x10\x02\x12\x10\n\x0cSTATE_MERGED\x10\x03\x12\x10\n\x0cSTATE_CLOSED\x10\x04\x12\x15\n\x11STATE_NOT_PLANNED\x10\x05\"\\\n\x06\x43hecks\x12\x16\n\x12\x43HECKS_UNSPECIFIED\x10\x00\x12\x12\n\x0e\x43HECKS_PASSING\x10\x01\x12\x12\n\x0e\x43HECKS_FAILING\x10\x02\x12\x12\n\x0e\x43HECKS_PENDING\x10\x03\"\x8b\x01\n\x04Part\x12\x14\n\x10PART_UNSPECIFIED\x10\x00\x12\x0e\n\nPART_STATE\x10\x01\x12\x0f\n\x0bPART_NUMBER\x10\x02\x12\x0c\n\x08PART_SHA\x10\x03\x12\x0e\n\nPART_TITLE\x10\x04\x12\x0f\n\x0bPART_CHECKS\x10\x05\x12\x0e\n\nPART_LINES\x10\x06\x12\r\n\tPART_REPO\x10\x07:K\xea\x41H\n\x16pointman.ai/GithubLink\x12\"workspaces/{workspace}/github/link2\ngithubLinkB\x08\n\x06_stateB\x08\n\x06_titleB\t\n\x07_numberB\t\n\x07_checksB\x06\n\x04_shaB\x0c\n\n_additionsB\x0c\n\n_deletionsB\x10\n\x0e_changed_files\"\x98\x01\n\x0bGithubIssue\x12\x0b\n\x03url\x18\x01 \x01(\t\x12\x0e\n\x06number\x18\x02 \x01(\x05\x12\x0c\n\x04repo\x18\x03 \x01(\t:^\xea\x41[\n\x17pointman.ai/GithubIssue\x12@workspaces/{workspace}/tasks/{task}/github-issues/{github_issue}b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -46,8 +46,6 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GITHUBFOLLOW'].fields_by_name['id']._serialized_options = b'\342A\001\010\272H\030r\0232\021^ghf_[1-9][0-9]*$\330\001\001'
   _globals['_GITHUBFOLLOW'].fields_by_name['repo']._loaded_options = None
   _globals['_GITHUBFOLLOW'].fields_by_name['repo']._serialized_options = b'\272H.r,2*^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$'
-  _globals['_GITHUBFOLLOW'].fields_by_name['channel']._loaded_options = None
-  _globals['_GITHUBFOLLOW'].fields_by_name['channel']._serialized_options = b'\272H\003\310\001\001'
   _globals['_GITHUBFOLLOW'].fields_by_name['created_at']._loaded_options = None
   _globals['_GITHUBFOLLOW'].fields_by_name['created_at']._serialized_options = b'\342A\001\003'
   _globals['_GITHUBFOLLOW']._loaded_options = None
@@ -69,27 +67,27 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GITHUBAPP']._serialized_start=343
   _globals['_GITHUBAPP']._serialized_end=507
   _globals['_GITHUBFOLLOW']._serialized_start=510
-  _globals['_GITHUBFOLLOW']._serialized_end=844
-  _globals['_GITHUBINSTALLATION']._serialized_start=847
-  _globals['_GITHUBINSTALLATION']._serialized_end=1407
-  _globals['_GITHUBINSTALLATION_ACCOUNTKIND']._serialized_start=1124
-  _globals['_GITHUBINSTALLATION_ACCOUNTKIND']._serialized_end=1221
-  _globals['_GITHUBINSTALLATION_REPOS']._serialized_start=1223
-  _globals['_GITHUBINSTALLATION_REPOS']._serialized_end=1288
-  _globals['_GITHUBCONNECTLINKS']._serialized_start=1409
-  _globals['_GITHUBCONNECTLINKS']._serialized_end=1471
-  _globals['_GITHUBREPO']._serialized_start=1474
-  _globals['_GITHUBREPO']._serialized_end=1666
-  _globals['_GITHUBLINK']._serialized_start=1669
-  _globals['_GITHUBLINK']._serialized_end=2633
-  _globals['_GITHUBLINK_KIND']._serialized_start=2024
-  _globals['_GITHUBLINK_KIND']._serialized_end=2100
-  _globals['_GITHUBLINK_STATE']._serialized_start=2102
-  _globals['_GITHUBLINK_STATE']._serialized_end=2224
-  _globals['_GITHUBLINK_CHECKS']._serialized_start=2226
-  _globals['_GITHUBLINK_CHECKS']._serialized_end=2318
-  _globals['_GITHUBLINK_PART']._serialized_start=2321
-  _globals['_GITHUBLINK_PART']._serialized_end=2460
-  _globals['_GITHUBISSUE']._serialized_start=2636
-  _globals['_GITHUBISSUE']._serialized_end=2788
+  _globals['_GITHUBFOLLOW']._serialized_end=853
+  _globals['_GITHUBINSTALLATION']._serialized_start=856
+  _globals['_GITHUBINSTALLATION']._serialized_end=1416
+  _globals['_GITHUBINSTALLATION_ACCOUNTKIND']._serialized_start=1133
+  _globals['_GITHUBINSTALLATION_ACCOUNTKIND']._serialized_end=1230
+  _globals['_GITHUBINSTALLATION_REPOS']._serialized_start=1232
+  _globals['_GITHUBINSTALLATION_REPOS']._serialized_end=1297
+  _globals['_GITHUBCONNECTLINKS']._serialized_start=1418
+  _globals['_GITHUBCONNECTLINKS']._serialized_end=1480
+  _globals['_GITHUBREPO']._serialized_start=1483
+  _globals['_GITHUBREPO']._serialized_end=1675
+  _globals['_GITHUBLINK']._serialized_start=1678
+  _globals['_GITHUBLINK']._serialized_end=2642
+  _globals['_GITHUBLINK_KIND']._serialized_start=2033
+  _globals['_GITHUBLINK_KIND']._serialized_end=2109
+  _globals['_GITHUBLINK_STATE']._serialized_start=2111
+  _globals['_GITHUBLINK_STATE']._serialized_end=2233
+  _globals['_GITHUBLINK_CHECKS']._serialized_start=2235
+  _globals['_GITHUBLINK_CHECKS']._serialized_end=2327
+  _globals['_GITHUBLINK_PART']._serialized_start=2330
+  _globals['_GITHUBLINK_PART']._serialized_end=2469
+  _globals['_GITHUBISSUE']._serialized_start=2645
+  _globals['_GITHUBISSUE']._serialized_end=2797
 # @@protoc_insertion_point(module_scope)

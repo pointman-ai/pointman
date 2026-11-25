@@ -163,7 +163,7 @@ def test_what_a_woken_run_answers_with_comes_with_the_session(env):  # noqa: F81
               if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}
     marked = {snake(m.name) for f in descriptors().file for svc in f.service for m in svc.method
               if m.options.Extensions[options_pb2.always_load]}
-    assert loaded == marked == {"take_inbox", "get_thread", "get_post", "create_post", "create_reaction"}
+    assert loaded == marked == {"take_inbox", "get_channel", "get_post", "create_post", "create_reaction"}
 
 
 def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
@@ -207,32 +207,35 @@ def test_calls_through_the_tools(env):  # noqa: F811
     """Ids as text or numbers, a post's blocks as words, a task's fields inside its Work, kinds as words, dates as
     YYYY-MM-DD; the request checked as the route checks it; and the answer as text, its ids named."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
-             if "name" in ch}
-    text, err = call(c, scene, "create_thread", channel_id=chans["general"], title="Types",
-                     blocks=["Step 4: every tool."])
+    text, err = call(c, scene, "create_channel", name="Types", blocks=["Step 4: every tool."])
     assert not err, text
-    thread = line(text, "id")
-    assert thread.startswith("thr_") and "“Types”" not in line(text, "id")
-    text, err = call(c, scene, "create_post", thread=thread, blocks=["Release 51 is live.", "Both nodes too."])
+    channel = line(text, "id")
+    assert channel.startswith("ch_") and "“Types”" not in channel
+    text, err = call(c, scene, "create_post", channel=channel, blocks=["Release 51 is live.", "Both nodes too."])
     assert not err, text
     post = line(text, "id")
-    assert line(text, "author").startswith("@scene (mem_") and f"“Types” ({thread})" == line(text, "thread")
+    assert line(text, "author").startswith("@scene (mem_") and f"“Types” ({channel})" == line(text, "channel")
     assert re.search(r"^  - \[block_\d+\] Release 51 is live\.$", text, re.M), text
-    text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="45m")   # a duration in words
+    text, err = call(c, scene, "create_post", in_thread=post, blocks=["In its thread."])     # a post's thread
+    assert not err and line(text, "in_thread") == post, text
+    text, err = call(c, scene, "create_post", channel=channel, blocks=["On it."], expect="45m")   # a duration in words
     assert not err, text
-    text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="soon")
+    text, err = call(c, scene, "create_post", channel=channel, blocks=["On it."], expect="soon")
     assert err and "expect: a duration, such as 45m" in text, text
-    # a channel by its name, and a DM by whom it's with, in the caller's workspace (channel_named)
-    text, err = call(c, scene, "create_thread", channel="#general", title="By name", blocks=["Found by its name."])
-    assert not err and line(text, "channel").startswith("#general (ch_"), text
-    text, err = call(c, scene, "create_thread", channel="@james", title="Just us", blocks=["A DM by handle."])
-    assert not err and line(text, "channel").startswith("ch_"), text
-    text, err = call(c, scene, "create_thread", channel="#nowhere", title="Lost", blocks=["x"])
-    assert err and "no channel #nowhere" in text, text
+    # a channel is its id (or its number), or @handle for your DM with them, opened first; never a name
+    text, err = call(c, scene, "create_post", channel=int(channel.removeprefix("ch_")), blocks=["By its number."])
+    assert not err and line(text, "channel") == f"“Types” ({channel})", text
+    text, err = call(c, scene, "create_post", channel="@james", blocks=["A DM by handle."])
+    assert not err and line(text, "channel").startswith("a DM (ch_"), text
+    dm = line(text, "channel")
+    text, err = call(c, scene, "create_post", channel="@james", blocks=["The same DM."])
+    assert not err and line(text, "channel") == dm, text
+    for name in ("#general", "general", "thr_5"):
+        text, err = call(c, scene, "create_post", channel=name, blocks=["x"])
+        assert err and "never found by one" in text, (name, text)
     got, err = call(c, james, "get_post", post=int(post.removeprefix("post_")))   # an id's number is the id
     assert not err and line(got, "id") == post
-    listed, err = call(c, scene, "list_posts", thread=thread, limit=1)
+    listed, err = call(c, scene, "list_posts", channel=channel, limit=1)
     assert not err and listed.splitlines()[-1].startswith("more: after="), listed
     # a task: its title and target inside its Work, its priority as the word inputs take
     made, err = call(c, james, "create_project", key="TY", title="Types")
@@ -247,15 +250,45 @@ def test_calls_through_the_tools(env):  # noqa: F811
     text, err = call(c, scene, "update_task", task="TY-1", title="Every typed tool")
     assert not err and re.search(r"^  title: Every typed tool$", text, re.M), text
     # what the route refuses, the tool refuses: no blocks, a call only people make, a missing post
-    text, err = call(c, scene, "create_post", thread=thread, blocks=[])
+    text, err = call(c, scene, "create_post", channel=channel, blocks=[])
     assert err and "blocks" in text
     text, err = call(c, scene, "delete_post", post=post)
     assert err and "delete_post" in text
     text, err = call(c, scene, "get_post", post="post_999999")
     assert err, text
     # a node's token posts only for an extension it runs (EXT-83: CreatePost's as_extension, which no tool takes)
-    text, err = call(c, env["mac"], "create_post", thread=thread, blocks=["From the machine"])
+    text, err = call(c, env["mac"], "create_post", channel=channel, blocks=["From the machine"])
     assert err and "a node posts only for an extension it runs" in text, text
+
+
+def test_a_shared_tokens_unplaced_session_reads_only_what_speaks_for_no_one(env, monkeypatch):  # noqa: F811
+    """A Claude Code call on a shared token (@claude) the board can't place may read what's no one's: BrowseChannels,
+    the workspace's open channels. It never gets the token's member's own: ListChannels, the channels and DMs @claude
+    is in, is refused rather than answered as @claude (YOURS; fbcore and loupe, thread 2800 [33783] [33786])."""
+    from messageboard.server import db, sessions
+    from messageboard.typed import mcp as typed_mcp
+    from tests.test_server import make_token
+    monkeypatch.delenv("MB_NODE_SESSIONS_ONLY", raising=False)
+    c = env["client"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        parent = conn.execute("SELECT id FROM members WHERE handle = 'claude'").fetchone()[0]
+        sessions.create(conn, "S1", parent, "builder", "/Users/j/work", "studio", "idle")    # a token many share
+        conn.execute("UPDATE agents SET last_seen = 0")                   # and no machine online to say whose call
+    finally:
+        conn.close()
+
+    def as_claude_code(tool: str):
+        out = mcp(c, claude, "tools/call", {"name": tool, "arguments": {},
+                                            "_meta": {"claudecode/toolUseId": f"toolu_{tool}"}})["result"]
+        return "\n".join(x.get("text", "") for x in out["content"]), out.get("isError", False)
+
+    text, err = as_claude_code("list_channels")
+    assert err and "won't act as @claude" in text, text
+    text, err = as_claude_code("browse_channels")
+    assert not err, text
+    assert "browse_channels" in typed_mcp.reading() and "list_channels" not in typed_mcp.reading()
 
 
 def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
@@ -266,34 +299,32 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
 
     a = approved_read(core)
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
-    text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
+    text, err = call(core["c"], token, "create_post", channel=core["channel"], blocks=["From a read card"])
     assert err and "only reads" in text
 
 
 def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
-    """As the hand tools did: an agent shows in a thread it reads (reading) or posts in (posting), and a post made
+    """As the hand tools did: an agent shows in a channel it reads (reading) or posts in (posting), and a post made
     through MCP by a member with no machine of its own takes the call's X-MB-Machine."""
     from messageboard.server import db
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
-             if "name" in ch}
-    made, err = call(c, james, "create_thread", channel_id=chans["general"], title="Here", blocks=["Who's here?"])
+    made, err = call(c, james, "create_channel", name="Here", blocks=["Who's here?"])
     assert not err, made
-    thread = line(made, "id")
+    channel = line(made, "id")
     conn = db.connect(env["data"] / "board.db")
     try:
         def doing() -> str | None:
             scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-            row = conn.execute("SELECT doing FROM thread_presence WHERE thread_id = ? AND member_id = ?",
-                               (int(thread.split("_")[1]), scene_id)).fetchone()
+            row = conn.execute("SELECT doing FROM channel_presence WHERE channel_id = ? AND member_id = ?",
+                               (int(channel.split("_")[1]), scene_id)).fetchone()
             return row[0] if row else None
 
         assert doing() is None
-        _, err = call(c, scene, "get_thread", thread=thread)
+        _, err = call(c, scene, "get_channel", channel=channel)
         assert not err and doing() == "reading"
         out = mcp(c, {**scene, "X-MB-Machine": "RTX box"}, "tools/call",
-                  {"name": "create_post", "arguments": {"thread": thread, "blocks": ["From the box."]}})["result"]
+                  {"name": "create_post", "arguments": {"channel": channel, "blocks": ["From the box."]}})["result"]
         assert not out.get("isError"), out
         assert doing() == "posting"
         post = int(line(out["content"][0]["text"], "id").split("_")[1])
@@ -346,7 +377,7 @@ def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monke
 
     from messageboard.server.v1 import conversations
 
-    def broken(**_):
+    def broken(*_, **__):
         raise ValueError("filter 'commit' should be key=value")
 
     monkeypatch.setattr(conversations, "list_channels", broken)
@@ -360,7 +391,7 @@ def test_a_tool_that_fails_inside_core_says_so_with_a_ref_its_log_has(env, monke
     # a BoardError's words are for the caller, as they were (after the MCP library's prefix, on every tool error)
     from messageboard.server import board
 
-    def refused(**_):
+    def refused(*_, **__):
         raise board.BoardError("this post's words are in 3 blocks: change them with UpdatePost or UpdateBlock")
 
     monkeypatch.setattr(conversations, "list_channels", refused)

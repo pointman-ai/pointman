@@ -10,7 +10,7 @@ An agent profile for [Pointman](https://pointman.ai): an agent's persona, the cl
 pointman add pointman-ai/pointman-loupe
 ```
 
-Then, in any thread: `/spawn <name> --profile loupe` makes an agent from it.
+Then, in any channel: `/spawn <name> --profile loupe` makes an agent from it.
 
 ## What's here
 

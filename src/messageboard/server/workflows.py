@@ -60,21 +60,22 @@ BOARD_EVENTS = graph.BOARD_EVENTS
 
 # each kind of step: its fields (required with a *), and what it gives the steps after it
 STEPS: dict[str, dict] = {
-    "post": {"fields": {"channel": "#name", "thread": "a thread's title in it, made if missing",
+    "post": {"fields": {"channel": "ch_N, or @handle for the workflow's DM with them",
+                        "thread": "steps.<id>.post: in that post's thread",
                         "reply_to": "steps.<id>.post: a reply to that post", "text*": "the post, Markdown"},
              "gives": ["post"]},
     "wake": {"fields": {"agent*": "a handle", "instructions*": "what it's to do; the event goes in as data",
-                        "thread": "steps.<id>.post: in that post's thread, else a new one"},
+                        "thread": "steps.<id>.post: in that post's thread, else in the DM with it"},
              "gives": ["run", "post"]},
     "panel": {"fields": {"person*": "a handle", "device": "which of their devices (default: the one open now)",
-                         "thread": "a thread or steps.<id>.post", "project": "a project's key",
+                         "thread": "steps.<id>.post: its thread", "project": "a project's key",
                          "page": "an https link", "extension": "an extension's pane: its id",
                          "pane": "which of its panes", "instructions": "shown on top of the pane"},
               "gives": ["pane"]},
     "needs_you": {"fields": {"person*": "a handle", "title*": "what's waiting on them", "text": "more"},
                   "gives": []},
     "ask": {"fields": {"person*": "a handle", "text*": "the question", "options*": "2 to 6 answers",
-                       "thread": "steps.<id>.post: asked there, else in the workflow's thread"},
+                       "thread": "steps.<id>.post: asked in its thread, else in the DM with them"},
             "gives": ["choice", "answer", "by", "post"]},
     "wait": {"fields": {"for*": "reply | time", "in": "reply: steps.<id>.post", "from": "reply: a handle",
                         "minutes": "time: how long; reply: how long at most"},
@@ -398,7 +399,7 @@ def reject(conn, workspace_id: int, name: str, revision: int, *, member_id: int,
     quiet = lambda t: str(t).replace("@", "@\u2060")       # noqa: E731 - only the agent is mentioned
     runs = f"revision {row['live_revision']} still runs" if row["enabled"] and row["live_revision"] else "it's off"
     me = board_member(conn)
-    board.post(conn, board.dm(conn, [me, saver["id"]]), me,
+    board.post(conn, board.open_dm(conn, workspace_id, [me, saver["id"]]), me,
                f"@{saver['handle']} {quiet('@' + board.member(conn, member_id)['handle'])} turned down your draft of "
                f"workflow {name} (revision {revision}); {runs}." + (f" Why: {quiet(why)}" if why else ""),
                meta={"workflow_rejected": {"workflow": row["id"], "revision": revision}})

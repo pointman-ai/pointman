@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Background images (James, thread 649 [2054], [2059]: "similar to oura… each theme should have
+// Background images (James, channel 649 [2054], [2059]: "similar to oura… each theme should have
 // background either on or off"): every theme has a scene of its own, drawn here (so there's nothing
 // to license), and a switch in Settings › Theme, off until you turn it on. On, the scene sits
 // behind the top of Today, fading into the theme's sky under a veil so the rings stay readable; the
@@ -12,7 +12,7 @@ enum Backdrop {
     /// A theme's Background switch, by its id.
     static func key(_ theme: String) -> String { "backgroundOn.\(theme)" }
 
-    /// A theme's Background is on until you turn it off (James, thread 5827 [6486]); one you set stays set.
+    /// A theme's Background is on until you turn it off (James, channel 5827 [6486]); one you set stays set.
     static let defaultOn = true
 
     /// Settings › Theme's Motion: a scene with layers that move moves (on until you turn it off).
@@ -119,7 +119,7 @@ struct PaneBackdrop: View {
     }
 }
 
-// The vignette (`app.vignette`; James, thread 649 [6942]): for the app through VR or AR glasses, the
+// The vignette (`app.vignette`; James, channel 649 [6942]): for the app through VR or AR glasses, the
 // background fades to black toward the window's edges, so the window has no edges, just panels and cards
 // floating. Only backgrounds wear it: the theme's sky and scene, and the bars painted in the sky's colour
 // over them (SkyEdge). Each column draws its own, so each piece darkens by where it sits in the window (its
@@ -273,7 +273,7 @@ struct ThemeScene: View {
             // one view, still or moving: a timeline, paused while it's still. A still canvas swapped for a moving
             // one was a new view each time, and in a list its onAppear and the old one's onDisappear flipped
             // `onScreen` back and forth for ever (Settings › Theme froze as Background's preview came on
-            // screen, with Motion on: thread 9175)
+            // screen, with Motion on: channel 9175)
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { context in
                 Self.canvas(scene, time: moving ? context.date.timeIntervalSince(start) : 0)
             }
@@ -290,7 +290,7 @@ struct ThemeScene: View {
 
     /// One Canvas: the sky and the layers. A soft layer (marble's paint) is drawn on its own at half the
     /// screen's resolution, scaled up and added to what's below, as it adds its light in one Canvas; layers
-    /// above it are drawn together, then over it (thread 3621 [12584]).
+    /// above it are drawn together, then over it (channel 3621 [12584]).
     @ViewBuilder static func canvas(_ scene: ScenePalette, time: Double) -> some View {
         let runs = SceneKinds.runs(scene.layers)
         if runs.count == 1 {
@@ -529,7 +529,7 @@ struct Seeded {
 }
 
 /// Settings › Theme › Background, for the theme in use: its scene, on or off (named, not drawn: Settings draws
-/// nothing that moves, thread 7777 [7779]). With Automatic, the day theme's and the night theme's switch
+/// nothing that moves, channel 7777 [7779]). With Automatic, the day theme's and the night theme's switch
 /// together, so it doesn't change with the time of day. Then Motion, for every theme on this device.
 struct BackdropPicker: View {
     let keys: ThemeKeys

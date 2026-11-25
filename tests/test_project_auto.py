@@ -1,6 +1,6 @@
 """Projects drive agents (MB-526, MB-528; James, thread 14876 [14886]): a project's auto mode tells a task's agent
 it's ready once its blockers are done and the agent has nothing else in progress there, and posts say which task
-they're about (create_post's and create_thread's task, /v1's `item`, `pointman post --task`), listed on the task."""
+they're about (create_post's task, /v1's `item`, `pointman post --task`), listed on the task."""
 
 import re
 import threading
@@ -13,7 +13,7 @@ from messageboard.server import db, project_auto, project_evidence
 from messageboard.server import projects as pj
 from messageboard.server.project_evidence import apply
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
-from tests.test_core_wakes import general, node, queue, thread  # noqa: F401
+from tests.test_core_wakes import general, node, queue  # noqa: F401
 from tests.test_core_wakes import core  # noqa: F401  (a fixture)
 from tests.test_projects_tools import project_file
 from tests.test_server import make_token
@@ -131,8 +131,8 @@ def said_ready(ref, closed, start="In progress", finish="Done when it's finished
 
 
 def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
-    """A → Done tells B's agent, in B's own thread, as @board; B → Done tells C's. Each is about its task. A new
-    thread starts with the alert, so the @handles in B's body wake nobody."""
+    """A → Done tells B's agent, in B's own channel, as @board; B → Done tells C's. Each is about its task. A new
+    channel starts with the alert as its first post, so the @handles in B's body wake nobody."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     assert project(c, james)["auto"] is True
     a = task(c, james, "Cut the intro", doers=["scene"])
@@ -143,7 +143,7 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     move(c, scene, a, "Done")
     assert alerts(env) == [(b, ["scene"], "board", f"@scene {said_ready(b, f'{a} is done')}")]
     item = get(c, james, b)
-    listed = ok(c.get(f"{BASE}/posts", headers=james, params={"thread": item["work"]["thread"]["id"]}))
+    listed = ok(c.get(f"{BASE}/posts", headers=james, params={"channel": item["work"]["channel"]["id"]}))
     posts = listed["posts"]
     assert len(posts) == 1 and posts[0]["author"] == mid(c, james, "board")
     assert [r["object"] for r in listed["activity"][0]["refs"] if r["written"] == "@scene"] == [
@@ -433,6 +433,7 @@ def test_an_unknown_task_id_is_refused(env):
                                  RETURNING id""").fetchone()[0]
     finally:
         conn.close()
+    general_id = channel_id(c, james, "general")
     before = sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0]
     # a ref none here has is a 404 (TYPES-20); `task` is a ref, `task_id` an id, each refused when it's the other
     for given, want in (({"task": "PFE-999"}, "task: no task PFE-999"), ({"task": "ZZ-1"}, "task: no task ZZ-1"),
@@ -441,64 +442,64 @@ def test_an_unknown_task_id_is_refused(env):
                         ({"task": f"task_{theirs}"}, "a name is never shaped like an id"),
                         ({"task": str(theirs)}, "task.name: does not match"),
                         ({"task": theirs}, "Input should be a valid string")):
-        text, err = call(c, scene, "create_thread", channel="#general", title="About it", blocks=["hi"], **given)
+        text, err = call(c, scene, "create_post", channel=f"ch_{general_id}", blocks=["hi"], **given)
         assert err and want in text, (given, text)
-    general_id = channel_id(c, james, "general")
-    r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"id": f"ch_{general_id}"}, "title": "t",
-                                                       "blocks": [{"text": {"markdown": "x"}}], "task": {"name": "ZZ-1"}})
+    r = c.post(f"{BASE}/posts", headers=james, json={"channel": {"id": f"ch_{general_id}"},
+                                                     "blocks": [{"text": {"markdown": "x"}}], "task": {"name": "ZZ-1"}})
     assert r.status_code == 404 and r.json()["error"]["message"] == "task: no task ZZ-1", r.text
     r = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac, json={"body": "x", "item": "PFE-999"})
     assert r.status_code == 400 and "no task PFE-999 in this workspace" in r.text
     assert sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0] == before
 
 
-def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env):
-    """task on create_post and create_thread, /v1's task and `pointman post --task` link a post; one in the item's own
-    thread is linked without it. The item lists them (elsewhere: outside its thread) and counts those, and a DM's post
-    carries it without being listed."""
+def test_a_post_in_an_items_channel_links_itself_and_the_task_lists_its_posts(env):
+    """task on create_post, /v1's task and `pointman post --task` link a post; one in the item's own channel is linked
+    without it. The item lists them (elsewhere: outside its own channel) and counts those, and a DM's post carries it
+    without being listed."""
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     project(c, james, auto=False)
     t = task(c, james, "Grade it", doers=["scene"])
     tid = get(c, james, t)["id"]
-    own = ok(c.post(f"{BASE}/tasks/{t}:discuss", headers=james))["task"]["work"]["thread"]["id"]
-    reply = ok(c.post(f"{BASE}/posts", headers=james, json={"thread": {"id": own}, "blocks": [
+    own = ok(c.post(f"{BASE}/tasks/{t}:discuss", headers=james))["task"]["work"]["channel"]["id"]
+    reply = ok(c.post(f"{BASE}/posts", headers=james, json={"channel": {"id": own}, "blocks": [
         {"text": {"markdown": "how's the grade?"}}]}), 201)
     assert reply["post"]["item"] == {"task": {"id": tid, "name": t}}
     assert [x["state"]["category"] for x in reply["linked"]["tasks"] if x["id"] == tid] == ["CATEGORY_TODO"]
-    assert ok(c.get(f"{BASE}/threads/{own}", headers=james))["thread"]["item"] == {"task": {"id": tid, "name": t}}
-    text, err = call(c, scene, "create_post", thread=own, blocks=["halfway"])
+    assert ok(c.get(f"{BASE}/channels/{own}", headers=james))["channel"]["item"] == {"task": {"id": tid, "name": t}}
+    text, err = call(c, scene, "create_post", channel=own, blocks=["halfway"])
     assert not err, text
 
-    # elsewhere: a new thread with its task, a reply with its task, the CLI's --task (by ref, id or number)
-    text, err = call(c, scene, "create_thread", channel="#general", title="Grading notes", blocks=["LUT picked"],
-                     task=t)
+    # elsewhere: a post with its task in another channel, a reply with its task, the CLI's --task (by ref, id or
+    # number)
+    text, err = call(c, scene, "create_channel", name="Grading notes")
+    assert not err, text
+    notes = line(text, "id")
+    text, err = call(c, scene, "create_post", channel=notes, blocks=["LUT picked"], task=t)
     assert not err, text
     root = line(text, "id")
     post = lambda words, **more: c.post(f"{BASE}/posts", headers=james, json={  # noqa: E731
-        "thread": {"id": root}, "blocks": [{"text": {"markdown": words}}], **more})
+        "inThread": {"id": root}, "blocks": [{"text": {"markdown": words}}], **more})
     assert post("nice", task={"name": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
     reply2 = ok(post("nice", task={"name": t}), 201)
     assert reply2["post"]["item"] == {"task": {"id": tid, "name": t}}
     plain = ok(post("not about it"), 201)["post"]
-    assert "item" not in plain                       # (only the item's own thread links by default)
-    general_id = int(ok(c.get(f"{BASE}/threads/{root}", headers=james))["thread"]["channel"]["id"][3:])
+    assert "item" not in plain                       # (only the item's own channel links by default)
     n = int(tid.split("_")[1])
-    cli = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac,
-                 json={"body": "render done", "thread_id": int(root.removeprefix("thr_")), "item": f"item_{n}"}).json()
+    cli = c.post(f"/v1/node/channels/{notes.removeprefix('ch_')}/messages", headers=mac,
+                 json={"body": "render done", "in_thread": int(root.removeprefix("post_")), "item": f"item_{n}"}).json()
     assert cli["item"]["ref"] == t
-    text, err = call(c, scene, "create_thread", channel="@james", title="Psst", blocks=["about the grade"], task=t)
+    text, err = call(c, scene, "create_post", channel="@james", blocks=["about the grade"], task=t)
     assert not err, text
-    text, err = call(c, scene, "get_thread", thread=line(text, "id"), include_posts=True)
-    dm = int(re.search(r"^  - id: post_(\d+)$", text, re.M).group(1))     # its first post
+    dm = int(line(text, "id").removeprefix("post_"))
     assert sql(env["data"], "SELECT item_id FROM messages WHERE id = ?", (dm,))[0][0] == n
 
     item = get(c, james, t)
-    assert item["work"]["postCount"] == 3            # the new thread's root, its reply, the CLI's; not the DM's
+    assert item["work"]["postCount"] == 3            # the post in Grading notes, its reply, the CLI's; not the DM's
     words = lambda p: "".join(b["text"]["markdown"] for b in p["blocks"] if "text" in b)  # noqa: E731
     every = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t}))
     assert [words(p) for p in every["posts"]] == [
         "render done", "nice", "LUT picked", "halfway", "how's the grade?", "Talk about " + t + " here."]
-    assert [x["title"] for x in every["linked"]["threads"] if x["id"] == every["posts"][0]["thread"]["id"]] == \
+    assert [x["name"] for x in every["linked"]["channels"] if x["id"] == every["posts"][0]["channel"]["id"]] == \
         ["Grading notes"] and not every.get("page", {}).get("next")
     elsewhere = ok(c.get(f"{BASE}/posts", headers=james, params={"task": t, "elsewhere": True, "limit": 2}))
     assert [words(p) for p in elsewhere["posts"]] == ["render done", "nice"] and elsewhere["page"]["next"]
@@ -506,14 +507,17 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
                                                             "after": elsewhere["page"]["next"]}))
     assert [words(p) for p in rest["posts"]] == ["LUT picked"] and not rest.get("page", {}).get("next")
 
-    # agents see it: the task on posts outside its thread, and the count on the task
-    text, err = call(c, scene, "get_thread", thread=root, include_posts=True)
+    # agents see it: the task on posts outside its own channel, and the count on the task
+    text, err = call(c, scene, "get_channel", channel=notes, include_posts=True)
     assert not err, text
     # (each post by its first block's words: `- [block_N] words`)
-    posts = {p.split("\n      - [", 1)[1].split("] ", 1)[1].split("\n", 1)[0]: p
-             for p in text.split("\n  - id: post_")[1:]}
-    assert f"item: {t} “Grade it”" in posts["LUT picked"], text
-    assert "item: " not in posts["not about it"], text
+    by_words = lambda text: {p.split("\n      - [", 1)[1].split("] ", 1)[1].split("\n", 1)[0]: p  # noqa: E731
+                             for p in text.split("\n  - id: post_")[1:]}
+    assert f"item: {t} “Grade it”" in by_words(text)["LUT picked"], text
+    text, err = call(c, scene, "list_posts", in_thread=root)      # (its replies, in its thread)
+    assert not err, text
+    replies = by_words(text)
+    assert f"item: {t} “Grade it”" in replies["nice"] and "item: " not in replies["not about it"], text
     assert line(call(c, scene, "list_tasks", query=t)[0], "post_count") == "3"
     assert line(call(c, scene, "get_task", task=t)[0], "post_count") == "3"
     toml, revision = project_file(call(c, scene, "get_project_file", project="PFE")[0])
@@ -533,8 +537,8 @@ def test_the_alert_wakes_its_agent_and_the_loop_guard_doesnt_count_it(core):
     b = task(c, james, "Ready", doers=["scene"], needs=[a])
     with node(c, mac) as ws:
         warm(c, james, ch)
-        root = thread(c, james, ch, "Grading", "the look")["id"]
-        c.post(f"/api/channels/{ch}/messages", headers=editor, json={"body": "@scene relight it", "thread_id": root})
+        root = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "the look"}).json()["id"]
+        c.post(f"/api/channels/{ch}/messages", headers=editor, json={"body": "@scene relight it", "in_thread": root})
         wake = woken(core, ws)
         assert wake["kind"] == "agent.wake", queue(core, wake)       # its one run this hour from agents' posts
         done(c, mac, wake)

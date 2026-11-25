@@ -91,14 +91,14 @@ def numbers(keys) -> list[int]:
 
 LOAD = {
     # (a call's and a run's: whether the reader reads its channel, as convert.seen says, in the same statement)
-    "call": """SELECT k.id, k.workspace_id, k.channel_id, k.thread_id, k.state, k.end_reason, k.started_at, k.ended_at,
-                      t.title, (ch.deleted_at IS NULL AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm
-                      WHERE cm.channel_id = ch.id AND cm.member_id = ?))) AS readable
-               FROM calls k JOIN channels ch ON ch.id = k.channel_id LEFT JOIN messages t ON t.id = k.thread_id
+    "call": """SELECT k.id, k.workspace_id, k.channel_id, k.state, k.end_reason, k.started_at, k.ended_at, ch.name,
+                      (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm
+                      WHERE cm.channel_id = ch.id AND cm.member_id = ?)) AS readable
+               FROM calls k JOIN channels ch ON ch.id = k.channel_id
                WHERE k.id IN ({})""",
-    "run": """SELECT r.id, ch.workspace_id, r.channel_id, r.thread_id, r.member_id, r.status, r.activity, r.started_at,
-                     r.finished_at, m.handle, (ch.deleted_at IS NULL AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm
-                      WHERE cm.channel_id = ch.id AND cm.member_id = ?))) AS readable
+    "run": """SELECT r.id, ch.workspace_id, r.channel_id, r.member_id, r.status, r.activity, r.started_at,
+                     r.finished_at, m.handle, (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm
+                      WHERE cm.channel_id = ch.id AND cm.member_id = ?)) AS readable
               FROM agent_runs r JOIN channels ch ON ch.id = r.channel_id
               JOIN members m ON m.id = r.member_id WHERE r.id IN ({})""",
     "job": f"""SELECT id, workspace_id, kind, status, progress, message, {names.machine_named('machine_id')}, updated_at
@@ -220,7 +220,7 @@ def ref_of(kind: str, key: str, row: dict) -> dict:
     from .refs import ref
 
     if kind == "call":
-        return ref("call", f"call_{key}", f"Call in {row['title'] or 'a thread'}", f"pointman://call/call_{key}",
+        return ref("call", f"call_{key}", f"Call in {row['name'] or 'a DM'}", f"pointman://call/call_{key}",
                    "done" if row["state"] in OVER["call"] else "open")
     if kind == "run":
         return ref("run", f"run_{key}", f"@{row['handle']}'s run", f"pointman://run/run_{key}",

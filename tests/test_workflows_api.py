@@ -25,7 +25,7 @@ kind = "webhook"
 verify = "VERIFY"
 where = [{ field = "event.status", is = "failed" }]
 [[step]]
-post = { channel = "#general", text = "CI failed on {{ event.branch }}" }
+post = { channel = "ch_9102", text = "CI failed on {{ event.branch }}" }
 '''
 
 
@@ -248,7 +248,7 @@ def test_a_dry_run_says_what_each_step_would_do_and_does_nothing(env):
     got = c.post(f"{URL}/canary:test", headers=env["scene"], json={}).json()
     assert got["event"]["memo"] == "aws keys on mac-m4"                     # a sample: nothing's fired yet
     assert [s["would"] for s in got["steps"]] == [
-        "post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7",
+        "post in ch_9101: Decoy aws keys on mac-m4 used from 203.0.113.7",
         "wake @shipwright: A decoy fired. Check the machine its memo names, and report.",
         "ask @james: Canary aws keys on mac-m4: real or a test? (Real / A test), then wait for the answer",
         "runs if steps.ask.choice hold(s), once known: put in @james's Needs you: Rotate the keys aws keys on mac-m4 "
@@ -256,7 +256,7 @@ def test_a_dry_run_says_what_each_step_would_do_and_does_nothing(env):
     # an unsaved file, with its own event; an if that doesn't hold is skipped
     text = HOOK.replace("VERIFY", "secret-url") + '[[step]]\nif = [{ field = "event.branch", is = "main" }]\nstop = {}\n'
     got = c.post(f"{URL}/canary:test", headers=env["james"], json={"text": text, "event": {"branch": "dev"}}).json()
-    assert [s["would"] for s in got["steps"]] == ["post in #general: CI failed on dev", "skipped: its if doesn't hold"]
+    assert [s["would"] for s in got["steps"]] == ["post in ch_9102: CI failed on dev", "skipped: its if doesn't hold"]
     assert rows(env, "SELECT * FROM workflow_runs") == [] and rows(env, "SELECT * FROM messages WHERE body LIKE '%Decoy%'") == []
 
 
@@ -281,7 +281,7 @@ def test_agents_use_workflows_through_mcp(env):
     assert text == "id: flow_1\nname: canary\ntitle: Canary!\ntrigger: canary\nrevision: 2\n" \
                    f"updated_at: {line(text, 'updated_at')}", text           # off: no on
     text, _ = call(c, scene, "test_workflow", workflow="canary")
-    assert "- step: say\n    kind: post\n    would: post in #security › Canary: Decoy aws keys on mac-m4 used from " \
+    assert "- step: say\n    kind: post\n    would: post in ch_9101: Decoy aws keys on mac-m4 used from " \
            "203.0.113.7\n" in text, text
     # an agent drafts one and asks a person to switch it on
     text, err = call(c, scene, "save_workflow", workflow="canary2", text=CANARY)

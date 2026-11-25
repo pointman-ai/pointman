@@ -17,16 +17,16 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class StartCallRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "agents", "machine")
+    __slots__ = ("workspace", "agents", "machine", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
     agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     machine: _refs_pb2.MachineRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class StartCallResponse(_message.Message):
     __slots__ = ("call", "linked")
@@ -205,16 +205,16 @@ class GetCallResponse(_message.Message):
     def __init__(self, call: _Optional[_Union[_calls_pb2.Call, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ListCallsRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "live", "page")
+    __slots__ = ("workspace", "live", "page", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     LIVE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
     live: bool
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., live: _Optional[bool] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., live: _Optional[bool] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class ListCallsResponse(_message.Message):
     __slots__ = ("calls", "linked", "page")

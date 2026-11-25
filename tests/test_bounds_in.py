@@ -205,8 +205,8 @@ def test_a_secrets_expiry(env):  # noqa: F811
     try:
         for hours in (math.inf, math.nan, -2, 1e300, 8761):
             with pytest.raises(board.BoardError, match="expires_hours: from 0 to 8760"):
-                vault.create(conn, shared_by=1, machine="mac", recipients=[], channel_id=None, thread_id=None,
-                             title="x", text="", hours=hours)
+                vault.create(conn, shared_by=1, machine="mac", recipients=[], channel_id=None, text="",
+                             hours=hours)
     finally:
         conn.close()
 

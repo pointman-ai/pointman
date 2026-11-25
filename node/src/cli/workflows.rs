@@ -159,7 +159,7 @@ fn starter(name: &str) -> String {
          kind = \"webhook\"   # webhook, canary, schedule or event\n\n\
          [[step]]\n\
          id = \"say\"\n\
-         post = {{ channel = \"#general\", text = \"{name} fired\" }}\n"
+         post = {{ channel = \"ch_N\", text = \"{name} fired\" }}   # a channel by its id, or @handle: the DM with them\n"
     )
 }
 

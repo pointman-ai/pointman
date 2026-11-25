@@ -130,7 +130,7 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
     c, james = core["c"], core["james"]
     with stream(c, core["studio"], STUDIO) as studio, stream(c, core["air"], AIR) as air, \
             stream(c, james, APP) as app:
-        r = c.post(URL, headers=james, json={**LIVE, "context": {"thread": {"id": "thr_17979"}}})
+        r = c.post(URL, headers=james, json={**LIVE, "context": {"channel": {"id": "ch_17979"}}})
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         group = out.pop("group")
@@ -143,7 +143,7 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
             cmd = next_of(node, "command")
             assert cmd["machine"] == machine and cmd["params"] == {
                 "pane": pid, "extension": "trace", "open": "live", "target": {},
-                "context": {"thread": "thr_17979"}, "viewer": {"person": "james"}}
+                "context": {"channel": "ch_17979"}, "viewer": {"person": "james"}}
             node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": machine})
             assert next_of(app, "pane_ctl")["id"] == pid
             node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": blocks(machine)})

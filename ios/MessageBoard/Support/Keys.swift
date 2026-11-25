@@ -4,7 +4,7 @@ import SwiftUI
 import AppKit
 #endif
 
-// Your keys (James, thread 5827 [6735], [6746], [6771]): every action the apps' keys do is in
+// Your keys (James, channel 5827 [6735], [6746], [6771]): every action the apps' keys do is in
 // keys/keys.toml (a folder in the app, as themes/ is), with its keys by default. Yours lie over those: the
 // setting `app.keys.<id>`, a list of keys ([]: none), kept in core with your other settings and followed on
 // `config.updated`. A key is one press or up to three one after the other ("ctrl+w>h", "g>g"), each within a
@@ -216,10 +216,10 @@ struct KeyAction: Identifiable, Equatable {
     /// acts only with two or more panels open, so it may share a key with one that doesn't
     let several: Bool
 
-    /// the id's first part: new, thread, view, go, focus, sidebar, list, post, files, extensions, panels
+    /// the id's first part: new, channel, view, go, focus, sidebar, list, post, files, extensions, panels
     var group: String { String(id.prefix { $0 != "." }) }
 
-    /// the place whose view alone takes its keys: sidebar, list (the thread list), post (a selected post),
+    /// the place whose view alone takes its keys: sidebar, list (the channel list), post (a selected post),
     /// files (a file open full size); nil for the window's keys
     var place: String? { Keys.places.contains(group) ? group : nil }
 
@@ -304,7 +304,7 @@ struct KeyAction: Identifiable, Equatable {
     /// This app's actions, in keys.toml's order.
     func actions(on platform: String = Keys.platform) -> [KeyAction] { actions.filter { $0.on.contains(platform) } }
 
-    /// The groups of this app's actions, in keys.toml's order: new, thread, view, go, panels.
+    /// The groups of this app's actions, in keys.toml's order: new, channel, view, go, panels.
     func groups(on platform: String = Keys.platform) -> [(name: String, actions: [KeyAction])] {
         var out: [(name: String, actions: [KeyAction])] = []
         for a in actions(on: platform) {
@@ -317,7 +317,7 @@ struct KeyAction: Identifiable, Equatable {
     static func groupName(_ group: String) -> String {
         switch group {
         case "sidebar": "In the Sidebar"
-        case "list": "In the Thread List"
+        case "list": "In the Channel List"
         case "needs": "In Needs You"                         // its selected row's Mark Complete and Dismiss (MB-616)
         case "post": "On a Selected Post"
         case "pinned": "In Pinned"                           // its selected row's keys (MB-624)
@@ -384,7 +384,7 @@ struct KeyAction: Identifiable, Equatable {
 
     /// One press toward the keys of `scope`'s actions ("window": the window's, else a place's): `several`
     /// panels open lets the several-panels ones act (and they come first); in a terminal only keys that
-    /// start with ⌘ are the window's, and keys you set yourself, as Ghostty's keybinds (James, thread 1018
+    /// start with ⌘ are the window's, and keys you set yourself, as Ghostty's keybinds (James, channel 1018
     /// [7106]). A press that goes on a waiting sequence of the same scope is its next.
     func feed(_ stroke: KeyStroke, scope: String, several: Bool = false, terminal: Bool = false,
               on platform: String = Keys.platform, now: Date = Date()) -> KeyOutcome {
@@ -448,7 +448,7 @@ struct KeyAction: Identifiable, Equatable {
         }
         guard got != yours else { return }
         yours = got
-        // which keys the app has now, for "I set it and nothing happens" (thread 1018 [7133])
+        // which keys the app has now, for "I set it and nothing happens" (channel 1018 [7133])
         let line = "KEYS yours: " + got.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.map(\.description))" }.joined(separator: ", ")
         Task { @MainActor in Perf.mark(line) }
     }
@@ -467,7 +467,7 @@ struct KeyAction: Identifiable, Equatable {
     /// the defaults), if two actions have one key or one's key starts another's ("g" and "g>g": the longer could
     /// never be pressed): but for one of the `several` ones and one that isn't, and for two places' (list.*,
     /// post.*, sidebar.*, files.*), which act at different times. Core's rule and wording, from before core
-    /// stopped checking (James, thread 649 [7053]).
+    /// stopped checking (James, channel 649 [7053]).
     func clash(_ values: [String: JSONValue]) -> String? {
         func kind(_ a: KeyAction) -> String { a.several ? "several" : a.place ?? "anywhere" }
         func share(_ x: String, _ y: String) -> Bool {

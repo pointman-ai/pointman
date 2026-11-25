@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The links pinned to a thread (a post that's `/pin <link> [title]`), as chips under its title:
+/// The links pinned to a channel (a post that's `/pin <link> [title]`), as chips under its title:
 /// a tap opens one (board links stay in the app), and its menu copies the link or unpins it
-/// (which posts `/unpin <link>`, so the thread shows who took it off). Shared with the Mac.
+/// (which posts `/unpin <link>`, so the channel shows who took it off). Shared with the Mac.
 struct PinnedLinks: View {
-    let pins: [ThreadPin]
-    var onUnpin: (ThreadPin) -> Void
+    let pins: [ChannelPin]
+    var onUnpin: (ChannelPin) -> Void
 
     var body: some View {
         if !pins.isEmpty {
@@ -21,8 +21,8 @@ struct PinnedLinks: View {
 
 /// The chips themselves, in a row.
 struct PinChips: View {
-    let pins: [ThreadPin]
-    var onUnpin: (ThreadPin) -> Void
+    let pins: [ChannelPin]
+    var onUnpin: (ChannelPin) -> Void
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -31,7 +31,7 @@ struct PinChips: View {
         }
     }
 
-    private func chip(_ pin: ThreadPin) -> some View {
+    private func chip(_ pin: ChannelPin) -> some View {
         Button {
             if let url = URL(string: pin.url) { openURL(url) }
         } label: {

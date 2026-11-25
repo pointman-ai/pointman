@@ -7,7 +7,7 @@ import XCTest
 #endif
 
 /// Into a call with no command (VOICE-16; docs/dev/calls.md, "The apps"; huddle's brief, 21420 [21490]): the picker's
-/// agents (the thread's own first, its newest ticked, at most 8), the Call button's three states, the one toggle (⇧⌘H,
+/// agents (the channel's own first, its newest ticked, at most 8), the Call button's three states, the one toggle (⇧⌘H,
 /// Start a Call…) leaving, joining or asking, a row's menu item, the card's and the bar's words; and, with
 /// CALL_RENDER_DIR set, the button, picker, card and bar drawn by day and by night. Against a stand-in for CallStore.
 /// Compiled into the Mac's tests too.
@@ -77,8 +77,8 @@ final class CallStartTests: XCTestCase {
     }
 
     static func post(_ id: Int, by author: Member, at: Double = 100, deleted: Bool = false) -> Message {
-        Message(id: id, channelId: 29, threadId: 21420, author: author, body: "words", kind: "message", meta: [:], createdAt: at,
-                editedAt: nil, deleted: deleted, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [],
+        Message(id: id, channelId: 21420, author: author, body: "words", kind: "message", meta: [:], createdAt: at,
+                editedAt: nil, deleted: deleted, attachments: [], attachmentCount: 0, reactions: [],
                 mentions: [])
     }
 
@@ -107,18 +107,18 @@ final class CallStartTests: XCTestCase {
 
     // MARK: who to bring in
 
-    func testTheThreadsAgentsComeFirstNewestFirstThenTheOthersByName() {
+    func testTheChannelsAgentsComeFirstNewestFirstThenTheOthersByName() {
         let posts = [Self.post(1, by: Self.cairn, at: 10), Self.post(2, by: Self.james, at: 20), Self.post(3, by: Self.loupe, at: 30),
                      Self.post(4, by: Self.cairn, at: 40), Self.post(5, by: Self.mac, at: 50), Self.post(6, by: Self.voicelab, at: 60, deleted: true),
                      Self.post(7, by: Self.helper, at: 70)]
         let rows = CallStartList.rows(posts: posts, members: Self.model().members)
-        // the thread's: a helper's session that posted here too; not people, robots, @mac or a deleted post's author
+        // the channel's: a helper's session that posted here too; not people, robots, @mac or a deleted post's author
         XCTAssertEqual(rows.map(\.member.handle), ["callview", "cairn", "loupe", "shipwright", "voicelab"])
         XCTAssertEqual(rows.map { $0.here != nil }, [true, true, true, false, false])
         XCTAssertEqual(rows[1].here, Date(timeIntervalSince1970: 40))           // when it last posted here
-        // the thread's newest three ticked as it opens
+        // the channel's newest three ticked as it opens
         XCTAssertEqual(CallStartList.firstPicks(rows), [21, 17, 16])
-        // a thread no agent has posted in: none ticked, every agent there by name (no sessions)
+        // a channel no agent has posted in: none ticked, every agent there by name (no sessions)
         let none = CallStartList.rows(posts: [Self.post(1, by: Self.james)], members: Self.model().members)
         XCTAssertEqual(none.map(\.member.handle), ["cairn", "loupe", "shipwright", "voicelab"])
         XCTAssertEqual(CallStartList.firstPicks(none), [])
@@ -137,24 +137,24 @@ final class CallStartTests: XCTestCase {
 
     func testTheButtonSaysCallJoinOrInTheCall() {
         let calls = CallsStandIn()
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: nil), .start)
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: calls), .start)
-        calls.add(CallsStandIn.live("call_3", thread: 21420))
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: calls), .join("call_3"))
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: calls).title, "Join")
-        XCTAssertEqual(CallButtonState(thread: 17032, calls: calls), .start)  // another thread's call
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: nil), .start)
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: calls), .start)
+        calls.add(CallsStandIn.live("call_3", channel: 21420))
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: calls), .join("call_3"))
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: calls).title, "Join")
+        XCTAssertEqual(CallButtonState(channel: 17032, calls: calls), .start)  // another channel's call
         calls.mineId = "call_3"
-        guard case .open(let mine) = CallButtonState(thread: 21420, calls: calls) else { return XCTFail("not in it") }
+        guard case .open(let mine) = CallButtonState(channel: 21420, calls: calls) else { return XCTFail("not in it") }
         XCTAssertEqual(mine.id, "call_3")
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: calls).title, "In the Call")
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: calls).title, "In the Call")
         calls.calls["call_3"]?.phase = .starting                            // its node hasn't taken it yet: still this device's
-        guard case .open(let starting) = CallButtonState(thread: 21420, calls: calls) else { return XCTFail("not mine while starting") }
+        guard case .open(let starting) = CallButtonState(channel: 21420, calls: calls) else { return XCTFail("not mine while starting") }
         XCTAssertEqual(starting.phase, .starting)
         calls.calls["call_3"]?.phase = .live
         // an ended call is no call: Call again
         calls.calls["call_3"]?.phase = .ended
         calls.mineId = nil
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: calls), .start)
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: calls), .start)
     }
 
     func testTheToggleLeavesJoinsOrAsks() async throws {
@@ -163,56 +163,56 @@ final class CallStartTests: XCTestCase {
         CallPlaces.standIn = calls
         var asked = 0
         // no call here: the picker
-        XCTAssertEqual(CallToggle.title(thread: 21420, calls: calls), "Start a Call…")
-        CallToggle.run(thread: 21420, model: model) { asked += 1 }
+        XCTAssertEqual(CallToggle.title(channel: 21420, calls: calls), "Start a Call…")
+        CallToggle.run(channel: 21420, model: model) { asked += 1 }
         XCTAssertEqual(asked, 1)
-        // no thread open, no call: nothing
-        CallToggle.run(thread: nil, model: model) { asked += 1 }
+        // no channel open, no call: nothing
+        CallToggle.run(channel: nil, model: model) { asked += 1 }
         XCTAssertEqual(asked, 1)
         // a live call here: join it
-        calls.add(CallsStandIn.live("call_3", thread: 21420))
-        XCTAssertEqual(CallToggle.title(thread: 21420, calls: calls), "Join the Call")
-        CallToggle.run(thread: 21420, model: model) { asked += 1 }
+        calls.add(CallsStandIn.live("call_3", channel: 21420))
+        XCTAssertEqual(CallToggle.title(channel: 21420, calls: calls), "Join the Call")
+        CallToggle.run(channel: 21420, model: model) { asked += 1 }
         try await until { calls.asked == ["join call_3"] }
         XCTAssertEqual(calls.mineId, "call_3")
-        // in it: leave, from any thread or none
-        XCTAssertEqual(CallToggle.title(thread: nil, calls: calls), "Leave the Call")
-        CallToggle.run(thread: nil, model: model) { asked += 1 }
+        // in it: leave, from any channel or none
+        XCTAssertEqual(CallToggle.title(channel: nil, calls: calls), "Leave the Call")
+        CallToggle.run(channel: nil, model: model) { asked += 1 }
         try await until { calls.asked.last == "leave" }
         XCTAssertNil(calls.mineId)
         XCTAssertEqual(asked, 1)
         // a join core refuses: said, as LoadFailure says it
         calls.fails = Refused()
-        CallToggle.run(thread: 21420, model: model) { asked += 1 }
+        CallToggle.run(channel: 21420, model: model) { asked += 1 }
         try await until { model.notice?.hasPrefix("Couldn't join the call") == true }
     }
 
     /// CallStore's calls as the views see them: handles for `mem_N`, its phase and end in words.
     func testTheStoresCallsInHandles() {
         let model = Self.model()
-        var call = CallState(id: "call_5", thread: 21420, machine: "mac-m4", state: .live, startedBy: "mem_9", startedAt: Date(),
+        var call = CallState(id: "call_5", channel: 21420, machine: "mac-m4", state: .live, startedBy: "mem_9", startedAt: Date(),
                              members: [.init(member: "mem_9"), .init(member: "mem_16", agent: true, muted: true, hand: true)],
                              joined: ["mem_9", "mem_16"], agents: ["mem_16", "mem_17", "mem_99"], post: 900)
         model.calls.take(call)
-        let live = model.callPlace?.live(thread: 21420)
+        let live = model.callPlace?.live(channel: 21420)
         XCTAssertEqual(live?.id, "call_5")
         XCTAssertEqual(live?.phase, .live)
         XCTAssertEqual(live?.members, [.init(handle: "james"), .init(handle: "loupe", agent: true, muted: true, hand: true)])
         XCTAssertEqual(live?.agents, ["loupe", "cairn", "mem_99"])            // one the board doesn't know keeps its id
         XCTAssertEqual(live?.post, 900)
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: model.callPlace), .join("call_5"))
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: model.callPlace), .join("call_5"))
         call.state = .ended
         call.endReason = .ended
         call.endedBy = "mem_9"
         call.members = []
         model.calls.take(call)
-        XCTAssertNil(model.callPlace?.live(thread: 21420))
+        XCTAssertNil(model.callPlace?.live(channel: 21420))
         let ended = model.callPlace?.call("call_5")
         XCTAssertEqual(ended?.phase, .ended)
         XCTAssertEqual(ended?.endReason, "ended")
         XCTAssertEqual(ended?.endedBy, "james")
         XCTAssertEqual(ended?.joined, ["james", "loupe"])
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: model.callPlace), .start)
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: model.callPlace), .start)
     }
 
     func testARowsMenuAsksForThePickerOnTheRoot() async throws {
@@ -220,9 +220,9 @@ final class CallStartTests: XCTestCase {
         let calls = CallsStandIn()
         CallPlaces.standIn = calls
         CallStartAsks.shared.ask(21420, model: model)
-        XCTAssertEqual(CallStartAsks.shared.asked?.thread, 21420)
+        XCTAssertEqual(CallStartAsks.shared.asked?.channel, 21420)
         CallStartAsks.shared.asked = nil
-        calls.add(CallsStandIn.live("call_4", thread: 1018))
+        calls.add(CallsStandIn.live("call_4", channel: 1018))
         CallStartAsks.shared.ask(1018, model: model)                       // a live call: joined, no picker
         XCTAssertNil(CallStartAsks.shared.asked)
         try await until { calls.asked == ["join call_4"] }
@@ -271,28 +271,28 @@ final class CallStartTests: XCTestCase {
     /// having come, "nobody joined" (VOICE-25).
     func testAnAgentsCallWaitsThenSaysNobodyJoined() {
         let model = Self.model()
-        var call = CallState(id: "call_8", thread: 21420, machine: "mac-m4", state: .live, startedBy: "mem_16", startedAt: Date(),
+        var call = CallState(id: "call_8", channel: 21420, machine: "mac-m4", state: .live, startedBy: "mem_16", startedAt: Date(),
                              members: [], joined: [], agents: ["mem_17"], post: 950)
         model.calls.take(call)
-        var look = try! XCTUnwrap(model.callPlace?.live(thread: 21420))
+        var look = try! XCTUnwrap(model.callPlace?.live(channel: 21420))
         XCTAssertEqual(look.startedBy, "loupe")
         XCTAssertTrue(look.startedByAgent)
         XCTAssertTrue(look.waiting)
         XCTAssertEqual(look.asked, ["loupe", "cairn"])                       // the starter's seat joins once its turn ends
         XCTAssertEqual(CallWords.waiting(look, model: model), "Loupe is waiting for someone to join, up to 10 min")
-        XCTAssertEqual(CallButtonState(thread: 21420, calls: model.callPlace), .join("call_8"))
+        XCTAssertEqual(CallButtonState(channel: 21420, calls: model.callPlace), .join("call_8"))
         // the agent's in, and still no person: waiting
         call.members = [.init(member: "mem_16", agent: true)]
         call.joined = ["mem_16"]
         model.calls.take(call)
-        look = try! XCTUnwrap(model.callPlace?.live(thread: 21420))
+        look = try! XCTUnwrap(model.callPlace?.live(channel: 21420))
         XCTAssertTrue(look.waiting)
         XCTAssertEqual(look.asked, ["cairn"])
         // a person came: not waiting any more
         call.members.append(.init(member: "mem_9"))
         call.joined.append("mem_9")
         model.calls.take(call)
-        XCTAssertFalse(try! XCTUnwrap(model.callPlace?.live(thread: 21420)).waiting)
+        XCTAssertFalse(try! XCTUnwrap(model.callPlace?.live(channel: 21420)).waiting)
         // ended EMPTY with no person ever in: nobody joined; with one who left: everyone left
         call.state = .ended
         call.endReason = .empty
@@ -307,16 +307,16 @@ final class CallStartTests: XCTestCase {
         ended = try! XCTUnwrap(model.callPlace?.call("call_8"))
         XCTAssertEqual(CallWords.ended(ended, model: model), "everyone left")
         // a person's own call is never "waiting"
-        let mine = CallState(id: "call_9", thread: 17032, machine: "mac-m4", state: .live, startedBy: "mem_9", members: [], post: 960)
+        let mine = CallState(id: "call_9", channel: 17032, machine: "mac-m4", state: .live, startedBy: "mem_9", members: [], post: 960)
         model.calls.take(mine)
-        XCTAssertFalse(try! XCTUnwrap(model.callPlace?.live(thread: 17032)).waiting)
+        XCTAssertFalse(try! XCTUnwrap(model.callPlace?.live(channel: 17032)).waiting)
     }
 
     /// An agent's call on Needs you (core's `core/calls/call_N` record): its Join joins the call, as well as opening its
     /// card; any other record's button only opens.
     func testAnAgentsCallOnNeedsYouJoins() {
         let call = NeedRecord(id: "core/calls/call_8", state: "blocked", title: "@loupe started a call in “v1”",
-                              action: NeedAction(label: "Join", open: "pointman://thread/21420?post=950"), version: 1, updatedAt: 0)
+                              action: NeedAction(label: "Join", open: "pointman://channel/21420?post=950"), version: 1, updatedAt: 0)
         XCTAssertEqual(call.call, "call_8")
         XCTAssertEqual(call.button?.label, "Join")
         XCTAssertNil(NeedRecord(id: "mac-m4/sessions/loupe/1", state: "blocked", version: 1, updatedAt: 0).call)
@@ -334,7 +334,7 @@ final class CallStartTests: XCTestCase {
 
     func testTheCardsAndTheBarsWords() {
         let model = Self.model()
-        var call = CallsStandIn.live("call_3", thread: 21420)
+        var call = CallsStandIn.live("call_3", channel: 21420)
         call.startedAt = Date(timeIntervalSince1970: 1000)
         XCTAssertEqual(call.length(now: Date(timeIntervalSince1970: 1372)), "6:12")
         XCTAssertEqual(call.length(now: Date(timeIntervalSince1970: 1000 + 3760)), "1:02:40")
@@ -375,7 +375,7 @@ final class CallStartTests: XCTestCase {
         let model = Self.model()
         let calls = CallsStandIn()
         CallPlaces.standIn = calls
-        var call = CallsStandIn.live("call_3", thread: 21420)
+        var call = CallsStandIn.live("call_3", channel: 21420)
         call.post = 900
         calls.add(call)
         XCTAssertEqual(model.callPlace?.call("call_3")?.post, 900)        // the card: post_900; post_901 was shown in it
@@ -397,23 +397,20 @@ final class CallStartTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let model = Self.model()
-        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 29, "name": "pm-voice", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pm-voice"]))]
+        model.channels = [Channel(id: 21420, kind: "channel", title: "v1", createdAt: 1, lastPostAt: 1, joined: true)]
         let posts = [Self.post(1, by: Self.loupe, at: Date().timeIntervalSince1970 - 420), Self.post(2, by: Self.cairn, at: Date().timeIntervalSince1970 - 300),
                      Self.post(3, by: Self.voicelab, at: Date().timeIntervalSince1970 - 360)]
-        let thread = try API.decoder.decode(ForumThread.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 21420, "channel_id": 29, "title": "v1", "created_at": 1, "kind": "message", "last_post_at": 100, "reply_count": 9,
-            "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0]))
-        model.threadCache[21420] = ThreadDetail(thread: thread, posts: posts)
+        let channel = model.channels[0]
+        model.channelCache[21420] = ChannelDetail(channel: channel, posts: posts)
         let calls = CallsStandIn()
         CallPlaces.standIn = calls
-        var live = CallsStandIn.live("call_3", thread: 21420)
+        var live = CallsStandIn.live("call_3", channel: 21420)
         live.post = 900
         live.startedAt = Date().addingTimeInterval(-372)
         live.machine = "mac-m4"
         live.members[2].hand = true
         calls.add(live)
-        var ended = CallsStandIn.live("call_2", thread: 21420)
+        var ended = CallsStandIn.live("call_2", channel: 21420)
         ended.phase = .ended
         ended.post = 800
         ended.startedAt = Date().addingTimeInterval(-3600)
@@ -435,7 +432,7 @@ final class CallStartTests: XCTestCase {
                     ("loupe", "First audio is 0.1 s for Kokoro, 0.2 for Orpheus."), ("james", "Kokoro then. Cairn, can you file it?"),
                     ("cairn", "Filed as VOICE-18, under the engine."), ("james", "Thanks. Anything else before we stop?"),
                     ("loupe", "Only the barge-in timing: 0.24 s, inside Spark's rule."), ("cairn", "That's fine for tonight."),
-                    ("james", "Good."), ("loupe", "I'll post the bench in the thread."), ("cairn", "And I'll review it."),
+                    ("james", "Good."), ("loupe", "I'll post the bench in the channel."), ("cairn", "And I'll review it."),
                     ("james", "Talk tomorrow."), ("loupe", "Bye."), ("cairn", "Bye.")]
         let lines = said.enumerated().map { i, line -> String in
             let at = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600 + Double(i) * 50))
@@ -445,13 +442,13 @@ final class CallStartTests: XCTestCase {
         let transcript = PostComponents(PaneFixture.json(
             #"[{"type": "list", "id": "transcript", "style": "lines", "limit": 12, "items": [\#(lines.joined(separator: ", "))]}]"#))
         XCTAssertEqual(transcript.problems, [])
-        // the ended card as a thread draws its post: the card, then its own blocks (MessageViews)
+        // the ended card as a channel draws its post: the card, then its own blocks (MessageViews)
         let endedPost = VStack(alignment: .leading, spacing: Space.s) {
             CallCard(message: endedCard, call: "call_2")
             PostComponentsView(components: transcript)
         }
         // an agent's call (VOICE-25): waiting for a person, then ended with nobody having come; and its line on Needs you
-        var waiting = CallsStandIn.live("call_5", thread: 21421)
+        var waiting = CallsStandIn.live("call_5", channel: 21421)
         waiting.members = []
         waiting.joined = []
         waiting.agents = ["cairn"]
@@ -460,7 +457,7 @@ final class CallStartTests: XCTestCase {
         waiting.startedAt = Date().addingTimeInterval(-42)
         waiting.post = 950
         calls.add(waiting)
-        var nobody = CallsStandIn.live("call_6", thread: 21422)
+        var nobody = CallsStandIn.live("call_6", channel: 21422)
         nobody.members = []
         nobody.agents = ["cairn"]
         nobody.startedBy = "loupe"
@@ -477,7 +474,7 @@ final class CallStartTests: XCTestCase {
         waitingCard.call = "call_5"
         var nobodyCard = Self.post(951, by: Self.loupe)
         nobodyCard.call = "call_6"
-        func agentPost(_ m: Message) -> some View {               // as a thread draws it: core's words, then the card
+        func agentPost(_ m: Message) -> some View {               // as a channel draws it: core's words, then the card
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     Avatar(member: Self.loupe, size: 28)
@@ -490,14 +487,14 @@ final class CallStartTests: XCTestCase {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         let needsRow = NeedsRecordRow(record: NeedRecord(id: "core/calls/call_5", state: "blocked", title: "@loupe started a call in “v1”",
-                                                         msg: "Join it from its card in the thread.",
-                                                         action: NeedAction(label: "Join", open: "pointman://thread/21421?post=950"),
+                                                         msg: "Join it from its card in the channel.",
+                                                         action: NeedAction(label: "Join", open: "pointman://channel/21421?post=950"),
                                                          version: 1, updatedAt: Date().timeIntervalSince1970 - 42)) { _ in }
         let picking = Binding.constant(false)
         let shots: [(String, CGSize, AnyView)] = [
-            ("button-call", CGSize(width: 220, height: 80), AnyView(CallButton(thread: 17032, posts: posts, picking: picking).buttonStyle(.bordered))),
-            ("button-join", CGSize(width: 220, height: 80), AnyView(CallButton(thread: 21420, posts: posts, picking: picking).buttonStyle(.bordered))),
-            ("picker", CGSize(width: 420, height: 520), AnyView(StartCallPicker(thread: 17032, posts: posts) {})),
+            ("button-call", CGSize(width: 220, height: 80), AnyView(CallButton(channel: 17032, posts: posts, picking: picking).buttonStyle(.bordered))),
+            ("button-join", CGSize(width: 220, height: 80), AnyView(CallButton(channel: 21420, posts: posts, picking: picking).buttonStyle(.bordered))),
+            ("picker", CGSize(width: 420, height: 520), AnyView(StartCallPicker(channel: 17032, posts: posts) {})),
             ("card-live", CGSize(width: 480, height: 220), AnyView(CallCard(message: card, call: "call_3"))),
             ("card-ended", CGSize(width: 480, height: 640), AnyView(endedPost.frame(maxHeight: .infinity, alignment: .top))),
             ("bar-sidebar", CGSize(width: 280, height: 240), AnyView(VStack { Spacer(); CallBar(place: .sidebar) })),
@@ -513,7 +510,7 @@ final class CallStartTests: XCTestCase {
             }
             calls.mineId = "call_3"
             try await render(dir, "callstart-button-in-call-\(dark ? "night" : "day")",
-                             CallButton(thread: 21420, posts: posts, picking: picking).buttonStyle(.bordered).environment(model),
+                             CallButton(channel: 21420, posts: posts, picking: picking).buttonStyle(.bordered).environment(model),
                              size: CGSize(width: 260, height: 80), dark: dark)
             #if os(iOS)
             try await render(dir, "callstart-bar-accessory-\(dark ? "night" : "day")", CallBar(place: .accessory).environment(model),
@@ -567,7 +564,7 @@ final class CallStartTests: XCTestCase {
 
 /// Core saying no to a join.
 private struct Refused: LocalizedError {
-    var errorDescription: String? { "You can't see that thread" }
+    var errorDescription: String? { "You can't see that channel" }
 }
 
 /// CallStore as the views see it, kept here: what's asked of it, in order.
@@ -582,25 +579,25 @@ final class CallsStandIn: CallPlace {
     /// what a start or a join throws, as core refusing it
     var fails: Error?
 
-    static func live(_ id: String, thread: Int) -> CallLook {
-        CallLook(id: id, thread: thread, phase: .live, machine: "mac-m4", startedAt: Date(), endedAt: nil, endReason: nil, endedBy: nil,
+    static func live(_ id: String, channel: Int) -> CallLook {
+        CallLook(id: id, channel: channel, phase: .live, machine: "mac-m4", startedAt: Date(), endedAt: nil, endReason: nil, endedBy: nil,
                  members: [.init(handle: "james"), .init(handle: "loupe", agent: true), .init(handle: "cairn", agent: true)],
                  joined: ["james", "loupe", "cairn"], agents: ["loupe", "cairn"], post: nil)
     }
 
     func add(_ call: CallLook) { calls[call.id] = call }
 
-    func live(thread: Int) -> CallLook? { calls.values.first { $0.thread == thread && $0.isLive } }
+    func live(channel: Int) -> CallLook? { calls.values.first { $0.channel == channel && $0.isLive } }
     var mine: CallLook? { mineId.flatMap { calls[$0] } }
     func call(_ id: String) -> CallLook? { calls[id] }
     func load(_ id: String) async { asked.append("load \(id)") }
-    func refresh(thread: Int) async { asked.append("refresh \(thread)") }
+    func refresh(channel: Int) async { asked.append("refresh \(channel)") }
 
-    func start(thread: Int, agents: [Int]) async throws {
-        asked.append("start \(thread) \(agents)")
+    func start(channel: Int, agents: [Int]) async throws {
+        asked.append("start \(channel) \(agents)")
         if let fails { throw fails }
         let id = "call_\(calls.count + 1)"
-        calls[id] = Self.live(id, thread: thread)
+        calls[id] = Self.live(id, channel: channel)
         mineId = id
     }
 

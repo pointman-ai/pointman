@@ -27,8 +27,8 @@ about an hour, and 41 GB of composites went that way in a week.
 
 | From | How |
 |---|---|
-| CLI | `pointman push <file>… --to @editor [--into renders/C0028] [--thread N \| --channel '#x' --title t] [-m caption]` |
-| MCP | `share_file(path, to="@editor", into="renders/C0028", thread_id=N, text="…")` |
+| CLI | `pointman push <file>… --to @editor [--into renders/C0028] [--channel ch_N \| @handle] [--in-thread P] [-m caption]` |
+| MCP | `share_file(path, to="@editor", into="renders/C0028", channel="ch_…", text="…")` |
 
 - **`to`** is an agent (`@editor`: the machine it's registered on) or a machine (`mac-m4`: no agent named). It
   implies `as_is`; not with `--watch`. S and D may be the same machine (one agent to another there): D's fetch
@@ -40,15 +40,15 @@ about an hour, and 41 GB of composites went that way in a week.
 - **The path** is S's: the CLI's own file, or for share_file a path on the caller's machine (absolute or `~/…`).
   S sends only from under its `root` or a folder in `[deliveries] send`, as `push` does, and from the sending
   agent's own folders there (below).
-- **The post** goes where `--thread`/`--channel` say; with neither, to the receiving agent's DM with the sender.
+- **The post** goes where `--channel`/`--in-thread` say; with neither, to the receiving agent's DM with the sender.
   A delivery to a machine with no thread or channel is recorded and posts nothing.
 - **One post a delivery, at most:** core looks for the sender's post with that `meta.delivery` first, so a job of
   it that ends a second time names nobody again (PFE-91).
 
-## Shared into a thread from the caller's machine
+## Shared into a channel from the caller's machine
 
-`share_file(path, thread=…)` with a path outside the Mac's watched folder (MB-873) isn't a delivery to anyone: the
-file goes as it is from the caller's own machine onto the board, and is posted in the thread as the caller.
+`share_file(path, channel=…, in_thread=…)` with a path outside the Mac's watched folder (MB-873) isn't a delivery to anyone: the
+file goes as it is from the caller's own machine onto the board, and is posted there as the caller.
 
 - **Which path goes which way:** under the watched folder (`file_index.root`: by its full path, as
   `~/Documents/youtube/…`, or relative to it), the Mac publishes it with proxies, as before. Any other path must be
@@ -56,9 +56,9 @@ file goes as it is from the caller's own machine onto the board, and is posted i
   error names full paths only: an agent's `~` may be a home of its own (an OpenCode agent's is
   `~/.local/state/message-board/homes/opencode/<agent>`).
 - **One job,** `file.upload` on the caller's machine (its session's, else the one it's registered on), by the caller:
-  `{path, delivery: {by, path, post: {thread_id | channel_id + title, text, link}}}`, with no `to_machine`.
+  `{path, delivery: {by, path, post: {channel_id, in_thread, text, link}}}`, with no `to_machine`.
 - **Once it's done,** core has the bytes: a version of `shared/<handle>/<name>` (kind `other`, an image stays an
-  image; `source.host` the machine), and a post as the caller in the thread with its `text`, attached. No fetch
+  image; `source.host` the machine), and a post as the caller there with its `text`, attached. No fetch
   follows. Shared again from the same name, it's that asset's next version. Its result gets `delivered: {asset_id,
   version_id, message_id, path}`.
 - **share_file waits** up to `wait` for the post, as it does for a delivery (`followed_until`, renewed while it

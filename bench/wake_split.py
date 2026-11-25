@@ -15,7 +15,8 @@ whose entries carry their times. Each run is split at:
   loaded the session it resumes, and connected its MCP servers;
 - **turn**: the prompt went to the model with what Claude Code adds to it (the `user` entry);
 - **model**: the model's first answer (the first `assistant` entry: thinking, text or a tool call);
-- **reply**: the agent's first post after the trigger in its thread (core's clock), when it made one.
+- **reply**: the agent's first post after the trigger, in the run's channel or the trigger's thread (core's
+  clock), when it made one.
 
 Core's and this machine's clocks may differ by a few hundred ms; `run -> spawn` carries that. Each run is a
 line in results/wake_split.jsonl, and the parts a table on stdout."""
@@ -93,15 +94,16 @@ def from_logs(run_id: int, finished: float | None) -> dict | None:
 
 
 def reply(client: httpx.Client, base: str, run: dict) -> float | None:
-    """The agent's first post after the one that woke it, in its thread, while the run ran."""
-    if not run.get("thread") or not run.get("trigger"):
+    """The agent's first post after the one that woke it, in the run's channel or in that post's thread, while
+    the run ran."""
+    if not run.get("channel") or not run.get("trigger"):
         return None
-    page = client.get(f"{base}/threads/{run['thread']}/posts", params={"after": run["trigger"], "limit": 50}).json()
-    for p in page.get("items", []):
-        t = at(p["created_at"])
-        if p["author"]["handle"] == run["agent"]["handle"] and t <= (at(run.get("finished_at")) or t) + 5:
-            return t
-    return None
+    trigger, end, times = run["trigger"]["id"], at(run.get("finishedAt")), []
+    for where in ({"channel": run["channel"]["id"]}, {"in_thread": trigger}):
+        page = client.get(f"{base}/posts", params={**where, "after": trigger, "limit": 50}).json()
+        times += [t for p in page.get("posts", []) if p["author"]["id"] == run["agent"]["id"]
+                  and (t := at(p["createdAt"])) <= (end or t) + 5]
+    return min(times, default=None)
 
 
 def pct(xs: list[float], q: float) -> float:
@@ -116,25 +118,27 @@ def main() -> None:
     args = ap.parse_args()
     token = Path(args.token_file).expanduser().read_text().strip() if args.token_file else os.environ["BENCH_TOKEN"]
     with httpx.Client(base_url=SERVER, headers={"Authorization": f"Bearer {token}"}, timeout=60) as client:
-        me = client.get("/v1/me").json()
-        base = f"/v1/workspaces/{me['workspaces'][0]['id']}"
-        runs, after = [], None
+        base = f"/v1/workspaces/{client.get('/v1/workspaces').json()['workspaces'][0]['id']}"
+        runs, handles, after = [], {}, None
         while len(runs) < args.runs:
             page = client.get(f"{base}/runs", params={"limit": 100, **({"after": after} if after else {})}).json()
-            runs += [r for r in page["items"] if r["status"] in ("done", "failed")]
-            if not (after := page.get("next")):
+            runs += [r for r in page.get("runs", []) if r.get("state") in ("STATE_DONE", "STATE_FAILED")]
+            handles |= {m["id"]: m["handle"] for m in page.get("linked", {}).get("members", [])}
+            if not (after := page.get("page", {}).get("next")):
                 break
         runs = runs[:args.runs]
+        for run in runs:                                  # each run's agent by handle, as the results name it
+            run["agent"]["handle"] = handles.get(run["agent"]["id"], run["agent"]["id"])
 
         def one(run: dict) -> dict | None:
             n = int(run["id"].split("_")[1])
-            logs = from_logs(n, at(run.get("finished_at")))
+            logs = from_logs(n, at(run.get("finishedAt")))
             # a run of the same number from before core's ids started again (the move to Postgres) isn't it
-            if not logs or "prompt" not in logs or abs(logs["spawn"] - at(run["started_at"])) > 120:
+            if not logs or "prompt" not in logs or abs(logs["spawn"] - at(run["startedAt"])) > 120:
                 return None
-            trigger = client.get(f"{base}/posts/{run['trigger']}").json()["post"]
-            return {"run": run["id"], "agent": run["agent"]["handle"], "post": at(trigger["created_at"]),
-                    "run_at": at(run["started_at"]), "finished": at(run.get("finished_at")),
+            trigger = client.get(f"{base}/posts/{run['trigger']['id']}").json()["post"]
+            return {"run": run["id"], "agent": run["agent"]["handle"], "post": at(trigger["createdAt"]),
+                    "run_at": at(run["startedAt"]), "finished": at(run.get("finishedAt")),
                     "reply": reply(client, base, run), **logs}
 
         with ThreadPoolExecutor(6) as pool:
@@ -144,11 +148,11 @@ def main() -> None:
     # already running when the post came waits for that run to end (it's given the post if it's live)
     spans = {}
     for run in runs:
-        spans.setdefault(run["agent"]["handle"], []).append((at(run["started_at"]), at(run.get("finished_at"))))
+        spans.setdefault(run["agent"]["handle"], []).append((at(run["startedAt"]), at(run.get("finishedAt"))))
     for r in got:
         r["busy"] = any(s < r["post"] < (f or s) and s < r["run_at"] - 1 for s, f in spans.get(r["agent"], []))
         # the node's other runs going when the post came: its tick looks after them before it starts this one
-        r["running"] = sum(1 for o in runs if at(o["started_at"]) < r["post"] < (at(o.get("finished_at")) or 0))
+        r["running"] = sum(1 for o in runs if at(o["startedAt"]) < r["post"] < (at(o.get("finishedAt")) or 0))
         r["together"] = sum(1 for o in got if o is not r and abs(o["spawn"] - r["spawn"]) < 10)
         r["run"], r["run_id"] = r.pop("run_at"), r["run"]
     RESULTS.parent.mkdir(exist_ok=True)

@@ -16,7 +16,7 @@ from messageboard.server import db, workflow_runs
 from messageboard.server import workflow_graph as graph
 from messageboard.server import workflows as wf
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_workflows import CANARY
+from tests.test_workflows import CANARY, ch
 
 FIXTURES = json.loads((Path(__file__).parent / "workflow_graph_fixtures.json").read_text())
 SPEC = Path(__file__).resolve().parents[1] / "docs" / "dev" / "workflow-graph.md"
@@ -93,7 +93,7 @@ def test_a_calls_command_and_machine_are_written_and_its_answers_fields_are_outp
     # (CVE-14) a webhook's body can't pick the command that runs as the workflow's person, nor its machine
     def call(w, edges=()):
         return graph.validate(G([("t", "trigger.webhook", {}), ("scan", "call", {"kind": "cve.scan", **w}),
-                                 ("say", "post", {"channel": "#security", "text": "{{ scan.new }} new"})],
+                                 ("say", "post", {"channel": ch("security"), "text": "{{ scan.new }} new"})],
                                 [["t.fire", "scan.in"], ["scan.done", "say.in"], *edges]))
     assert call({}) == [] and call({"machine": "studio", "timeout_minutes": 30}) == []
     assert call({}, [["t.event", "scan.params"]]) == []                       # its params may come from the event
@@ -132,7 +132,7 @@ def test_refs_nested_in_a_record_or_list_are_checked_and_wired():
 
 def test_a_step_list_expands_as_the_reference_does():
     shorthand = {"name": "Canary fired", "trigger": {"id": "t", "kind": "trigger.canary"}, "steps": [
-        {"id": "say", "kind": "post", "with": {"channel": "#security", "thread": "Canary",
+        {"id": "say", "kind": "post", "with": {"channel": ch("security"),
                                                "text": "Decoy {{ t.memo }} used from {{ t.src_ip }}"}},
         {"id": "ask", "kind": "ask", "with": {"person": "james", "text": "Real or a test?",
                                               "options": ["Real", "A test"]}},
@@ -152,7 +152,7 @@ kind = "webhook"
 where = [{ field = "event.status", is = "failed" }]
 [[step]]
 id = "say"
-post = { channel = "#ci", text = "{{ event.branch }} failed: {{ event.pull_request.title }}" }
+post = { channel = "ch_9107", text = "{{ event.branch }} failed: {{ event.pull_request.title }}" }
 [[step]]
 id = "w"
 wait = { for = "reply", in = "steps.say.post", minutes = 30 }
@@ -184,7 +184,7 @@ post = { reply_to = "steps.say.post", text = "Thanks" }
 # what the canary's dry run said before graphs (workflow_runs.dry_run on today's file, 25 Oct 2026)
 TODAY = [
     {"id": "say", "kind": "post",
-     "would": "post in #security › Canary: Decoy aws keys on mac-m4 used from 203.0.113.7"},
+     "would": "post in ch_9101: Decoy aws keys on mac-m4 used from 203.0.113.7"},
     {"id": "check", "kind": "wake",
      "would": "wake @shipwright: A decoy fired. Check the machine its memo names, and report."},
     {"id": "ask", "kind": "ask", "would": "ask @james: Canary aws keys on mac-m4: real or a test? (Real / A test), "
@@ -225,7 +225,7 @@ where = [{ field = "event.token", is_not = "a+test+token" }]
 
 [[step]]
 id = "say"
-post = { channel = "#security", thread = "Canary", text = "Decoy used: {{ event.memo }}, from {{ event.src_ip }} at {{ event.time }} ({{ event.token_type }})." }
+post = { channel = "ch_9101", text = "Decoy used: {{ event.memo }}, from {{ event.src_ip }} at {{ event.time }} ({{ event.token_type }})." }
 
 [[step]]
 id = "check"
@@ -240,7 +240,7 @@ if = [{ field = "steps.ask.choice", is = 1 }]
 needs_you = { person = "james", title = "Rotate what {{ event.memo }} names, and check the machine" }
 '''
 LIVE_TODAY = [
-    {"id": "say", "kind": "post", "would": "post in #security › Canary: Decoy used: aws keys on mac-m4, from 203.0.113.7 at 2026-10-22 06:00:00 (UTC) (aws_keys)."},
+    {"id": "say", "kind": "post", "would": "post in ch_9101: Decoy used: aws keys on mac-m4, from 203.0.113.7 at 2026-10-22 06:00:00 (UTC) (aws_keys)."},
     {"id": "check", "kind": "wake", "would": "wake @shipwright: A decoy fired. Check the machine and file its memo names: who or what read it, from where, and whether anything else was touched. Report here, and say whether it looks real or like a test."},
     {"id": "ask", "kind": "ask", "would": "ask @james: Canary aws keys on mac-m4: real or a test? (Real / A test), then wait for the answer"},
     {"id": "step4", "kind": "needs_you", "would": "runs if steps.ask.choice hold(s), once known: put in @james's Needs you: Rotate what aws keys on mac-m4 names, and check the machine"},
@@ -335,7 +335,7 @@ def test_validate_checks_a_file_or_a_step_list_and_saves_nothing(env):  # noqa: 
                                                               ("E_MISSING_INPUT", "p.text")}
     assert next(p for p in out["problems"] if p["code"] == "E_UNKNOWN_PORT")["fix"].startswith("Did you mean memo?")
     steps = {"name": "Nudge", "trigger": {"kind": "schedule", "with": {"cron": "0 9 * * 1"}}, "steps": [
-        {"id": "say", "kind": "post", "with": {"channel": "#eng", "text": "Morning, {{ t.at }}"}},
+        {"id": "say", "kind": "post", "with": {"channel": ch("eng"), "text": "Morning, {{ t.at }}"}},
         {"id": "wait", "kind": "wait", "with": {"for": "time", "minutes": 30}}]}
     out = c.post(f"{FLOWS}:validate", headers=scene, json={"steps": steps}).json()
     assert "problems" not in out, out

@@ -107,18 +107,20 @@ class RevealSecretResponse(_message.Message):
     def __init__(self, sealed: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class AskSecretRequest(_message.Message):
-    __slots__ = ("workspace", "secret", "why", "thread", "fields")
+    __slots__ = ("workspace", "secret", "why", "fields", "title", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     FIELDS_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     secret: _refs_pb2.SecretRef
     why: str
-    thread: _refs_pb2.ThreadRef
     fields: _containers.RepeatedCompositeFieldContainer[_secrets_pb2.SecretField]
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ...) -> None: ...
+    title: str
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., why: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[_secrets_pb2.SecretField, _Mapping]]] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class AskSecretResponse(_message.Message):
     __slots__ = ("post", "stored")
@@ -129,22 +131,22 @@ class AskSecretResponse(_message.Message):
     def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., stored: _Optional[bool] = ...) -> None: ...
 
 class CreateSecretVersionRequest(_message.Message):
-    __slots__ = ("workspace", "secret", "access", "expires_in", "note", "request", "thread")
+    __slots__ = ("workspace", "secret", "access", "expires_in", "note", "request", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     ACCESS_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     REQUEST_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     secret: _refs_pb2.SecretRef
     access: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     expires_in: _duration_pb2.Duration
     note: str
     request: _refs_pb2.PostRef
-    thread: _refs_pb2.ThreadRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., request: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., request: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class CreateSecretVersionResponse(_message.Message):
     __slots__ = ("secret_version", "seal_to")
@@ -231,28 +233,26 @@ class CheckSignInResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class ShareSecretRequest(_message.Message):
-    __slots__ = ("workspace", "path", "to", "keys", "thread", "channel", "title", "text", "expires_in", "wait")
+    __slots__ = ("workspace", "path", "to", "keys", "channel", "text", "expires_in", "wait", "in_thread")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     TO_FIELD_NUMBER: _ClassVar[int]
     KEYS_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    TITLE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
     WAIT_FIELD_NUMBER: _ClassVar[int]
+    IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     path: str
     to: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     keys: _containers.RepeatedScalarFieldContainer[str]
-    thread: _refs_pb2.ThreadRef
     channel: _refs_pb2.ChannelRef
-    title: str
     text: str
     expires_in: _duration_pb2.Duration
     wait: _duration_pb2.Duration
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., to: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., keys: _Optional[_Iterable[str]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    in_thread: _refs_pb2.PostRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., path: _Optional[str] = ..., to: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., keys: _Optional[_Iterable[str]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., text: _Optional[str] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., in_thread: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class ShareSecretResponse(_message.Message):
     __slots__ = ("share", "post", "job", "to", "unsealed", "linked")
@@ -271,7 +271,7 @@ class ShareSecretResponse(_message.Message):
     def __init__(self, share: _Optional[_Union[_refs_pb2.SecretVersionRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., job: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ..., to: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., unsealed: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class StoreSecretRequest(_message.Message):
-    __slots__ = ("workspace", "secret", "path", "keys", "access", "expires_in", "note", "thread", "wait")
+    __slots__ = ("workspace", "secret", "path", "keys", "access", "expires_in", "note", "wait", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
@@ -279,8 +279,8 @@ class StoreSecretRequest(_message.Message):
     ACCESS_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     WAIT_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     secret: _refs_pb2.SecretRef
     path: str
@@ -288,9 +288,9 @@ class StoreSecretRequest(_message.Message):
     access: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     expires_in: _duration_pb2.Duration
     note: str
-    thread: _refs_pb2.ThreadRef
     wait: _duration_pb2.Duration
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., path: _Optional[str] = ..., keys: _Optional[_Iterable[str]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., secret: _Optional[_Union[_refs_pb2.SecretRef, _Mapping]] = ..., path: _Optional[str] = ..., keys: _Optional[_Iterable[str]] = ..., access: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expires_in: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., note: _Optional[str] = ..., wait: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class StoreSecretResponse(_message.Message):
     __slots__ = ("secret", "stored", "job", "saved_before", "unsealed", "linked")

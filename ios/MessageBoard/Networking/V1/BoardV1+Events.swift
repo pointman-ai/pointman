@@ -12,8 +12,9 @@ struct BoardEvent {
     /// where the events follow on from after this one: its id
     let cursor: String
     let channel: Int?
-    let thread: Int?
-    /// the post as it is now: a thread's first, a new one, an edit, its reactions, its question or permission changed
+    /// a reply's, or a thread's: the thread, by its first post
+    let inThread: Int?
+    /// the post as it is now: a channel's first, a new one, an edit, its reactions, its question or permission changed
     var post: Message?
     /// the post it's about, by its number: one deleted, pinned or unpinned
     var postId: Int?
@@ -23,10 +24,13 @@ struct BoardEvent {
     var job: ReviewRequest?
     var status: [StatusLine]?
     var present: [Presence]?
-    /// a channel made, renamed or brought back, as the sidebar lists it
+    /// a channel made, renamed, archived or restored (MB-638), as the sidebar lists it
     var channelInfo: Channel?
-    /// a thread archived or restored (MB-638), as it is now
-    var threadInfo: ForumThread?
+    /// someone who joined the channel, or left it
+    var joined: Bool?
+    /// one of your groups made or changed, as it is now; or (`groupGone`) one deleted
+    var group: ChannelGroup?
+    var groupGone: Int?
     var member: Member?
     /// a member the workspace no longer lists: its `member.created` or `member.updated` came without `now` (an agent taken away)
     var memberGone: Int?
@@ -41,10 +45,10 @@ struct BoardEvent {
     var config: AppConfig?
     /// today.updated: the sections that moved
     var todaySections: [String]?
-    /// a side thread's root, and its line now (side.updated); a follow's root (follow.updated)
+    /// a thread's first post, and its line now (thread.updated); a follow's (follow.updated)
     var root: Int?
-    var side: SideInfo?
-    var follow: SideFollow?
+    var thread: ThreadInfo?
+    var follow: ThreadFollow?
     var counts: Counts?
     /// item.created, item.updated, item.moved: the level of the item (`task`, `epic`, `project`, `initiative`)
     var itemLevel: String?
@@ -75,11 +79,11 @@ struct BoardEvent {
         let until: Double?
     }
 
-    init(type: String, cursor: String, channel: Int? = nil, thread: Int? = nil) {
+    init(type: String, cursor: String, channel: Int? = nil, inThread: Int? = nil) {
         self.type = type
         self.cursor = cursor
         self.channel = channel
-        self.thread = thread
+        self.inThread = inThread
     }
 }
 
@@ -90,13 +94,14 @@ extension BoardEvent {
     /// adds reads as nothing here (rule 3: skipped), and the cursor still moves past it.
     static func kind(of e: TypedEvent) -> String? {
         let set: [(String, Bool)] = [
-            ("thread.created", e.threadCreated != nil), ("post.created", e.postCreated != nil), ("post.edited", e.postEdited != nil),
-            ("post.deleted", e.postDeleted != nil), ("reaction.changed", e.reactionChanged != nil), ("thread.read", e.threadRead != nil),
-            ("thread.present", e.threadPresent != nil), ("thread.status", e.threadStatus != nil),
+            ("channel.created", e.channelCreated != nil), ("post.created", e.postCreated != nil), ("post.edited", e.postEdited != nil),
+            ("post.deleted", e.postDeleted != nil), ("reaction.changed", e.reactionChanged != nil), ("channel.read", e.channelRead != nil),
+            ("thread.read", e.threadRead != nil), ("channel.present", e.channelPresent != nil), ("channel.status", e.channelStatus != nil),
             ("question.updated", e.questionUpdated != nil), ("permission.updated", e.permissionUpdated != nil),
-            ("side.updated", e.sideUpdated != nil), ("follow.updated", e.followUpdated != nil), ("pin.added", e.pinAdded != nil),
+            ("thread.updated", e.threadUpdated != nil), ("follow.updated", e.followUpdated != nil), ("pin.added", e.pinAdded != nil),
             ("pin.removed", e.pinRemoved != nil), ("channel.updated", e.channelUpdated != nil),
-            ("channel.deleted", e.channelDeleted != nil), ("channel.restored", e.channelRestored != nil),
+            ("channel.archived", e.channelArchived != nil), ("channel.restored", e.channelRestored != nil),
+            ("channel.members", e.channelMembers != nil), ("group.updated", e.groupUpdated != nil),
             ("member.created", e.memberCreated != nil), ("member.updated", e.memberUpdated != nil), ("run.updated", e.runUpdated != nil),
             ("agent.updated", e.agentUpdated != nil), ("job.updated", e.jobUpdated != nil), ("work.updated", e.workUpdated != nil),
             ("node.updated", e.nodeUpdated != nil), ("extension.updated", e.extensionUpdated != nil),
@@ -107,7 +112,6 @@ extension BoardEvent {
             ("approval.updated", e.approvalUpdated != nil), ("layout.updated", e.layoutUpdated != nil),
             ("pane.controlled", e.paneControlled != nil), ("config.updated", e.configUpdated != nil),
             ("themes.updated", e.themesUpdated != nil), ("device.updated", e.deviceUpdated != nil),
-            ("thread.archived", e.threadArchived != nil), ("thread.restored", e.threadRestored != nil),
             ("call.started", e.callStarted != nil), ("call.updated", e.callUpdated != nil), ("call.ended", e.callEnded != nil)]
         return set.first { $0.1 }?.0
     }
@@ -116,11 +120,11 @@ extension BoardEvent {
     /// doesn't know.
     init?(_ e: TypedEvent, linked: Linked) {
         guard let cursor = e.id, let type = Self.kind(of: e) else { return nil }
-        let held = (e.threadArchived?.thread ?? e.threadRestored?.thread).flatMap { V1Models.thread($0, linked: linked) }   // MB-638
+        let held = (e.channelCreated?.channel ?? e.channelUpdated?.channel ?? e.channelArchived?.channel ?? e.channelRestored?.channel)
+            .flatMap { V1Models.channel($0, linked: linked) }
         let call = (e.callStarted?.call ?? e.callUpdated?.call ?? e.callEnded?.call).flatMap { CallState($0, linked: linked) }   // VOICE-16, VOICE-40
-        self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.channelId,
-                  thread: e.thread?.number ?? held?.id ?? call?.thread)
-        threadInfo = held
+        self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.id ?? call?.channel, inThread: e.inThread?.number)
+        channelInfo = held
         self.call = call
         func read(_ p: Components.Schemas.Post?, _ a: Components.Schemas.PostActivity?) -> Message? {
             p.flatMap { V1Models.message($0, activity: a, linked: linked) }
@@ -129,14 +133,15 @@ extension BoardEvent {
             c.map { Counts(unread: Int($0.unread ?? 0), mentions: Int($0.mentions ?? 0), inbox: Int($0.inbox ?? 0),
                            needsYou: $0.needsYou.map(Int.init)) }
         }
-        if let p = e.threadCreated { post = read(p.post, p.activity); counts = counted(p.counts) }
+        if let p = e.channelCreated { post = read(p.post, p.activity); counts = counted(p.counts) }
         if let p = e.postCreated { post = read(p.post, p.activity); counts = counted(p.counts) }
         if let p = e.postEdited { post = read(p.post, p.activity) }
         if let p = e.reactionChanged { post = read(p.post, p.activity) }
         if let p = e.postDeleted { postId = p.post?.number; counts = counted(p.counts) }
+        if let p = e.channelRead { counts = counted(p.counts) }
         if let p = e.threadRead { counts = counted(p.counts) }
-        if let p = e.threadPresent { present = (p.present ?? []).compactMap { V1Models.presence($0, linked: linked) } }
-        if let p = e.threadStatus { status = (p.status ?? []).compactMap { V1Models.statusLine($0, linked: linked) } }
+        if let p = e.channelPresent { present = (p.present ?? []).compactMap { V1Models.presence($0, linked: linked) } }
+        if let p = e.channelStatus { status = (p.status ?? []).compactMap { V1Models.statusLine($0, linked: linked) } }
         if let p = e.questionUpdated {
             post = read(p.post, nil)
             question = p.question.flatMap { V1Models.question($0, linked: linked) }
@@ -145,10 +150,10 @@ extension BoardEvent {
             post = read(p.post, nil)
             permission = p.permission.flatMap { V1Models.permission($0, linked: linked) }
         }
-        if let p = e.sideUpdated {
-            root = p.root?.number
-            side = p.side.flatMap { V1Models.side($0, linked: linked) }
-                ?? root.map { _ in SideInfo(count: 0, lastAt: nil, lastId: nil, people: [], unread: 0) }   // a line gone
+        if let p = e.threadUpdated {
+            root = p.thread?.post?.number
+            thread = p.thread.flatMap { V1Models.thread($0, linked: linked) }
+                ?? root.map { _ in ThreadInfo(count: 0, lastAt: nil, lastId: nil, people: [], unread: 0) }   // a line gone
         }
         if let p = e.followUpdated {
             root = p.root?.number
@@ -159,8 +164,14 @@ extension BoardEvent {
             pin = p.pin.flatMap { PostPin($0, linked: linked) }
         }
         if let p = e.pinRemoved { postId = p.post?.number }
-        if let p = e.channelUpdated { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
-        if let p = e.channelRestored { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
+        if let p = e.channelMembers {
+            member = linked.member(p.member).map(V1Models.member)
+            joined = p.joined ?? false
+        }
+        if let p = e.groupUpdated {
+            group = p.now.flatMap(V1Models.group)
+            groupGone = p.now == nil ? p.group?.number : nil
+        }
         if let p = e.memberCreated { member = p.now.map { V1Models.member($0) }; memberGone = p.now == nil ? BoardV1.number(p.member?.id) : nil }
         if let p = e.memberUpdated { member = p.now.map { V1Models.member($0) }; memberGone = p.now == nil ? BoardV1.number(p.member?.id) : nil }
         if let p = e.runUpdated { run = p.run.flatMap { V1Models.run($0, linked: linked) } }

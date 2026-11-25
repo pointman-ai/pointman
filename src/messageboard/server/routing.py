@@ -1,6 +1,6 @@
 """Which agent a person's post with no @mention wakes (thread 868). Today's rule (James, [3843], 7 Oct): continuing
-your own post that @mentioned agents, them; otherwise the last agent to post in the thread. When it finds no one,
-every agent in the thread wakes, as before.
+your own post that @mentioned agents, them; otherwise the last agent to post in the channel. When it finds no one,
+every agent in the channel wakes, as before.
 
 **The router on the nodes decides (MB_ROUTER_NODES, JEV-58; James picked it, thread 25460 [42092]):** the
 fine-tuned router judges each such post: should anyone answer it (the gate), and who (the router). Core asks with a
@@ -14,42 +14,42 @@ to answer. No answer by then (its node failed, was slow or isn't on), today's ru
 - the gate: someone answers when p_reply >= its cutoff;
 - the rule's pick stands where it's near-certain (continuation, one agent);
 - among several agents, a logistic combiner of the model's score and the rule's signals picks one;
-- with no agent in the thread yet, the model's top score among the channel's agents picks one.
+- with no agent's post in the channel itself yet, the model's top score among the agents in it picks one.
 If a picked agent's machine is off, the backup is the online agent the model scores highest: among the candidates, and
 the backup agents of MB_ROUTER_BACKUPS (`backups`), which the node also scores whenever a candidate's machine is off
-(James's backup rule, JEV-38: the agent closest to the work on a machine that's on, even outside the thread).
+(James's backup rule, JEV-38: the agent closest to the work on a machine that's on, even outside the channel).
 **The combiner's weights are the answering model's** (JEV-87): routing_p1.json has an entry for each model a node may
 run (jev-v3-fit; jev-v3-fit-1call, which scores the gate and the route in one call), as each is fitted to its own
 model's scores, and the answer's `model` picks it. So switching a node's model, or back, is that node's setting only.
 An answer from a model with no entry is no answer: today's rule wakes, and the node shows failing on health.
 
-Only the posts today's rule decides are held for the router: a person's main-stream post with no @mention that replies
-to no one (board.WAKE_RULES' `thread`). A reply to an agent's post and a post in a side thread an agent follows wake
-it at once, as before (`decides`). A pick or backup outside the thread is woken through its inbox (board.WAKE_RULES'
+Only the posts today's rule decides are held for the router: a person's post in a channel itself with no @mention that
+replies to no one (board.WAKE_RULES' `channel`). A reply to an agent's post and a reply in a thread an agent follows wake
+it at once, as before (`decides`). A pick or backup outside the channel is woken through its inbox (board.WAKE_RULES'
 `routed`), which holds the post for every agent on its row while its router may still answer, so nothing moves that
 agent's inbox past it meanwhile.
 
 routing_log keeps, for each post, today's wakes (`woken`: everyone today's rule and the other wake rules would wake)
 beside the router's decision, which node judged it, how long it took, and what decided (`decided_by`: only for the
-posts it decides; a side thread's or a reply's is judged and logged, but in shadow, NULL). It also keeps the node's
+posts it decides; a thread's or a reply's is judged and logged, but in shadow, NULL). It also keeps the node's
 calibrated numbers (router 0.1.6: `confidence` across the candidates, `p_reply_calibrated`), which nothing decides on:
 the gate and the combiner read the raw `p_reply` and `scores`. `report` reads it back.
 
 **What v1 reads is the bench's plan, not `plan`'s** (`bench_plan`): the previous post is the newest in the post's own
-stream (the main stream, or its side thread with that side thread's root), as v1 was trained and scored on WakeBench,
+stream (the channel's own posts, or its thread with that thread's first post), as v1 was trained and scored on WakeBench,
 and as the next model's data is built. The source of truth is the agent-router experiment: baseline.py's plan()
 (streams from boardlib.skey) for the state and the rule, combine.py's signals() for the case and the combiner's
 features, pipelines.py's route() and decide() for P1. Change those and this together. A post right after an extension
 robot's that named agents (a page comment @spacesheep hands on) continues with them, as after your own (`relays`,
-JEV-61; baseline.relays()). **P1 v2** (JEV-64) adds two whole-thread signals, `wrec` and `hours`
+JEV-61; baseline.relays()). **P1 v2** (JEV-64) adds two whole-channel signals, `wrec` and `hours`
 (scripts-editor/jev64_refit.py's extra()), refitted on the fit model's calibration-week scores (jev64_fit_p1v2.py
 writes routing_p1.json). `plan` and `wakes` stay today's rule. **MB_ROUTER_INPUT=v3** shows up to 10 earlier posts
 of that stream (baseline.py with ROUTER_CONTEXT=fit), and the node drops the oldest while the route input is over 512
 tokens (datasize/ctxfit.py's fit()), as the fit model was trained (JEV-47).
 
-**At most CANDIDATES_MAX candidates (`capped`, JEV-44):** a long thread offers every agent that ever posted in it (127
+**At most CANDIDATES_MAX candidates (`capped`, JEV-44):** a long channel offers every agent that's in it (127
 in "Fine-tuning Jev", ~10 s a decision), and no training post offered more than 20. The node gets the rule's agents,
-then those whose latest post in the thread is newest, listed in join order, so a list of 20 or fewer is unchanged.
+then those whose latest post in the channel is newest, listed in join order, so a list of 20 or fewer is unchanged.
 """
 
 from __future__ import annotations
@@ -67,7 +67,6 @@ from . import db, names
 log = logging.getLogger("messageboard.routing")
 
 MENTION = re.compile(r"(?<![\w@/.`])@([a-z0-9][a-z0-9_-]*)")
-CHANNEL_RECENT = 300        # a thread with no agents yet: candidates are the agents among the channel's last posts
 CANDIDATES_MAX = 20         # the most agents a node scores for a post: the most any post offered in training (JEV-44)
 
 KIND = "router.decide"      # the router extension's command on a node (its answer: settle)
@@ -83,7 +82,7 @@ BACKUPS = ""                # MB_ROUTER_BACKUPS's default: agents the backup can
 INPUTS = ("v1", "v2", "v3") # MB_ROUTER_INPUT: what the model reads (model_input)
 EARLIER = {"v3": 10}        # the most earlier posts each input shows (bench_plan); the others show the previous one
 FEATS = ("last", "reply", "recency", "count", "named", "wrec", "hours")  # P1's signals, after the model's two (combine)
-HOURS_MAX = 72              # `hours` is capped here, and an agent with no post in the thread counts as this long ago
+HOURS_MAX = 72              # `hours` is capped here, and an agent with no post in the channel counts as this long ago
 COMMAND_POSTS = frozenset({"pin", "spawn", "github_watch", "refused_command"})     # is_command
 
 
@@ -132,32 +131,29 @@ def plan(conn, message_id: int) -> dict | None:
         return None
     if conn.execute("SELECT 1 FROM mentions WHERE message_id = ?", (message_id,)).fetchone():
         return None
-    root_id = m["thread_id"] or m["id"]
     before = conn.execute("""SELECT m.id, m.body, a.handle, a.kind FROM messages m JOIN members a ON a.id = m.author_id
-                             WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
-                          (root_id, root_id, message_id)).fetchall()
+                             WHERE m.channel_id = ? AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
+                          (m["channel_id"], message_id)).fetchall()
     wake = wakeable(conn)
-    participants = list(dict.fromkeys(r["handle"] for r in before if r["kind"] == "agent" and r["handle"] in wake))
+    joined = [r[0] for r in conn.execute("""SELECT a.handle FROM channel_members j JOIN members a ON a.id = j.member_id
+                                            WHERE j.channel_id = ? AND j.left_at IS NULL AND j.joined_at <= ?
+                                            ORDER BY j.joined_at, a.id""", (m["channel_id"], m["created_at"])) if r[0] in wake]
+    # the agents in the channel, by their first post there, then those that only joined it
+    here = [h for h in dict.fromkeys([*(r["handle"] for r in before), *joined]) if h in joined]
     rules: list[str] = []
     if before and before[-1]["kind"] == "human":               # you, continuing a post that named agents
         from . import board      # (it's imported by what imports this module)
         rules = list(dict.fromkeys(h for h in MENTION.findall(board.slugged(conn, None, before[-1]["body"] or ""))
                                    if h in wake))
     if not rules:
-        last = next((r["handle"] for r in reversed(before) if r["handle"] in wake), None)
+        last = next((r["handle"] for r in reversed(before) if r["handle"] in here), None)
         rules = [last] if last else []
-    candidates = participants or list(dict.fromkeys(
-        r[0] for r in conn.execute("""SELECT a.handle FROM messages m JOIN members a ON a.id = m.author_id
-                                      WHERE m.channel_id = ? AND m.id < ? AND a.kind = 'agent'
-                                      ORDER BY m.id DESC LIMIT ?""", (m["channel_id"], message_id, CHANNEL_RECENT))
-        if r[0] in wake))
-    title = conn.execute("SELECT title FROM messages WHERE id = ?", (root_id,)).fetchone()[0] or ""
-    lines = [f"Thread “{title}” in #{channel['name']}."]
-    if before and m["thread_id"]:
+    lines = [f"Channel “{channel['name'] or ''}”."]
+    if before:
         lines.append(f"Previous post, by @{before[-1]['handle']}: {' '.join((before[-1]['body'] or '').split())[:300]}")
     lines.append(f"New post, by @{author['handle']}: {' '.join((m['body'] or '').split())[:700]}")
-    return {"message_id": message_id, "today": participants, "rules": rules, "candidates": candidates,
-            "state": "\n".join(lines), "labels": {h: describe(wake[h]) for h in candidates}}
+    return {"message_id": message_id, "today": here, "rules": rules, "candidates": here,
+            "state": "\n".join(lines), "labels": {h: describe(wake[h]) for h in here}}
 
 
 @dataclass(frozen=True)
@@ -188,15 +184,15 @@ def deciding() -> bool:
 
 
 def decides(m) -> bool:
-    """Whether the router decides a post's wakes, which wait for it: a main-stream post that replies to no one
-    (board.WAKE_RULES' `thread`, and `routed` for a pick outside the thread). A post in a side thread, or a reply,
+    """Whether the router decides a post's wakes, which wait for it: a post in the channel itself that replies to no one
+    (board.WAKE_RULES' `channel`, and `routed` for a pick outside the channel). A post in a thread, or a reply,
     wakes at once as before: its router still judges it, in shadow, and its row's decided_by stays NULL, so neither
     health nor the counts take it for the router's (jevcore, thread 25460 [43114])."""
-    return m["side_of"] is None and m["reply_to"] is None
+    return m["in_thread"] is None and m["reply_to"] is None
 
 
 def wakes(conn, message_id: int, now: float | None = None) -> tuple[str, ...] | None | Held:
-    """Who a person's post with no @mention wakes: these agents, None for every agent in the thread (a post routing
+    """Who a person's post with no @mention wakes: these agents, None for every agent in the channel (a post routing
     doesn't decide, or one today's rule finds no one for), or Held while its router may still answer (`decided`). A
     decided post's answer never changes, so it's kept (per process: a core has one database): this runs for every
     agent's inbox on every commit."""
@@ -249,22 +245,17 @@ def decided(conn, message_id: int, rule: tuple[str, ...] | None, now: float | No
 
 # ---------------------------------------------------------------- asking the nodes
 
-def _stream(row) -> int | None:
-    """Which stream of its thread a post is in: its side thread's root, or None for the main stream (boardlib.skey)."""
-    return row["side_of"] if row["side_of"] and row["side_of"] != row["id"] else None
-
-
 def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: int = 1) -> dict:
     """What v1 reads for a post `plan` decides, and what P1 decides from, built as the bench built them (the module's
     docstring names the files): the state's lines, the rule's case and pick, the candidates the node scores (`plan`'s,
     `capped`), and each one's signals for the combiner. The state shows the `earlier` posts before it in its stream,
     oldest first, each cut to 300 characters: the newest as "Previous post", the others as "Earlier post"."""
-    root_id = m["thread_id"] or m["id"]
-    before = conn.execute("""SELECT m.id, m.body, m.side_of, m.created_at, a.handle, a.kind, a.extension FROM messages m
-                             JOIN members a ON a.id = m.author_id
-                             WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
-                          (root_id, root_id, m["id"])).fetchall()
-    stream = [q for q in before if _stream(q) == _stream(m) or q["id"] == m["side_of"]]
+    before = conn.execute("""SELECT m.id, m.body, m.in_thread, m.created_at, a.handle, a.kind, a.extension
+                             FROM messages m JOIN members a ON a.id = m.author_id
+                             WHERE m.channel_id = ? AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
+                          (m["channel_id"], m["id"])).fetchall()
+    # its stream: the channel's own posts, or its thread and that thread's first post
+    stream = [q for q in before if q["in_thread"] == m["in_thread"] or q["id"] == m["in_thread"]]
     prev = stream[-1] if stream else (before[-1] if before else None)
     from . import board          # (it's imported by what imports this module)
     slug = board.slugger(conn)   # `@Atlas [Grokbot]` read as its handle (MB-948)
@@ -273,14 +264,14 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
         rules = [h for h in dict.fromkeys(MENTION.findall(slug(prev["body"] or ""))) if h in wake]
     case = "continuation" if rules else None
     if not rules:
-        last = next((q["handle"] for q in reversed(stream or before) if q["handle"] in wake), None)
+        last = next((q["handle"] for q in reversed(stream or before) if q["handle"] in candidates), None)
         rules = [last] if last else []
     candidates = capped(candidates, before, rules)
     case = case or ("no agent yet" if not rules else "one agent" if len(candidates) == 1 else "several agents")
     order = [q["handle"] for q in reversed(stream or before) if q["handle"] in wake]
     recency = {h: i for i, h in enumerate(dict.fromkeys(order))}
-    # P1 v2 (JEV-64): the same from the whole thread, side threads too, so a stale main-stream poster in a thread that
-    # talks in side threads doesn't keep `last` and `recency` to itself: its rank there, and hours since its newest post
+    # P1 v2 (JEV-64): the same from the whole channel, its threads too, so a stale poster in a channel that talks in
+    # threads doesn't keep `last` and `recency` to itself: its rank there, and hours since its newest post
     seen = [q for q in before if q["handle"] in wake]
     wrank = {h: i for i, h in enumerate(dict.fromkeys(q["handle"] for q in reversed(seen)))}
     newest = {q["handle"]: q["created_at"] for q in seen}
@@ -293,10 +284,9 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
                  "hours": math.log1p(min((m["created_at"] - newest[h]) / 3600, HOURS_MAX) if h in newest
                                      else HOURS_MAX)}
              for h in candidates}
-    title = conn.execute("SELECT title FROM messages WHERE id = ?", (root_id,)).fetchone()[0] or ""
     channel = conn.execute("SELECT name FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
     author = conn.execute("SELECT handle FROM members WHERE id = ?", (m["author_id"],)).fetchone()[0]
-    lines = [f"Thread “{title}” in #{channel}."]
+    lines = [f"Channel “{channel or ''}”."]
     for q in (stream or before)[-earlier:] if prev is not None else []:
         word = "Previous" if q["id"] == prev["id"] else "Earlier"
         lines.append(f"{word} post, by @{q['handle']}: {' '.join((q['body'] or '').split())[:300]}")
@@ -314,8 +304,8 @@ def relays(q) -> bool:
 
 def capped(candidates: list[str], before, rules: list[str]) -> list[str]:
     """At most CANDIDATES_MAX of a post's candidates: the rule's agents (a continuation's named ones, however long ago
-    they posted), then those whose latest post in the thread (`before`) is newest; a thread with no agents yet keeps
-    its channel's, newest first as `plan` lists them. They stay in the candidates' order (join order), so a list
+    they posted), then those whose latest post in the channel (`before`) is newest, then those that only joined it.
+    They stay in the candidates' order (join order), so a list
     that fits is exactly as before."""
     if len(candidates) <= CANDIDATES_MAX:
         return candidates
@@ -364,16 +354,16 @@ def model_input(lines: list[str], candidates: list[str], wake: dict[str, dict], 
 
 def woken(conn, m, p: dict, wake: dict[str, dict]) -> list[str]:
     """Everyone a person's post with no @mention wakes today (board.WAKE_RULES and wake_item): the agent it replies to,
-    the agents following its side thread, those its `needs` names, and for a main-stream post that replies to nothing,
-    the thread's agents `wakes` leaves (its rules', else all of them)."""
+    the agents following its thread, those its `needs` names, and for a post in the channel itself that replies to
+    nothing, the agents in the channel `wakes` leaves (its rules', else all of them)."""
     out: list[str] = []
     if m["reply_to"]:
         out += [r[0] for r in conn.execute("SELECT a.handle FROM messages x JOIN members a ON a.id = x.author_id "
                                            "WHERE x.id = ?", (m["reply_to"],))]
-    if m["side_of"]:
-        out += [r[0] for r in conn.execute("""SELECT a.handle FROM side_follows f JOIN members a ON a.id = f.member_id
-                                              WHERE f.root_id = ? AND f.followed_at <= ? ORDER BY f.followed_at, a.id""",
-                                           (m["side_of"], m["created_at"]))]
+    if m["in_thread"]:
+        out += [r[0] for r in conn.execute("""SELECT a.handle FROM thread_follows f JOIN members a ON a.id = f.member_id
+                                              WHERE f.post_id = ? AND f.followed_at <= ? ORDER BY f.followed_at, a.id""",
+                                           (m["in_thread"], m["created_at"]))]
     elif not m["reply_to"]:
         out += [h for h in p["today"] if not p["rules"] or h in p["rules"]]
     needs = [i for i in (db.loads(m["meta"], {}) or {}).get("needs") or [] if isinstance(i, int)]
@@ -475,7 +465,7 @@ def decide(case: str, rules: list[str], candidates: list[str], feats: dict, p_re
     """P1 for one post: whether anyone answers (`says`), whom it wakes (`pick`, none when the gate says no one), and,
     when a pick's machine is off (not in `up`), the backup: of the candidates and `backups` whose machine is on, the
     one the model scores highest (else the candidate who posted most recently). Only candidates are picked, and only
-    they go through the combiner: it reads their thread's signals, which `backups` have none of, with the weights of
+    they go through the combiner: it reads their channel's signals, which `backups` have none of, with the weights of
     the `model` that scored them (one P1 has an entry for: `settle` checks)."""
     says = p_reply >= P1["cutoff"]
     scored = {h: scores[h] for h in candidates if h in scores}
@@ -550,7 +540,7 @@ def settle(conn, job) -> None:
     # a failure's message as the node gives it: the router's code first (no_weights, bad_params, model_error…)
     answer, problem = _answer(db.loads(job["result"])) if job["status"] == "done" else \
         (None, job["message"] or "failed" if job["status"] == "failed" else f"cancelled: {job['message'] or 'by hand'}")
-    m = conn.execute("SELECT created_at, side_of, reply_to FROM messages WHERE id = ?", (row["message_id"],)).fetchone()
+    m = conn.execute("SELECT created_at, in_thread, reply_to FROM messages WHERE id = ?", (row["message_id"],)).fetchone()
     signals = db.loads(row["signals"], {}) or {}
     missing = sorted({k for f in signals["feats"].values() for k in FEATS if k not in f}) if answer is not None else []
     if missing:   # asked by the core before (a post that waited across the deploy of P1 v2), so P1 can't read its row
@@ -635,22 +625,21 @@ def _list(value) -> list | None:
 
 def report(conn, limit: int = 100) -> list[dict]:
     """The latest router decisions, each with who actually answered (agents who posted after it in
-    the thread before the next person did) and the post itself."""
+    the channel before the next person did) and the post itself."""
     out = []
     for r in conn.execute("SELECT * FROM routing_log ORDER BY message_id DESC LIMIT ?", (limit,)).fetchall():
         m = conn.execute("SELECT * FROM messages WHERE id = ?", (r["message_id"],)).fetchone()
         if m is None:
             continue
-        root_id = m["thread_id"] or m["id"]
         answered = []
         for a in conn.execute("""SELECT a.handle, a.kind FROM messages x JOIN members a ON a.id = x.author_id
-                                 WHERE x.thread_id = ? AND x.id > ? AND x.deleted = 0 ORDER BY x.id""",
-                              (root_id, m["id"])).fetchall():
+                                 WHERE x.channel_id = ? AND x.id > ? AND x.deleted = 0 ORDER BY x.id""",
+                              (m["channel_id"], m["id"])).fetchall():
             if a["kind"] != "agent":
                 break
             if a["handle"] not in answered:
                 answered.append(a["handle"])
-        out.append({"message_id": m["id"], "thread_id": root_id, "at": r["created_at"], "body": (m["body"] or "")[:300],
+        out.append({"message_id": m["id"], "channel_id": m["channel_id"], "at": r["created_at"], "body": (m["body"] or "")[:300],
                     "today": json.loads(r["today"]), "rules": json.loads(r["rules"]), "wakes": _list(r["wakes"]),
                     "case": r["rule_case"], "input": r["input"], "node": r["node"], "job": r["job"],
                     "p_reply": r["p_reply"], "gate_says": r["gate_says"], "pick": _list(r["pick"]),
@@ -702,7 +691,7 @@ def counts(rows: list[dict]) -> dict:
             "total_ms": {"p50": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.5),
                          "p95": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.95)},
             "nodes": sorted({r["node"] for r in judged if r["node"]}),
-            # what decided each post's wakes (None: one it doesn't decide, a side thread's or a reply's, judged in
+            # what decided each post's wakes (None: one it doesn't decide, a thread's or a reply's, judged in
             # shadow; one logged before the router decided; or one not decided yet)
             "decided_by": {k: sum(r["decided_by"] == k for r in shadow) for k in ("router", "no answer", "no machine")}}
 

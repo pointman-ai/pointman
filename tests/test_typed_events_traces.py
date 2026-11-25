@@ -1,5 +1,5 @@
 """Event.run_events (MB-669; shipwright, thread 23172 [23270]): a run's node sent more of its events, and they go only
-to the app streams whose traces_held names the run or its thread, never to a long poll. Each text is cut to 2 KB, and
+to the app streams whose traces_held names the run or its channel, never to a long poll. Each text is cut to 2 KB, and
 withheld from those who don't read the run's words."""
 
 from tests.test_terminals import event, next_of, stream
@@ -7,9 +7,9 @@ from tests.test_traces import RUN, WS, append, core, ok, run  # noqa: F401  (cor
 from tests.test_video_panes import APP
 
 
-def held(ws, runs=(), threads=()) -> None:
+def held(ws, runs=(), channels=()) -> None:
     """traces_held, then a call's reply: core reads an app's frames in order, so the next events follow it."""
-    ws.send_json({"t": "traces_held", "runs": list(runs), "threads": list(threads)})
+    ws.send_json({"t": "traces_held", "runs": list(runs), "channels": list(channels)})
     ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me", "query": {}, "headers": {}, "body": None})
     next_of(ws, "reply")
 
@@ -23,7 +23,7 @@ def words(core, text="Reading the setup page."):
 def test_a_stream_holding_the_trace_gets_its_run_events(core):
     rid = run(core, status="running")
     with stream(core["c"], core["james"], APP) as ws:
-        held(ws, threads=[f"thr_{core['a']}"])
+        held(ws, channels=[f"ch_{core['a']}"])
         append(core, words(core))
         got = event(ws, "run.events")["event"]["runEvents"]
     assert got["run"]["id"] == rid
@@ -46,10 +46,10 @@ def test_no_other_stream_and_no_long_poll_gets_them(core):
     run(core, status="running")
     start = ok(core["c"].get(f"{WS}/events", headers=core["james"]))["next"]["id"]
     with stream(core["c"], core["james"], APP) as ws:
-        held(ws, threads=[f"thr_{core['b']}"])                     # another thread's trace
+        held(ws, channels=[f"ch_{core['b']}"])                     # another channel's trace
         append(core, words(core))
         ok(core["c"].post(f"{WS}/posts", headers=core["james"], json={
-            "thread": {"id": f"thr_{core['a']}"}, "blocks": [{"text": {"markdown": "after the run's events"}}]}), 201)
+            "channel": {"id": f"ch_{core['a']}"}, "blocks": [{"text": {"markdown": "after the run's events"}}]}), 201)
         seen = []
         while (m := next_of(ws, "event"))["type"] != "post.created":
             seen.append(m["type"])

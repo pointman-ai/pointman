@@ -1,10 +1,10 @@
 import SwiftUI
 
-// One item of a project, as its task card (design: thread 2141; James picked the mix, [2182], [2183],
+// One item of a project, as its task card (design: channel 2141; James picked the mix, [2182], [2183],
 // [2185]). Like Linear's, what it is comes first: its state (a menu that moves it), its words, its
-// people and fields, what "done" waits for, what it needs, and its links and PRs. Its own thread
+// people and fields, what "done" waits for, what it needs, and its links and PRs. Its own channel
 // follows as the comments, with every move among the posts at its time and Undo on the latest. The
-// first comment makes the thread. Shared with the Mac.
+// first comment makes the channel. Shared with the Mac.
 
 struct ProjectItemView: View {
     @Environment(AppModel.self) private var model
@@ -16,7 +16,7 @@ struct ProjectItemView: View {
     @State private var failed: String?
     /// core hasn't it for you (deleted elsewhere, or not yours to see): a link to it still opens here, and says so
     @State private var notThere = false
-    /// the first comment, before the item has a thread
+    /// the first comment, before the item has a channel
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
     @State private var starting = false
@@ -55,10 +55,10 @@ struct ProjectItemView: View {
             if model.projects.deleted.contains(key) {
                 deletedNote
             } else if let item {
-                if let n = Self.number(item.threadKey) {
-                    ThreadView(threadId: n, lead: AnyView(card(item)), events: events, title: item.ref ?? item.title)
+                if let n = Self.number(item.channelKey) {
+                    ChannelView(channelId: n, lead: AnyView(card(item)), events: events, title: item.ref ?? item.title)
                 } else {
-                    noThreadYet(item)
+                    noChannelYet(item)
                 }
             } else if notThere {
                 notThereNote
@@ -87,9 +87,9 @@ struct ProjectItemView: View {
         }
         .onDisappear { if model.projects.keyTask == key { model.projects.keyTask = nil } }
         #endif
-        .keepsDraft($text, place: "item-\(id)")             // the first comment, before its thread exists
+        .keepsDraft($text, place: "item-\(id)")             // the first comment, before its channel exists
         .keepsDraftFiles($pending, place: "item-\(id)")
-        .engagement(id, onScreen: !underCards)          // a visit for the engagement log; its thread says where its end is
+        .engagement(id, onScreen: !underCards)          // a visit for the engagement log; its channel says where its end is
     }
 
     #if os(macOS)
@@ -135,7 +135,7 @@ struct ProjectItemView: View {
             if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
-            // posts about it in other threads (MB-526). TYPES-11: typed /v1 lists a task's (ListPosts' `task`), not an epic's
+            // posts about it in other channels (MB-526). TYPES-11: typed /v1 lists a task's (ListPosts' `task`), not an epic's
             if (item.postCount ?? 0) > 0, item.level == "task" {
                 #if os(macOS)
                 TaskPostsSection(item: item, takesKeys: postsKeys)
@@ -447,8 +447,8 @@ struct ProjectItemView: View {
     // MARK: the comments
 
     /// Before anyone has commented: the card and its moves, and a reply box whose first comment
-    /// makes the thread (opening the card doesn't post anything).
-    private func noThreadYet(_ item: BoardV1.Item) -> some View {
+    /// makes the channel (opening the card doesn't post anything).
+    private func noChannelYet(_ item: BoardV1.Item) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 card(item)
@@ -468,23 +468,23 @@ struct ProjectItemView: View {
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             #if os(macOS)
-            Composer(text: $text, pending: $pending, placeholder: "Comment on \(item.ref ?? "it")", sending: starting) { startThread() }
+            Composer(text: $text, pending: $pending, placeholder: "Comment on \(item.ref ?? "it")", sending: starting) { startChannel() }
             #else
-            Composer(text: $text, pending: $pending, placeholder: "Comment", sending: starting) { startThread() }
+            Composer(text: $text, pending: $pending, placeholder: "Comment", sending: starting) { startChannel() }
             #endif
         }
     }
 
-    /// The moves, for the thread to put among its posts (newest first here: Undo is on the first).
+    /// The moves, for the channel to put among its posts (newest first here: Undo is on the first).
     /// An undo isn't a row of its own: the move it took back is struck through, saying who did.
-    private var events: [ThreadEvent] {
+    private var events: [ChannelEvent] {
         var undoneBy: [String: String] = [:]
         for m in moves { if let of = m.undoOf { undoneBy[of] = m.by ?? "someone" } }
-        var out: [ThreadEvent] = []
+        var out: [ChannelEvent] = []
         for (i, m) in moves.enumerated() where m.undoOf == nil {
             guard let at = m.at else { continue }
             let row = moveRow(m, latest: i == 0, undoneBy: undoneBy[m.id])
-            out.append(ThreadEvent(id: m.id, at: at, view: AnyView(row)))
+            out.append(ChannelEvent(id: m.id, at: at, view: AnyView(row)))
         }
         return out
     }
@@ -602,9 +602,9 @@ struct ProjectItemView: View {
             ?? (try? Date(s, strategy: .iso8601))
     }
 
-    /// `thr_868` → 868
-    static func number(_ thread: String?) -> Int? {
-        thread.flatMap { Int($0.replacingOccurrences(of: "thr_", with: "")) }
+    /// `ch_868` → 868
+    static func number(_ channel: String?) -> Int? {
+        channel.flatMap { Int($0.replacingOccurrences(of: "ch_", with: "")) }
     }
 
     // MARK: doing
@@ -676,9 +676,9 @@ struct ProjectItemView: View {
         }
     }
 
-    /// The first comment: makes the item's thread (in its project's channel, titled with its ref)
-    /// and posts in it; the card then shows the thread.
-    private func startThread() {
+    /// The first comment: makes the item's channel (named with its ref) and posts in it; the card then
+    /// shows the channel.
+    private func startChannel() {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = pending.compactMap { p in p.result.map { ($0.id, Optional($0.versionId)) } }
         guard !body.isEmpty || !files.isEmpty else { return }
@@ -687,8 +687,8 @@ struct ProjectItemView: View {
             defer { starting = false }
             guard let (api, ws) = await session() else { return }
             do {
-                guard let n = Self.number(try await BoardV1(api).thread(of: key, level: item?.level ?? "task", in: ws)) else { return }
-                _ = try await api.reply(in: n, body: body, attachments: files)
+                guard let n = Self.number(try await BoardV1(api).channel(of: key, level: item?.level ?? "task", in: ws)) else { return }
+                _ = try await api.post(in: n, body: body, attachments: files)
                 text = ""
                 pending = []
                 failed = nil
@@ -718,16 +718,16 @@ extension EnvironmentValues {
     @Entry var besideBoard = false
 }
 
-/// A task's posts in other threads (MB-526: posts that name it with task_id), newest first, a page at a time. Its own
-/// thread's are left out (`elsewhere`): the card shows them below as its comments.
+/// A task's posts in other channels (MB-526: posts that name it with task_id), newest first, a page at a time. Its own
+/// channel's are left out (`elsewhere`): the card shows them below as its comments.
 @MainActor @Observable final class TaskPosts {
-    /// A post and where it is: its thread's title for the row, and its place for the jump (jumpto's PostJump).
+    /// A post and where it is: its channel's title for the row, and its place for the jump (jumpto's PostJump).
     struct Entry: Identifiable, Equatable {
         let message: Message
-        let thread: Int
-        let threadTitle: String
+        let channel: Int
+        let channelTitle: String
         var id: Int { message.id }
-        var jump: PostJump { PostJump(thread: thread, post: message.id, root: message.sideOf) }
+        var jump: PostJump { PostJump(channel: channel, post: message.id, root: message.inThread) }
     }
 
     private(set) var entries: [Entry] = []
@@ -766,14 +766,14 @@ extension EnvironmentValues {
         }
     }
 
-    /// ListPosts' answer for a task: each post with its thread's title, and its place (a side thread's at its root).
+    /// ListPosts' answer for a task: each post with its channel's title, and its place (a thread's at its root).
     nonisolated static func entries(_ page: Components.Schemas.ListPostsResponse) -> [Entry] {
         let linked = Linked(page.linked)
         let shown = Dictionary(V1Models.messages(page.posts ?? [], activity: page.activity, linked: linked).map { ($0.id, $0) },
                                uniquingKeysWith: { first, _ in first })
         return (page.posts ?? []).compactMap { p in
-            guard let id = BoardV1.number(p.id), let m = shown[id], let thread = p.thread?.number else { return nil }
-            return Entry(message: m, thread: thread, threadTitle: linked.thread(p.thread)?.title ?? "Thread \(thread)")
+            guard let id = BoardV1.number(p.id), let m = shown[id], let channel = p.channel?.number else { return nil }
+            return Entry(message: m, channel: channel, channelTitle: V1Models.brief(p.channel, linked: linked)?.title ?? "Channel \(channel)")
         }
     }
 
@@ -781,7 +781,7 @@ extension EnvironmentValues {
     static func title(_ count: Int) -> String { count > 0 ? "Posts · \(count)" : "Posts" }
 }
 
-/// The card's Posts: who said what about the task in other threads, each opening its post in its thread, marked, as a
+/// The card's Posts: who said what about the task in other channels, each opening its post in its channel, marked, as a
 /// link to it does (Navigator.go on the Mac, AppModel.show on the iPhone and iPad). On the Mac it takes the keys (from T
 /// on a post, or Tab): ↑↓ or J/K pick one, Return or L opens it.
 struct TaskPostsSection: View {
@@ -855,7 +855,7 @@ struct TaskPostsSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(e.message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text("in \(e.threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text("in \(e.channelTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: Space.xs)
                         Text(Fmt.ago(e.message.createdAt)).font(.mono(.caption)).foregroundStyle(.tertiary).fixedSize()
                     }
@@ -871,12 +871,12 @@ struct TaskPostsSection: View {
         .buttonStyle(.plain)
         .hoverTarget()
         .overlay(alignment: .bottom) { if e.id != posts.entries.last?.id || posts.next != nil { Divider().padding(.leading, Space.m) } }
-        .accessibilityLabel("\(e.message.author?.name ?? "Someone") in \(e.threadTitle), \(Fmt.ago(e.message.createdAt)): \(Replies.quoteText(Replies.quote(of: e.message)))")
-        .accessibilityHint("Opens the post in its thread")
+        .accessibilityLabel("\(e.message.author?.name ?? "Someone") in \(e.channelTitle), \(Fmt.ago(e.message.createdAt)): \(Replies.quoteText(Replies.quote(of: e.message)))")
+        .accessibilityHint("Opens the post in its channel")
         .accessibilityIdentifier("task-post-\(e.id)")
-        .contextMenu {                                   // who wrote it and its thread, past the row's own tap (MB-660)
+        .contextMenu {                                   // who wrote it and its channel, past the row's own tap (MB-660)
             RefMenuItems(((e.message.author).map { [RefTarget.member($0.handle, name: $0.name)] } ?? [])
-                         + [RefTarget.thread(e.message.threadId ?? e.message.id, title: e.threadTitle)]
+                         + [RefTarget.channel(e.message.channelId, title: e.channelTitle)]
                          + RefTargets.links(inPost: e.message.body))
         }
     }
@@ -905,9 +905,9 @@ struct TaskPostsSection: View {
         .accessibilityIdentifier("task-posts-more")
     }
 
-    /// Its post in its thread, marked, as a link to it opens it.
+    /// Its post in its channel, marked, as a link to it opens it.
     private func open(_ e: TaskPosts.Entry) {
-        model.engagements.note(.thread(e.thread), .list)
+        model.engagements.note(.channel(e.channel), .list)
         #if os(macOS)
         nav?.go(fromCard: e.jump)
         #else
@@ -945,7 +945,7 @@ struct TaskPostsSection: View {
 
 // MARK: what it refers to (MB-610)
 
-/// One thing a task refers to, as its card links it and the Mac's picker lists it (James, thread 2141 [18715]): a task it
+/// One thing a task refers to, as its card links it and the Mac's picker lists it (James, channel 2141 [18715]): a task it
 /// needs, the one it's under, the original it duplicates, a task its words name, its people, its links. Each has the
 /// link that opens it, and where it stands: a task that's done or not there still opens, and says so. Core's Refs
 /// (MB-611) say where it stands themselves; from the old strings it's looked up.
@@ -1067,7 +1067,7 @@ enum TaskReferences {
                              url: ref.url ?? Ref.member(handle), standing: standing)
     }
 
-    /// A link it has (a PR, a thread, a file, a page), by its address; core's label when it came as a Ref.
+    /// A link it has (a PR, a channel, a file, a page), by its address; core's label when it came as a Ref.
     static func link(_ ref: ItemRef) -> TaskReference? {
         guard let url = ref.url ?? URL(string: ref.key), url.scheme != nil else { return nil }
         let standing: TaskReference.Standing = ref.state == .missing ? .missing : ref.state == .noAccess ? .noAccess : .open

@@ -156,13 +156,12 @@ class UpdatePaneLayoutResponse(_message.Message):
     def __init__(self, layout: _Optional[_Union[_panes_pb2.PaneLayout, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class OpenPaneRequest(_message.Message):
-    __slots__ = ("workspace", "extension", "open", "target", "machine", "thread", "terminal_of", "project", "list", "page", "shell", "device", "at", "split", "new_tab")
+    __slots__ = ("workspace", "extension", "open", "target", "machine", "terminal_of", "project", "list", "page", "shell", "device", "at", "split", "new_tab", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     OPEN_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     TERMINAL_OF_FIELD_NUMBER: _ClassVar[int]
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     LIST_FIELD_NUMBER: _ClassVar[int]
@@ -172,12 +171,12 @@ class OpenPaneRequest(_message.Message):
     AT_FIELD_NUMBER: _ClassVar[int]
     SPLIT_FIELD_NUMBER: _ClassVar[int]
     NEW_TAB_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     extension: _refs_pb2.ExtensionRef
     open: str
     target: _struct_pb2.Struct
     machine: _refs_pb2.MachineRef
-    thread: _refs_pb2.ThreadRef
     terminal_of: _refs_pb2.MemberRef
     project: _refs_pb2.ProjectRef
     list: PaneList
@@ -187,7 +186,8 @@ class OpenPaneRequest(_message.Message):
     at: str
     split: _panes_pb2.PaneLayout.Split.Axis
     new_tab: str
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., terminal_of: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., list: _Optional[_Union[PaneList, str]] = ..., page: _Optional[str] = ..., shell: _Optional[_Union[ShellPane, _Mapping]] = ..., device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., at: _Optional[str] = ..., split: _Optional[_Union[_panes_pb2.PaneLayout.Split.Axis, str]] = ..., new_tab: _Optional[str] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., terminal_of: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., list: _Optional[_Union[PaneList, str]] = ..., page: _Optional[str] = ..., shell: _Optional[_Union[ShellPane, _Mapping]] = ..., device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., at: _Optional[str] = ..., split: _Optional[_Union[_panes_pb2.PaneLayout.Split.Axis, str]] = ..., new_tab: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class ShellPane(_message.Message):
     __slots__ = ("folder", "command")

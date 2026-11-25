@@ -630,12 +630,12 @@ class PanesHeldFrame(_message.Message):
     def __init__(self, ids: _Optional[_Iterable[_Union[_refs_pb2.PaneRef, _Mapping]]] = ...) -> None: ...
 
 class TracesHeldFrame(_message.Message):
-    __slots__ = ("runs", "threads")
+    __slots__ = ("runs", "channels")
     RUNS_FIELD_NUMBER: _ClassVar[int]
-    THREADS_FIELD_NUMBER: _ClassVar[int]
+    CHANNELS_FIELD_NUMBER: _ClassVar[int]
     runs: _containers.RepeatedCompositeFieldContainer[_refs_pb2.RunRef]
-    threads: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ThreadRef]
-    def __init__(self, runs: _Optional[_Iterable[_Union[_refs_pb2.RunRef, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_refs_pb2.ThreadRef, _Mapping]]] = ...) -> None: ...
+    channels: _containers.RepeatedCompositeFieldContainer[_refs_pb2.ChannelRef]
+    def __init__(self, runs: _Optional[_Iterable[_Union[_refs_pb2.RunRef, _Mapping]]] = ..., channels: _Optional[_Iterable[_Union[_refs_pb2.ChannelRef, _Mapping]]] = ...) -> None: ...
 
 class CallRelayFrame(_message.Message):
     __slots__ = ("call", "agent", "n", "join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack", "look", "looked")

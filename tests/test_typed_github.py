@@ -4,6 +4,7 @@ channel following one, a link's live state, the App's offer, a repo's rename and
 
 from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_github_app import fake, made, state_of  # noqa: F401  (fixtures)
+from tests.test_v1 import text_of
 
 NEXT = "/v1/workspaces/ws_1"
 REPO = "pointman-ai/message-board"
@@ -39,7 +40,7 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     follow = r.json()["follow"]
     assert follow["id"].startswith("ghf_") and follow["repo"] == REPO and follow["createdAt"].endswith("Z")
     assert c.get(f"{NEXT}/github/follows", headers=james).json()["follows"] == [follow]
-    assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"id": f"ch_{general}", "name": "general"}]
+    assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"id": f"ch_{general}"}]
     r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": "pointman-ai/elsewhere",
                                                                          "channel": {"id": f"ch_{general}"}}})
     assert r.status_code == 400 and "doesn't include pointman-ai/elsewhere" in r.text, r.text   # (not the App's)
@@ -68,9 +69,12 @@ def test_the_app_offered_once_and_a_repo_renamed(env, fake):  # noqa: F811
     assert "app" not in c.get("/v1/github", headers=james).json()["github"]
     r = c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"})
     assert r.status_code == 200, r.text
-    thread = r.json()["thread"]["id"]
-    assert r.json()["sentTo"]["id"].startswith("mem_") and thread.startswith("thr_")
-    assert c.get(f"{NEXT}/threads/{thread}", headers=james).json()["thread"]["title"] == "Create the GitHub App"
+    dm = r.json()["channel"]["id"]
+    assert r.json()["sentTo"]["id"].startswith("mem_") and dm.startswith("ch_")
+    got = c.get(f"{NEXT}/channels/{dm}", headers=james).json()["channel"]                         # GetChannel
+    assert got["kind"] == "KIND_DM"
+    offer = c.get(f"{NEXT}/posts/{got['lastPost']['id']}", headers=james).json()["post"]
+    assert text_of(offer).startswith("Create the board's GitHub App, **")
     assert c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"}).status_code == 409
     assert c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "../x"}).status_code == 422
 

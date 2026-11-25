@@ -37,7 +37,7 @@ from .. import __version__
 from ..env import env
 from ..typed import jobparams
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, replies, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
 from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
@@ -182,9 +182,8 @@ class DeliveryIn(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     to: str = Field(min_length=1, max_length=64)
     into: str | None = Field(None, max_length=1024)
-    thread_id: int | None = None
     channel_id: int | None = None
-    title: str | None = Field(None, max_length=200)
+    in_thread: int | None = None
     text: str | None = Field(None, max_length=4000)
     by: str | None = Field(None, max_length=64)
 
@@ -305,11 +304,6 @@ class LookupAnswersIn(BaseModel):
     results: list[dict[str, Any]] = []
 
 
-class ChannelIn(BaseModel):
-    name: str
-    topic: str | None = None
-
-
 class DMIn(BaseModel):
     handle: str
 
@@ -321,39 +315,23 @@ class AttachmentRef(BaseModel):
 
 class MessageIn(BaseModel):
     body: str = ""
-    thread_id: int | None = None     # a reply in this thread; without it, the start of a new thread
-    title: str | None = None         # the new thread's title (else from its first line)
+    in_thread: int | None = None     # a reply in this post's thread; without it, a post in the channel
     attachments: list[AttachmentRef] = []
     item: str | None = None          # the project item it's about: a ref (PFE-12) or an id (`pointman post --task`)
     blocks: list[dict] | None = None  # what the apps draw under its text (post_blocks.py; `pointman post --blocks`)
 
 
-class ThreadIn(BaseModel):
-    title: str
-    body: str = ""
-    attachments: list[AttachmentRef] = []
-
-
-class RenameIn(BaseModel):
-    title: str
-
-
 class SyncIn(BaseModel):
     path: str
     channel_id: int | None = None
-    channel: str | None = None       # '#scene' or '@james', instead of channel_id
-    thread_id: int | None = None     # an existing thread; else a new one titled `title`
-    title: str | None = None
+    channel: str | None = None       # 'ch_N' or '@handle' (a DM), instead of channel_id
+    in_thread: int | None = None     # a thread there, by its first post: it posts there as replies
     include_existing: bool = False
 
 
 class SyncPatch(BaseModel):
     paused: bool | None = None
     backfilled: bool | None = None
-
-
-class ReadIn(BaseModel):
-    message_id: int
 
 
 class NameIn(BaseModel):
@@ -684,7 +662,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 recheck: list[float] = []
                 conn = db.connect(db_path)
                 try:
-                    # a mention no agent will hear is said in its thread (MB-416), whether or not any is woken here.
+                    # a mention no agent will hear is said in its channel (MB-416), whether or not any is woken here.
                     # On its own: a note it couldn't post stopped every wake for hours (MB-699)
                     try:
                         unheard.sweep(conn)
@@ -854,7 +832,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         async def notes_writing():
             """The board's notes (notes.py, MB-443): every few minutes, the batch in flight applied once it has ended,
-            and the threads gone quiet since sent as the next. Off without ANTHROPIC_API_KEY."""
+            and the channels gone quiet since sent as the next. Off without ANTHROPIC_API_KEY."""
             if ctx.notes is None:
                 log.info("notes: off (no ANTHROPIC_API_KEY)")
                 return
@@ -893,7 +871,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await changes.wait(seen, 60)
 
         async def clock():
-            """Threads' status (thread_status.py, MB-101/102): a thread.status event when one changes, and
+            """Channels' status (thread_status.py, MB-101/102): a channel.status event when one changes, and
             a reminder from @board once an agent's promised time has passed. Every 30 s, as quiet runs and
             missed promises happen with nothing changing."""
             while not changes.closing:
@@ -906,7 +884,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     if pending := getattr(app.state.ctx, "refresh_instructions_pending", None):
                         await asyncio.to_thread(pending)     # the MCP directory's change left for later
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
-                    log.exception("thread status failed")
+                    log.exception("channel status failed")
                 try:
                     if n := await asyncio.to_thread(auto_ready):
                         log.info("auto mode: %d task(s) announced as their cooldown or start came", n)
@@ -1243,7 +1221,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     ctx.asset_select, ctx.assets_out, ctx.versions_out, ctx.note_out = ASSET_SELECT, assets_out, versions_out, note_out
 
-    SHOWN_AGENT_PARAMS = ("run_id", "handle", "thread")
+    SHOWN_AGENT_PARAMS = ("run_id", "handle", "channel")
 
     def request_out(r: sqlite3.Row, p: Principal | None = None, conn=None) -> dict:
         """A request as the caller may see it: a node gets its params whole; anyone else, not what's
@@ -1907,7 +1885,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         conn = db.connect(db_path)
         try:
-            traces.collect_logs(conn, collect_garbage)      # deleted threads' runs' logs a route didn't drop
+            traces.collect_logs(conn, collect_garbage)      # deleted posts' runs' logs a route didn't drop
             events, logs = traces.prune(conn, collect_garbage)
             if events or logs:
                 log.info("traces: took the words of %d run events and %d logs past their workspaces' days",
@@ -1986,7 +1964,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         "request_id": "SELECT workspace_id FROM requests WHERE id = ?",
         "sync_id": "SELECT c.workspace_id FROM syncs s JOIN channels c ON c.id = s.channel_id WHERE s.id = ?",
         "channel_id": "SELECT workspace_id FROM channels WHERE id = ?",
-        "thread_id": "SELECT c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = ?"}
+        "in_thread": "SELECT c.workspace_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = ?"}
 
     def targets_in(conn, post: dict | None, workspace_id: int) -> dict | None:
         """A publish's `post` with only the targets (its job, sync, channel or thread) in the node's own workspace
@@ -2101,10 +2079,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def announce_publish(conn, asset_id: int, version_id: int, p: Principal, body: PublishIn,
                          deduped: bool) -> int | None:
         """Put a publish on the board, only where someone asked for it:
-        {"request_id": n}  a file an agent or the app shared (its thread, or a new thread),
-        {"sync_id": n}     a synced folder or file changed (the sync's thread),
-        {"channel_id", "thread_id", "title", "text"}  `mb push` straight to a thread.
-        A Resolve preview someone asked for goes to the project's "Resolve previews" thread.
+        {"request_id": n}  a file an agent or the app shared (its channel, or a thread there),
+        {"sync_id": n}     a synced folder or file changed (the sync's channel, or its thread),
+        {"channel_id", "in_thread", "text"}  `mb push` straight to a channel, or a thread in it.
+        A Resolve preview someone asked for goes to the project's "Resolve previews" channel.
         Anything else is just stored: it's on the board once someone shares it."""
         post = body.post or {}
         try:
@@ -2118,21 +2096,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 author = (req["member_id"] if req else None) or p.member_id
                 # a job an agent asked for: its result, posted as it, is the agent's to wake for (PFE-21)
                 job = waking.job_for(conn, req) if req else None
-                if params.get("channel_id") or params.get("thread_id"):
+                if params.get("channel_id") or params.get("in_thread"):
                     cid = params.get("channel_id")
-                    if params.get("thread_id"):
-                        cid = board.message(conn, params["thread_id"])["channel_id"]
+                    if params.get("in_thread"):
+                        cid = board.message(conn, params["in_thread"])["channel_id"]
                     return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
-                                          channel_id=cid, thread_id=params.get("thread_id"),
-                                          text=params.get("text"), title=params.get("title"), caption=body.caption,
-                                          job=job)
+                                          channel_id=cid, in_thread=params.get("in_thread"),
+                                          text=params.get("text"), caption=body.caption, job=job)
                 if req and req["kind"] in ("resolve_render", "resolve.render") and not deduped:
-                    slug = conn.execute("SELECT p.slug FROM assets a JOIN projects p ON p.id = a.project_id "
-                                        "WHERE a.id = ?", (asset_id,)).fetchone()["slug"]
-                    cid = board.channel_for_project(conn, slug)
-                    tid = board.series_thread(conn, cid, p.member_id, f"resolve:{slug}", "Resolve previews")
+                    project = conn.execute("SELECT p.slug, p.workspace_id FROM assets a JOIN projects p "
+                                           "ON p.id = a.project_id WHERE a.id = ?", (asset_id,)).fetchone()
+                    cid = board.series_channel(conn, project["workspace_id"], p.member_id,
+                                               f"resolve:{project['slug']}", f"Resolve previews · {project['slug']}")
                     return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
-                                          channel_id=cid, thread_id=tid, caption=body.caption, job=job)
+                                          channel_id=cid, caption=body.caption, job=job)
                 return None
         except board.BoardError as e:
             log.warning("couldn't post asset %s to the board: %s", asset_id, e)
@@ -2187,25 +2164,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             nid = board.add_note(conn, asset_id, p.member_id, body.body, version_id=body.version_id,
                                  timecode=body.timecode, x=body.x, y=body.y)
         return note_out(conn.execute(NOTE_SELECT + " WHERE n.id = ?", (nid,)).fetchone())
-
-    @app.get("/api/assets/{asset_id}/messages")
-    def asset_discussion(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Where this file has come up on the board: a file the caller may see (else 404), in its workspace's posts
-        they can read (MB-818, as /v1's ListFilePosts)."""
-        seen, args = seen_files(conn, p)
-        a = conn.execute(f"SELECT p.workspace_id FROM assets a JOIN projects p ON p.id = a.project_id "
-                         f"WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
-        if a is None:
-            raise HTTPException(404, "no such asset")
-        rows = [r for r in board.asset_messages(conn, asset_id, p.member_id)
-                if conn.execute("SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?",
-                                (r["channel_id"], a["workspace_id"])).fetchone()]
-        out = messages_out(conn, rows, p.member_id, attachment_limit=1)
-        titles = {c["id"]: c for c in board.channels_for(conn, p.member_id)}
-        for m in out:
-            c = titles.get(m["channel_id"])
-            m["channel_title"] = (f"#{c['name']}" if c and c["kind"] != "dm" else "a DM") if c else None
-        return out
 
     def seen_note(conn, p: Principal, note_id: int) -> sqlite3.Row:
         """A note `p` may see, with their `role` in its workspace (MB-650): 404 unless they're in that workspace and
@@ -2375,7 +2333,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     deliveries.ended(conn, rid, ctx)
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
-            kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
+            kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "channel")}
             with db.transaction(conn):      # (the writer lock first, as the waker takes it: a 👀 alone deadlocked)
                 if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "done" and r["status"] != "done" \
                         and (eyed := waking.took(conn, r)):
@@ -2386,7 +2344,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 waking.give_back(conn, r)         # refused: its posts aren't lost (waking.py)
                 if r["kind"] == "agent.prompt" and (body.result or {}).get("reason") == waking.RUN_ENDED:
                     waking.wake_again(conn, r)    # its run had ended: they wake it in a new one now (MB-520)
-                unheard.refused(conn, r, body.message)   # and if it's stuck on a question, the thread is told
+                unheard.refused(conn, r, body.message)   # and if it's stuck on a question, the channel is told
         if r["kind"] == sign_ins.START and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
                 sign_ins.started(conn, rid)       # one that waits for its page: its node waits for it now (EXT-69)
@@ -2469,7 +2427,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def start_delivery(body: DeliveryIn, p: Principal = Depends(node_only), conn=Depends(get_db)):
         """A file from this node's machine (S) to an agent's inbox (`@editor`: its registered machine) or a machine's
         (docs/dev/deliveries.md): job 1, `file.offer` on S, which core follows with the rest. The post goes in
-        thread_id, or a new thread in channel_id titled `title`; with neither, the agent's DM with the sender. 409
+        channel_id (in_thread's thread there, if given); with neither, the agent's DM with the sender. 409
         when either node isn't on the stream taking its kind. Follow it with GET /api/deliveries/{id}."""
         machine = node_binding.machine_of(conn, p.token_id)
         if not machine:
@@ -2479,8 +2437,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             with db.transaction(conn):
                 return deliveries.start(conn, streams, member_id=p.member_id, handle=p.handle, machine=machine,
                                         workspace_id=workspace_id, path=body.path, to=body.to, into=body.into,
-                                        thread_id=body.thread_id, channel_id=body.channel_id, title=body.title,
-                                        text=body.text, by=body.by)
+                                        channel_id=body.channel_id, in_thread=body.in_thread, text=body.text,
+                                        by=body.by)
         except deliveries.Refused as e:
             raise HTTPException(e.status, str(e)) from None
 
@@ -2573,8 +2531,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                             f"it on Machines, or type `/machine approve {machine} {out['fingerprint']}` in the apps. "
                             "Until then nothing secret is sealed to it.")
                     if owner != p.member_id:
-                        board.post(conn, board.dm(conn, [owner, p.member_id]), p.member_id, text,
-                                   title=f"{machine}: approve its key?")
+                        board.post(conn, board.open_dm(conn, audit.workspace_of(conn, p.member_id),
+                                                       [owner, p.member_id]), p.member_id, text)
         except ValueError as e:
             raise HTTPException(400, f"not a public key: {e}") from e
         if ask:
@@ -2937,8 +2895,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 if path_ == sy["path"] or path_.startswith(sy["path"] + "/"):
                     if best is None or len(sy["path"]) > len(best["path"]):
                         best = sy
-            return {"id": best["id"], "path": best["path"], "thread_id": best["thread_id"],
-                    "thread_title": best["thread_title"], "paused": bool(best["paused"])} if best else None
+            return {"id": best["id"], "path": best["path"], "channel_id": best["channel_id"],
+                    "channel_name": best["channel_name"], "in_thread": best["in_thread"],
+                    "paused": bool(best["paused"])} if best else None
         published = {}
         if entries:
             seen, seen_args = seen_files(conn, p)
@@ -2992,7 +2951,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     def run_out(r) -> dict:
         return {"id": r["id"], "handle": r["handle"], "name": r["name"], "channel_id": r["channel_id"],
-                "thread_id": r["thread_id"], "trigger_message_id": r["trigger_message_id"], "status": r["status"],
+                "trigger_message_id": r["trigger_message_id"], "status": r["status"],
                 "session_id": r["session_id"], "started_at": r["started_at"], "finished_at": r["finished_at"],
                 "cost_usd": r["cost_usd"], "error": r["error"], "summary": r["summary"],
                 "activity": r["activity"], "steps": r["steps"]}
@@ -3052,87 +3011,39 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             machine = (machines.get(r["machine_id"]) if "machine_id" in r.keys() else None) \
                 or ((author or {}).get("session") or {}).get("machine")
             out.append({
-                "id": r["id"], "channel_id": r["channel_id"], "thread_id": r["thread_id"],
+                "id": r["id"], "channel_id": r["channel_id"], "in_thread": r["in_thread"],
+                "reply_to": r["reply_to"], "also_in_channel": r["also_in_channel"],
                 "author": author, "machine": machine, "body": r["body"], "kind": r["kind"],
                 "meta": (meta := db.loads(r["meta"], {}) or {}), "decision": meta.get("decision"),
                 "created_at": r["created_at"], "edited_at": r["edited_at"],
+                # its thread (replies.md): how many replies, and the newest one's time
                 "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
-                "title": r["title"],
-                # replies and side threads (replies.md), on rows that have them
-                **{k: r[k] if k in r.keys() else None for k in ("reply_to", "side_of", "also_in_thread", "side_count")},
                 "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
                 "reactions": reactions.get(r["id"], []), "mentions": mentions.get(r["id"], []),
                 "item": items.get(r["item_id"]) if "item_id" in r.keys() else None,     # what it's about (MB-526)
             })
         return out
 
-    def preview(text: str, n: int = 140) -> str:
-        text = re.sub(r"[*_`>#]+", "", text or "").replace("\n", " ").strip()
-        return text if len(text) <= n else text[: n - 1] + "…"
-
     def channel_out(conn, c: dict, me: int) -> dict:
-        out = {k: c[k] for k in ("id", "name", "kind", "topic", "project_slug", "created_at", "last_message_at",
-                                 "unread", "last_read")}
+        """A channel as `mb` lists it: a board.channels_for row, or one_channel's. A DM, named by who's in it."""
+        out = {k: c[k] for k in ("id", "workspace_id", "kind", "name", "topic", "item_id", "created_at",
+                                 "last_post_id", "last_post_at", "post_count", "archived_at", "unread", "last_read",
+                                 "joined")}
         out["mentions"] = c["mentioned"]
         if c["kind"] == "dm":
-            people = [member_out(m) for m in board.dm_members(conn, c["id"])]
+            people = [member_out(m) for m in board.members_of(conn, c["id"])]
             out["members"] = people
-            others = [m for m in people if m["id"] != me] or people
-            out["title"] = ", ".join(m["name"] for m in others)
-        else:
-            out["title"] = f"#{c['name']}"
-        last = None
-        if c.get("last_message_id"):
-            row = conn.execute("""SELECT m.*, a.handle, a.name AS author_name,
-                                     (SELECT COUNT(*) FROM message_attachments WHERE message_id = m.id) atts
-                                  FROM messages m JOIN members a ON a.id = m.author_id WHERE m.id = ?""",
-                               (c["last_message_id"],)).fetchone()
-            if row:
-                last = {"id": row["id"], "author": row["handle"], "author_name": row["author_name"],
-                        "body": preview(row["body"]), "created_at": row["created_at"],
-                        "attachment_count": row["atts"]}
-        out["last_message"] = last
-        out["thread_count"] = c.get("thread_count", 0)
-        latest = None
-        if c.get("latest_thread_id"):
-            t = conn.execute("SELECT id, title FROM messages WHERE id = ?", (c["latest_thread_id"],)).fetchone()
-            if t:
-                latest = {"id": t["id"], "title": t["title"]}
-        out["latest_thread"] = latest
+            out["name"] = ", ".join(m["name"] for m in [m for m in people if m["id"] != me] or people)
         return out
-
-    def thread_out(conn, t: dict, me: int) -> dict:
-        """A thread as the category list shows it."""
-        root = messages_out(conn, [conn.execute("SELECT * FROM messages WHERE id = ?", (t["id"],)).fetchone()],
-                            me, attachment_limit=4)[0]
-        last = None
-        if t["last_post_id"] and t["last_post_id"] != t["id"]:
-            row = conn.execute("""SELECT m.body, m.created_at, a.handle, a.name FROM messages m
-                                  JOIN members a ON a.id = m.author_id WHERE m.id = ?""",
-                               (t["last_post_id"],)).fetchone()
-            if row:
-                last = {"author": row["handle"], "author_name": row["name"], "body": preview(row["body"]),
-                        "created_at": row["created_at"]}
-        sync = conn.execute("SELECT id, path, paused FROM syncs WHERE thread_id = ? ORDER BY id LIMIT 1",
-                            (t["id"],)).fetchone()
-        return {"id": t["id"], "channel_id": t["channel_id"], "title": t["title"] or "Untitled",
-                "author": root["author"], "created_at": t["created_at"], "kind": t["kind"],
-                "last_post_id": t["last_post_id"], "last_post_at": t["last_reply_at"] or t["created_at"],
-                "reply_count": t["reply_count"], "unread": t.get("unread", 0), "mentions": t.get("mentioned", 0),
-                "preview": preview(root["body"]), "last_post": last, "attachments": root["attachments"],
-                "attachment_count": root["attachment_count"],
-                "sync": {"id": sync["id"], "path": sync["path"], "paused": bool(sync["paused"])} if sync else None}
 
     def sync_out(s: dict) -> dict:
         return {"id": s["id"], "path": s["path"], "channel_id": s["channel_id"],
-                "channel_title": f"#{s['channel_name']}" if s["channel_kind"] != "dm" else "a DM",
-                "thread_id": s["thread_id"], "thread_title": s["thread_title"],
+                "channel_name": s["channel_name"] if s["channel_kind"] != "dm" else None,
+                "in_thread": s["in_thread"],
                 "created_by": s.get("created_by_handle"), "created_at": s["created_at"],
                 "include_existing": bool(s["include_existing"]), "backfilled_at": s["backfilled_at"],
                 "paused": bool(s["paused"]), "last_synced_at": s["last_synced_at"]}
 
-    ctx.member_out, ctx.messages_out, ctx.channel_out, ctx.preview = member_out, messages_out, channel_out, preview
-    ctx.thread_out, ctx.sync_out = thread_out, sync_out
 
     @app.exception_handler(board.BoardError)
     async def board_error(request: Request, exc: board.BoardError):
@@ -3245,22 +3156,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/channels")
     def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return [channel_out(conn, c, p.member_id) for c in board.channels_for(conn, p.member_id)]
-
-    @app.post("/api/channels")
-    def new_channel(body: ChannelIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A channel in the caller's workspace (their first, as an old /api route names none), as /v1's
-        CreateChannel makes it in its workspace (MB-819)."""
-        with db.transaction(conn):
-            cid = board.create_channel(conn, body.name, body.topic, p.member_id)
-            conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (audit.workspace_of(conn, p.member_id), cid))
-        return one_channel(conn, cid, p)
+        """The channels the caller can see, newest post first, each saying whether they're in it (`mb`'s list:
+        /v1/node/channels)."""
+        return [channel_out(conn, c, p.member_id) for c in board.channels_for(conn, p.member_id, joined=False)]
 
     def one_channel(conn, cid: int, p: Principal) -> dict:
-        for c in board.channels_for(conn, p.member_id):
-            if c["id"] == cid:
-                return channel_out(conn, c, p.member_id)
-        raise HTTPException(404, "no such channel")
+        ch = visible_channel(conn, cid, p)
+        unread, mentioned = board.channel_counts(conn, p.member_id, [cid]).get(cid, (0, 0))
+        cm = conn.execute("SELECT last_read, left_at FROM channel_members WHERE channel_id = ? AND member_id = ?",
+                          (cid, p.member_id)).fetchone()
+        return channel_out(conn, dict(ch) | {"unread": unread, "mentioned": mentioned,
+                                             "last_read": cm["last_read"] if cm else 0,
+                                             "joined": cm is not None and cm["left_at"] is None}, p.member_id)
 
     @app.post("/api/dms")
     def open_dm(body: DMIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3274,25 +3181,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if not shared:
             raise HTTPException(404, f"nobody called @{body.handle}")
         with db.transaction(conn):
-            cid = board.dm(conn, [p.member_id, other["id"]])
+            cid = board.open_dm(conn, shared[0], [p.member_id, other["id"]])
             made = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (cid,)).fetchone()
             if made["workspace_id"] not in caller_workspaces(conn, p.member_id):
                 if conn.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]:
                     raise HTTPException(409, "that DM is in another workspace")
                 conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (shared[0], cid))
         return one_channel(conn, cid, p)
-
-    @app.get("/api/channels/{cid}")
-    def get_channel(cid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return one_channel(conn, cid, p)
-
-    @app.get("/api/channels/{cid}/messages")
-    def channel_messages(cid: int, before: int | None = None, after: int | None = None,
-                         limit: int = Query(50, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_channel(conn, cid, p)
-        rows = board.history(conn, cid, before=before, after=after, limit=limit)
-        return {"messages": messages_out(conn, rows, p.member_id),
-                "has_more": after is None and len(rows) == limit}
 
     def attaching(conn, p: Principal, refs: list) -> list[tuple[int, int | None]]:
         """A post's files by id: each one the poster may see, else refused as an unknown id is (board.post's "no
@@ -3304,26 +3199,31 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/channels/{cid}/messages")
     def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        ch = board.channel(conn, cid)       # (board.post lets core's own posts into a deleted one, and says no to a
-        if ch["deleted_at"] is not None or ch["workspace_id"] not in caller_workspaces(conn, p.member_id):
-            raise HTTPException(404, "no such channel")     # DM the poster isn't in; another workspace's: MB-819)
-        if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
-                (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
-                (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
+        """A post in a channel, or a reply in `in_thread`'s thread there (`mb post`: /v1/node/channels/{id}/messages).
+        board.post says no to a DM the poster isn't in, and to an archived channel; another workspace's is none here
+        (MB-819)."""
+        if board.channel(conn, cid)["workspace_id"] not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such channel")
+        if (mid := slash_spawn(conn, p, body.body, cid, body.in_thread)) is None and \
+                (mid := slash_pin(conn, p, body.body, cid)) is None and \
+                (mid := slash_github(conn, p, body.body, cid, body.in_thread)) is None:
             item = None
             if body.item and body.item.strip():
                 try:
                     item = pj.task_id(conn, board.channel(conn, cid)["workspace_id"], body.item)
                 except pj.ProjectError as e:
                     raise HTTPException(400, str(e)) from e
-            with db.transaction(conn):
-                mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
-                                 attachments=attaching(conn, p, body.attachments), item_id=item, blocks=body.blocks)
+            try:
+                with db.transaction(conn):
+                    mid = board.post(conn, cid, p.member_id, body.body, in_thread=body.in_thread,
+                                     attachments=attaching(conn, p, body.attachments), item_id=item, blocks=body.blocks)
+            except replies.Misplaced as e:
+                raise HTTPException(400, str(e)) from e
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     # ------------------------------------------------------------ spawning agents (spawning.py)
 
-    def slash_spawn(conn, p: Principal, text: str, thread_id: int | None, channel_id: int | None = None) -> int | None:
+    def slash_spawn(conn, p: Principal, text: str, channel_id: int, in_thread: int | None) -> int | None:
         """A post that's `/spawn <name> <type> [machine] [folder]` or `/despawn <name>` does that instead
         (in any app, no update needed): returns its card, or None if it's an ordinary post. Posts are
         the only way to spawn or despawn, so the card always shows who asked."""
@@ -3334,30 +3234,31 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(403, "a machine can't spawn agents: a person or an agent posts /spawn")
         try:
             with db.transaction(conn):
-                return spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=channel_id, ctx=ctx)
+                return spawning.run(conn, p.member_id, text, channel_id=channel_id, in_thread=in_thread, ctx=ctx)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
-    def slash_pin(conn, p: Principal, text: str, thread_id: int | None) -> int | None:
-        """A post that's `/pin <link> [title]` or `/unpin <link or title>` (pins.py) does that, posted
+    def slash_pin(conn, p: Principal, text: str, channel_id: int) -> int | None:
+        """A post that's `/pin <link> [title]` or `/unpin <link or title>` (pins.py) does that to the channel, posted
         as a note of it: returns the note, or None if it's an ordinary post."""
         try:
             if pins.parse(text) is None:
                 return None
             with db.transaction(conn):
-                return pins.run(conn, p.member_id, text, thread_id=thread_id)
+                return pins.run(conn, p.member_id, text, channel_id=channel_id)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
-    def slash_github(conn, p: Principal, text: str, thread_id: int | None) -> int | None:
+    def slash_github(conn, p: Principal, text: str, channel_id: int, in_thread: int | None) -> int | None:
         """A post that's `/github watch <PR>` (or unwatch, watching: github_watch.py) does that, posted
         as a note of it: returns the note, or None if it's an ordinary post."""
         try:
             if github_watch.parse(text) is None:
                 return None
-            asked = github_watch.ask(conn, text, thread_id=thread_id)     # GitHub, before the transaction
+            asked = github_watch.ask(conn, text, channel_id=channel_id)     # GitHub, before the transaction
             with db.transaction(conn):
-                return github_watch.run(conn, p.member_id, text, thread_id=thread_id, asked=asked)
+                return github_watch.run(conn, p.member_id, text, channel_id=channel_id, in_thread=in_thread,
+                                        asked=asked)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -3382,11 +3283,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
-    # ------------------------------------------------------------ threads (the forum)
+    # ------------------------------------------------------------ channels
 
     def sees_channel(conn, ch, p: Principal) -> bool:
         """The caller may read channel `ch`: one of their workspaces' (MB-819: an old /api route names no workspace, so
-        an id alone mustn't reach another's), and board.can_see's (not deleted, or a DM they're in)."""
+        an id alone mustn't reach another's), and board.can_see's (a channel there, or a DM they're in)."""
         return ch["workspace_id"] in caller_workspaces(conn, p.member_id) and board.can_see(conn, ch, p.member_id)
 
     def visible_channel(conn, cid: int, p: Principal):
@@ -3395,81 +3296,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(404, "no such channel")
         return ch
 
-    @app.get("/api/channels/{cid}/threads")
-    def list_threads(cid: int, before: int | None = None, limit: int = Query(40, le=200),
-                     p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A category's threads, most recently active first; page back with before=<last_post_id>."""
-        visible_channel(conn, cid, p)
-        rows = board.threads(conn, cid, p.member_id, before=before, limit=limit)
-        return {"threads": [thread_out(conn, t, p.member_id) for t in rows], "has_more": len(rows) == limit}
-
-    @app.post("/api/channels/{cid}/threads")
-    def start_thread(cid: int, body: ThreadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if not body.title.strip():
-            raise HTTPException(400, "a thread needs a title")
-        with db.transaction(conn):
-            mid = board.post(conn, cid, p.member_id, body.body, title=body.title,
-                             attachments=attaching(conn, p, body.attachments))
-        return one_thread(conn, mid, p)
-
-    def one_thread(conn, tid: int, p: Principal) -> dict:
-        m = visible_message(conn, tid, p)
-        root_id = m["thread_id"] or m["id"]
-        row = next((t for t in board.threads(conn, m["channel_id"], p.member_id, limit=100000) if t["id"] == root_id),
-                   None)
-        if row is None:
-            raise HTTPException(404, "no such thread")
-        return thread_out(conn, row, p.member_id)
-
-    @app.get("/api/threads/{tid}")
-    def get_forum_thread(tid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A thread: its summary (title, sync) and every post, first to last."""
-        info = one_thread(conn, tid, p)
-        root, replies = board.thread(conn, tid)
-        posts = messages_out(conn, [root, *[r for r in replies if not r["deleted"]]], p.member_id)
-        info["pins"] = pins.listing(conn, root["id"])
-        return {"thread": info, "posts": posts, "present": board.present(conn, root["id"])}
-
-    @app.post("/api/threads/{tid}/posts")
-    def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        m = visible_message(conn, tid, p)
-        if (mid := slash_spawn(conn, p, body.body, m["thread_id"] or m["id"])) is None and \
-                (mid := slash_pin(conn, p, body.body, m["thread_id"] or m["id"])) is None and \
-                (mid := slash_github(conn, p, body.body, m["thread_id"] or m["id"])) is None:
-            with db.transaction(conn):
-                mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
-                                 attachments=attaching(conn, p, body.attachments))
-        return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
-
-    @app.patch("/api/threads/{tid}")
-    def rename(tid: int, body: RenameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_message(conn, tid, p)
-        with db.transaction(conn):
-            board.rename_thread(conn, tid, p.member_id, body.title, admin=p.admin)
-        return one_thread(conn, tid, p)
-
     # ------------------------------------------------------------ syncs (auto-publishing, opt-in)
 
     def sync_target(conn, body, p: Principal) -> int:
-        if body.thread_id is not None:
-            return visible_message(conn, body.thread_id, p)["channel_id"]
+        if body.in_thread is not None:
+            return visible_message(conn, body.in_thread, p)["channel_id"]
         if body.channel_id is not None:
             return visible_channel(conn, body.channel_id, p)["id"]
         if body.channel:
             return visible_channel(conn, board.resolve_channel(conn, body.channel, p.member_id)["id"], p)["id"]
-        raise HTTPException(400, "say where: thread_id, or a channel (a new thread there)")
+        raise HTTPException(400, "say where: a channel (channel_id, or channel as ch_N or @handle), or in_thread")
 
     def syncs_seen(conn, p) -> list[dict]:
         """The syncs the caller may see, in the workspaces they're in, each with its `workspace_id` (MB-819): a node's,
         every one in its workspace, since it runs them; anyone else's, those in channels they can read, as /v1's
         (v1/syncs.py's seen_syncs)."""
         node = hasattr(p, "token_kind") and node_binding.is_node(p)
-        reads = "" if node else """AND c.deleted_at IS NULL AND (c.kind = 'channel'
-                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))"""
+        reads = "" if node else f"AND {board.visible_sql('c', p.member_id)}"
         chans = {r[0]: r[1] for r in conn.execute(
             f"""SELECT c.id, c.workspace_id FROM channels c
                 JOIN workspace_members wm ON wm.workspace_id = c.workspace_id AND wm.member_id = ?
-                WHERE true {reads}""", (p.member_id,) if node else (p.member_id, p.member_id))}
+                WHERE true {reads}""", (p.member_id,))}
         return [s | {"workspace_id": chans[s["channel_id"]]} for s in board.syncs(conn) if s["channel_id"] in chans]
 
     def sync_seen(conn, sid: int, p: Principal) -> None:
@@ -3483,12 +3330,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/syncs")
     def new_sync(body: SyncIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Publish a folder or file on the Mac into a thread whenever it changes."""
+        """Publish a folder or file on the Mac into a channel (or a thread there) whenever it changes."""
         try:
             with db.transaction(conn):
                 cid = sync_target(conn, body, p)
-                sid = board.add_sync(conn, body.path, p.member_id, channel_id=cid, thread_id=body.thread_id,
-                                     title=body.title, include_existing=body.include_existing)
+                sid = board.add_sync(conn, body.path, p.member_id, channel_id=cid, in_thread=body.in_thread,
+                                     include_existing=body.include_existing)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
         return next(sync_out(s) for s in board.syncs(conn) if s["id"] == sid)
@@ -3521,43 +3368,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/messages/{mid}")
     def get_post(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         return messages_out(conn, [visible_message(conn, mid, p)], p.member_id, attachment_limit=None)[0]
-
-    @app.delete("/api/messages/{mid}")
-    def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        # board.delete says who may (its author, or an admin), only in the caller's own workspaces (MB-819)
-        if board.channel(conn, board.message(conn, mid)["channel_id"])["workspace_id"] \
-                not in caller_workspaces(conn, p.member_id):
-            raise HTTPException(404, "no such message")
-        with db.transaction(conn):
-            board.delete(conn, mid, p.member_id, admin=p.admin)
-        from ..typed.traces import collect_logs
-
-        collect_logs(conn, collect_garbage)      # a thread's runs' logs (MB-669), if it was a thread's first post
-        return {"deleted": mid}
-
-    @app.get("/api/inbox")
-    def get_inbox(since: int | None = None, limit: int = Query(50, le=500), newest_first: bool = True,
-                  p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Mentions, DMs and replies to your threads. The app shows recent ones
-        (since=0) and marks them seen; agents take only what's new."""
-        items = board.inbox(conn, p.member_id, since=since, limit=limit, newest_first=newest_first)
-        rendered = messages_out(conn, [r for r, _ in items], p.member_id, attachment_limit=4)
-        cursor = board.member(conn, p.member_id)["inbox_cursor"]
-        titles = {}
-        for r, _ in items:
-            root = r["thread_id"] or r["id"]
-            if root not in titles:
-                titles[root] = r["title"] if not r["thread_id"] else \
-                    conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]
-        return {"items": [{"why": why, "message": m, "unread": m["id"] > cursor,
-                           "thread_id": r["thread_id"] or r["id"], "thread_title": titles[r["thread_id"] or r["id"]]}
-                          for (r, why), m in zip(items, rendered)],
-                "cursor": cursor, "unread": board.unread_inbox(conn, p.member_id)}
-
-    @app.post("/api/inbox/seen")
-    def inbox_seen(body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        board.advance_inbox(conn, p.member_id, body.message_id)
-        return {"ok": True, "unread": board.unread_inbox(conn, p.member_id)}
 
     # ------------------------------------------------------------ the node's long poll
 
@@ -3655,8 +3465,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                            got: str | None = None, read: str | None = None, back: str | None = None,
                            p: Principal = Depends(token_principal), conn=Depends(get_db)):
         """Long poll for a session's channel (`pointman channel`, with the session's own board token):
-        its new mentions, DMs and people's replies in its threads. Each is only offered: the channel says on
-        its next polls what Claude Code's own transcript shows it did with each (board.channel_note): `got`
+        its new mentions, DMs, and people's replies to its posts and in threads it follows. Each is only offered: the
+        channel says on its next polls what Claude Code's own transcript shows it did with each (board.channel_note): `got`
         (queued: in hand), `read` (in the conversation: it leaves the inbox, with 👀) or `back` (never taken,
         or let go). One neither queued nor read goes back to core's waker. The first call (no `after`)
         returns where to start: the member's inbox cursor, so what was already waiting comes on the next. It
@@ -3762,12 +3572,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 run = conn.execute(f"SELECT *, {names.machine_named('machine_id')} FROM agent_runs WHERE id = ?",
                                    (rid,)).fetchone()
                 waking.run_ended(conn, run)
-                # a 👀 on what it didn't answer comes off, and the thread is told why (James, 649 [14207])
+                # a 👀 on what it didn't answer comes off, and the channel is told why (James, 649 [14207])
                 unanswered = waking.eyes_back(conn, run) if r["status"] not in ("done", "failed", "cancelled") else []
                 # hung: its session never read them, so they wake it again (once)
                 again = waking.give_back_run(conn, run, unanswered) if give else []
                 if limit:
-                    unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the thread
+                    unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the channel
                 elif unanswered:
                     unheard.unanswered(conn, run, unanswered, again)
                 if fields["status"] == "done" and not limit:

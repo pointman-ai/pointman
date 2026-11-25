@@ -9,7 +9,7 @@ enum Keychain {
 
     /// A harness's items (keys-smoke), in memory and never SecItem: an ad-hoc signed harness is a new app to macOS
     /// with every build, so reading any item had macOS ask for James's password on his screen, and the run waited
-    /// on it (approveapps, thread 10562 [11425]: 18 min in SecItemCopyMatching, from Settings' Switch Workspace).
+    /// on it (approveapps, channel 10562 [11425]: 18 min in SecItemCopyMatching, from Settings' Switch Workspace).
     /// On the Mac it starts that way in anything but Pointman itself (`startsInMemory`).
     nonisolated(unsafe) private static var memory: [String: String]? = startsInMemory ? [:] : nil
     private static let lock = NSLock()
@@ -24,7 +24,7 @@ enum Keychain {
 
     /// On the Mac, only Pointman's own builds use the login Keychain (MB-740). The bench, keys-smoke and the test host are
     /// each a new build to macOS, so each read of an item another build made asked James for his password, even after
-    /// "Always Allow": 34 of 36 prompts in an afternoon (shipwright, thread 26805 [28079]).
+    /// "Always Allow": 34 of 36 prompts in an afternoon (shipwright, channel 26805 [28079]).
     static var startsInMemory: Bool {
         #if os(macOS)
         !usesTheKeychain(bundle: Bundle.main.bundleIdentifier, underTests: NSClassFromString("XCTestCase") != nil

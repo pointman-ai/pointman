@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Machines and their nodes (James's words, thread 1777 [1798]): a machine is the computer, and a
+// Machines and their nodes (James's words, channel 1777 [1798]): a machine is the computer, and a
 // node is what runs agents on it. Core lists them on API v1 (GET /v1/workspaces/{ws}/nodes): the
 // Python node, and nodes on the stream (docs/dev/stream.md; boardsmith's Rust node), which take
 // over jobs one kind at a time, so a machine's row says which node does what. The Python node's
@@ -253,7 +253,7 @@ struct NodeLine: View {
     }
 }
 
-/// What a machine's agents use (resources.md §1; shipwright and James, thread 6216 [8553]): rows under
+/// What a machine's agents use (resources.md §1; shipwright and James, channel 6216 [8553]): rows under
 /// the machine, one per session, the most memory first: the first five, then the rest on "Show all".
 struct MachineUsageRows: View {
     let machine: MachineNodes

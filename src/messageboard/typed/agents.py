@@ -299,10 +299,9 @@ def items_of(c, rows) -> dict:
 def run_pb(c, r, known: dict | None = None) -> agents_pb2.Run:
     """Today's RunOut as a Run."""
     out = agents_pb2.Run(id=r.id, agent=refs_pb2.MemberRef(id=r.agent.id),
-                         state=enum(agents_pb2.Run.State, r.status), channel=refs_pb2.ChannelRef(id=r.channel),
-                         started_at=stamp(r.started_at))
-    if r.thread:
-        out.thread.id = r.thread
+                         state=enum(agents_pb2.Run.State, r.status), started_at=stamp(r.started_at))
+    if r.channel:
+        out.channel.id = r.channel
     if r.trigger:
         out.trigger.id = r.trigger
     put(out, "finished_at", stamp(r.finished_at))
@@ -354,8 +353,6 @@ def at_work_pb(c, a, known: dict | None = None) -> agents_pb2.AtWork:
         out.run.id = a.run
     if a.channel:
         out.channel.id = a.channel
-    if a.thread:
-        out.thread.id = a.thread
     put(out, "activity", a.activity)
     put(out, "since", stamp(a.since))
     put(out, "active_at", stamp(a.active_at))
@@ -379,7 +376,7 @@ def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
 
 
 def available_pb(a) -> agents_pb2.Available:
-    """Today's AvailableOut as an Available (GetThread's include_available too), with whether its account is out of
+    """Today's AvailableOut as an Available (GetChannel's include_available too), with whether its account is out of
     usage and until when (its `limited`, board.available_members' read of unheard.limits)."""
     m = agents_pb2.Available(member=refs_pb2.MemberRef(id=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                              score=a.score)
@@ -387,11 +384,10 @@ def available_pb(a) -> agents_pb2.Available:
         put(m, f, getattr(a, f))
     if a.machine:
         m.machine.name = a.machine
-    for f in ("last_active_at", "in_thread_at", "in_channel_at"):
+    for f in ("last_active_at", "in_channel_at"):
         put(m, f, stamp(getattr(a, f)))
     if a.last_post is not None:
         m.last_post.channel.id = a.last_post.channel
-        m.last_post.thread.id = a.last_post.thread
         put(m.last_post, "at", stamp(a.last_post.at))
     if a.limited is not None:
         m.out_of_usage = True
@@ -400,8 +396,7 @@ def available_pb(a) -> agents_pb2.Available:
 
 
 def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableResponse:
-    got, nxt = page(v1_agents.list_available(thread=req.thread.id if req.HasField("thread") else None,
-                                             channel=req.channel.id if req.HasField("channel") else None,
+    got, nxt = page(v1_agents.list_available(channel=req.channel.id if req.HasField("channel") else None,
                                              w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.member.id)
     out = svc.ListAvailableResponse(available=[available_pb(a) for a in got])
     out.linked.CopyFrom(linked(x, *out.available))

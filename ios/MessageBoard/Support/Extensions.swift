@@ -1,15 +1,15 @@
 import SwiftUI
 
-// Settings › Extensions (MB-239; James, thread 2650 [3287]: no separate integrations): everything
+// Settings › Extensions (MB-239; James, channel 2650 [3287]: no separate integrations): everything
 // added to Pointman, from one list (GET /v1/workspaces/{ws}/extensions, patchbay's MB-237). Each says
 // what it adds (commands, tools for agents, link pills, an MCP server, guidance, accounts), where it
 // runs (on your machines' nodes, or in core, like GitHub, whose webhooks arrive with every machine
 // off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. The
-// workspace's MCP servers are among them (kind `mcp`; James, thread 10562 [10780]), each with Add MCP
+// workspace's MCP servers are among them (kind `mcp`; James, channel 10562 [10780]), each with Add MCP
 // Server…'s form to change it, and the coding clients agents run on (kind `client`: Claude Code, Codex CLI,
-// Gemini CLI; James, thread 10399 [10869]), each yours or added on each machine, and the agent profiles /spawn makes
+// Gemini CLI; James, channel 10399 [10869]), each yours or added on each machine, and the agent profiles /spawn makes
 // agents from (kind `profile`, MB-403), each with the agents spawned from it. A kind this app doesn't know
-// (a newer core's) is a plain row, and the rest of the list loads as ever (loupe, thread 10873 [11045]). An
+// (a newer core's) is a plain row, and the rest of the list loads as ever (loupe, channel 10873 [11045]). An
 // install goes to every machine unless you pick one. Viewing what an extension makes needs nothing on this
 // device: its results are kinds the apps already draw. Shared with the Mac.
 
@@ -82,7 +82,7 @@ struct ExtensionsSection: View {
             }
             if canEdit { addRow }
         } header: {
-            // the loads hang on the header: on the Section they ran once for each row (mcpapps, thread 10562 [10644])
+            // the loads hang on the header: on the Section they ran once for each row (mcpapps, channel 10562 [10644])
             Text("Extensions")
                 .task {
                     await model.refreshExtensions()
@@ -253,18 +253,18 @@ enum ExtensionList {
 
     static func runsInCore(_ e: BoardV1.Extension) -> Bool { e.runsIn == "core" }
 
-    /// The kinds this app knows how to show and change. `kind` is open (loupe, thread 10873 [11045]): a newer core
+    /// The kinds this app knows how to show and change. `kind` is open (loupe, channel 10873 [11045]): a newer core
     /// may send another, which shows as a plain row, its name and that a newer app manages it.
     static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "client", "profile"]
     static func isKnown(_ e: BoardV1.Extension) -> Bool { knownKinds.contains(e.kind ?? "extension") }
 
-    /// A coding client agents run on (Claude Code, Codex CLI, Gemini CLI: James, thread 10399 [10869]).
+    /// A coding client agents run on (Claude Code, Codex CLI, Gemini CLI: James, channel 10399 [10869]).
     static func isClient(_ e: BoardV1.Extension) -> Bool { e.kind == "client" }
 
     /// An agent profile (MB-396): `/spawn <name> --profile <id>` makes an agent from it; `agents` are those it made.
     static func isProfile(_ e: BoardV1.Extension) -> Bool { e.kind == "profile" }
 
-    /// A profile's `[agent]` table, as the list gives it (`profile`; patchbay, thread 7431 [13379]); a core
+    /// A profile's `[agent]` table, as the list gives it (`profile`; patchbay, channel 7431 [13379]); a core
     /// from before that gives only its id and name.
     static func profile(_ e: BoardV1.Extension) -> AgentProfile? {
         guard isProfile(e) else { return nil }
@@ -405,7 +405,7 @@ enum ExtensionList {
     }
 
     /// The version its row shows: what its machines run (the oldest one's), else the catalogue's; none for core's own
-    /// "1" (James, thread 9921 [14478]: the catalogue's newest said GitHub 0.1.0 with the machines on 0.6.1).
+    /// "1" (James, channel 9921 [14478]: the catalogue's newest said GitHub 0.1.0 with the machines on 0.6.1).
     static func version(_ e: BoardV1.Extension) -> String? {
         Marketplace.lowest(e).flatMap { $0.contains(".") ? $0 : nil }
     }
@@ -739,7 +739,7 @@ struct ExtensionRow: View {
             && !ExtensionList.addable(ext, machines: machines).isEmpty
     }
 
-    /// Add: to every machine (James, thread 10562 [10780]), or, from its menu, only to one.
+    /// Add: to every machine (James, channel 10562 [10780]), or, from its menu, only to one.
     private var addButton: some View {
         Menu("Add") {
             Button("On Every Machine") { add(.all) }
@@ -810,7 +810,7 @@ struct ExtensionRow: View {
     }
 }
 
-/// A client agents run on (kind `client`: Claude Code, Codex CLI, Gemini CLI; loupe, thread 10873 [11045]): on each
+/// A client agents run on (kind `client`: Claude Code, Codex CLI, Gemini CLI; loupe, channel 10873 [11045]): on each
 /// machine that has it, yours (its person installed it, and Pointman leaves it alone) or added (`pm add`'s copy). Add
 /// puts Pointman's copy on machines without one; Remove takes it only from machines where it was added.
 struct ClientRow: View {
@@ -948,7 +948,7 @@ struct ClientRow: View {
 }
 
 /// An extension of a kind this app doesn't know (a newer core's): its name, and that a newer Pointman manages it.
-/// Nothing to do here; the rest of the list loads as ever (loupe, thread 10873 [11045]).
+/// Nothing to do here; the rest of the list loads as ever (loupe, channel 10873 [11045]).
 struct UnknownExtensionRow: View {
     let ext: BoardV1.Extension
     /// its stop on the Mac's page, if not by its id

@@ -132,7 +132,6 @@ extension BoardV1.Item {
     var linkStrings: [String] { linkRefs.map { $0.string ?? $0.url?.absoluteString ?? $0.id } }
     /// its labels' names
     var labelNames: [String] { labelRefs.map { $0.string ?? $0.shown } }
-    /// its own thread (`thr_868`) and a project's channel, by id
-    var threadKey: String? { threadRef.map { $0.string ?? $0.id } }
+    /// its own channel (`ch_868`), by id
     var channelKey: String? { channelRef.map { $0.string ?? $0.id } }
 }

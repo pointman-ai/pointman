@@ -2,7 +2,7 @@ import Photos
 import SwiftUI
 import UIKit
 
-// Saving a file to the phone (MB-915; James, thread 4159 [51831]: "it is crazy that i cant download this on ios").
+// Saving a file to the phone (MB-915; James, channel 4159 [51831]: "it is crazy that i cant download this on ios").
 // A card's Save button, a file page's and the full-screen picture's download the version's original (its `file`
 // rendition) into a folder of its own, with progress and Cancel, then hand it to Photos (add-only access, asked
 // once), to Files (the system's export picker, as a copy) or to the share sheet, as the file itself and never

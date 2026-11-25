@@ -71,20 +71,20 @@ class AttachRunLogResponse(_message.Message):
     def __init__(self, log: _Optional[_Union[_traces_pb2.RunLog, _Mapping]] = ...) -> None: ...
 
 class GetTraceRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "run", "since", "until", "compact")
+    __slots__ = ("workspace", "channel", "run", "since", "until", "compact")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     SINCE_FIELD_NUMBER: _ClassVar[int]
     UNTIL_FIELD_NUMBER: _ClassVar[int]
     COMPACT_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
-    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     run: _refs_pb2.RunRef
     since: _timestamp_pb2.Timestamp
     until: _timestamp_pb2.Timestamp
     compact: bool
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., compact: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., compact: _Optional[bool] = ...) -> None: ...
 
 class GetTraceResponse(_message.Message):
     __slots__ = ("trace",)
@@ -125,24 +125,24 @@ class SearchTracesRequest(_message.Message):
 class SearchTracesResponse(_message.Message):
     __slots__ = ("hits", "page")
     class Hit(_message.Message):
-        __slots__ = ("run", "seq", "agent", "thread", "at", "kind", "tool", "snippet")
+        __slots__ = ("run", "seq", "agent", "at", "kind", "tool", "snippet", "channel")
         RUN_FIELD_NUMBER: _ClassVar[int]
         SEQ_FIELD_NUMBER: _ClassVar[int]
         AGENT_FIELD_NUMBER: _ClassVar[int]
-        THREAD_FIELD_NUMBER: _ClassVar[int]
         AT_FIELD_NUMBER: _ClassVar[int]
         KIND_FIELD_NUMBER: _ClassVar[int]
         TOOL_FIELD_NUMBER: _ClassVar[int]
         SNIPPET_FIELD_NUMBER: _ClassVar[int]
+        CHANNEL_FIELD_NUMBER: _ClassVar[int]
         run: _refs_pb2.RunRef
         seq: int
         agent: _refs_pb2.MemberRef
-        thread: _refs_pb2.ThreadRef
         at: _timestamp_pb2.Timestamp
         kind: _traces_pb2.RunEvent.Kind
         tool: str
         snippet: str
-        def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[_traces_pb2.RunEvent.Kind, str]] = ..., tool: _Optional[str] = ..., snippet: _Optional[str] = ...) -> None: ...
+        channel: _refs_pb2.ChannelRef
+        def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[_traces_pb2.RunEvent.Kind, str]] = ..., tool: _Optional[str] = ..., snippet: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
     HITS_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     hits: _containers.RepeatedCompositeFieldContainer[SearchTracesResponse.Hit]

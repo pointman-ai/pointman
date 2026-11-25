@@ -1,5 +1,5 @@
 // Traces' calls (MB-669; James, thread 23172 [23222], [23223]): every agent run's events, kept in core from the
-// node that ran it, read as a run's list, a thread's waterfall or the traces list, searched, and followed live
+// node that ran it, read as a run's list, a channel's waterfall or the traces list, searched, and followed live
 // (Event.run_events). Trace was an extension that read one machine's run logs; core now has every machine's.
 //
 //   ListRunEvents    GET   /v1/workspaces/{workspace}/runs/{run}/events
@@ -21,7 +21,7 @@ import "pointman/v1/traces.proto";
 
 service TraceService {
   // A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost.
-  // Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and
+  // Whoever can see the run's channel; the words only for the person whose agent it is and the workspace's owners and
   // admins (RunEvent.withheld for everyone else).
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -37,15 +37,15 @@ service TraceService {
   rpc AttachRunLog(AttachRunLogRequest) returns (AttachRunLogResponse) {
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls,
+  // A channel's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls,
   // from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an
   // app names it in its stream's `traces_held`.
   rpc GetTrace(GetTraceRequest) returns (GetTraceResponse);
-  // The traces list: a row per thread agents worked in, running ones first, then the last days'.
+  // The traces list: a row per channel agents worked in, running ones first, then the last days'.
   rpc ListTraces(ListTracesRequest) returns (ListTracesResponse);
   // Run events whose words match, best first: words and meaning, over the runs whose words you may read (your
   // agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent,
-  // in:#channel, before:, after:), and is:<kind> (is:tool_result).
+  // before:, after:), and is:<kind> (is:tool_result).
   rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 
@@ -93,14 +93,16 @@ message AttachRunLogResponse {
 
 message GetTraceRequest {
   WorkspaceRef workspace = 1;
+  reserved 2;
+  reserved "thread";
   oneof of {
     option (buf.validate.oneof).required = true;
-    // A thread's agent work: each run woken in it, and the helpers they spawned.
-    ThreadRef thread = 2;
+    // A channel's agent work: each run woken in it, and the helpers they spawned.
+    ChannelRef channel = 7;
     // One run.
     RunRef run = 3;
   }
-  // A thread's: only work from then on, and until then. Unset: its last day of agent work.
+  // A channel's: only work from then on, and until then. Unset: its last day of agent work.
   optional google.protobuf.Timestamp since = 4;
   optional google.protobuf.Timestamp until = 5;
   // The Live pane's short form: no stat tiles, folded to agents.
@@ -114,7 +116,7 @@ message ListTracesRequest {
   WorkspaceRef workspace = 1;
   // How far back: 7 days unless you say.
   optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 366}];
-  // Only threads this agent worked in.
+  // Only channels this agent worked in.
   optional MemberRef agent = 3;
   PageRequest page = 4;
 }
@@ -137,13 +139,15 @@ message SearchTracesResponse {
   message Hit {
     RunRef run = 1;
     int64 seq = 2;
-    // Its run's agent, thread and when.
+    // Its run's agent, channel and when.
     MemberRef agent = 3;
-    optional ThreadRef thread = 4;
+    reserved 4;
+    reserved "thread";
     google.protobuf.Timestamp at = 5;
     RunEvent.Kind kind = 6;
     optional string tool = 7;
     // The matching words, with a little either side.
     string snippet = 8 [(buf.validate.field).string.max_len = 600];
+    optional ChannelRef channel = 9;
   }
 }

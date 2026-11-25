@@ -4,7 +4,7 @@ import XCTest
 /// Code blocks in colour (Support/Syntax.swift, shared with the Mac).
 final class SyntaxTests: XCTestCase {
     /// Numerals that aren't hex digits ("²", "½", "①", Arabic and CJK ones) went round for ever in the number
-    /// scan, freezing a thread with such a code block on open (iobugs, thread 7376). Each language's tokens
+    /// scan, freezing a channel with such a code block on open (iobugs, channel 7376). Each language's tokens
     /// finish and are the code exactly.
     func testNumeralsThatArentDigitsFinish() {
         let code = """

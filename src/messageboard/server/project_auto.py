@@ -17,7 +17,7 @@ With a project's `auto` on:
   from core's clock every 30 s, tells agents when a cooldown ends or a start arrives.
 - **Archived** (MB-537): a project archived is out of auto mode. READY skips its tasks, so nothing in it is
   announced and its items wake nobody, until it's restored.
-- **The alert** is @board's post in the item's own thread (projects.thread_for; when it has none yet, the alert
+- **The alert** is @board's post in the item's own channel (projects.channel_for; when it has none yet, the alert
   starts it, so the body's @mentions wake nobody), @mentioning them, which wakes them. The loop guard doesn't
   count it (waking.tick, meta `ready`): a chain of tasks isn't agents waking each other, and each item is
   announced once.
@@ -183,7 +183,7 @@ def today() -> str:
 
 
 def alert(conn, item_id: int, members: list[int]) -> int | None:
-    """@board's post in the item's own thread telling its agents it's ready, and what to do with it. The post, or
+    """@board's post in the item's own channel telling its agents it's ready, and what to do with it. The post, or
     None when @board's handle is someone else's."""
     from .thread_status import board_member
 
@@ -208,12 +208,11 @@ def alert(conn, item_id: int, members: list[int]) -> int | None:
     text = (f"{handles} **{ref}** is ready{why}. Move it to {first.get('active', 'In progress')}, "
             f"pass task=\"{ref}\" on your posts about it, and move it to {finish}.")
     meta = {"ready": {"item": f"item_{x['id']}", "for": members}}
-    had = x["thread_id"]
-    thread = pj.thread_for(conn, x, me, first=text, meta=meta)     # (new: the alert is its first post)
-    if thread != had:
-        return thread
-    return board.post(conn, board.message(conn, thread)["channel_id"], me, text, thread_id=thread, item_id=x["id"],
-                      meta=meta)
+    had = x["channel_id"]
+    cid = pj.channel_for(conn, x, me, first=text, meta=meta)     # (new: the alert is its first post)
+    if cid != had:
+        return board.channel(conn, cid)["last_post_id"]
+    return board.post(conn, cid, me, text, item_id=x["id"], meta=meta)
 
 
 def closed_words(needs) -> str:

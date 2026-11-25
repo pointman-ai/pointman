@@ -309,17 +309,17 @@ message SocketHookReport {
   optional uint32 pid = 14;
 }
 
-// session.thread (EXT-131): the board's channel put a post into an agent's session, so the post's thread is the
+// session.channel (EXT-131): the board's channel put a post into an agent's session, so the post's channel is the
 // agent's latest from now on and what it publishes next belongs there (extensions' `agents.sessions`), as when an
 // `agent.prompt` names it. A resident session that has the channel gets its posts this way, never as a prompt.
-message SocketSessionThreadRequest {
+message SocketSessionChannelRequest {
   pointman.v1.MemberRef agent = 1;
-  pointman.v1.ThreadRef thread = 2;
+  pointman.v1.ChannelRef channel = 2;
 }
 
-message SocketSessionThreadAnswer {
+message SocketSessionChannelAnswer {
   bool ok = 1;
-  // Whether its thread moved: false when it was there already, or when this node didn't start the agent.
+  // Whether its channel moved: false when it was there already, or when this node didn't start the agent.
   bool moved = 2;
 }
 

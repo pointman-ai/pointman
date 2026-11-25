@@ -204,30 +204,30 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
 
 
 def test_an_agent_asks_for_an_mcp_server_through_the_typed_route(env):  # noqa: F811
-    c, james, mac, scene, conn, root = setup(env)
+    c, james, mac, scene, conn, ch = setup(env)
     linear(c, james)
-    url, thread = f"{NEXT}/mcp-servers:ask", {"id": f"thr_{root}"}
-    r = c.post(url, headers=scene, json={"server": "linear", "why": "to file the bugs", "thread": thread})
+    url, where = f"{NEXT}/mcp-servers:ask", {"id": f"ch_{ch}"}
+    r = c.post(url, headers=scene, json={"server": "linear", "why": "to file the bugs", "channel": where})
     assert r.status_code == 200, r.text
     assert r.json() == {"post": r.json()["post"], "server": "linear"}
-    ask = ok(c.get(f"{NEXT}/posts", params={"thread": f"thr_{root}"}, headers=james))["posts"][-1]
+    ask = ok(c.get(f"{NEXT}/posts", params={"channel": f"ch_{ch}"}, headers=james))["posts"][-1]
     [card] = [b["ask"] for b in ask["blocks"] if "ask" in b]
     assert ask["id"] == r.json()["post"]["id"] and card["choice"]["options"] == ["Allow linear", "Not now"]
     assert "@james" in text_of(ask) and "to file the bugs" in text_of(ask)
     # a claude.ai connector by its name, as its machine lists it
     c.post("/v1/node/health", json={"machine": "studio", "parts": [
         {"id": "mcp/claude.ai Google Drive", "kind": "mcp", "state": "ok"}]}, headers=mac)
-    r = c.post(url, headers=scene, json={"server": "Google Drive", "why": "the contract templates", "thread": thread})
+    r = c.post(url, headers=scene, json={"server": "Google Drive", "why": "the contract templates", "channel": where})
     assert r.status_code == 200 and r.json()["server"] == "claude.ai Google Drive", r.text
     # only the workspace's servers, never the board; an agent's, not a person's
     for server, why in (("sentry", "has no MCP server called sentry"), ("pointman", "server:")):
-        r = c.post(url, headers=scene, json={"server": server, "why": "x", "thread": thread})
+        r = c.post(url, headers=scene, json={"server": server, "why": "x", "channel": where})
         assert r.status_code == 400 and why in r.json()["error"]["message"], (server, r.text)
     r = c.post(url, headers=app_token(env["data"], "james", "iphone"), json={"server": "linear", "why": "x",
-                                                                            "thread": thread})
+                                                                            "channel": where})
     assert r.status_code == 403
-    for body, field in (({"why": "x", "thread": thread}, "server"), ({"server": "linear", "thread": thread}, "why"),
-                        ({"server": "linear", "why": "x"}, "thread")):
+    for body, field in (({"why": "x", "channel": where}, "server"), ({"server": "linear", "channel": where}, "why"),
+                        ({"server": "linear", "why": "x"}, "channel")):
         r = c.post(url, headers=scene, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (body, r.text)
 

@@ -1,5 +1,5 @@
 """EXT-151 (James, thread 49759 [54148]): an extension whose manifest says `[permissions] read = true` reads the board's
-posts through its node, as its robot member sees them: posts that link a page, a search, and a thread's posts. Never a
+posts through its node, as its robot member sees them: posts that link a page, a search, and a channel's posts or a thread's. Never a
 DM it isn't in; never for a node that doesn't run it, nor for a version without `read`; never anyone but a node."""
 
 import pytest
@@ -10,7 +10,7 @@ from tests.conftest import put_in_catalogue
 from tests.test_needs import bind
 from tests.test_server import make_token
 from tests.test_stream import connect, replies
-from tests.test_typed_conversations import NEXT, new_post, new_thread, ok
+from tests.test_typed_conversations import NEXT, first_post, new_channel, new_post, ok
 
 EXT = "pager"
 PAGE = "https://spacesheep.dev/space/971ae1ce"
@@ -51,19 +51,18 @@ def number(ref: str) -> int:
 
 
 def board(env) -> dict:
-    """A thread in #general with posts that link the page (as a chip, in words with a ?query, with a trailing / in a
-    side thread) and one that only nearly does, and a DM between scene and james that links it too."""
+    """A channel with posts that link the page (as a chip, in words with a ?query, with a trailing / in a thread) and
+    one that only nearly does, and a DM between scene and james that links it too."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    tid = new_thread(c, james, "Pages", "The loft page")["id"]
-    chip = new_post(c, james, tid, "A comment on your page", links=[f"{PAGE}?comment=49a23c7f"])
-    words = new_post(c, scene, tid, f"Made it bigger: {PAGE}?v=2#top.")
-    near = new_post(c, scene, tid, f"Another page: {PAGE}2 and {PAGE}/x")
-    side = new_post(c, james, tid, "The diagram, again", side_of={"id": chip["id"]}, links=[f"{PAGE}/"])
-    profile = new_post(c, james, tid, f"And the profile <{PROFILE}>")
+    ch = new_channel(c, james, "Pages", "The loft page")["id"]
+    chip = new_post(c, james, ch, "A comment on your page", links=[f"{PAGE}?comment=49a23c7f"])
+    words = new_post(c, scene, ch, f"Made it bigger: {PAGE}?v=2#top.")
+    near = new_post(c, scene, ch, f"Another page: {PAGE}2 and {PAGE}/x")
+    reply = new_post(c, james, chip["id"], "The diagram, again", links=[f"{PAGE}/"])
+    profile = new_post(c, james, ch, f"And the profile <{PROFILE}>")
     dm = ok(c.post(f"{NEXT}/dms:open", headers=scene, json={"members": [{"name": "james"}]}))["channel"]
-    secret = new_thread(c, scene, "Just us", f"The diagram, privately: {PAGE}", channel=dm["id"])["id"]
-    return {"tid": tid, "chip": chip, "words": words, "near": near, "side": side, "profile": profile,
-            "secret": secret}
+    new_post(c, scene, dm["id"], f"The diagram, privately: {PAGE}")
+    return {"ch": ch, "chip": chip, "words": words, "near": near, "reply": reply, "profile": profile, "dm": dm["id"]}
 
 
 def test_posts_that_link_a_page_oldest_first_matched_bare_and_never_in_a_dm(env):
@@ -71,12 +70,12 @@ def test_posts_that_link_a_page_oldest_first_matched_bare_and_never_in_a_dm(env)
     running(env, "0.2.0")
     b = board(env)
     got = ok(read(env, "posts", link=PAGE))["posts"]
-    assert [p["id"] for p in got] == [b["chip"]["id"], b["words"]["id"], b["side"]["id"]], got
+    assert [p["id"] for p in got] == [b["chip"]["id"], b["words"]["id"], b["reply"]["id"]], got
     first = got[0]
-    assert first == {"id": b["chip"]["id"], "thread_id": number(b["tid"]), "side_of": None,
+    assert first == {"id": b["chip"]["id"], "channel_id": number(b["ch"]), "in_thread": None,
                      "author": {"id": b["chip"]["author"]["id"], "handle": "james"}, "created_at": first["created_at"],
                      "text": "A comment on your page", "links": [f"{PAGE}?comment=49a23c7f"]}
-    assert first["created_at"].endswith("Z") and got[2]["side_of"] == b["chip"]["id"]
+    assert first["created_at"].endswith("Z") and got[2]["in_thread"] == b["chip"]["id"]
     # any of several (its trailing / and #fragment dropped too), at most `limit`
     two = ok(read(env, "posts", link=[f"{PROFILE}/#x", PAGE], limit=2))["posts"]
     assert [p["id"] for p in two] == [b["chip"]["id"], b["words"]["id"]]
@@ -94,37 +93,38 @@ def test_a_search_as_search_posts_has_it_finds_only_what_the_robot_sees(env):
     running(env, "0.2.0")
     b = board(env)
     found = [p["id"] for p in ok(read(env, "posts/search", q="diagram"))["posts"]]
-    assert found == [b["side"]["id"]], found                                        # not the DM's root
+    assert found == [b["reply"]["id"]], found                                        # not the DM's
     assert [p["id"] for p in ok(read(env, "posts/search", q="from:@scene bigger"))["posts"]] == [b["words"]["id"]]
     assert read(env, "posts/search", q="diagram before:yesterday").status_code == 400
     assert read(env, "posts/search", q="").status_code == 422
     assert read(env, "posts/search", q="diagram", limit=51).status_code == 422
 
 
-def test_a_threads_posts_its_side_threads_and_pages_and_a_dm_is_no_thread(env):
+def test_a_channels_posts_its_threads_and_pages_and_a_dm_it_isnt_in_is_no_channel(env):
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": manifest("0.2.0", read=True)})
     running(env, "0.2.0")
     b = board(env)
-    root = f"post_{number(b['tid'])}"
+    first = first_post(env["client"], env["james"], b["ch"])
     main = [b["chip"]["id"], b["words"]["id"], b["near"]["id"], b["profile"]["id"]]
-    got = ok(read(env, f"threads/{number(b['tid'])}/posts"))
-    assert [p["id"] for p in got["posts"]] == [root, *main] and got["next"] is None
-    assert got["posts"][0]["text"] == "The loft page" and got["posts"][0]["thread_id"] == number(b["tid"])
-    newest = ok(read(env, f"threads/{b['tid']}/posts", order="newest", limit=2))       # thr_N works too
+    got = ok(read(env, f"channels/{number(b['ch'])}/posts"))
+    assert [p["id"] for p in got["posts"]] == [first, *main] and got["next"] is None
+    assert got["posts"][0]["text"] == "The loft page" and got["posts"][0]["channel_id"] == number(b["ch"])
+    newest = ok(read(env, f"channels/{b['ch']}/posts", order="newest", limit=2))       # ch_N works too
     assert [p["id"] for p in newest["posts"]] == [b["profile"]["id"], b["near"]["id"]]
     assert newest["next"] == b["near"]["id"]
-    older = ok(read(env, f"threads/{b['tid']}/posts", order="newest", after=newest["next"], limit=2))
+    older = ok(read(env, f"channels/{b['ch']}/posts", order="newest", after=newest["next"], limit=2))
     assert [p["id"] for p in older["posts"]] == [b["words"]["id"], b["chip"]["id"]] and older["next"]
-    after = ok(read(env, f"threads/{b['tid']}/posts", after=b["words"]["id"]))
+    after = ok(read(env, f"channels/{b['ch']}/posts", after=b["words"]["id"]))
     assert [p["id"] for p in after["posts"]] == [b["near"]["id"], b["profile"]["id"]]
-    side = ok(read(env, f"threads/{b['tid']}/posts", side_of=b["chip"]["id"]))["posts"]
-    assert [p["id"] for p in side] == [b["chip"]["id"], b["side"]["id"]] and side[1]["links"] == [f"{PAGE}/"]
-    assert read(env, f"threads/{b['tid']}/posts", side_of=b["side"]["id"]).status_code == 422
-    assert read(env, f"threads/{b['tid']}/posts", limit=201).status_code == 422
-    # the DM the robot isn't in reads as no thread at all, as one that isn't there
-    for missing in (b["secret"], str(number(b["secret"])), "999999", "post_1", "x"):
-        r = read(env, f"threads/{missing}/posts")
-        assert r.status_code == 404 and r.json()["error"]["message"] == "no such thread", (missing, r.text)
+    for post in (b["chip"]["id"], b["reply"]["id"]):                 # a reply's own id means the thread it's in
+        got = ok(read(env, f"channels/{b['ch']}/posts", in_thread=post))["posts"]
+        assert [p["id"] for p in got] == [b["chip"]["id"], b["reply"]["id"]] and got[1]["links"] == [f"{PAGE}/"]
+    assert read(env, f"channels/{b['ch']}/posts", in_thread="post_999999").status_code == 422
+    assert read(env, f"channels/{b['ch']}/posts", limit=201).status_code == 422
+    # the DM the robot isn't in reads as no channel at all, as one that isn't there
+    for missing in (b["dm"], str(number(b["dm"])), "999999", "post_1", "x"):
+        r = read(env, f"channels/{missing}/posts")
+        assert r.status_code == 404 and r.json()["error"]["message"] == "no such channel", (missing, r.text)
 
 
 def test_only_a_node_running_a_version_that_may_read(env):
@@ -136,7 +136,7 @@ def test_only_a_node_running_a_version_that_may_read(env):
     def refused(r, says: str) -> None:
         assert r.status_code == 403 and says in r.json()["error"]["message"], r.text
 
-    paths = (("posts", {"link": PAGE}), ("posts/search", {"q": "diagram"}), (f"threads/{b['tid']}/posts", {}))
+    paths = (("posts", {"link": PAGE}), ("posts/search", {"q": "diagram"}), (f"channels/{b['ch']}/posts", {}))
     for path, query in paths:
         refused(read(env, path, **query), f"isn't running {EXT}")                  # the node doesn't run it yet
     running(env, "0.1.0")                                                            # a version without read
@@ -167,6 +167,6 @@ def test_a_list_of_links_reaches_the_route_whole_through_the_nodes_stream(env):
                       "query": {"link": [PROFILE], "limit": 1, "extension": EXT}})
         got = replies(ws, 2)
     assert got[1]["status"] == 200, got[1]
-    assert [p["id"] for p in got[1]["body"]["posts"]] == [b["chip"]["id"], b["words"]["id"], b["side"]["id"],
+    assert [p["id"] for p in got[1]["body"]["posts"]] == [b["chip"]["id"], b["words"]["id"], b["reply"]["id"],
                                                           b["profile"]["id"]]
     assert [p["id"] for p in got[2]["body"]["posts"]] == [b["profile"]["id"]]

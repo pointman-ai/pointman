@@ -370,7 +370,7 @@ def test_a_key_sent_with_another_token_needs_approving_again(env, builtins):  # 
         return r.json()["status"]
 
     def asked():
-        return conn.execute("SELECT count(*) FROM messages WHERE title = 'studio: approve its key?'").fetchone()[0]
+        return conn.execute("SELECT count(*) FROM messages WHERE body LIKE '🔑 **studio**%'").fetchone()[0]
 
     assert send(mac, key) == "pending"
     with db.transaction(conn):

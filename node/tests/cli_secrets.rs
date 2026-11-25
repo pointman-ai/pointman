@@ -281,11 +281,11 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     std::fs::remove_dir_all(keys_dir).unwrap();
 }
 
-/// `--thread`: once sealed, `/secrets add NAME pointman://secret/NAME` is said in the thread, the apps' hidden secret
+/// `--channel`: once sealed, `/secrets add NAME pointman://secret/NAME` is said in the channel, the apps' hidden secret
 /// (thread 7431 [13774]); what core turns down then is said, the secret stored all the same.
 #[test]
-fn add_says_it_in_a_thread_by_its_pointer() {
-    let keys_dir = std::env::temp_dir().join(format!("pointman-p4-thread-{}", std::process::id()));
+fn add_says_it_in_a_channel_by_its_pointer() {
+    let keys_dir = std::env::temp_dir().join(format!("pointman-p4-channel-{}", std::process::id()));
     std::fs::create_dir_all(&keys_dir).unwrap();
     let key = pointman_vault::MachineKey::load(&keys_dir.join("studio.key")).unwrap();
     let new_k = || made("sec_5", "K", 1, &[("studio", key.public_key())]);
@@ -297,10 +297,10 @@ fn add_says_it_in_a_thread_by_its_pointer() {
         me(),
         new_k(),
         sealed("K", 1),
-        (400, json!({"error": {"code": "invalid_request", "message": "no thread 9"}})),
+        (400, json!({"error": {"code": "invalid_request", "message": "no channel 9"}})),
     ]);
     let (dir, _node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "812"], "");
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--channel", "ch_812"], "");
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
@@ -309,19 +309,19 @@ fn add_says_it_in_a_thread_by_its_pointer() {
     assert_eq!(
         core.got()[3].body,
         json!({"workspace": {"id": "ws_1"}, "command": "secrets", "args": "add K pointman://secret/K",
-               "thread": {"id": "thr_812"}})
+               "channel": {"id": "ch_812"}})
     );
-    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "9"], "");
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--channel", "9"], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(
         text(&out.stderr)
-            .contains("it's stored, but `/secrets add K pointman://secret/K` wasn't taken: server: no thread 9"),
+            .contains("it's stored, but `/secrets add K pointman://secret/K` wasn't taken: server: no channel 9"),
         "{}",
         text(&out.stderr)
     );
-    // a thread that isn't a number is said before anything's asked or stored
-    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "general"], "");
-    assert!(text(&out.stderr).contains("--thread: a thread's number"), "{}", text(&out.stderr));
+    // a channel that isn't its id is said before anything's asked or stored
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--channel", "general"], "");
+    assert!(text(&out.stderr).contains("--channel: a channel's id"), "{}", text(&out.stderr));
     assert_eq!(core.got().len(), 8);
     for g in core.got() {
         assert!(!g.raw.contains(VALUE), "the value went to core: {} {}", g.method, g.path);

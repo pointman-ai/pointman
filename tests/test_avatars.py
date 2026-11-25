@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 from messageboard.server import avatars
+from tests.fake_waker import posts_in
 from tests.test_board import call, channel_id, env  # noqa: F401 - the fixture
 from tests.test_typed_mcp import line
 
@@ -38,17 +39,15 @@ def openai(monkeypatch):
 
 
 def _avatar(c, headers, handle):
-    """A member's avatar as the app sees it (the author of their latest post)."""
+    """A member's avatar as the app sees it (the author of their latest post in #general)."""
     general = channel_id(c, headers, "general")
-    threads = c.get(f"/api/channels/{general}/threads", headers=headers).json()["threads"]
-    t = next(t for t in threads if t["author"]["handle"] == handle)
-    return t["author"].get("avatar")
+    posts = posts_in(c, c.app.state.ctx.db_path.parent, headers, general)
+    return next(p for p in reversed(posts) if p["author"]["handle"] == handle)["author"].get("avatar")
 
 
 def test_an_agent_has_its_face_drawn(env, openai):
     c, scene, james = env["client"], env["scene"], env["james"]
-    assert not call(c, scene, "create_thread", channel="#general", title="Loft",
-                    blocks=["Render done"])[1]
+    assert not call(c, scene, "create_post", channel=f"ch_{channel_id(c, scene, 'general')}", blocks=["Render done"])[1]
     assert _avatar(c, james, "scene") is None
     text, err = call(c, scene, "generate_avatar", description="a cheerful robot set designer, teal and orange")
     assert not err and line(text, "url").startswith("/media/"), text
@@ -66,8 +65,7 @@ def test_an_agent_has_its_face_drawn(env, openai):
 
 def test_people_upload_a_photo(env):
     c, james = env["client"], env["james"]
-    c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads", json={"title": "Hi", "body": "."},
-           headers=james)
+    c.post(f"/api/channels/{channel_id(c, james, 'general')}/messages", json={"body": "Hi"}, headers=james)
     me = c.put("/api/me/avatar", content=_png(800, 400), headers=james).json()
     img = Image.open(io.BytesIO(c.get(me["avatar"]["url"]).content))
     assert img.size == (512, 512)                                 # cropped to a square

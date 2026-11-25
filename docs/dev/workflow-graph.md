@@ -79,15 +79,17 @@ Every trigger but `trigger.manual` also has `where: any` (literal only): the v1 
 
 | Kind | Data in | Order out | Data out |
 |---|---|---|---|
-| `post` | `channel`, `thread`, `reply_to: post`, `text*` | `done`, `failed` | `post: post` |
-| `wake` | `agent*` (literal), `instructions*`, `thread: post` | `done`, `failed` | `run`, `post` |
-| `panel` | `person*` (literal), `device`, `thread`, `project`, `page`, `extension`, `pane`, `instructions` | `done`, `failed` | none |
+| `post` | `channel` (`ch_N`, or `@handle` for the workflow's DM with them), `thread: post`, `reply_to: post`, `text*` | `done`, `failed` | `post: post` |
+| `wake` | `agent*` (literal), `instructions*`, `thread: post` (else the workflow's DM with the agent) | `done`, `failed` | `run`, `post` |
+| `panel` | `person*` (literal), `device`, `thread` (a post's, opened beside its channel), `project`, `page`, `extension`, `pane`, `instructions` | `done`, `failed` | none |
 | `needs_you` | `person*` (literal), `title*`, `text` | `done`, `failed` | none |
-| `ask` | `person*` (literal), `text*`, `options: list*`, `thread: post`, `minutes: number` | `answered`, `timed_out` (with `minutes`), `failed` | `choice: number`, `answer`, `by: handle`, `post` |
+| `ask` | `person*` (literal), `text*`, `options: list*`, `thread: post` (else the workflow's DM with them), `minutes: number` | `answered`, `timed_out` (with `minutes`), `failed` | `choice: number`, `answer`, `by: handle`, `post` |
 | `wait` | `for*` (`reply` or `time`), `reply_in: post`, `from` (literal or `ask.by`), `minutes: number` | `done`, `timed_out`, `failed` | `post` |
 | `call` | `kind*` (literal), `machine` (literal), `params: record`, `timeout_minutes: number` | `done`, `failed` | `items: list`, `answer: record`, `why`, and each top-level field of its answer by its name |
 | `run` | `machine*`, `shell`, `script*` (verbatim), `secrets: list`, `timeout_minutes: number` (literals), `input: record` | `done`, `failed` | `answer: record`, `text`, `code: number`, `why`, and each top-level field of its answer by its name |
 | `stop` | `as`, `why` | none | none |
+
+A `post` goes in the first of these it's given: as a reply to `reply_to` (where that post is: its thread, or its channel), in `thread`'s post's thread, or in `channel`. A thread is named by its first post (a wire from a step's `post`, or `post_N` written), never by a title: a title is refused when the file is saved. A channel is named by its id (`ch_N`), never by its name, since names repeat.
 
 `wait.reply_in` is core's `in` field renamed: `in` is the order input's name on every node. Core's field list for `needs_you` and `wait` follows the code, not `workflows.md`, which is stale (core to fix).
 
@@ -237,8 +239,7 @@ kind = "trigger.canary"
 id = "say"
 kind = "post"
 [node.with]
-channel = "#security"
-thread = "Canary"
+channel = "ch_101"          # a channel by its id; "@james" posts in the workflow's DM with them
 text = "Decoy {{ t.memo }} used from {{ t.src_ip }}"
 
 [[node]]

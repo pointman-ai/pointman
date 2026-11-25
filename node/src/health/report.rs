@@ -744,7 +744,7 @@ impl Health {
             if let Some(form) = host.manifest.credentials.iter().find(|c| c.id == own) {
                 // filled in in the apps, where it's sealed for the person's machines
                 return Ok((
-                    format!("Add a {} in the apps: /{id} add in any thread", form.title),
+                    format!("Add a {} in the apps: /{id} add in any channel", form.title),
                     Some(json!({"form": format!("{id}/{own}")})),
                 ));
             }

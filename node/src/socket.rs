@@ -28,8 +28,8 @@ use crate::stream::{clean_kinds, Stream};
 use crate::types::pointman::node::v1::{
     SocketCallAnswer, SocketCallRequest, SocketFailure, SocketHandleRequest, SocketNodeExtensionsAnswer,
     SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionKeysRequest, SocketSessionPromptRequest,
-    SocketSessionReportRequest, SocketSessionScreenRequest, SocketSessionStartRequest, SocketSessionThreadAnswer,
-    SocketSessionThreadRequest, SocketUpdateBody, SocketOfferChange,
+    SocketSessionReportRequest, SocketSessionScreenRequest, SocketSessionStartRequest, SocketSessionChannelAnswer,
+    SocketSessionChannelRequest, SocketUpdateBody, SocketOfferChange,
 };
 
 /// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
@@ -54,12 +54,12 @@ pub struct Ctx {
     pub reports: Option<Arc<crate::reports::Reports>>,
     /// What agents in calls see (VOICE-33): a live session's `look` tool, the node's own beside core's.
     pub sight: Option<Arc<crate::call_sight::Sight>>,
-    /// `session.thread`: an agent's latest thread moves there (the waker's `note_thread`, EXT-131); whether it moved.
-    pub note_thread: Option<NoteThread>,
+    /// `session.channel`: an agent's latest channel moves there (the waker's `note_channel`, EXT-131); whether it moved.
+    pub note_channel: Option<NoteChannel>,
 }
 
-/// Moves an agent's latest thread (by handle) and says whether it moved.
-pub type NoteThread = Arc<dyn Fn(&str, u64) -> bool + Send + Sync>;
+/// Moves an agent's latest channel (by handle) and says whether it moved.
+pub type NoteChannel = Arc<dyn Fn(&str, u64) -> bool + Send + Sync>;
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
 /// and the socket itself 0600, so only this user can open it.
@@ -398,16 +398,16 @@ async fn op_line(op: &str, line: &str, ctx: &Ctx) -> Result<Line, String> {
             let report = req.report.into_option().ok_or("not a report: missing field `report`")?;
             Ok(socketwire::answer(&ctx.status.report(report)?, &[]))
         }
-        // the board's channel put a post into an agent's session: that post's thread is its latest (EXT-131)
-        "session.thread" => {
-            let req = socketwire::read::<SocketSessionThreadRequest>(line).map_err(|e| bad("not an op line", e))?;
-            let thread = req.thread.as_option().and_then(|t| crate::jobs::id_number(&t.id));
-            let thread = thread.and_then(|t| u64::try_from(t).ok()).filter(|t| *t != 0).ok_or("no thread")?;
-            let moved = ctx.note_thread.as_ref().is_some_and(|note| note(&req.agent.name, thread));
+        // the board's channel put a post into an agent's session: that post's channel is its latest (EXT-131)
+        "session.channel" => {
+            let req = socketwire::read::<SocketSessionChannelRequest>(line).map_err(|e| bad("not an op line", e))?;
+            let channel = req.channel.as_option().and_then(|c| crate::jobs::id_number(&c.id));
+            let channel = channel.and_then(|c| u64::try_from(c).ok()).filter(|c| *c != 0).ok_or("no channel")?;
+            let moved = ctx.note_channel.as_ref().is_some_and(|note| note(&req.agent.name, channel));
             if moved {
-                info!("session.thread: @{}'s latest thread is {thread} now (its channel)", req.agent.name);
+                info!("session.channel: @{}'s latest channel is {channel} now (the board's channel)", req.agent.name);
             }
-            Ok(socketwire::answer(&SocketSessionThreadAnswer { ok: true, moved, ..Default::default() }, &[]))
+            Ok(socketwire::answer(&SocketSessionChannelAnswer { ok: true, moved, ..Default::default() }, &[]))
         }
         "session.list" => Ok(socketwire::answer(&ctx.sessions.list_sessions().await?, &[])),
         "session.start" => {
@@ -521,7 +521,7 @@ mod tests {
             status: crate::status::Status::new(None),
             reports: None,
             sight: Some(sight),
-            note_thread: None,
+            note_channel: None,
         };
         let call = |session: &str| {
             let body = serde_json::json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
@@ -557,10 +557,10 @@ mod tests {
         });
         let status = crate::status::Status::new(None);
         let noted: Arc<std::sync::Mutex<Vec<(String, u64)>>> = Arc::default();
-        let note: NoteThread = {
+        let note: NoteChannel = {
             let noted = noted.clone();
-            Arc::new(move |handle: &str, thread: u64| {
-                noted.lock().unwrap().push((handle.to_string(), thread));
+            Arc::new(move |handle: &str, channel: u64| {
+                noted.lock().unwrap().push((handle.to_string(), channel));
                 handle == "scene"
             })
         };
@@ -576,7 +576,7 @@ mod tests {
             status,
             reports: None,
             sight: None,
-            note_thread: Some(note),
+            note_channel: Some(note),
         };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
@@ -636,17 +636,17 @@ mod tests {
         assert_eq!(v, serde_json::json!({"id": 15, "ok": true, "applied": true}));
         let v: Value = serde_json::from_str(&answer(r#"{"id": 16, "op": "session.report"}"#, &ctx).await).unwrap();
         assert!(v["error"].as_str().unwrap().starts_with("not a report"));
-        // the board's channel put a post into a session: the agent's latest thread moves (EXT-131), and an agent the
+        // the board's channel put a post into a session: the agent's latest channel moves (EXT-131), and an agent the
         // node didn't start stays as it is
-        let moved = r#"{"id": 17, "op": "session.thread", "agent": {"name": "scene"}, "thread": {"id": "thr_77"}}"#;
+        let moved = r#"{"id": 17, "op": "session.channel", "agent": {"name": "scene"}, "channel": {"id": "ch_77"}}"#;
         let v: Value = serde_json::from_str(&answer(moved, &ctx).await).unwrap();
         assert_eq!(v, serde_json::json!({"id": 17, "ok": true, "moved": true}));
-        let other = r#"{"id": 18, "op": "session.thread", "agent": {"name": "james"}, "thread": {"id": "thr_78"}}"#;
+        let other = r#"{"id": 18, "op": "session.channel", "agent": {"name": "james"}, "channel": {"id": "ch_78"}}"#;
         let v: Value = serde_json::from_str(&answer(other, &ctx).await).unwrap();
         assert_eq!(v, serde_json::json!({"id": 18, "ok": true, "moved": false}));
-        let none = r#"{"id": 19, "op": "session.thread", "agent": {"name": "scene"}}"#;
+        let none = r#"{"id": 19, "op": "session.channel", "agent": {"name": "scene"}}"#;
         let v: Value = serde_json::from_str(&answer(none, &ctx).await).unwrap();
-        assert_eq!(v["error"], "no thread");
+        assert_eq!(v["error"], "no channel");
         assert_eq!(*noted.lock().unwrap(), vec![("scene".to_string(), 77), ("james".to_string(), 78)]);
     }
 

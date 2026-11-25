@@ -1299,7 +1299,7 @@ mod tests {
             let text = format!("{base}\n[client.run.env]\n{storage}POINTMAN_ZCODE_SESSIONS = \"/wrong\"\n");
             let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
             let line = || {
-                let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":case,"thread":9,
+                let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":case,"channel":9,
                     "folder":"/w","client":"toy","permission_mode":"auto",
                     "session":{"id":core,"how":"resume"},"prompt":"Check this."}))
                 .unwrap();
@@ -1395,7 +1395,7 @@ mod tests {
         let data = state.join("machine-data");
         let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
         for how in ["new", "resume"] {
-            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"tester","thread":9,
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"tester","channel":9,
                 "folder":"/w","client":"toy","model":"zai-coding-plan/glm-5.3",
                 "session":{"id":id,"how":how},"prompt":"Check this."}))
             .unwrap();
@@ -1519,7 +1519,7 @@ settings = { enable_auto_update = false, enable_update_checks = false }
         // core's id for the agent's session, and the one Vibe made for it
         let (core, id) = ("03f34556-0441-5571-bee2-32bf433ad907", "d6b3268a-9bcc-754f-d11e-5cac6d663ca2");
         let line = |how: &str, mode: &str| {
-            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"vibes","thread":9,
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"vibes","channel":9,
                 "folder":"/w","client":"vibe","model":"devstral-2","permission_mode":mode,
                 "session":{"id":core,"how":how},"prompt":"Check this."}))
             .unwrap();
@@ -1628,7 +1628,7 @@ drop = ["type"]
         let home = state.join("homes/antigravity/agy1");
         let (core, own) = ("03f34556-0441-5571-bee2-32bf433ad907", "c3b6a1f0-1111-4222-8333-444455556666");
         let line = |how: &str, mode: &str| {
-            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"agy1","thread":9,
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"agy1","channel":9,
                 "folder":"/w","client":"antigravity","model":"gemini-3.1-pro","permission_mode":mode,
                 "session":{"id":core,"how":how},"prompt":"Check this."}))
             .unwrap();
@@ -1906,7 +1906,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         assert!(c.said_limit("Your TOY QUOTA is spent") && !c.said_limit("boom"));
         let state = std::env::temp_dir().join(format!("mb-clientmanifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
-        let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "toyer", "thread": 9, "folder": "/w",
+        let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "toyer", "channel": 9, "folder": "/w",
             "client": "toy", "model": "big", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
             "prompt": "-Hi.\n\nCheck twice."}))
         .unwrap();

@@ -441,7 +441,7 @@ impl Permissions {
         log(
             &log_file(&self.opts.state_dir),
             json!({"op": KIND, "request": request, "rule": rule, "list": list, "added": added,
-                   "device": by.fingerprint, "handle": field("handle"), "thread": field("thread")}),
+                   "device": by.fingerprint, "handle": field("handle"), "channel": field("channel")}),
         );
         info!(
             "{rule} {} {list} in {FILE}, approved by {} ({})",
@@ -597,7 +597,7 @@ mod tests {
 
     fn job(id: i64, signed: Value, change: impl FnOnce(&mut Value)) -> Command {
         let mut params = json!({"request": "perm_12", "rule": "Edit(//**/DeviceKey.swift)", "list": "permissions.allow",
-                                "file": FILE, "thread": 4841, "handle": "loupe", "signed": signed});
+                                "file": FILE, "channel": 4841, "handle": "loupe", "signed": signed});
         change(&mut params);
         Command {
             id,
@@ -769,7 +769,7 @@ mod tests {
         let add = job_fixture(KIND);
         let p: PermissionAddParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
         let today = jobparams::value(&p);
-        for k in ["request", "rule", "list", "file", "thread", "handle", "signed"] {
+        for k in ["request", "rule", "list", "file", "channel", "handle", "signed"] {
             assert_eq!(today[k], add["params"][k], "{k}");
         }
         let f = fixture("fixtures");

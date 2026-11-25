@@ -21,6 +21,7 @@ them" (wake_prompts.py) and a phrase of the MCP instructions (mcp_tools.py's `IN
 | 8 | **Sentences of 25 words at most** (20 in a step), active, one idea each. | 8 |
 | 9 | **Cut what doesn't serve the reader's task:** history, asides, "interesting" detail. Long output goes in a file or a page, not the post. | 7, 13 |
 | 10 | **Link only what the reader must open now** (the task, the PR), on its key words, never "here". | 14 |
+| 11 | **A code change's most important lines as a diff:** only the lines that carry the change (about 20 at most, saying what's left out), and only when they teach something. Big or frequent diffs force a code review on the reader. |  |
 
 Left out, as a page's alone: a picture within the first 150 words (a post's blocks are its picture), sections of
 one point each, notes beside diagrams, folding with `<details>`, and the 320 px and 44 px checks (the apps lay

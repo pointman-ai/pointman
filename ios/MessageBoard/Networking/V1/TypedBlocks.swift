@@ -123,14 +123,14 @@ enum TypedBlocks {
         }
         return ["title": .string(v.title ?? ""), "state": word(v.state, "STATE_"), "totals": totals(v.totals),
                 "started": v.started.map { JSONValue.string(stamp($0)) }, "compact": v.compact == true ? JSONValue.bool(true) : nil,
-                "thread": v.thread?.number.map { JSONValue.number(Double($0)) }, "machine": MachineNames.shared.key(v.machine).map(JSONValue.string),
+                "channel": v.channel?.number.map { JSONValue.number(Double($0)) }, "machine": MachineNames.shared.key(v.machine).map(JSONValue.string),
                 "spans": .array(spans)]
     }
 
     /// core's `traces_dict`: the runs a machine lists, each a row the navigator draws (EXT-70).
     private static func traces(_ v: Components.Schemas.TracesView) -> [String: JSONValue?] {
         let items: [JSONValue] = (v.items ?? []).map { r in
-            .object(compact(["id": .string(r.id ?? ""), "thread": .number(Double(r.thread?.number ?? 0)), "title": .string(r.title ?? ""),
+            .object(compact(["id": .string(r.id ?? ""), "channel": .number(Double(r.channel?.number ?? 0)), "title": .string(r.title ?? ""),
                              "state": word(r.state, "STATE_"), "start": r.start.map { JSONValue.string(stamp($0)) },
                              "end": r.end.map { JSONValue.string(stamp($0)) },
                              "agents": .array((r.agents ?? []).compactMap { $0.name.map(JSONValue.string) }),

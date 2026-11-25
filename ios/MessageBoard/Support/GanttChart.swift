@@ -1,7 +1,7 @@
 import SwiftUI
 
 // A, a project's Timeline, and B, the Roadmap, as one chart (MB-81; design [2501]; James [2513]), made
-// clean, quiet and fast in MB-533 (James, thread 2141 [15129]):
+// clean, quiet and fast in MB-533 (James, channel 2141 [15129]):
 // - one label per row, in the names column; only when that column is narrow (just the refs) does a bar carry
 //   its title, inside it, and only when the whole title fits;
 // - one bar language (GanttMark, drawn by GanttInk);
@@ -1080,7 +1080,7 @@ struct GanttAxis: View, Animatable {
                                   _ show: @escaping (String, ProjectFilter?) -> Void) -> some View {
         Button { show(key, filter) } label: { Label("Open \(name)", systemImage: "line.3.horizontal.decrease") }
         Button {
-            ThreadMenuItems.copy(Ref.project(key, milestone: filter?.milestone, sprint: filter?.sprint).absoluteString)
+            ChannelMenuItems.copy(Ref.project(key, milestone: filter?.milestone, sprint: filter?.sprint).absoluteString)
         } label: { Label("Copy Link", systemImage: "link") }
     }
 }
@@ -1289,7 +1289,7 @@ struct ProjectLinkItems: View {
 
     var body: some View {
         Button { openURL(url) } label: { Label(title, systemImage: symbol) }
-        Button { ThreadMenuItems.copy(url.absoluteString) } label: { Label("Copy Link", systemImage: "link") }
+        Button { ChannelMenuItems.copy(url.absoluteString) } label: { Label("Copy Link", systemImage: "link") }
     }
 }
 

@@ -73,7 +73,7 @@ class WorkspaceStatus(_message.Message):
     def __init__(self, version: _Optional[str] = ..., api: _Optional[str] = ..., storage: _Optional[_Union[WorkspaceStatus.Storage, str]] = ..., database: _Optional[_Union[WorkspaceStatus.Database, str]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., counts: _Optional[_Union[WorkspaceStatus.Counts, _Mapping]] = ...) -> None: ...
 
 class Profile(_message.Message):
-    __slots__ = ("member", "posts", "threads", "first_post_at", "last_post_at", "channels")
+    __slots__ = ("member", "posts", "first_post_at", "last_post_at", "channels", "channels_made")
     class ChannelPosts(_message.Message):
         __slots__ = ("channel", "posts")
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
@@ -83,17 +83,17 @@ class Profile(_message.Message):
         def __init__(self, channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., posts: _Optional[int] = ...) -> None: ...
     MEMBER_FIELD_NUMBER: _ClassVar[int]
     POSTS_FIELD_NUMBER: _ClassVar[int]
-    THREADS_FIELD_NUMBER: _ClassVar[int]
     FIRST_POST_AT_FIELD_NUMBER: _ClassVar[int]
     LAST_POST_AT_FIELD_NUMBER: _ClassVar[int]
     CHANNELS_FIELD_NUMBER: _ClassVar[int]
+    CHANNELS_MADE_FIELD_NUMBER: _ClassVar[int]
     member: _refs_pb2.MemberRef
     posts: int
-    threads: int
     first_post_at: _timestamp_pb2.Timestamp
     last_post_at: _timestamp_pb2.Timestamp
     channels: _containers.RepeatedCompositeFieldContainer[Profile.ChannelPosts]
-    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., posts: _Optional[int] = ..., threads: _Optional[int] = ..., first_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channels: _Optional[_Iterable[_Union[Profile.ChannelPosts, _Mapping]]] = ...) -> None: ...
+    channels_made: int
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., posts: _Optional[int] = ..., first_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., channels: _Optional[_Iterable[_Union[Profile.ChannelPosts, _Mapping]]] = ..., channels_made: _Optional[int] = ...) -> None: ...
 
 class ApiCall(_message.Message):
     __slots__ = ("day", "method", "route", "caller", "kind", "count", "last_at")

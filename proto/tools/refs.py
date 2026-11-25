@@ -87,9 +87,11 @@ def id_pattern(spec: dict) -> str:
     return f"^{spec['prefix']}_[1-9][0-9]*$"
 
 
-def check(table: dict) -> None:
-    allowed = {"about", "prefix", "id", "id_max_len", "name", "name_max_len", "name_is", "object"}
-    numbers: dict[int, str] = {}
+def check(table: dict, retired: dict) -> None:
+    allowed = {"about", "prefix", "id", "id_max_len", "name", "name_max_len", "name_is", "object", "reserved"}
+    numbers: dict[int, str] = {n: f"retired {kind}" for kind, n in retired.items()}
+    if len(numbers) != len(retired) or URL in numbers:
+        sys.exit("refs.toml retired: give each its own number")
     for kind, spec in table.items():
         if unknown := set(spec) - allowed:
             sys.exit(f"refs.toml [{kind}]: unknown {', '.join(sorted(unknown))}")
@@ -99,6 +101,9 @@ def check(table: dict) -> None:
             sys.exit(f"refs.toml [{kind}]: say what it is (about)")
         if ("name" in spec) != ("name_is" in spec):
             sys.exit(f"refs.toml [{kind}]: a name needs its pattern and what it is (name, name_is)")
+        has = {"id", "name"} if "name" in spec else {"id"}
+        if has & spec.get("reserved", {}).keys():
+            sys.exit(f"refs.toml [{kind}]: a field it has can't be reserved")
         n = spec.get("object")
         if n is None or n in numbers or n == URL or not 1 <= n < 19000:
             sys.exit(f"refs.toml [{kind}]: give it its own number in ObjectRef (object)")
@@ -111,6 +116,8 @@ def ref(kind: str, spec: dict) -> list[str]:
     out.append(f"message {name} {{")
     if "prefix" in spec:
         out.append(f"  option (pointman.v1.id_prefix) = {quote(spec['prefix'])};")
+    for field_name, n in sorted(spec.get("reserved", {}).items(), key=lambda kv: kv[1]):
+        out += [f"  reserved {n};", f"  reserved {quote(field_name)};"]
     named = "name" in spec
     if named:
         out.append(ID_OR_NAME)
@@ -126,10 +133,13 @@ def ref(kind: str, spec: dict) -> list[str]:
     return out
 
 
-def object_ref(table: dict) -> list[str]:
+def object_ref(table: dict, retired: dict) -> list[str]:
     kinds = sorted((spec["object"], kind) for kind, spec in table.items())
     out = comment("A link to any object: in text, \"waiting on\", search results. One of the kinds' Refs, or a url.")
-    out += ["message ObjectRef {", "  oneof kind {"]
+    out += ["message ObjectRef {"]
+    for kind, n in sorted(retired.items(), key=lambda kv: kv[1]):
+        out += [f"  reserved {n};", f"  reserved {quote(kind)};"]
+    out += ["  oneof kind {"]
     for n, kind in sorted([*kinds, (URL, "")]):
         out.append(f"    {message_name(kind)}Ref {kind} = {n};" if kind else
                    f"    string url = {URL};  // a link outside Pointman")
@@ -138,11 +148,12 @@ def object_ref(table: dict) -> list[str]:
 
 
 def render(table: dict) -> str:
-    check(table)
+    retired = table.pop("retired", {})
+    check(table, retired)
     parts = [HEAD]
     for kind, spec in table.items():
         parts.append("\n".join(ref(kind, spec)) + "\n")
-    parts.append("\n".join(object_ref(table)) + "\n")
+    parts.append("\n".join(object_ref(table, retired)) + "\n")
     return "\n".join(parts)
 
 

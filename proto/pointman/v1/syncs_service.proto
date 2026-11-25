@@ -15,13 +15,14 @@ import "pointman/v1/refs.proto";
 import "pointman/v1/syncs.proto";
 
 service SyncService {
-  // What's synced, into threads you can see.
+  // What's synced, into channels you can see.
   rpc ListSyncs(ListSyncsRequest) returns (ListSyncsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
+  // Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for
+  // guests.
   rpc CreateSync(CreateSyncRequest) returns (CreateSyncResponse);
   // Stop syncing; what it published stays.
   rpc DeleteSync(DeleteSyncRequest) returns (DeleteSyncResponse);
@@ -50,14 +51,15 @@ message CreateSyncRequest {
   WorkspaceRef workspace = 1;
   // The folder or file, relative to the machine's watched folder.
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
-  // Where it posts: this thread.
-  optional ThreadRef thread = 3;
-  // Or a new thread in this channel.
-  optional ChannelRef channel = 4;
-  // The new thread's title.
-  optional string title = 5 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 200];
+  // Before MB-822: a thread to post in, or an old channel and a title to start one.
+  reserved 3, 5;
+  reserved "thread", "title";
+  // Where it posts: this channel.
+  ChannelRef channel = 4 [(buf.validate.field).required = true];
   // Publish what's there now too, not only changes.
   bool include_existing = 6;
+  // A thread in that channel, by its first post: it posts there as replies.
+  optional PostRef in_thread = 7;
 }
 message CreateSyncResponse {
   Sync sync = 1;

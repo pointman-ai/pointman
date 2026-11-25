@@ -18,7 +18,7 @@ def memory_pb(m) -> memory_pb2.Memory:
     """/v1's MemoryOut as a Memory."""
     return memory_pb2.Memory(
         id=m.id, kind=value(Kind, m.kind), text=m.text,
-        sources=[memory_pb2.Memory.Source(post=refs_pb2.PostRef(id=r.post), thread=refs_pb2.ThreadRef(id=r.thread))
+        sources=[memory_pb2.Memory.Source(post=refs_pb2.PostRef(id=r.post), channel=refs_pb2.ChannelRef(id=r.channel))
                  for r in m.refs],
         created_at=stamp(m.created_at), updated_at=stamp(m.updated_at))
 
@@ -75,7 +75,7 @@ def RecallMemories(req: memory_service_pb2.RecallMemoriesRequest, x: Call) -> me
     for n in got.notes:
         out.notes.append(memory_pb2.RecallNote(
             id=n.id, kind=value(memory_pb2.RecallNote.Kind, n.kind), text=n.text,
-            thread=refs_pb2.ThreadRef(id=n.thread), posts=[refs_pb2.PostRef(id=p) for p in n.posts],
+            channel=refs_pb2.ChannelRef(id=n.channel), posts=[refs_pb2.PostRef(id=p) for p in n.posts],
             updated_at=stamp(n.updated_at), score=n.score, **({"about": n.about} if n.about else {})))
     for h in got.hits:
         hit = memory_pb2.RecallHit(score=h.score, lanes=h.lanes)
@@ -83,8 +83,8 @@ def RecallMemories(req: memory_service_pb2.RecallMemoriesRequest, x: Call) -> me
             hit.memory.CopyFrom(memory_pb(h.memory))
         else:
             hit.post.CopyFrom(memory_pb2.RecallPost(
-                id=h.post, thread=refs_pb2.ThreadRef(id=h.thread),
-                channel=refs_pb2.ChannelRef(id=h.channel), author=ids.get(h.author), created_at=stamp(h.created_at),
+                id=h.post, channel=refs_pb2.ChannelRef(id=h.channel), author=ids.get(h.author),
+                created_at=stamp(h.created_at),
                 text=h.text or "", before=near(h.before, ids), after=near(h.after, ids),
                 memories=[memory_pb2.RecallPost.Citing(id=m.id, kind=value(Kind, m.kind),
                                                        text=m.text) for m in h.memories]))

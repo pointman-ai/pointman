@@ -12,10 +12,9 @@ from .routes import Call
 
 
 def sync_pb(c, s) -> syncs_pb2.Sync:
-    """Today's SyncItemOut as a Sync; its thread's title comes in linked."""
+    """Today's SyncItemOut as a Sync; its channel's name comes in linked."""
     out = syncs_pb2.Sync(id=s.id, path=s.path, channel=refs_pb2.ChannelRef(id=s.channel),
-                         thread=refs_pb2.ThreadRef(id=s.thread), created_at=stamp(s.created_at),
-                         include_existing=s.include_existing, paused=s.paused)
+                         created_at=stamp(s.created_at), include_existing=s.include_existing, paused=s.paused)
     put(out, "created_by", member_id(c, s.created_by))
     put(out, "last_synced_at", stamp(s.last_synced_at))
     return out
@@ -28,9 +27,8 @@ def ListSyncs(req: svc.ListSyncsRequest, x: Call) -> svc.ListSyncsResponse:
 
 
 def CreateSync(req: svc.CreateSyncRequest, x: Call) -> svc.CreateSyncResponse:
-    b = body(NewSync, path=req.path, thread=req.thread.id if req.HasField("thread") else None,
-             channel=req.channel.id if req.HasField("channel") else None,
-             title=req.title if req.HasField("title") else None, include_existing=req.include_existing)
+    b = body(NewSync, path=req.path, channel=req.channel.id,
+             in_thread=req.in_thread.id if req.HasField("in_thread") else None, include_existing=req.include_existing)
     s = sync_pb(x.c, v1_syncs.new_sync(b, w=x.w, p=x.p, c=x.c))
     return svc.CreateSyncResponse(sync=s, linked=linked(x, s))
 

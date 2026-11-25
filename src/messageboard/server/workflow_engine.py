@@ -342,9 +342,7 @@ class Engine:
         typed = {p.name: p.type for p in self.kinds[nid].ins}
         posts = {p: self.post(a.get(p), typed.get(p) == "post") for k, p in POSTS if k == kind}
         if kind == "post":
-            title = a.get("thread") if isinstance(a.get("thread"), str) and posts["thread"] is None else None
-            return {"channel": a.get("channel"), "thread": title, "reply_to": posts["reply_to"],
-                    "at": posts["reply_to"] if a.get("reply_to") is not None else posts["thread"],
+            return {"channel": a.get("channel"), "thread": posts["thread"], "reply_to": posts["reply_to"],
                     "text": a.get("text") or ""}
         if kind == "wake":
             return {"agent": a.get("agent"), "instructions": a.get("instructions") or "", "thread": posts["thread"]}
@@ -373,8 +371,8 @@ class Engine:
 
     def post(self, value, typed: bool):
         """A value naming a post as the post's id, or None: a post output's (an int), or a post-typed input's literal
-        (post_12 or 12); a text input (post.thread, a thread's title) is a post only when a post is wired to it. A dry
-        run's samples are text."""
+        (post_12 or 12); a text input (panel.thread) is a post only when a post is wired to it. A dry run's samples
+        are text."""
         if isinstance(value, bool):
             return None
         if isinstance(value, int):
@@ -417,9 +415,13 @@ def dry_act(nid: str, kind: str, a: dict) -> dict:
     """What an action would do, doing none of it: a line, the schema's samples for what it gives, and its main exit."""
     sample = f"<{nid}'s post>"
     if kind == "post":
-        where = a.get("channel") or a.get("at") or a.get("reply_to") or "(no channel)"
-        return {"gave": {"post": sample}, "did": f"post in {where}" + (f" › {a['thread']}" if a.get("thread") else "")
-                + f": {a['text']}"}
+        if a.get("reply_to") is not None:
+            where = f"reply to {a['reply_to']}"
+        elif a.get("thread") is not None:
+            where = f"post in the thread of {a['thread']}"
+        else:
+            where = f"post in {a.get('channel') or '(no channel)'}"
+        return {"gave": {"post": sample}, "did": f"{where}: {a['text']}"}
     if kind == "wake":
         return {"gave": {"post": sample, "run": f"<{nid}'s run>"}, "did": f"wake @{a['agent']}: {a['instructions']}"}
     if kind == "ask":
@@ -504,8 +506,8 @@ def _engine(conn, row, flow, run, event) -> Engine:
     def act(nid: str, kind: str, a: dict) -> dict:
         if kind == "needs_you":
             a = {**a, "id": f"workflows/{row['name']}/{run['id']}{a.pop('card')}"}
-        for k in ("reply_to", "at", "thread", "reply_in"):     # posts only of this workspace, as v1's refs were
-            if k in a and not (kind == "post" and k == "thread"):
+        for k in ("reply_to", "thread", "reply_in"):     # posts only of this workspace, as v1's refs were
+            if k in a:
                 a[k] = _mine(conn, a[k], row["workspace_id"])
         return perform(conn, row, flow, run, nid, kind, a, event)
     return Engine(flow, event, copy.deepcopy(db.loads(run["machine"], None) or start()),

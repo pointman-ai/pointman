@@ -29,19 +29,19 @@ def test_links_are_https_and_labelled():
 def test_a_design_shared_with_its_link_opens_in_claude(env):  # noqa: F811
     c, scene, mac, james = env["client"], env["scene"], env["mac"], env["james"]
     general = channel_id(c, james, "general")
-    tid = c.post(f"/api/channels/{general}/messages", json={"body": "Settings, redesigned?", "title": "Settings"},
+    pid = c.post(f"/api/channels/{general}/messages", json={"body": "Settings, redesigned?"},
                  headers=james).json()["id"]
 
     def share(link):
-        text, err = call(c, scene, "share_file", path="designs/settings.png", thread=f"thr_{tid}", text="v1",
-                         link=link, wait="0")
+        text, err = call(c, scene, "share_file", path="designs/settings.png", channel=f"ch_{general}",
+                         in_thread=f"post_{pid}", text="v1", link=link, wait="0")
         assert not err, text
         return c.get("/api/requests", headers=james).json()[0]
 
     req = share("https://claude.ai/design/p/0f3c")
     assert req["params"]["link"] == {"url": "https://claude.ai/design/p/0f3c", "label": "Open in Claude"}
-    text, err = call(c, scene, "share_file", path="designs/settings.png", thread=f"thr_{tid}", link="http://x.y/z",
-                     wait="0")
+    text, err = call(c, scene, "share_file", path="designs/settings.png", channel=f"ch_{general}",
+                     in_thread=f"post_{pid}", link="http://x.y/z", wait="0")
     assert err and "https://" in text, text
 
     # the Mac publishes it for that request: the link goes on the version

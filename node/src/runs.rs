@@ -44,7 +44,8 @@ use crate::stream::Stream;
 fn board_step(tool: &str) -> &'static str {
     match tool {
         "create_post" => "Posting on the board",
-        "get_thread" | "list_posts" => "Reading the thread",
+        "get_channel" | "list_posts" => "Reading the channel",
+        "get_thread" => "Reading the thread",
         "take_inbox" | "list_inbox" => "Checking its inbox",
         "share_file" => "Sharing a file",
         "get_file" => "Looking at a file",
@@ -348,11 +349,11 @@ pub(crate) fn start_grace() -> std::time::Duration {
 }
 /// What a run that moved is told first (wake.py's CARRY_ON).
 const CARRY_ON: &str = "Your account hit its usage limit partway through this, so the node has moved this session to \
-                        another account. Carry on from where you stopped, then reply in the thread as usual.";
+                        another account. Carry on from where you stopped, then reply as usual.";
 
 /// What a run the machine's restart ended is told first, when it carries on (thread 7940 [11763]).
 const RESTARTED: &str =
-    "The machine restarted partway through this. Carry on from where you stopped, then reply in the thread as usual.";
+    "The machine restarted partway through this. Carry on from where you stopped, then reply as usual.";
 
 /// When this machine last started, for telling a run a restart ended from one whose keeper's pid lives on
 /// (after a reboot another process can have it). `POINTMAN_BOOT_TIME` (Unix seconds) stands in for tests.
@@ -592,8 +593,8 @@ impl Keeper {
 struct Live {
     spec: &'static dyn ClientSpec,
     handle: String,
-    /// The thread of the post that woke it (for the run's record): posts from any thread go into it.
-    thread: u64,
+    /// The channel of the post that woke it (for the run's record): posts from any channel go into it.
+    channel: u64,
     /// The keeper's: its process group is the run's (the session and what it started).
     pid: Option<u32>,
     /// Until its `result`: posts can still go in.
@@ -740,7 +741,9 @@ struct Meta {
     client: String,
     run_id: i64,
     handle: String,
-    thread: u64,
+    /// The channel of the post that woke it (0: none known, as a run from before the flatter board).
+    #[serde(default)]
+    channel: u64,
     account: Option<String>,
     keeper: Option<u32>,
     /// Its session's running cost when it began (none for a new session; None when that isn't known), so
@@ -788,7 +791,7 @@ pub struct Start<'a> {
     pub client: &'a str,
     pub run_id: i64,
     pub handle: &'a str,
-    pub thread: u64,
+    pub channel: u64,
     /// The claude.ai connectors it was granted: the hooks keep it on the machine's own login for them.
     pub connectors: Vec<String>,
     pub model: Option<String>,
@@ -870,10 +873,10 @@ impl Runs {
         Some(hooks.prepare(ask).await)
     }
 
-    /// The runs going on, for the heartbeat: `[{handle, run_id, thread}]`.
+    /// The runs going on, for the heartbeat: `[{handle, run_id, channel}]`.
     pub fn running(&self) -> Value {
         let live = self.live.lock().unwrap();
-        Value::Array(live.iter().map(|(id, l)| json!({"handle": l.handle, "run_id": id, "thread": l.thread})).collect())
+        Value::Array(live.iter().map(|(id, l)| json!({"handle": l.handle, "run_id": id, "channel": l.channel})).collect())
     }
 
     /// The agent's run going on, if it has one: at most one per agent (James, thread 1018 [5655]).
@@ -972,7 +975,7 @@ impl Runs {
             client: s.client.into(),
             run_id: s.run_id,
             handle: s.handle.into(),
-            thread: s.thread,
+            channel: s.channel,
             account: prepared.account.clone(),
             keeper: pid,
             cost_before: self.cost_before(spec, &s.argv),
@@ -1060,7 +1063,7 @@ impl Runs {
             Live {
                 spec,
                 handle: meta.handle.clone(),
-                thread: meta.thread,
+                channel: meta.channel,
                 pid: meta.keeper,
                 open: open.clone(),
                 stopped: stop.clone(),
@@ -1861,7 +1864,7 @@ mod tests {
                 client: "claude",
                 run_id: 1,
                 handle: "scene",
-                thread: 9,
+                channel: 9,
                 connectors: vec![],
                 model: None,
                 argv: argv.clone(),
@@ -1879,7 +1882,7 @@ mod tests {
             client: "claude".into(),
             run_id: 1,
             handle: "scene".into(),
-            thread: 9,
+            channel: 9,
             account: Some("previous".into()),
             keeper: None,
             cost_before: None,

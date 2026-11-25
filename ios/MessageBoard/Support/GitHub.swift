@@ -5,7 +5,7 @@ import UIKit
 import AppKit
 #endif
 
-// GitHub through the board's GitHub App (patchbay, thread 1832 [1914]; docs/dev/extensions.md, "The
+// GitHub through the board's GitHub App (patchbay, channel 1832 [1914]; docs/dev/extensions.md, "The
 // GitHub App"): Settings › Extensions › GitHub connects GitHub accounts to the workspace (Connect
 // installs the App in the browser) and picks which channel follows which repo; GitHub link pills in
 // posts show what a PR or issue is now (open, draft, merged, closed) and its CI. Shared with the Mac,
@@ -69,7 +69,7 @@ enum GitHub {
 
     /// Whether a state can still change, so it's worth asking again soon. A commit never changes,
     /// only its checks: one whose checks have passed or failed was asked about every minute while on
-    /// screen, ~10 calls a minute in a thread of commit links (sprint, thread 6216). One with none yet may
+    /// screen, ~10 calls a minute in a channel of commit links (sprint, channel 6216). One with none yet may
     /// be just pushed, its CI not started, so it's asked as before.
     static func settled(_ live: BoardV1.GitHubLink) -> Bool {
         if live.kind == "commit" { return ["passing", "failing"].contains(live.checks ?? "") }
@@ -81,9 +81,9 @@ enum GitHub {
         repos.sorted { ($0.followedIn.isEmpty ? 1 : 0, $0.repo.lowercased()) < ($1.followedIn.isEmpty ? 1 : 0, $1.repo.lowercased()) }
     }
 
-    /// "#board-eng and #general", or "Not followed".
+    /// "Planning and Bug reports", or "Not followed".
     static func channels(_ ids: [String], names: [String: String]) -> String {
-        let named = ids.map { "#" + (names[$0] ?? $0) }
+        let named = ids.map { names[$0] ?? $0 }
         switch named.count {
         case 0: return "Not followed"
         case 1: return named[0]
@@ -134,7 +134,7 @@ enum GitHub {
         let page = account(repo).map { [RefTarget("\(repo) on GitHub", $0, symbol: "safari")] } ?? []
         return page + followedIn.compactMap { ch in
             guard let id = Int(ch.replacingOccurrences(of: "ch_", with: "")) else { return nil }
-            return .channel(id, name: "#" + (names[ch] ?? "channel \(id)"))
+            return .channel(id, title: names[ch])
         }
     }
 
@@ -150,11 +150,11 @@ enum GitHub {
 /// installation, so only for accounts it's installed on (anything else can't answer), at most once a
 /// minute a link while it's on screen (ten for one that's settled), and kept on this device between
 /// launches (github-links.json in the board's cache folder): after a launch every pill on screen was
-/// plain until asked again, 13 asks in the sprint thread's first seconds (thread 6216).
+/// plain until asked again, 13 asks in the sprint channel's first seconds (channel 6216).
 ///
 /// Each link has a box of its own, so news of one link re-draws only the posts showing it. In one
 /// shared dictionary, every answer re-laid out every pill post on screen, once per link asked: a
-/// thread full of commit links did that dozens of times as it opened, and the Mac froze (thread 1018).
+/// channel full of commit links did that dozens of times as it opened, and the Mac froze (channel 1018).
 @MainActor
 @Observable
 final class GitHubLinkStates {
@@ -185,7 +185,7 @@ final class GitHubLinkStates {
     /// Whether a link can wait ten minutes before it's asked again: settled (GitHub.settled), or a
     /// commit still without checks after three answers, about three minutes. The repos' commits mostly
     /// have none the GitHub App sees (9 Oct), so asking each every minute for checks that never come was
-    /// ~10 calls a minute in a thread of them; one just pushed whose CI starts within that is still seen.
+    /// ~10 calls a minute in a channel of them; one just pushed whose CI starts within that is still seen.
     func canWait(_ key: String) -> Bool {
         guard let live = boxes[key]?.link else { return false }
         if GitHub.settled(live) { return true }
@@ -509,7 +509,7 @@ struct GitHubSettingsView: View {
     }
 
     private var channelNames: [String: String] {
-        Dictionary(model.channels.map { ("ch_\($0.id)", $0.name ?? $0.title) }, uniquingKeysWith: { a, _ in a })
+        Dictionary(model.channels.map { ("ch_\($0.id)", $0.title) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func repoRow(_ r: BoardV1.GitHubRepo) -> some View {
@@ -652,14 +652,14 @@ struct GitHubRepoChannels: View {
     var body: some View {
         Form {
             Section {
-                ForEach(model.channels.filter { $0.kind == "channel" }) { c in
+                ForEach(model.channels.filter { !$0.isDM }) { c in
                     let id = "ch_\(c.id)"
                     let on = followedIn.contains(id)
                     Button {
                         Task { await toggle(id, !on) }
                     } label: {
                         HStack {
-                            Text("#" + (c.name ?? c.title)).foregroundStyle(.primary)
+                            Text(c.title).foregroundStyle(.primary)
                             Spacer()
                             if working == id {
                                 MarkLoader().controlSize(.small)
@@ -672,7 +672,7 @@ struct GitHubRepoChannels: View {
                     .buttonStyle(.plain)
                     .disabled(!canChange || working != nil)
                     .accessibilityAddTraits(on ? .isSelected : [])
-                    .contextMenu { RefMenuItems([.channel(c.id, name: "#" + (c.name ?? c.title))]) }   // a tap follows; this opens it (MB-660)
+                    .contextMenu { RefMenuItems([.channel(c.id, title: c.title)]) }   // a tap follows; this opens it (MB-660)
                 }
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)

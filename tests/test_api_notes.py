@@ -5,9 +5,9 @@ the list holds only notes on files the caller can see in their workspaces, and a
 never by a guest (403); a node sees every file in its workspace (test_workspace_walls: and none outside it)."""
 
 from messageboard.server import db
-from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
 from tests.test_server import make_token
-from tests.test_v1 import new_thread, ok, png, upload
+from tests.test_v1 import ok, png, upload
 
 WS = "/v1/workspaces/ws_1"
 
@@ -18,11 +18,12 @@ def a_note(c, who, fid, text) -> int:
 
 
 def a_file(c, who, channel=None) -> str:
-    """A file `who` uploads and shows in a new thread (in #general unless `channel`): its id."""
+    """A file `who` uploads and posts in a channel (#general unless `channel`): its id."""
     up = upload(c, who, png())
     f = ok(c.post(f"{WS}/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"], "name": "shot.png"}]},
                   headers=who), 201)["file"]
-    new_thread(c, who, "Shot", channel=channel, blocks=[{"files": {"files": [{"file": {"id": f["id"]}}]}}])
+    ok(c.post(f"/api/channels/{channel or channel_id(c, who, 'general')}/messages", headers=who,
+              json={"body": "Shot", "attachments": [{"asset_id": asset(f["id"])}]}))
     return f["id"]
 
 
@@ -45,9 +46,7 @@ def make_guest(env, handle):
 
 def in_a_dm(c, james):
     """James's DM with scene: its id."""
-    c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    return next(ch["id"] for ch in ok(c.get(f"{WS}/channels", headers=james))["channels"]
-                if ch["kind"] == "KIND_DM")
+    return ok(c.post("/api/dms", json={"handle": "scene"}, headers=james))["id"]
 
 
 def body_of(env, nid):

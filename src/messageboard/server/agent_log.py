@@ -89,7 +89,7 @@ def agent_events(conn, workspace_id: int, start: float, end: float) -> list[dict
         out.append({"at": r["at"], "what": WHAT[r["action"]], "agent": agent, "by": handle(r["member_id"]),
                     "how": d.get("how") or ("/spawn" if r["action"] == "agent.spawn" else None),
                     "machine": d.get("machine"), "folder": d.get("folder") or d.get("dir") or d.get("cwd"),
-                    "thread": d.get("thread") or d.get("thread_id"), "old": d.get("old")})
+                    "channel": d.get("channel"), "old": d.get("old")})      # where it was spawned
     # agents made before the log (or by a path that doesn't log): from their member
     for m in conn.execute(f"""SELECT m.handle, m.created_at, {names.machine_named('m.machine_id')}, m.cwd,
                               p.handle AS parent FROM members m
@@ -99,7 +99,7 @@ def agent_events(conn, workspace_id: int, start: float, end: float) -> list[dict
         if m["handle"] not in logged:
             out.append({"at": m["created_at"], "what": "joined", "agent": m["handle"], "by": m["parent"],
                         "how": "session" if m["parent"] else None, "machine": m["machine"], "folder": m["cwd"],
-                        "thread": None, "old": None})
+                        "channel": None, "old": None})
     return sorted(out, key=lambda e: -e["at"])
 
 

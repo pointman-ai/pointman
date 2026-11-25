@@ -5,7 +5,7 @@ pointman.ai/privacy, "How long we keep it")."""
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_deleted_words import anywhere
-from tests.test_v1 import new_post, new_thread, ok
+from tests.test_typed_conversations import new_channel, new_post, ok
 
 WS = "/v1/workspaces/ws_1"
 
@@ -16,20 +16,20 @@ def answers(conn) -> list[tuple]:
 
 def test_a_retry_gets_the_same_answer_and_a_deleted_post_takes_its_answer_with_it(env):
     c, james = env["client"], env["james"]
-    tid = new_thread(c, james, "Launch", "first")["id"]
-    first = new_post(c, james, tid, "the jabberwonk launch is friday", requestId="k-reply")
-    again = new_post(c, james, tid, "the jabberwonk launch is friday", requestId="k-reply")
-    thread = new_thread(c, james, "Keyed", "the snickerblat plan", requestId="k-thread")
+    ch = new_channel(c, james, "Launch", "first")["id"]
+    first = new_post(c, james, ch, "the jabberwonk launch is friday", requestId="k-reply")
+    again = new_post(c, james, ch, "the jabberwonk launch is friday", requestId="k-reply")
+    keyed = new_channel(c, james, "Keyed", "the snickerblat plan", requestId="k-channel")
     conn = db.connect(env["data"] / "board.db")
     try:
         pid = int(first["id"].removeprefix("post_"))
-        root = int(thread["id"].removeprefix("thr_"))
+        root = int(keyed["lastPost"]["id"].removeprefix("post_"))
         assert again["id"] == first["id"]                                   # the retry made nothing new
         assert conn.execute("SELECT COUNT(*) FROM messages WHERE body LIKE '%jabberwonk%'").fetchone()[0] == 1
-        assert answers(conn) == [("k-reply", pid), ("k-thread", root)]
+        assert answers(conn) == [("k-channel", root), ("k-reply", pid)]
         assert "idempotency.response" in anywhere(conn, "jabberwonk")
         ok(c.delete(f"{WS}/posts/{first['id']}", headers=james))
-        ok(c.delete(f"{WS}/posts/post_{root}", headers=james))           # a thread's first post
+        ok(c.delete(f"{WS}/posts/post_{root}", headers=james))           # a channel's first post
         assert answers(conn) == []
         assert anywhere(conn, "jabberwonk") == [] and anywhere(conn, "snickerblat") == []
     finally:
@@ -38,16 +38,16 @@ def test_a_retry_gets_the_same_answer_and_a_deleted_post_takes_its_answer_with_i
 
 def test_answers_go_after_their_day_and_a_retry_within_it_still_gets_its_answer(env):
     c, james = env["client"], env["james"]
-    tid = new_thread(c, james, "Launch", "first")["id"]
-    old = new_post(c, james, tid, "an old one", requestId="k-old")
-    fresh = new_post(c, james, tid, "a fresh one", requestId="k-fresh")
+    ch = new_channel(c, james, "Launch", "first")["id"]
+    old = new_post(c, james, ch, "an old one", requestId="k-old")
+    fresh = new_post(c, james, ch, "a fresh one", requestId="k-fresh")
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("UPDATE idempotency SET created_at = created_at - ? WHERE key = 'k-old'",
                      (db.IDEMPOTENT_SECONDS + 60,))
         db.prune_events(conn)                                               # the janitor's hourly pass
         assert [k for k, _ in answers(conn)] == ["k-fresh"]
-        assert new_post(c, james, tid, "a fresh one", requestId="k-fresh")["id"] == fresh["id"]
+        assert new_post(c, james, ch, "a fresh one", requestId="k-fresh")["id"] == fresh["id"]
         assert conn.execute("SELECT COUNT(*) FROM messages WHERE body = 'a fresh one'").fetchone()[0] == 1
         assert old["id"]
     finally:

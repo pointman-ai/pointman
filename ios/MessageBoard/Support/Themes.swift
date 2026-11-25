@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Themes as files (MB-380; James, thread 5827 [6198], [6239]; docs/dev/themes.md): each theme is one
+// Themes as files (MB-380; James, channel 5827 [6198], [6239]; docs/dev/themes.md): each theme is one
 // TOML file, checked against themes/schema.toml. The apps bundle the repo's themes/ folder (the
 // built-ins) and load yours from core (ListThemes, again on `themes.updated`). A theme sets the
 // whole look: its sky, its hues, how it colours code and terminals, and its scene. Shared with the Mac.
