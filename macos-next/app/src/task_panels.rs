@@ -23,6 +23,10 @@ use super::{Panel, Root};
 #[path = "profile_panel.rs"]
 pub mod profile;
 use profile::{ProfileEvent, ProfileView};
+/// an agent's form in a panel (a child of this module)
+#[path = "form_panel.rs"]
+pub mod form;
+use form::FormView;
 
 /// What a task or file panel holds.
 pub enum Card {
@@ -32,6 +36,8 @@ pub enum Card {
     File(Entity<FilesView>, FileSpec),
     /// someone's profile (profile_panel.rs)
     Profile(Entity<ProfileView>),
+    /// VEL-181: an agent's form (form_panel.rs)
+    Form(Entity<FormView>),
 }
 
 /// A file panel's file, and where in it: its version (none: the newest), a place in a video or sound, the thread it was
@@ -106,15 +112,17 @@ impl Card {
             Card::Item(..) => "checkmark.square",
             Card::File(..) => "doc",
             Card::Profile(..) => "person.crop.circle",
+            Card::Form(..) => "key.fill",
         }
     }
 
-    /// what Swift keeps for it
+    /// what Swift keeps for it (an agent's form: nothing, panels.rs's `panel_content`)
     pub fn content(&self, cx: &gpui::App) -> Map<String, Value> {
         match self {
             Card::Item(_, id) => json!({"kind": "item", "item": id}).as_object().cloned().unwrap_or_default(),
             Card::File(_, spec) => spec.content(),
             Card::Profile(v) => json!({"kind": "profile", "handle": v.read(cx).handle}).as_object().cloned().unwrap_or_default(),
+            Card::Form(_) => Map::new(),
         }
     }
 
@@ -132,6 +140,7 @@ impl Card {
                 v.read(cx).file().map(|f| f.name.clone()).filter(|n| !n.is_empty()).or_else(|| spec.title.clone()).unwrap_or_else(|| "File".into())
             }
             Card::Profile(v) => v.read(cx).title(),
+            Card::Form(v) => v.read(cx).ask.title.clone(),
         }
     }
 
@@ -140,6 +149,7 @@ impl Card {
             Card::Item(v, _) => v.focus_handle(cx),
             Card::File(v, _) => v.focus_handle(cx),
             Card::Profile(v) => v.focus_handle(cx),
+            Card::Form(v) => v.read(cx).field_focus(cx),
         }
     }
 
@@ -150,6 +160,7 @@ impl Card {
             Card::Item(v, _) => (1, v.entity_id()),
             Card::File(v, _) => (9, v.entity_id()),
             Card::Profile(v) => (10, v.entity_id()),
+            Card::Form(v) => (11, v.entity_id()),
         }
     }
 
@@ -158,6 +169,7 @@ impl Card {
             Card::Item(v, _) => v.clone().into_any_element(),
             Card::File(v, _) => v.clone().into_any_element(),
             Card::Profile(v) => v.clone().into_any_element(),
+            Card::Form(v) => v.clone().into_any_element(),
         }
     }
 
@@ -165,7 +177,7 @@ impl Card {
     fn shows_task(&self, task: &str, cx: &gpui::App) -> bool {
         match self {
             Card::Item(v, id) => id == task || v.read(cx).task().is_some_and(|t| t.id == task || t.r#ref.eq_ignore_ascii_case(task)),
-            Card::File(..) | Card::Profile(..) => false,
+            Card::File(..) | Card::Profile(..) | Card::Form(..) => false,
         }
     }
 }

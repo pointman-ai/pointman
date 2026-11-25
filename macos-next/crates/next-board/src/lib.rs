@@ -2817,6 +2817,19 @@ impl FixtureBoard {
         id
     }
 
+    /// VEL-181: `who`'s form in `thread`'s main stream, its newest post, as ask_secret's card comes: what the vault calls it,
+    /// its plain title, why, and its values as core's SecretField says them (none: the item is one value). Its post's id.
+    pub fn add_form(&mut self, thread: &str, who: &str, name: &str, title: &str, why: &str, fields: Value) -> String {
+        self.next_post += 1;
+        let id = format!("post_{}", self.next_post);
+        let post: Post = from(json!({"id": id, "thread": {"id": thread}, "author": {"id": format!("mem_{who}"), "name": who},
+            "createdAt": "2026-11-25T01:40:00Z", "blocks": [
+                {"id": format!("block_{}_ask", self.next_post), "ask": {"state": "STATE_OPEN", "asker": {"id": format!("mem_{who}"), "name": who},
+                    "decides": [{"id": "mem_2", "name": "james"}], "secret": {"name": name, "title": title, "why": why, "fields": fields}}}]}));
+        self.arrive(post);
+        id
+    }
+
     /// MB-944: a session's permission prompt in `thread`'s main stream, its newest post, as a pane's question comes
     /// (loupe's Bash prompt: KIND_PERMISSION, its machine and pane, keyed options). Its post's id.
     pub fn add_permission_question(&mut self, thread: &str, who: &str, text: &str, options: &[&str]) -> String {

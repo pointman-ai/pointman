@@ -49,8 +49,8 @@ pub enum PostEvent {
     /// dd-files (VEL-102): a chart post's open-in-window button: its chart (`block`) in a window of its own (Swift's
     /// ChartWindow)
     OpenChart { post: String, block: String },
-    /// dd-files (VEL-102): a secret ask's Add it: the store form for `name`, which `by` (a handle) asked for on `post`
-    AddSecret { post: String, name: String, by: String },
+    /// VEL-181: an agent's form (secret_ask.rs): its card's Continue, or Change once it's filled in
+    Form(crate::secret_ask::FormAsk),
     /// dd-chips (VEL-102): a secret's chip in a post (secret.rs): a click on it reveals it, its Copy copies the value
     /// shown, its eye hides it again
     Secret { post: String, name: String, act: SecretAct },

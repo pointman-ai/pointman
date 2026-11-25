@@ -138,7 +138,7 @@ impl ExtensionForm {
         if let Some(why) = self.form.value_problem(value) {
             return Err(why);
         }
-        Ok(SecretDraft { name: self.form.name(label), value: value.to_string(), request: None, thread, access })
+        Ok(SecretDraft { name: self.form.name(label), value: value.to_string(), thread, access, ..Default::default() })
     }
 }
 

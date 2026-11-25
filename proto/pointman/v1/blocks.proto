@@ -11,6 +11,7 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/refs.proto";
+import "pointman/v1/secrets.proto";
 import "pointman/v1/traces.proto";
 import "pointman/v1/waterfall.proto";
 
@@ -370,6 +371,10 @@ message Ask {
   message Secret {
     string name = 1;
     string why = 2;
+    // The values it asked for by name (MB-926): the form's first rows.
+    repeated SecretField fields = 3;
+    // What the form is called, in plain words (MB-935): Card for Zoom Pro; unset: its name.
+    optional string title = 4 [(pointman.v1.text) = TEXT_KIND_TITLE];
   }
   // A question an agent's session is waiting on.
   message Question {

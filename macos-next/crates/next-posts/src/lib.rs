@@ -858,6 +858,16 @@ impl ThreadView {
         true
     }
 
+    /// VEL-181: ↩ on the selected post with nothing ringed: its open form, as its card's Continue. False: none to fill
+    /// in there.
+    pub fn open_form(&mut self, cx: &mut Context<Self>) -> bool {
+        let form = self.selected.and_then(|i| self.posts.get(i)).and_then(|p| secret_ask::of(p, &self.ctx));
+        let Some(form) = form.filter(|f| !f.change) else { return false };
+        let on = self.ctx.on_event.clone();
+        cx.defer(move |cx| on(PostEvent::Form(form), cx));
+        true
+    }
+
     /// Esc with an item ringed: back to the post. False: none was.
     pub fn ring_off(&mut self, cx: &mut Context<Self>) -> bool {
         let was = self.ctx.ring.borrow_mut().take().is_some();
@@ -1740,10 +1750,10 @@ impl Screen for ThreadView {
                 let Some(r) = act.and_then(|a| a.reactions.get((o - OFF_REACT) as usize).cloned()) else { return false };
                 PostEvent::React { post: post.id.clone(), emoji: r.emoji }
             }
-            // dd-files: a secret's ask: its Add it (secret_ask.rs)
-            OFF_OPTION if secret_ask::of(&post).is_some() => {
-                let Some((name, by)) = secret_ask::of(&post) else { return false };
-                PostEvent::AddSecret { post: post.id.clone(), name, by }
+            // VEL-181: an agent's form: its Continue or Change (secret_ask.rs)
+            OFF_OPTION if secret_ask::is(&post) => {
+                let Some(form) = secret_ask::of(&post, &self.ctx) else { return false };
+                PostEvent::Form(form)
             }
             o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => PostEvent::Answer { post: post.id.clone(), option: (o - OFF_OPTION) as i32 + 1 },
             OFF_APPROVE => PostEvent::Decide { post: post.id.clone(), approve: true },
@@ -1779,8 +1789,8 @@ impl ThreadView {
                 match &a.kind {
                     Some(Kind::Choice(c)) => return c.options.get(i).cloned().unwrap_or_default(),
                     Some(Kind::Question(q)) => return q.options.get(i).map(|o| o.label.clone()).unwrap_or_default(),
-                    // dd-files: a secret's ask has one button, Add it (secret_ask.rs)
-                    Some(Kind::Secret(_)) if i == 0 => return secret_ask::ADD.into(),
+                    // VEL-181: an agent's form has one button (secret_ask.rs)
+                    Some(Kind::Secret(_)) if i == 0 => return secret_ask::button(a.state.to_i32() != 1).into(),
                     _ => {}
                 }
             }
@@ -2944,19 +2954,21 @@ mod tests {
         assert_eq!(button(&view, "post_70002", cx), None, "four charts among a post's blocks: no button");
     }
 
-    /// dd-files: Every block's ask for linear.work is the Mac's secret card: its Add it is a node of its own (the post's
-    /// first option's), and a press asks for the store form with the name and who asked.
+    /// VEL-181: Every block's ask for linear.work is a form's card: its Continue is a node of its own (the post's first
+    /// option's) and the last of its items h/l ring, and a press, ↩ on it ringed and ↩ on its post each ask for the form,
+    /// with what it's called, why, who asked and its values. Once you've filled it in, its Change asks for a new version.
     #[gpui::test]
-    fn a_secret_asks_add_it_is_a_node_and_asks_for_the_form(cx: &mut TestAppContext) {
+    fn a_forms_continue_is_a_node_and_asks_for_the_form(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
-        let board = next_board::fixture();
+        let fixture = Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: next_board::SharedBoard = fixture.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
         let asked = Rc::new(std::cell::RefCell::new(vec![]));
         let seen = asked.clone();
         view.update(cx, |v, _| {
             v.on_event(move |e, _| {
-                if let PostEvent::AddSecret { post, name, by } = e {
-                    seen.borrow_mut().push((post, name, by));
+                if let PostEvent::Form(f) = e {
+                    seen.borrow_mut().push(f);
                 }
             })
         });
@@ -2964,11 +2976,37 @@ mod tests {
         view.update(cx, |v, cx| v.select(Some(ix), cx));
         cx.update(|window, cx| window.draw(cx).clear());
         let id = post::base_of(ix) + OFF_OPTION;
-        let label = view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.label().unwrap_or_default().to_string()));
-        assert_eq!(label.as_deref(), Some(secret_ask::ADD));
+        let label = |view: &Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.label().unwrap_or_default().to_string()))
+        };
+        assert_eq!(label(&view, cx).as_deref(), Some(secret_ask::CONTINUE));
+        let form = secret_ask::FormAsk {
+            post: "post_70007".into(),
+            name: "linear.work".into(),
+            title: "linear.work".into(),
+            why: "To file the follow-up issue.".into(),
+            by: "patchbay".into(),
+            ..Default::default()
+        };
+        assert!(view.update(cx, |v, cx| v.act(&click(id), cx)), "VoiceOver's press");
+        cx.run_until_parked();
+        assert!(view.update(cx, |v, cx| v.ring_step(-1, cx)).is_ok_and(|said| said.starts_with(secret_ask::CONTINUE)), "h: its last item");
+        assert!(view.update(cx, |v, cx| v.ring_open(cx)), "\u{21a9} on it");
+        cx.run_until_parked();
+        assert!(view.update(cx, |v, cx| v.open_form(cx)), "\u{21a9} on its post");
+        cx.run_until_parked();
+        assert_eq!(asked.borrow().as_slice(), [form.clone(), form.clone(), form.clone()]);
+        // filled in by you: Change
+        let d = next_board::vault::SecretDraft { name: "linear.work".into(), value: "x".into(), request: Some("post_70007".into()), ..Default::default() };
+        next_board::Board::store_secret(&mut *fixture.borrow_mut(), d).unwrap();
+        view.update(cx, |v, cx| v.reload(cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(label(&view, cx).as_deref(), Some(secret_ask::CHANGE));
+        assert!(!view.update(cx, |v, cx| v.open_form(cx)), "nothing to fill in: \u{21a9} is the post's again");
         assert!(view.update(cx, |v, cx| v.act(&click(id), cx)));
         cx.run_until_parked();
-        assert_eq!(asked.borrow().as_slice(), [("post_70007".to_string(), "linear.work".to_string(), "patchbay".to_string())]);
+        assert_eq!(asked.borrow().last(), Some(&secret_ask::FormAsk { change: true, ..form }));
     }
 
     fn click(id: u64) -> accesskit::ActionRequest {

@@ -135,6 +135,18 @@ class SecretSummary(_message.Message):
     expired: bool
     def __init__(self, name: _Optional[str] = ..., id: _Optional[str] = ..., version: _Optional[int] = ..., status: _Optional[_Union[SecretVersion.Status, str]] = ..., shared: _Optional[bool] = ..., expired: _Optional[bool] = ...) -> None: ...
 
+class SecretField(_message.Message):
+    __slots__ = ("name", "title", "plain", "optional")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    PLAIN_FIELD_NUMBER: _ClassVar[int]
+    OPTIONAL_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    title: str
+    plain: bool
+    optional: bool
+    def __init__(self, name: _Optional[str] = ..., title: _Optional[str] = ..., plain: _Optional[bool] = ..., optional: _Optional[bool] = ...) -> None: ...
+
 class SealTarget(_message.Message):
     __slots__ = ("machine", "key")
     MACHINE_FIELD_NUMBER: _ClassVar[int]

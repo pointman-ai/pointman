@@ -188,8 +188,13 @@ pub struct Root {
     settings_window: Option<AnyWindowHandle>,
     /// dd-files: the chart windows open, by their chart's block (chart_window.rs)
     chart_windows: Vec<(String, AnyWindowHandle)>,
-    /// dd-files: a secret ask's Add it, its form waiting for the frame (secret_form.rs)
+    /// VEL-103: an extension's credential form waiting for the frame (secret_form.rs)
     secret_wanted: Option<secret_form::Asked>,
+    /// VEL-181: an agent's form waiting for the frame, and its thread (form_panel.rs)
+    form_wanted: Option<(next_posts::secret_ask::FormAsk, Option<String>)>,
+    /// VEL-181: the forms opened and not stored yet, by their post and whether it's a Change: what's typed in each, in
+    /// memory only, until it's stored or the app quits
+    forms: std::collections::HashMap<(String, bool), gpui::Entity<panels::task_panels::form::FormView>>,
     /// VEL-105: the secrets this window's form is storing, by name: it takes only their answers (Settings takes its own)
     secrets_storing: Vec<String>,
     /// VEL-103: the pane a credential sheet is for (its view, the pane's id, the block's): told once it's stored
@@ -438,6 +443,8 @@ impl Root {
             settings_window: None,
             chart_windows: vec![],
             secret_wanted: None,
+            form_wanted: None,
+            forms: Default::default(),
             secrets_storing: vec![],
             credential_for: None,
             words_wanted: None,
@@ -1479,6 +1486,10 @@ impl Root {
             && v.read(cx).takes_key(ks)
         {
             return false;
+        }
+        // VEL-181: an agent's form has the keys: Tab, ⇧Tab, Return, ⌘↩ and Esc are its own (form_panel.rs)
+        if let Some(done) = self.form_key(ks, window, cx) {
+            return done;
         }
         // the search field, or its results in the middle column, have the keys (search.rs)
         if let Some(done) = self.search_key(ks, window, cx) {
@@ -3023,6 +3034,8 @@ impl Render for Root {
         // VEL-147: the focused file panel's keys for its Mac view, for the status line (it needs the window's focus)
         self.panels.view_hints = match self.panels.focused_panel() {
             Some(panels::Panel::Card(panels::task_panels::Card::File(v, _))) => v.read(cx).hints(window),
+            // VEL-181: an agent's form's
+            Some(panels::Panel::Card(panels::task_panels::Card::Form(v))) => v.read(cx).hints(window, cx),
             _ => vec![],
         };
         let panels = self.panels_element(thread_column.into_any_element(), cx);
@@ -3327,8 +3340,9 @@ impl Root {
                         next_posts::ctx::PostEvent::OpenChart { post, block } => {
                             let _ = root.update(cx, |r, cx| r.open_chart_window(r.thread_of_view(view), &post, &block, cx));
                         }
-                        next_posts::ctx::PostEvent::AddSecret { post, name, by } => {
-                            let _ = root.update(cx, |r, cx| r.want_secret_form(&post, &name, &by, r.thread_of_view(view), cx));
+                        // VEL-181: an agent's form (form_panel.rs)
+                        next_posts::ctx::PostEvent::Form(form) => {
+                            let _ = root.update(cx, |r, cx| r.want_form(form, r.thread_of_view(view), cx));
                         }
                         next_posts::ctx::PostEvent::Pressed => {
                             let _ = root.update(cx, |r, cx| {
