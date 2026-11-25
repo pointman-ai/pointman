@@ -36,7 +36,7 @@ final class PaneTraceTests: XCTestCase {
 
     func testDecodesTheRealTrace() throws {
         let t = try Self.trace(Self.fixture())
-        XCTAssertEqual(t.title, "Security check after James's alert, 22 Oct (channel 17856)")
+        XCTAssertEqual(t.title, "Security check after James's alert, 22 Oct (thread 17856)")
         XCTAssertEqual(t.state, .done)
         XCTAssertEqual(t.started, PaneTime.date("2026-10-22T02:18:00Z"))
         XCTAssertEqual(t.spans.count, 1138)
