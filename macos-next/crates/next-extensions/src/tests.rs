@@ -216,6 +216,60 @@ fn the_page_says_each_machine_and_opens_its_panes(cx: &mut TestAppContext) {
     assert_eq!(*said.borrow(), [ManagerEvent::OpenPane(spec.as_object().unwrap().clone())]);
 }
 
+/// The row with `title` and its first button, as drawn.
+fn row_and_button(v: &Entity<ManagerView>, cx: &mut VisualTestContext, title: &str) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    cx.run_until_parked();
+    v.read_with(cx, |v, cx| {
+        let mut ix = 0;
+        for (i, l) in v.lines(cx).into_iter().enumerate() {
+            match l {
+                Line::Row { title: t, .. } if t == title => return (v.rects.borrow()[&(A_LINE0 + i as u64)], v.rects.borrow()[&(A_BUTTON0 + ix)]),
+                Line::Actions(b) | Line::Row { buttons: b, .. } => ix += b.len() as u64,
+                _ => {}
+            }
+        }
+        panic!("no row {title}")
+    })
+}
+
+#[gpui::test]
+fn a_rows_buttons_go_under_its_words_where_they_dont_fit_beside_them(cx: &mut TestAppContext) {
+    // the same panel at the app's 100% and 200%: by what fits, so a short row stays one line at both
+    let (v, _, _, cx) = shown(cx, 480., with_demo);
+    point_at(&v, cx, "demo");
+    let beside = |(row, b): (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)| (row.right() - b.right()).abs() < px(1.) && b.left() > row.center().x;
+    for title in ["jamess-macbook-air", "Deck"] {
+        let at = row_and_button(&v, cx, title);
+        assert!(beside(at), "100%, {title}: {at:?}");
+    }
+    cx.update(|window, _| {
+        window.set_rem_size(px(32.));
+        window.refresh();
+    });
+    let (row, b) = row_and_button(&v, cx, "jamess-macbook-air");
+    assert!((row.left() - b.left()).abs() < px(1.) && b.right() <= row.right(), "200%: under its words, in the row: {row:?} {b:?}");
+    let (deck, open) = row_and_button(&v, cx, "Deck");
+    assert!(beside((deck, open)), "200%, Deck: {deck:?} {open:?}");
+    assert!(row.size.height > deck.size.height + b.size.height / 2., "two lines: {row:?} {deck:?}");
+}
+
+#[gpui::test]
+fn a_cards_name_has_two_lines_then_is_cut_and_its_label_has_it_whole(cx: &mut TestAppContext) {
+    let mut tall = |name: &str| {
+        let (v, _, _, cx) = shown(cx, 900., |b| {
+            // the only card, so its row is as high as it is
+            let mut e = demo();
+            e.name = name.into();
+            b.extensions = vec![e];
+        });
+        assert!(card_words(&v, cx)[0].starts_with(&format!("{name}, ")), "{name}: whole in its label");
+        v.read_with(cx, |v, _| v.rects.borrow()[&A_CARD0].size.height)
+    };
+    let (one, two, cut) = (tall("Demo Deck"), tall(&"Demo Deck ".repeat(4).trim().to_string()), tall(&"Demo Deck ".repeat(40).trim().to_string()));
+    assert!(two > one + px(8.), "a second line: {one:?} {two:?}");
+    assert!((cut - two).abs() < px(0.5), "and no third: {two:?} {cut:?}");
+}
+
 #[gpui::test]
 fn update_goes_at_once_and_its_buttons_wait(cx: &mut TestAppContext) {
     let (v, fb, _, cx) = shown(cx, 900., with_demo);
