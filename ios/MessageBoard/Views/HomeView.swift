@@ -6,7 +6,7 @@ import SwiftUI
 // last (AppModel's channels and groups, kept on this device) and refreshes underneath. Its shape and what you do to it
 // are in Support/GroupsModel.swift; its sheets and prompts are `homeAsks`.
 
-/// The Board's list: the sections, the search over them, and + for a channel, a message, a group or a pane.
+/// Home: the sections, the search over them, and + for a channel, a message, a group or a pane.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var home = GroupsModel()
@@ -24,7 +24,7 @@ struct HomeView: View {
                 }
             }
             .overlay { BoardSearchView(query: $query) }         // while searching: the results, over the list
-            .navigationTitle("Board")
+            .navigationTitle("Home")
             .searchable(text: $query, prompt: "Search the board")
             .refreshable { await home.refresh(model) }
             .toolbar {
@@ -62,6 +62,10 @@ struct HomeSections: View {
 
     var body: some View {
         let groups = home.groups(model)
+        let rows = model.columns ? [Tab.threads] : PhoneTabs.homeRows(model.tabs)
+        if !rows.isEmpty {
+            Section { ForEach(rows) { place($0).homeRow(open: false) } }
+        }
         if model.channels.isEmpty && groups.isEmpty, let failure = model.boardError ?? home.failure {
             LoadFailedRow(failure: failure) { await home.refresh(model) }.homeRow()
         } else if home.waits(model) || (model.channels.isEmpty && model.me == nil) {
@@ -82,6 +86,24 @@ struct HomeSections: View {
                 .homeRow()
                 .accessibilityIdentifier("browse-channels")
             }
+        }
+    }
+
+    /// Today, Needs you or Threads over your groups: on top of Home; on the iPad, Threads in Home's place.
+    @ViewBuilder private func place(_ tab: Tab) -> some View {
+        if model.columns {
+            Button { model.sidebarPick = SidebarPick(tab) } label: {
+                HStack {
+                    PlaceLabel(title: tab.name, symbol: tab.symbol)
+                    Spacer(minLength: Space.s)
+                    PlaceBadge(tab: tab)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("place-\(tab.rawValue)")
+        } else {
+            PlaceRow(tab: tab)
         }
     }
 }

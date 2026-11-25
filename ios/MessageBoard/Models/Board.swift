@@ -883,7 +883,7 @@ struct ThreadInfo: Codable, Hashable {
 
 /// A thread you follow (GET …/follows): its first post, the channel it's in, its newest reply, what you
 /// haven't read, whether you're done with it, and why you follow it (started, replied, mentioned, manual).
-struct ThreadFollow: Hashable, Identifiable {
+struct ThreadFollow: Codable, Hashable, Identifiable {
     let root: Message
     let channel: ChannelBrief
     let latest: Message?

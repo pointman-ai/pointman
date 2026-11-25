@@ -6065,6 +6065,33 @@ extension Components {
                 case summary
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest`.
+        internal struct CompleteFollowRequest: Codable, Hashable, Sendable {
+            /// The post whose thread you follow.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest/post`.
+            internal var post: Components.Schemas.PostRef
+            /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CompleteFollowRequest`.
+            ///
+            /// - Parameters:
+            ///   - post: The post whose thread you follow.
+            ///   - workspace:
+            internal init(
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.post = post
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CompleteFollowResponse`.
+        internal typealias CompleteFollowResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/CompleteUploadRequest`.
         internal struct CompleteUploadRequest: Codable, Hashable, Sendable {
             /// The upload.

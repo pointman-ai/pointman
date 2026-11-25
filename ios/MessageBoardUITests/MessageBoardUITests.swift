@@ -36,7 +36,7 @@ func resetLayout(server: String, token: String, file: StaticString = #filePath, 
     XCTAssertEqual(status, 200, "the test board's layout emptied", file: file, line: line)
 }
 
-/// Sets `app.sidebar.items` for the test board's person (UpdateConfig at the version GetConfig says; nil: the default),
+/// Sets the tabs (`app.phone.tabs`, the iPhone's, and `app.sidebar.items`, the iPad's rows) for the test board's person (UpdateConfig at the version GetConfig says; nil: the default),
 /// before the app is launched.
 func setSidebarItems(_ items: [String]?, server: String, token: String, file: StaticString = #filePath, line: UInt = #line) {
     func call(_ method: String, _ body: [String: Any]?) -> (Int, [String: Any]) {
@@ -60,9 +60,10 @@ func setSidebarItems(_ items: [String]?, server: String, token: String, file: St
     var status = 0
     for _ in 0..<2 where status != 200 {          // once more when another write moved the version (409)
         let version = (call("GET", nil).1["config"] as? [String: Any])?["version"] as? Int ?? 0
-        status = call("PATCH", ["version": version, "values": ["app.sidebar.items": items.map { $0 as Any } ?? NSNull()]]).0
+        status = call("PATCH", ["version": version, "values": ["app.sidebar.items": items.map { $0 as Any } ?? NSNull(),
+                                                                         "app.phone.tabs": items.map { $0 as Any } ?? NSNull()]]).0
     }
-    XCTAssertEqual(status, 200, "the test board took app.sidebar.items", file: file, line: line)
+    XCTAssertEqual(status, 200, "the test board took the tabs", file: file, line: line)
 }
 
 /// Drives the app against a running Message Board server. Run with
@@ -1528,8 +1529,8 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// By default the tabs are Today, Needs you, Extensions and the Board, each with its gear (James, channel 9921 [12920],
-    /// [12928]); on the iPad they're the sidebar's rows, with the Board's channels. A list that isn't one of them opens
+    /// By default the iPhone's tabs are Home, Threads, Inbox and You (MB-972), Today a row of Home's; the iPad's sidebar has
+    /// Today, Needs you, Extensions and Home (James, channel 9921 [12920], [12928]). A list that isn't one of them opens
     /// from Today's ring: on the iPhone in a sheet over the tabs until Done (loupe, [12943]).
     func testTheDefaultTabs() throws {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
@@ -1541,15 +1542,16 @@ final class MessageBoardUITests: XCTestCase {
         app.launch()
         let any = app.descendants(matching: .any)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            for name in ["Today", "Needs you", "Extensions", "Home"] {
+            for name in ["Home", "Threads", "Inbox", "You"] {
                 let tab = app.tabBars.buttons[name]
                 XCTAssertTrue(tab.waitForExistence(timeout: 15), name)
                 tab.tap()
-                XCTAssertTrue(app.navigationBars.buttons["Settings"].firstMatch.waitForExistence(timeout: 10), "\(name): a gear")
+                let settings = name == "You" ? any["you-settings"] : app.navigationBars.buttons["Settings"].firstMatch
+                XCTAssertTrue(settings.waitForExistence(timeout: 10), "\(name): Settings")
                 shot(app, "default-tab-\(name)")
             }
             XCTAssertEqual(app.tabBars.buttons.count, 4, "four tabs, no More")
-            XCTAssertFalse(app.tabBars.buttons["Inbox"].exists)
+            XCTAssertFalse(app.tabBars.buttons["Today"].exists)
             XCTAssertFalse(app.tabBars.buttons["Machines"].exists)
         } else {
             for id in ["sidebar-today", "sidebar-needs-you", "sidebar-extensions"] {
@@ -1569,7 +1571,8 @@ final class MessageBoardUITests: XCTestCase {
             shot(app, "default-sidebar-tiles")
         }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        app.tabBars.buttons["Today"].tap()
+        app.tabBars.buttons["Home"].tap()
+        app.staticTexts["Today"].firstMatch.tap()                        // Home's row
         // the ring, not a Machines pane's pill (a tile the iPad opened is a pane here: pane-chip-N)
         let ring = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Machines' AND NOT (identifier BEGINSWITH 'pane-chip')")).firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Machines ring")
@@ -1580,7 +1583,7 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "default-machines-sheet")
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done closes it")
-        XCTAssertTrue(app.tabBars.buttons["Today"].isSelected, "back on Today")
+        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "back on Today, in Home")
     }
 
     /// Several agents at work: one pill above the reply box that opens their rows (MB-629); typing closes
