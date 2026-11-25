@@ -45,6 +45,9 @@ pub const A_DETAIL: u64 = 170_003;
 pub const A_CANVAS: u64 = 170_004;
 pub const A_LOAD: u64 = 170_005; // the list still coming, or why it didn't
 pub const A_RETRY: u64 = 170_006; // its Try Again
+pub const A_MAKE: u64 = 170_007; // Make a workflow
+pub const A_BACK: u64 = 170_008; // one column: back to the list
+pub const A_FOOT: u64 = 170_009; // the list's keys, at its foot
 pub const A_TAB: u64 = 170_010; // + page
 pub const A_ROW: u64 = 170_100; // + row, up to 900
 pub const A_NODE: u64 = 171_000; // + node, up to 1000
@@ -52,6 +55,7 @@ pub const A_STEP: u64 = 172_000; // + step card
 pub const A_RUN: u64 = 173_000; // + run
 pub const A_RUN_EVENT: u64 = 174_000; // + run: its event's fold
 pub const A_EVENT: u64 = 175_000; // + event
+pub const A_SWITCH: u64 = 176_000; // + row: its switch
 pub const A_ASK: u64 = 177_000; // the question or dry run over the list
 pub const A_ASK_YES: u64 = 177_001;
 pub const A_ASK_NO: u64 = 177_002;
@@ -1102,6 +1106,7 @@ impl WorkflowsView {
                     // the Mac's switch as it draws in a list row: 54 by 24, its knob a 31 by 19 capsule
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .items_center()
                             .w(pt(54.))
@@ -1110,6 +1115,7 @@ impl WorkflowsView {
                             .rounded_full()
                             .bg(if wf.on { p.accent } else { alpha(p.quaternary, 2.) })
                             .when(wf.on, |d| d.justify_end())
+                            .child(track(&self.rects, A_SWITCH + ix as u64))
                             .child(div().w(pt(31.)).h(pt(19.)).rounded_full().bg(gpui::white())),
                     )
                     .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(if wf.on { "On" } else { "Off" })),
@@ -1190,6 +1196,7 @@ impl WorkflowsView {
                             .child(
                                 div()
                                     .id("workflows-make")
+                                    .relative()
                                     .flex()
                                     .flex_none()
                                     .items_center()
@@ -1202,6 +1209,7 @@ impl WorkflowsView {
                                     .typed(TypeStyle::Body, &p)
                                     .font_weight(FontWeight::MEDIUM)
                                     .cursor_pointer()
+                                    .child(track(&self.rects, A_MAKE))
                                     .child(icon("plus").size(TypeStyle::Body.size()).weight(FontWeight::MEDIUM).color(p.top))
                                     .child("Make a workflow")
                                     .on_click(cx.listener(|v, _, window, cx| {
@@ -1251,7 +1259,19 @@ impl WorkflowsView {
                 d.child(div().p(pt(Space::L)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("None found"))
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(div().px(pt(Space::L)).py(pt(6.)).border_t_1().border_color(p.edge).typed(TypeStyle::Caption, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(hints))
+            .child(
+                div()
+                    .relative()
+                    .px(pt(Space::L))
+                    .py(pt(6.))
+                    .border_t_1()
+                    .border_color(p.edge)
+                    .typed(TypeStyle::Caption, &p)
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(p.dim)
+                    .child(track(&self.rects, A_FOOT))
+                    .child(hints),
+            )
     }
 
     /// Why there's nothing to list: the load that failed, when none is here from before.
