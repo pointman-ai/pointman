@@ -2033,7 +2033,7 @@ mod tests {
         });
         cx.simulate_input("plan");
         cx.run_until_parked();
-        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Thread("ch_28818".into()))));
+        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Channel("ch_28818".into()))));
         root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
         cx.run_until_parked();
         root.read_with(cx, |r, _| assert!(!r.searching() && r.search.browsing, "the words gone, the keys still in the bar: Go to alone again"));
@@ -2041,14 +2041,14 @@ mod tests {
         root.read_with(cx, |r, _| assert!(!r.search_shown(), "Esc on the empty bar closes it"));
     }
 
-    /// Go to's rows are the top of what Jump To finds for the words without their filters: a thread's title is its
-    /// thread first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
+    /// Go to's rows are the top of what Jump To finds for the words without their filters: a channel's name is its
+    /// channel first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
     #[test]
     fn go_to_is_the_top_of_what_jump_to_finds_for_the_words() {
         use super::super::jump::Target;
         let b = next_board::fixture();
         let b = b.borrow();
-        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Thread("ch_28818".into())));
+        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Channel("ch_28818".into())));
         assert_eq!(go_rows(&*b, "vel-44 from:@james").first().map(|i| i.target.clone()), Some(Target::Task("VEL-44".into())));
         assert!(go_rows(&*b, "release").len() <= GO_TO && !go_rows(&*b, "release").is_empty());
         assert!(go_rows(&*b, "from:@james has:file").is_empty(), "filters alone: nowhere to go");
