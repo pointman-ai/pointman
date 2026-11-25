@@ -2717,11 +2717,11 @@ impl FixtureBoard {
         let p = posts.iter().chain(sides).filter(open).max_by_key(at).or(posts.last())?;
         let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
         let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
-        // where it is, as a card says it: #its-channel, or DM
+        // where it is, as a card says it: its channel's name, or DM
         let channel = self.channels.iter().find(|t| t.id == thread).map(|t| t);
         let context = match channel {
             Some(c) if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "DM".to_string(),
-            Some(c) => format!("#{}", c.name.clone().unwrap_or_default().to_lowercase()),
+            Some(c) => c.name.clone().unwrap_or_default(),
             None => String::new(),
         };
         let at = p.created_at.as_option().map(|t| iso(t.seconds));
