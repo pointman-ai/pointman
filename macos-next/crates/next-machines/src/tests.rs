@@ -71,8 +71,8 @@ fn a_python_nodes_heartbeat_says_offline_files_that_didnt_publish_and_a_low_disk
 }
 
 #[test]
-fn one_failed_run_is_named_and_one_without_a_thread_opens_nothing() {
-    let run: pb::Run = from(json!({"id": "run_1", "agent": {"name": "scene"}, "state": "STATE_FAILED", "channel": {"id": "grp_1"},
+fn one_failed_run_is_named_and_one_without_a_channel_opens_nothing() {
+    let run: pb::Run = from(json!({"id": "run_1", "agent": {"name": "scene"}, "state": "STATE_FAILED",
         "startedAt": "2026-11-07T08:00:00Z"}));
     let got = problems(&[], &[run], &[], now());
     assert_eq!((got[0].title.as_str(), got[0].detail.as_str()), ("scene's run failed", "it stopped · 12 min ago"));
