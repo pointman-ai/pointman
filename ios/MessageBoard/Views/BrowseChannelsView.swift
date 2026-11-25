@@ -9,7 +9,13 @@ struct BrowseChannelsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let home: GroupsModel
-    @State private var query = ""
+    @State private var query: String
+
+    /// Opens on the words it was last for, as its list is theirs.
+    init(home: GroupsModel) {
+        self.home = home
+        _query = State(initialValue: home.browse.words)
+    }
 
     private var browse: BrowseModel { home.browse }
 
@@ -17,7 +23,8 @@ struct BrowseChannelsView: View {
         NavigationStack {
             List {
                 ForEach(browse.channels) { channel in
-                    BrowseRow(channel: channel, joined: browse.joined.contains(channel.id), joining: browse.joining.contains(channel.id)) {
+                    BrowseRow(channel: channel, joined: browse.joined.contains(channel.id), joining: browse.joining.contains(channel.id),
+                              refused: browse.refused[channel.id]) {
                         dismiss()
                         model.open(.channel(channel.id), in: .board)
                     } join: {
@@ -25,7 +32,7 @@ struct BrowseChannelsView: View {
                     }
                 }
                 if browse.next != nil {
-                    if let failure = browse.failure {
+                    if let failure = browse.moreFailure {
                         LoadFailedRow(failure: failure) { await browse.loadMore(model.api) }
                     } else {
                         MarkLoader().frame(maxWidth: .infinity, minHeight: 44)
@@ -40,7 +47,7 @@ struct BrowseChannelsView: View {
             .lookSky()
             .overlay { if browse.channels.isEmpty { nothing } }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let failure = browse.failure, !browse.channels.isEmpty, browse.next == nil {
+                if let failure = browse.failure, !browse.channels.isEmpty {
                     StaleBanner(failure: failure) { await browse.load(query, model.api) }
                 }
             }
@@ -84,6 +91,8 @@ private struct BrowseRow: View {
     let channel: Channel
     let joined: Bool
     let joining: Bool
+    /// why Join didn't go through
+    let refused: String?
     let open: () -> Void
     let join: () -> Void
 
@@ -91,34 +100,42 @@ private struct BrowseRow: View {
         // the largest sizes: Join under the words, which get the width
         let big = typeSize.isAccessibilitySize
         let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(spacing: Space.s))
-        layout {
-            Button(action: open) {
-                HStack(spacing: Space.m) {
-                    HomeIcon(channel: channel)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(channel.title).lineLimit(big ? 4 : 1)
-                        Text(channel.secondLine).font(.footnote).foregroundStyle(.secondary).lineLimit(big ? 3 : 1)
-                    }
-                    Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            layout { words(big); state }
+            if let refused { FailedLine(text: refused) { join() } }
+        }
+    }
+
+    private func words(_ big: Bool) -> some View {
+        Button(action: open) {
+            HStack(spacing: Space.m) {
+                HomeIcon(channel: channel)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(channel.title).lineLimit(big ? 4 : 1)
+                    Text(channel.secondLine).font(.footnote).foregroundStyle(.secondary).lineLimit(big ? 3 : 1)
                 }
-                .frame(minHeight: 44).contentShape(Rectangle())
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Opens the channel")
-            .accessibilityIdentifier("browse-\(channel.id)")
-            if joined {
-                Label("Joined", systemImage: "checkmark").font(.subheadline).foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
-            } else if joining {
-                MarkLoader().controlSize(.small).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Joining")
-            } else {
-                Button("Join", action: join)
-                    .buttonStyle(.bordered).foregroundStyle(Tone.new)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("Join \(channel.title)")
-                    .accessibilityIdentifier("join-\(channel.id)")
-            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the channel")
+        .accessibilityIdentifier("browse-\(channel.id)")
+    }
+
+    @ViewBuilder private var state: some View {
+        if joined {
+            Label("Joined", systemImage: "checkmark").font(.subheadline).foregroundStyle(.secondary)
+                .frame(minHeight: 44)
+        } else if joining {
+            MarkLoader().controlSize(.small).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Joining")
+        } else {
+            Button("Join", action: join)
+                .buttonStyle(.bordered).foregroundStyle(Tone.new)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Join \(channel.title)")
+                .accessibilityIdentifier("join-\(channel.id)")
         }
     }
 }

@@ -19,7 +19,7 @@ struct HomeView: View {
             .timesScrolling("home")
             .lookSky()
             .safeAreaInset(edge: .top, spacing: 0) {            // what's here may be out of date
-                if let failure = model.boardError ?? home.failure, !model.channels.isEmpty {
+                if let failure = model.boardError ?? home.failure, !(model.channels.isEmpty && model.groups.isEmpty) {
                     StaleBanner(failure: failure) { await home.refresh(model) }
                 }
             }
@@ -111,7 +111,7 @@ private struct HomeSection: View {
     @ViewBuilder private var rows: some View {
         let shown = part.shown.map(\.id)
         ForEach(part.shown) { channel in
-            HomeRow(home: home, channel: channel, groups: groups)
+            HomeRow(home: home, channel: channel, groups: groups, shown: shown)
                 .draggable(HomeDrag.channel(channel.id).text) { HomeDragPreview(title: channel.title, symbol: HomeIcon.channel) }
         }
         .dropDestination(for: String.self) { texts, index in
@@ -236,6 +236,8 @@ struct HomeRow: View {
     let home: GroupsModel
     let channel: Channel
     let groups: [ChannelGroup]
+    /// its part's rows, in order: Move Up and Move Down go past these
+    let shown: [Int]
 
     static let icon: CGFloat = 28
     /// where a row's words start
@@ -265,7 +267,7 @@ struct HomeRow: View {
         .contextMenu {
             ChannelMenuItems(row: ChannelMenuRow(channel), refs: { Self.refs(channel, me: model.me) })
             Divider()
-            HomeChannelItems(home: home, channel: channel, groups: groups)
+            HomeChannelItems(home: home, channel: channel, groups: groups, shown: shown)
         }
         .accessibilityIdentifier("channel-\(channel.id)")
     }
@@ -359,6 +361,7 @@ private struct HomeChannelItems: View {
     let home: GroupsModel
     let channel: Channel
     let groups: [ChannelGroup]
+    let shown: [Int]
 
     private var group: ChannelGroup? { groups.first { $0.channels.contains(channel.id) } }
     /// core's rule: who made it, or the workspace's owners and admins
@@ -380,16 +383,15 @@ private struct HomeChannelItems: View {
             Divider()
             Button { home.asking = .newGroup(with: channel.id) } label: { Label("New Group…", systemImage: "folder.badge.plus") }
         } label: { Label("Move to Group", systemImage: "folder") }
-        if let group, let at = group.channels.firstIndex(of: channel.id) {
-            // past the ones not shown too: one press is one place in the group's order
-            Button { home.change(.move(channel.id, to: group.id, after: at > 1 ? group.channels[at - 2] : nil), model) } label: {
+        if let group, let at = shown.firstIndex(of: channel.id) {
+            Button { home.change(.move(channel.id, to: group.id, after: at > 1 ? shown[at - 2] : nil), model) } label: {
                 Label("Move Up", systemImage: "arrow.up")
             }
             .disabled(at == 0)
-            Button { home.change(.move(channel.id, to: group.id, after: group.channels[at + 1]), model) } label: {
+            Button { home.change(.move(channel.id, to: group.id, after: shown[at + 1]), model) } label: {
                 Label("Move Down", systemImage: "arrow.down")
             }
-            .disabled(at == group.channels.count - 1)
+            .disabled(at == shown.count - 1)
         }
         if !channel.isDM {                                       // a DM has no name of its own and can't be left
             if canRename {

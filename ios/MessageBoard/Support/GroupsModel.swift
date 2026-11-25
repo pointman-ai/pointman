@@ -354,7 +354,11 @@ enum HomeAsk: Identifiable, Hashable {
     private(set) var channels: [Channel] = []
     private(set) var next: String?
     private(set) var loaded = false
+    /// why the first page couldn't be loaded, and why the next couldn't
     private(set) var failure: LoadFailure?
+    private(set) var moreFailure: LoadFailure?
+    /// why a join here didn't go through, by channel, until it's tried again
+    private(set) var refused: [Int: String] = [:]
     /// the channels joined here: they stay in the list, marked, until it loads again
     private(set) var joined: Set<Int> = []
     private(set) var joining: Set<Int> = []
@@ -375,6 +379,7 @@ enum HomeAsk: Identifiable, Hashable {
             next = nil
             loaded = false
             failure = nil
+            moreFailure = nil
         }
         do {
             let page = try await api.browseChannels(words.isEmpty ? nil : words)
@@ -382,8 +387,10 @@ enum HomeAsk: Identifiable, Hashable {
             channels = page.channels
             next = page.next
             joined = []
+            refused = [:]
             loaded = true
             failure = nil
+            moreFailure = nil
         } catch {
             if ask == asked, !Task.isCancelled { failure = LoadFailure(error) }
         }
@@ -398,21 +405,22 @@ enum HomeAsk: Identifiable, Hashable {
             guard ask == asked else { return }
             channels += page.channels.filter { c in !channels.contains { $0.id == c.id } }
             next = page.next
-            failure = nil
+            moreFailure = nil
         } catch {
-            if ask == asked, !Task.isCancelled { failure = LoadFailure(error) }
+            if ask == asked, !Task.isCancelled { moreFailure = LoadFailure(error) }
         }
     }
 
-    /// Joins one: marked here, and in your list (GroupsModel.join). Core's reason if it doesn't take it.
+    /// Joins one: marked here, and in your list (GroupsModel.join). Core's reason under its row if it doesn't take it.
     func join(_ channel: Channel, _ home: GroupsModel, _ model: AppModel) async {
         guard joining.insert(channel.id).inserted else { return }
         defer { joining.remove(channel.id) }
+        refused[channel.id] = nil
         do {
             try await home.join(channel.id, model)
             joined.insert(channel.id)
         } catch {
-            model.notice = LoadFailure.line("Couldn't join \(channel.title)", error)
+            refused[channel.id] = LoadFailure.line("Couldn't join it", error)
         }
     }
 
@@ -422,6 +430,8 @@ enum HomeAsk: Identifiable, Hashable {
         next = nil
         loaded = false
         failure = nil
+        moreFailure = nil
+        refused = [:]
         joined = []
         words = ""
     }
