@@ -66,7 +66,7 @@ final class UploadTests: XCTestCase {
     /// the upload's progress was set there, changing what SwiftUI draws off the main thread (iobugs, channel
     /// 7376). The Mac's uploader already hopped.
     @MainActor
-    func testAPhotosProgressMovesOnTheMainChannel() async throws {
+    func testAPhotosProgressMovesOnTheMainThread() async throws {
         let side = 2400, noise = random(side * side * 4)    // noise, so its JPEG is megabytes, sent in many reports
         let cg = try XCTUnwrap(CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
                                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),

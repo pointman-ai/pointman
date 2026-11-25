@@ -6,7 +6,7 @@ import XCTest
 /// The file viewers (Viewers/MediaViews.swift) read what they show away from the main actor: a big
 /// USDZ or log read there froze the app (iobugs, channel 7376).
 final class ViewersTests: XCTestCase {
-    func testAModelAndATextFileReadOffTheMainChannel() async throws {
+    func testAModelAndATextFileReadOffTheMainThread() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("viewers-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
