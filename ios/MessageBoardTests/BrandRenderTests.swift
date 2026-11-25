@@ -28,9 +28,9 @@ final class BrandRenderTests: XCTestCase {
 
     private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double,
                          decision: [String: Any]? = nil) -> [String: Any] {
-        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": author, "body": body,
+        var m: [String: Any] = ["id": id, "channel_id": 649, "author": author, "body": body,
                                 "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
-                                "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                "attachments": [], "attachment_count": 0, "reactions": [],
                                 "mentions": []]
         if let decision { m["decision"] = decision }
         return m
@@ -45,7 +45,7 @@ final class BrandRenderTests: XCTestCase {
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
         Directory.shared.learn(members: model.members)
-        model.oldChannels = []
+        model.channels = []
         return model
     }
 
@@ -128,12 +128,11 @@ final class BrandRenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "channel": ["id": 649, "title": "UI/UX"],
-                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+                                       "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]),
         ]
         let events = try [
             decode(InboxItem.self, ["message": message(1203, by: shipwright, "✅ **Inbox keeps Needs you on top** on iPhone, iPad and Mac.", ago: 900),
-                                    "why": "mention", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+                                    "why": "mention", "unread": true, "channel_title": "UI/UX"]),
         ]
         let working = try [run(1, "shipwright", "Shipwright", "running", ago: 840)]
         let today = try working + [run(3, "loupe", "Loupe", "done", ago: 5000), run(4, "patchbay", "Patchbay", "done", ago: 7000)]

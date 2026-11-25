@@ -42,7 +42,9 @@ final class RefCardsTests: XCTestCase {
             (Ref.terminal("term_42"), "pointman://terminal/term_42", .terminal("term_42")),
             (Ref.secret("github-token"), "pointman://secret/github-token", .secret("github-token")),
             (Ref.secret("2024"), "pointman://secret/2024", .secret("2024")),      // a numeric name stays a name
-            (Ref.oldChannel(3), "pointman://channel/3", .oldChannel(3)),
+            (Ref.channel(3), "pointman://channel/3", .channel(3)),
+            (Ref.post(32233, channel: 2800), "pointman://channel/2800?post=32233", .channel(2800, focus: 32233)),
+            (Ref.thread(32206, channel: 2800), "pointman://channel/2800?thread=32206", .thread(2800, root: 32206)),
         ]
         for (url, address, route) in cases {
             XCTAssertEqual(url.absoluteString, address)
@@ -56,6 +58,8 @@ final class RefCardsTests: XCTestCase {
         // the old addresses went, with no alias
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://node/mac-m4")!))
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://machine/")!))
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://thread/2800")!), "core rewrote every thread link (MB-822)")
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://message/32233")!))
     }
 
     /// Each link's kind, glyph and name; anything else isn't one.
@@ -372,10 +376,10 @@ final class RefCardsTests: XCTestCase {
         XCTAssertTrue(item.waitingOnRefs.isEmpty, "typed /v1 has no waiting_on: its attention and needs say it")
         // a lead and a channel are a project's
         let project = try XCTUnwrap(BoardV1.Item(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
-            Typed.project(10, key: "VOICE", title: "Voice calls", extra: ["lead": Typed.id("mem", 1), "channel": Typed.id("ch", 3)]))),
+            Typed.project(10, key: "VOICE", title: "Voice calls", work: ["channel": Typed.id("ch", 3)], extra: ["lead": Typed.id("mem", 1)]))),
                                                  linked: Linked(BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Self.voiceLinked)))))
         XCTAssertEqual(project.leadHandle, "james")
-        XCTAssertEqual(project.oldChannelKey, "ch_3")
+        XCTAssertEqual(project.channelKey, "ch_3")
         XCTAssertEqual(project.projectKey, nil, "a project isn't in one")
         XCTAssertEqual(project.ref, "VOICE")
     }

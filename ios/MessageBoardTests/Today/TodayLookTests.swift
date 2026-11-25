@@ -25,9 +25,9 @@ final class TodayLookTests: XCTestCase {
 
     private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double, channel: Int = 649,
                          decision: [String: Any]? = nil) -> [String: Any] {
-        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": channel, "author": author, "body": body,
+        var m: [String: Any] = ["id": id, "channel_id": channel, "author": author, "body": body,
                                 "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
-                                "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                "attachments": [], "attachment_count": 0, "reactions": [],
                                 "mentions": []]
         if let decision { m["decision"] = decision }
         return m
@@ -43,7 +43,7 @@ final class TodayLookTests: XCTestCase {
         model.me = try decode(Member.self, james)
         model.members = try [james, shipwright, boardsmith, loupe].map { try decode(Member.self, $0) }
         Directory.shared.learn(members: model.members)
-        model.oldChannels = []
+        model.channels = []
         return model
     }
 
@@ -54,9 +54,9 @@ final class TodayLookTests: XCTestCase {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": handle.capitalized, "status": status, "started_at": now - ago])
         }
         func need(_ kind: String, _ id: Int, by: [String: Any], _ body: String, ago: Double, channel: (Int, String),
-                  oldChannel: [String: Any] = ["id": 3, "name": "board-eng", "kind": "channel"], decision: [String: Any]? = nil) throws -> NeedsYouItem {
+                  kind channelKind: String = "channel", decision: [String: Any]? = nil) throws -> NeedsYouItem {
             try decode(NeedsYouItem.self, ["kind": kind, "message": message(id, by: by, body, ago: ago, channel: channel.0, decision: decision),
-                                           "channel": ["id": channel.0, "title": channel.1], "channel": oldChannel])
+                                           "channel": ["id": channel.0, "title": channel.1, "kind": channelKind]])
         }
         func task(_ ref: String, _ title: String, owner: String?, ago: Double) throws -> BoardV1.Item {
             BoardV1.Item(id: "item_\(ref)", level: "task", kind: "task", title: title, state: "Done", category: "done", ref: ref,
@@ -67,13 +67,12 @@ final class TodayLookTests: XCTestCase {
         let needs = try [
             need("decision", 1201, by: boardsmith, "@james which image generator for avatars?", ago: 600, channel: (649, "UI/UX"), decision: decision),
             need("request", 1202, by: shipwright, "@james please restart the node on **mac-m4** when you can", ago: 1320, channel: (868, "Architecture")),
-            need("question", 1203, by: loupe, "Should Today's todos carry over to tomorrow?", ago: 3000, channel: (7945, "Todos"),
-                 oldChannel: ["id": 12, "name": NSNull(), "kind": "dm"]),
+            need("question", 1203, by: loupe, "Should Today's todos carry over to tomorrow?", ago: 3000, channel: (7945, "Loupe"), kind: "dm"),
             need("question", 1204, by: shipwright, "@james one more thing", ago: 4000, channel: (868, "Architecture")),
         ]
         func result(_ id: Int, by: [String: Any], _ body: String, ago: Double) throws -> InboxItem {
             try decode(InboxItem.self, ["message": message(id, by: by, body, ago: ago), "why": "mention", "unread": true,
-                                        "thread_id": 649, "thread_title": "UI/UX"])
+                                        "channel_title": "UI/UX"])
         }
         let results = try [
             result(1301, by: shipwright, "✅ **Inbox keeps Needs you on top** on iPhone, iPad and Mac.", ago: 900),

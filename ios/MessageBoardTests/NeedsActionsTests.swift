@@ -19,13 +19,12 @@ final class NeedsActionsTests: XCTestCase {
     """
 
     private func post(_ id: Int, at: Double = 100) throws -> NeedsYouItem {
-        let message: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "body": "@james which one?",
+        let message: [String: Any] = ["id": id, "channel_id": 649, "body": "@james which one?",
                                       "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
                                       "kind": "message", "meta": [:], "created_at": at, "deleted": false, "reply_count": 0,
                                       "attachments": [], "attachment_count": 0, "reactions": [], "mentions": ["james"]]
         return try API.decoder.decode(NeedsYouItem.self, from: JSONSerialization.data(withJSONObject: [
-            "kind": "question", "message": message, "channel": ["id": 649, "title": "UI/UX"],
-            "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]))
+            "kind": "question", "message": message, "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]))
     }
 
     /// A model on a stand-in core with two posts and two records in its Needs you, its Undo `wait` long.

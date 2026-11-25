@@ -1,10 +1,10 @@
 import XCTest
 @testable import MessageBoard
 
-/// A thread opens on its newest posts and pages back as you scroll up (MB-200, Support/ChannelPages.swift).
+/// A channel opens on its newest posts and pages back as you scroll up (MB-200, Support/ChannelPages.swift).
 final class ChannelPagesTests: XCTestCase {
     private func post(_ id: Int, by author: Int = 2, body: String = "", deleted: Bool = false) -> Message {
-        Message(id: id, channelId: id == 1 ? nil : 1,
+        Message(id: id, channelId: 1,
                 author: Member(id: author, handle: "m\(author)", name: "M\(author)", kind: "human", description: nil,
                                lastSeen: nil, wake: nil),
                 body: body, kind: "message", meta: [:], createdAt: Double(id), editedAt: nil, deleted: deleted,
@@ -110,15 +110,12 @@ final class ChannelPagesTests: XCTestCase {
     }
 
     func testEditsReactionsAndDeletesApplyInPlace() {
-        var root = post(1)
-        root.title = "The channel"
-        let shown = [root] + posts(2...5)
-        var edited = post(1, body: "reworded")                      // an event's post has no title
+        let shown = posts(1...5)
+        var edited = post(1, body: "reworded")
         edited.reactions = [Reaction(emoji: "👍", count: 1, handles: ["m2"], mine: false)]
         let changed = ChannelPages.changed(shown, edited: [edited, post(99, body: "not loaded")], removed: [3])
         XCTAssertEqual(changed?.map(\.id), [1, 2, 4, 5])
         XCTAssertEqual(changed?.first?.body, "reworded")
-        XCTAssertEqual(changed?.first?.title, "The channel")
         XCTAssertEqual(changed?.first?.reactions.count, 1)
         XCTAssertNil(ChannelPages.changed(shown, edited: [post(99)], removed: [42]), "nothing loaded changed")
     }
@@ -163,7 +160,7 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertTrue(ChannelPages.needsEarlier(page(271...320), focus: nil, unread: 0, me: 9, whole: true))
     }
 
-    // MARK: where opening a channel lands (OpenMark, ThreadOpens; James, channel 649 [17099])
+    // MARK: where opening a channel lands (OpenMark, ChannelOpens; James, channel 649 [17099])
 
     func testOpeningLandsOnTheNewestOrTheFirstUnread() {
         let shown = posts(1...10)
@@ -193,7 +190,7 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertNil(OpenMark.post(in: shown, seen: 12, firstUnread: 5, me: 9, opened: false))
     }
 
-    func testASideChannelLandsOnItsNewestOrFirstUnreadReply() {
+    func testAThreadLandsOnItsNewestOrFirstUnreadReply() {
         let replies = [post(21), post(22, by: 9), post(23)]
         XCTAssertEqual(OpenMark.post(in: replies, seen: nil, firstUnread: ReadPlace.firstUnread(in: replies, unread: 0, me: 9),
                                      me: 9, opened: true), 23)
@@ -219,7 +216,7 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertNil(opens.fresh(channel: 4), "the latest ask is its thread's")
     }
 
-    @MainActor func testASideChannelAJumpOpenedMarksTheJumpsPostNotItsNewest() async {
+    @MainActor func testAThreadAJumpOpenedMarksTheJumpsPostNotItsNewest() async {
         PostJumps.shared.ask(PostJump(channel: 40_001, post: 40_005, root: 40_002))
         let before = ChannelOpens.shared.latest?.n
         Threads.opening(ThreadRef(channel: 40_001, root: 40_002))
@@ -228,13 +225,13 @@ final class ChannelPagesTests: XCTestCase {
         XCTAssertEqual(ChannelOpens.shared.latest?.root, 40_003, "another thread of it: an open")
     }
 
-    /// Against a board (TEST_RUNNER_DAILIES_SERVER/_TOKEN, and _LONG_THREAD: a channel of more than 50
+    /// Against a board (TEST_RUNNER_DAILIES_SERVER/_TOKEN, and _LONG_CHANNEL: a channel of more than 50
     /// posts): it opens on the newest 50, and paging back reaches its first post, each post once.
     func testOpensOnTheNewestAndPagesBackToTheFirst() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let server = env["DAILIES_SERVER"].flatMap(URL.init(string:)), let token = env["DAILIES_TOKEN"],
-              let channel = env["DAILIES_LONG_THREAD"].flatMap(Int.init) else {
-            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER, _TOKEN and _LONG_THREAD")
+              let channel = env["DAILIES_LONG_CHANNEL"].flatMap(Int.init) else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER, _TOKEN and _LONG_CHANNEL")
         }
         let api = API(baseURL: server, token: token)
         let opened = try await api.channelScreen(channel).detail
@@ -247,14 +244,13 @@ final class ChannelPagesTests: XCTestCase {
             all = ChannelPages.prepended(try await api.earlierPosts(in: opened.channel, before: cursor), to: all.posts)
             pages += 1
         }
-        XCTAssertEqual(all.posts.first?.id, channel, "the channel's first post")
-        XCTAssertEqual(all.posts.first?.title, opened.channel.title)
-        XCTAssertEqual(all.posts.count, opened.channel.replyCount + 1)
+        XCTAssertEqual(all.posts.count, opened.channel.postCount, "every post in the channel itself, back to its first")
         XCTAssertEqual(Set(all.posts.map(\.id)).count, all.posts.count)
         XCTAssertEqual(all.posts.map(\.id), all.posts.map(\.id).sorted())
+        let twentieth = all.posts[20].id
         let reached = try await api.reachBack(in: opened.channel, .init(posts: opened.posts, earlier: opened.earlier),
-                                              focus: channel + 20, unread: 0, me: nil)
-        XCTAssertTrue(reached.posts.contains { $0.id == channel + 20 })
-        print("THREAD-PAGES \(all.posts.count) posts in \(pages) pages")
+                                              focus: twentieth, unread: 0, me: nil)
+        XCTAssertTrue(reached.posts.contains { $0.id == twentieth })
+        print("CHANNEL-PAGES \(all.posts.count) posts in \(pages) pages")
     }
 }

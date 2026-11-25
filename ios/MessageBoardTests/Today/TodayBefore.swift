@@ -442,8 +442,5 @@ struct NeedsYouRowBefore: View {
     private var icon: String { item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill" }
     private var tint: Color { Tone.needsYou }                  // a decision waits on you too (brand v2)
 
-    private var where_: String {
-        if item.oldChannel.kind == "dm" { return "· DM" }
-        return item.oldChannel.name.map { "· #\($0)" } ?? ""
-    }
+    private var where_: String { item.channel.isDM ? "· DM" : "" }
 }

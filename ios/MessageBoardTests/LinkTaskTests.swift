@@ -108,7 +108,7 @@ final class LinkTaskTests: XCTestCase {
             let activity = try BoardV1.decode(Components.Schemas.PostActivity.self, from: Typed.json(
                 ["post": ["id": "post_6"], "refs": [["block": ["id": "block_\(block)"], "start": 0, "end": 4, "written": "MB-3",
                                                       "object": ["task": ["id": "task_3"]], "state": "STATE_OPEN"]]] as [String: Any]))
-            return try XCTUnwrap(V1Models.message(typed, activity: activity, linked: linked, oldChannel: 3))
+            return try XCTUnwrap(V1Models.message(typed, activity: activity, linked: linked))
         }
         let second = try post([Typed.text("Done.", block: 601), Typed.text("MB-3 is live", block: 602)], block: 602)
         XCTAssertEqual(second.body, "Done.")
@@ -252,12 +252,8 @@ final class LinkTaskTests: XCTestCase {
         let model = AppModel(api: api)
         _ = try await model.workspaceID(BoardV1(api))
         let post = try XCTUnwrap(V1Models.message(try BoardV1.decode(Components.Schemas.Post.self, from: Typed.json(core.post())),
-                                                  activity: nil, linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(core.linked))),
-                                                  oldChannel: 3))
-        let channel = try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 900, "channel_id": 3, "title": "UI/UX", "author": ["id": 1, "handle": "james", "name": "James", "kind": "human"],
-            "created_at": 1.0, "kind": "channel", "last_post_at": 2.0, "reply_count": 1, "unread": 0, "mentions": 0, "preview": "",
-            "attachments": [], "attachment_count": 0] as [String: Any]))
+                                                  activity: nil, linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(core.linked)))))
+        let channel = Channel(id: 900, kind: "channel", title: "UI/UX", createdAt: 1, lastPostAt: 1, joined: true)
         model.channelCache[900] = ChannelDetail(channel: channel, posts: [post])
         return (model, core)
     }

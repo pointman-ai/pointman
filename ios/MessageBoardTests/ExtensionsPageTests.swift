@@ -165,20 +165,15 @@ final class ExtensionsPageTests: XCTestCase {
           {"id": "codex", "name": "Codex CLI", "version": "0.2.1", "source": {"repo": "pointman-ai/pointman-codex"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
           {"id": "opencode", "name": "OpenCode", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-opencode"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}]}
         """)
-        model.oldChannels = [try decode(oldChannel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400, "unread": 0,
-                                                    "last_read": 0, "mentions": 0, "title": "#board-eng"])]
+        model.channels = [Channel(id: 649, kind: "channel", title: "UI/UX", createdAt: 1, lastPostAt: 1, joined: true)]
         func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) throws -> Message {
-            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
-                                    "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+            let m: [String: Any] = ["id": id, "channel_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
+                                    "created_at": now - ago, "deleted": false, "attachments": [], "attachment_count": 0,
                                     "reactions": [], "mentions": []]
-            if id == 649 { m["thread_id"] = nil }
             return try decode(Message.self, m)
         }
-        let channel = try decode(Channel.self, ["id": 649, "channel_id": 3, "title": "UI/UX", "author": james, "created_at": now - 7200,
-                                                   "kind": "channel", "last_post_at": now - 60, "reply_count": 4, "unread": 0, "mentions": 0,
-                                                   "preview": "", "attachments": [], "attachment_count": 0])
-        model.channelCache[649] = ChannelDetail(channel: channel, posts: [
-            try post(649, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
+        model.channelCache[649] = ChannelDetail(channel: model.channels[0], posts: [
+            try post(28150, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
             try post(28157, loupe, "On it: each agent's client logo takes the star's place.", ago: 3600),
             try post(28160, patch, "Codex here: my face should show Codex's mark.", ago: 1800),
             try post(28161, open, "And OpenCode's on mine.", ago: 900),

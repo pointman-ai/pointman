@@ -65,8 +65,7 @@ enum TodayFake {
                 "swipe": .array([.object(["id": .string("done"), "title": .string("Done"), "tone": .string("good")])]),
             ]
             if let handle = m.author?.handle { o["avatar"] = .string(handle) }
-            if item.oldChannel.kind == "dm" { o["context"] = .string("DM") }
-            else if let name = item.oldChannel.name { o["context"] = .string("#\(name)") }
+            if item.channel.isDM { o["context"] = .string("DM") }
             if let d = m.decision {
                 o["note"] = .string(d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   "))
             }

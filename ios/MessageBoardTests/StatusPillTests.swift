@@ -10,7 +10,7 @@ final class StatusPillTests: XCTestCase {
     private let now = Date().timeIntervalSince1970
 
     private func run(_ id: Int, _ handle: String, _ activity: String = "Running the tests") -> AgentRun {
-        AgentRun(id: id, handle: handle, name: handle.capitalized, oldChannelId: 3, channelId: 649, triggerMessageId: nil,
+        AgentRun(id: id, handle: handle, name: handle.capitalized, channelId: 649, triggerMessageId: nil,
                  status: "running", sessionId: nil, startedAt: now - Double(id) * 7 * 60, finishedAt: nil, costUsd: nil,
                  error: nil, summary: nil, activity: activity, steps: 10 + id * 3)
     }

@@ -139,9 +139,9 @@ final class GitHubTests: XCTestCase {
                      BoardV1.GitHubRepo(account: "pointman-ai", followedIn: ["ch_2"], isPrivate: true, repo: "pointman-ai/loft"),
                      BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], isPrivate: false, repo: "jamescalam/Atlas")]
         XCTAssertEqual(GitHub.ordered(repos).map(\.repo), ["pointman-ai/loft", "jamescalam/Atlas", "jamescalam/youtube"])
-        let names = ["ch_2": "board-eng", "ch_3": "loft"]
-        XCTAssertEqual(GitHub.oldChannels([], names: names), "Not followed")
-        XCTAssertEqual(GitHub.oldChannels(["ch_2", "ch_3", "ch_9"], names: names), "#board-eng, #loft and #ch_9")
+        let names = ["ch_2": "Planning", "ch_3": "Loft"]
+        XCTAssertEqual(GitHub.channels([], names: names), "Not followed")
+        XCTAssertEqual(GitHub.channels(["ch_2", "ch_3", "ch_9"], names: names), "Planning, Loft and ch_9")
     }
 
     func testTheExtensionsRowSaysWhatsConnected() throws {

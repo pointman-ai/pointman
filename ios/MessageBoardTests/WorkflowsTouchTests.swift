@@ -29,7 +29,7 @@ final class WorkflowsTouchTests: XCTestCase {
         let tiles = TouchTiles(defaults: kept, key: "tiles")
         tiles.connect(model)
         model.useColumns(true)
-        model.sidebarPick = .oldChannel(3)
+        model.sidebarPick = .board
         tiles.show(channel: 40)                      // a channel in the tiles, as a channel picked in the list goes
         let before = tiles.count
         model.openTile?(.workflows)
@@ -37,7 +37,7 @@ final class WorkflowsTouchTests: XCTestCase {
         XCTAssertEqual(tiles.focusedPanel?.content?.label, "Workflows", "its tile's title")
         XCTAssertEqual(tiles.count, before + 1, "beside the channel")
         XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isChannel(40) == true }, "the channel where it was")
-        XCTAssertEqual(model.sidebarPick, .oldChannel(3), "the middle column keeps the channel")
+        XCTAssertEqual(model.sidebarPick, .board, "the middle column keeps your channels")
         model.openTile?(.inbox)
         model.openTile?(.workflows)
         XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .workflows)
@@ -216,9 +216,8 @@ final class WorkflowsRenderTests: XCTestCase {
         WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [WorkflowsRenderCore.self] }   // a dry run, a save
         let model = AppModel(api: api)
         // the Board's channels, so the iPad's sidebar has its rows rather than the stand-in's "can't load"
-        model.oldChannels = ["general", "security", "message-board"].enumerated().compactMap { i, name in
-            try? API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
-                "id": i + 1, "name": name, "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
+        model.channels = ["General", "Security", "Message Board"].enumerated().map { i, name in
+            Channel(id: i + 1, kind: "channel", title: name, createdAt: 1, lastPostAt: 1, joined: true)
         }
         model.config = AppConfig(values: [:])           // the default sidebar: Workflows before Board (FLOW-6)
         model.columns = columns
@@ -229,7 +228,7 @@ final class WorkflowsRenderTests: XCTestCase {
 
     static let channelID = 21258
 
-    /// The channel the iPad's Workflows tile goes beside, in #message-board, from the app's cache.
+    /// The channel the iPad's Workflows tile goes beside, from the app's cache.
     private static func channel(in model: AppModel) {
         let now = Date().timeIntervalSince1970
         func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T? {
@@ -241,19 +240,15 @@ final class WorkflowsRenderTests: XCTestCase {
         model.members = [james, loupe].compactMap { decode(Member.self, $0) }
         Directory.shared.learn(members: model.members)
         func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) -> Message? {
-            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": channelID, "author": who, "body": body, "kind": "message",
-                                    "meta": [:], "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [],
+            let m: [String: Any] = ["id": id, "channel_id": channelID, "author": who, "body": body, "kind": "message",
+                                    "meta": [:], "created_at": now - ago, "deleted": false, "attachments": [],
                                     "attachment_count": 0, "reactions": [], "mentions": []]
-            if id == channelID { m["thread_id"] = nil }
             return decode(Message.self, m)
         }
-        guard let channel = decode(Channel.self, ["id": channelID, "channel_id": 3, "title": "Workflow Builders", "author": james,
-                                                     "created_at": now - 7200, "kind": "channel", "last_post_at": now - 60, "reply_count": 2,
-                                                     "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
-        else { return }
-        model.oldChannelCache[3] = [channel]
+        let channel = Channel(id: channelID, kind: "channel", title: "Workflow Builders", createdAt: now - 7200, lastPostAt: now - 60, joined: true)
+        model.channels.append(channel)
         model.channelCache[channelID] = ChannelDetail(channel: channel, posts: [
-            post(channelID, james, "Development of the workflow builder interface", ago: 7200),
+            post(21259, james, "Development of the workflow builder interface", ago: 7200),
             post(21273, james, "workflows should exist as a panel type, and it be possible to add as a sidebar item", ago: 3600),
             post(21276, loupe, "Workflows opens beside the channel now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
         ].compactMap { $0 })
@@ -346,7 +341,7 @@ final class WorkflowsRenderTests: XCTestCase {
         func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil, alone: Bool = false) -> () -> AnyView {
             {
                 let model = self.model(columns: true)
-                model.sidebarPick = .oldChannel(3)
+                model.sidebarPick = .board
                 Self.channel(in: model)
                 let kept = UserDefaults(suiteName: "workflow-tiles")!
                 kept.removePersistentDomain(forName: "workflow-tiles")

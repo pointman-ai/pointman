@@ -397,13 +397,10 @@ final class CallStartTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let model = Self.model()
-        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 29, "name": "pm-voice", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pm-voice"]))]
+        model.channels = [Channel(id: 21420, kind: "channel", title: "v1", createdAt: 1, lastPostAt: 1, joined: true)]
         let posts = [Self.post(1, by: Self.loupe, at: Date().timeIntervalSince1970 - 420), Self.post(2, by: Self.cairn, at: Date().timeIntervalSince1970 - 300),
                      Self.post(3, by: Self.voicelab, at: Date().timeIntervalSince1970 - 360)]
-        let channel = try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 21420, "channel_id": 29, "title": "v1", "created_at": 1, "kind": "message", "last_post_at": 100, "reply_count": 9,
-            "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0]))
+        let channel = model.channels[0]
         model.channelCache[21420] = ChannelDetail(channel: channel, posts: posts)
         let calls = CallsStandIn()
         CallPlaces.standIn = calls

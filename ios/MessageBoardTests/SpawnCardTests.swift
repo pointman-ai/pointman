@@ -6,7 +6,7 @@ import XCTest
 final class SpawnCardTests: XCTestCase {
     private func post(_ spawn: [String: Any]?) throws -> Message {
         let p = Typed.post(901, channel: 868, author: 2, text: "/spawn helper codex studio", blocks: spawn.map { [["spawn": $0]] } ?? [])
-        let linked = Typed.linked(members: [Typed.loupe, Typed.member(7, "helper")], channels: [Typed.channelSummary(868, oldChannel: 5)])
+        let linked = Typed.linked(members: [Typed.loupe, Typed.member(7, "helper")], channels: [Typed.channelSummary(868)])
         return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
                                               linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(linked)))))
     }
