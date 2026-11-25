@@ -66,7 +66,8 @@ impl Root {
 
     /// The sheet over the window, the keys in its value (in its label while it has none).
     pub(crate) fn open_secret_form(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.open_sheet(Kind::Credential, window, cx) {
+        // (its fields are the form's: without one there's nothing to fill in)
+        if asked.form.is_none() || !self.open_sheet(Kind::Credential, window, cx) {
             return;
         }
         // a credential's fields as its form wants them: a label only when its item has one, the value under its
