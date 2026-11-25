@@ -21,7 +21,7 @@ final class AskedFormTests: XCTestCase {
     }
 
     private func asked(_ r: SecretRequest = AskedFormTests.ask) -> AskedDraft {
-        AskedDraft(SecretRequestCard.draft(for: r, post: 2902, thread: 2318))
+        AskedDraft(SecretRequestCard.draft(for: r, post: 2902, channel: 2318))
     }
 
     func testWhatDoneNeeds() {
@@ -113,7 +113,7 @@ final class AskedFormTests: XCTestCase {
         SecretCore.answer = { _, _ in (500, [String: Any]()) }
         _ = await again.store(api, wire: wire()) { "ws_1" }
         let change = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(SecretCore.asked.first?.body)) as? [String: Any])
-        XCTAssertEqual(Set(change.keys), ["secret"], "no request, no thread, no note")
+        XCTAssertEqual(Set(change.keys), ["secret"], "no request, no channel, no note")
     }
 
     /// Done pressed twice stores once.
@@ -168,7 +168,7 @@ final class AskedFormTests: XCTestCase {
     }
 
     static func forms() -> [(String, AskedDraft)] {
-        let draft = SecretRequestCard.draft(for: ask, post: 2902, thread: 2318)
+        let draft = SecretRequestCard.draft(for: ask, post: 2902, channel: 2318)
         func filled(_ form: AskedDraft) -> AskedDraft {
             form.set("NUMBER", "4242 4242 4242 4242")
             form.set("EXPIRY", "08/29")
@@ -180,7 +180,7 @@ final class AskedFormTests: XCTestCase {
                 ("saving", filled(AskedDraft(draft, slow: true)))]
     }
 
-    /// The card in a thread, as its post draws it: open, then filled in.
+    /// The card in a channel, as its post draws it: open, then filled in.
     static func cards(_ model: AppModel) -> some View {
         var open = SecretRenderTests.message(11, "event-planner", "I'll open a card form so you can add the card you want for Zoom.")
         open.secretRequest = ask
@@ -190,9 +190,9 @@ final class AskedFormTests: XCTestCase {
         stored.secretRequest = SecretRequest(name: ask.name, why: ask.why, by: ask.by, status: "stored", storedBy: "james", fields: ask.fields, title: ask.title)
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                MessageRow(message: open, inThread: true)
-                MessageRow(message: one, inThread: true)
-                MessageRow(message: stored, inThread: true)
+                MessageRow(message: open, inChannel: true)
+                MessageRow(message: one, inChannel: true)
+                MessageRow(message: stored, inChannel: true)
             }
             .padding(.horizontal, 12).padding(.vertical, 20)
         }

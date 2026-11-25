@@ -131,7 +131,7 @@ def test_progress_push_and_pairing(core):  # noqa: F811
     r = c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 60})
     assert r.status_code == 200, r.text
     got = r.json()["myProgress"]
-    assert got.get("posts", 0) == 1 and got.get("daysOnBoard", 0) == 1             # the Loft thread, today
+    assert got.get("posts", 0) == 1 and got.get("daysOnBoard", 0) == 1             # the post in Loft, today
     assert c.get(f"{ME}/progress", headers=scene).status_code == 200
     assert c.get(f"{ME}/progress", headers=james, params={"utcOffsetMinutes": 900}).status_code == 422
 

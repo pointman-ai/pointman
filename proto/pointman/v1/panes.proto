@@ -90,7 +90,8 @@ message PaneSummary {
 
 // What the person is looking at, ids only, passed to the pane.
 message PaneContext {
-  optional ThreadRef thread = 1;
+  reserved 1;
+  reserved "thread";
   // A task, epic or project: its ref (MB-321) or id.
   optional ItemRef item = 2;
   optional MemberRef agent = 3;
@@ -100,6 +101,7 @@ message PaneContext {
   optional string path = 6 [(buf.validate.field).string.max_len = 1024];
   optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
   optional int32 end = 8 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
+  optional ChannelRef channel = 9;
 }
 
 // One of your devices, as its panes go: its own layout, or the one its person's devices that share use.
@@ -144,7 +146,7 @@ message PaneLayout {
   message Node {
     oneof kind {
       Split split = 1;
-      // How to open a pane: one of core's kinds (thread, project, terminal, inbox, asset, page, extensions) with
+      // How to open a pane: one of core's kinds (channel, project, terminal, inbox, asset, page, extensions) with
       // its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on
       // purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
       google.protobuf.Struct pane = 2;

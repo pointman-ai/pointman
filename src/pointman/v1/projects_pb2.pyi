@@ -121,7 +121,7 @@ class State(_message.Message):
     def __init__(self, kind: _Optional[str] = ..., name: _Optional[str] = ..., category: _Optional[_Union[Category, str]] = ...) -> None: ...
 
 class Work(_message.Message):
-    __slots__ = ("title", "body", "kind", "state", "outcome", "owner", "doers", "reviewers", "labels", "needs", "relates", "links", "done_when", "start", "target", "deadline", "why", "created_at", "updated_at", "closed_at", "thread", "revision", "held", "slug", "appetite", "hill", "x", "attention", "ready", "working", "post_count", "started_at", "body_refs")
+    __slots__ = ("title", "body", "kind", "state", "outcome", "owner", "doers", "reviewers", "labels", "needs", "relates", "links", "done_when", "start", "target", "deadline", "why", "created_at", "updated_at", "closed_at", "revision", "held", "slug", "appetite", "hill", "x", "attention", "ready", "working", "post_count", "started_at", "body_refs", "channel")
     TITLE_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -142,7 +142,6 @@ class Work(_message.Message):
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     CLOSED_AT_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
     HELD_FIELD_NUMBER: _ClassVar[int]
     SLUG_FIELD_NUMBER: _ClassVar[int]
@@ -155,6 +154,7 @@ class Work(_message.Message):
     POST_COUNT_FIELD_NUMBER: _ClassVar[int]
     STARTED_AT_FIELD_NUMBER: _ClassVar[int]
     BODY_REFS_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     title: str
     body: str
     kind: str
@@ -175,7 +175,6 @@ class Work(_message.Message):
     created_at: _timestamp_pb2.Timestamp
     updated_at: _timestamp_pb2.Timestamp
     closed_at: _timestamp_pb2.Timestamp
-    thread: _refs_pb2.ThreadRef
     revision: int
     held: str
     slug: str
@@ -188,7 +187,8 @@ class Work(_message.Message):
     post_count: int
     started_at: _timestamp_pb2.Timestamp
     body_refs: _containers.RepeatedCompositeFieldContainer[_text_pb2.TextRef]
-    def __init__(self, title: _Optional[str] = ..., body: _Optional[str] = ..., kind: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ..., outcome: _Optional[_Union[Outcome, str]] = ..., owner: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., doers: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., reviewers: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., labels: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., relates: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., done_when: _Optional[_Iterable[str]] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., why: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., revision: _Optional[int] = ..., held: _Optional[str] = ..., slug: _Optional[str] = ..., appetite: _Optional[str] = ..., hill: _Optional[_Union[Hill, str]] = ..., x: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., attention: _Optional[_Iterable[_Union[Attention, str]]] = ..., ready: _Optional[bool] = ..., working: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., post_count: _Optional[int] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., body_refs: _Optional[_Iterable[_Union[_text_pb2.TextRef, _Mapping]]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, title: _Optional[str] = ..., body: _Optional[str] = ..., kind: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ..., outcome: _Optional[_Union[Outcome, str]] = ..., owner: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., doers: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., reviewers: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., labels: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., relates: _Optional[_Iterable[_Union[_refs_pb2.ItemRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., done_when: _Optional[_Iterable[str]] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., why: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., revision: _Optional[int] = ..., held: _Optional[str] = ..., slug: _Optional[str] = ..., appetite: _Optional[str] = ..., hill: _Optional[_Union[Hill, str]] = ..., x: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., attention: _Optional[_Iterable[_Union[Attention, str]]] = ..., ready: _Optional[bool] = ..., working: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., post_count: _Optional[int] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., body_refs: _Optional[_Iterable[_Union[_text_pb2.TextRef, _Mapping]]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class Progress(_message.Message):
     __slots__ = ("triage", "backlog", "todo", "active", "review", "done", "dropped")
@@ -227,12 +227,11 @@ class Initiative(_message.Message):
     def __init__(self, id: _Optional[str] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., projects: _Optional[_Iterable[_Union[_refs_pb2.ProjectRef, _Mapping]]] = ..., goal: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ...) -> None: ...
 
 class Project(_message.Message):
-    __slots__ = ("id", "key", "work", "lead", "channel", "goal", "auto", "initiative", "archived_at", "team", "priority", "rank", "progress", "source")
+    __slots__ = ("id", "key", "work", "lead", "goal", "auto", "initiative", "archived_at", "team", "priority", "rank", "progress", "source")
     ID_FIELD_NUMBER: _ClassVar[int]
     KEY_FIELD_NUMBER: _ClassVar[int]
     WORK_FIELD_NUMBER: _ClassVar[int]
     LEAD_FIELD_NUMBER: _ClassVar[int]
-    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     GOAL_FIELD_NUMBER: _ClassVar[int]
     AUTO_FIELD_NUMBER: _ClassVar[int]
     INITIATIVE_FIELD_NUMBER: _ClassVar[int]
@@ -246,7 +245,6 @@ class Project(_message.Message):
     key: str
     work: Work
     lead: _refs_pb2.MemberRef
-    channel: _refs_pb2.ChannelRef
     goal: str
     auto: bool
     initiative: _refs_pb2.InitiativeRef
@@ -256,7 +254,7 @@ class Project(_message.Message):
     rank: str
     progress: Progress
     source: ProjectSource
-    def __init__(self, id: _Optional[str] = ..., key: _Optional[str] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., lead: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., goal: _Optional[str] = ..., auto: _Optional[bool] = ..., initiative: _Optional[_Union[_refs_pb2.InitiativeRef, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., team: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., source: _Optional[_Union[ProjectSource, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., key: _Optional[str] = ..., work: _Optional[_Union[Work, _Mapping]] = ..., lead: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., goal: _Optional[str] = ..., auto: _Optional[bool] = ..., initiative: _Optional[_Union[_refs_pb2.InitiativeRef, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., team: _Optional[str] = ..., priority: _Optional[_Union[Task.Priority, str]] = ..., rank: _Optional[str] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., source: _Optional[_Union[ProjectSource, _Mapping]] = ...) -> None: ...
 
 class ProjectSource(_message.Message):
     __slots__ = ("extension", "open", "target")

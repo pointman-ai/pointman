@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 from messageboard.server import db, pane_agents, pg
 from tests.test_server import make_token
-from tests.test_panes_per_device import threads_in, windows
+from tests.test_panes_per_device import channels_in, windows
 from tests.test_terminals import core, device, device_key, pair_from, rows, sign  # noqa: F401  (core: a fixture)
 
 
@@ -456,16 +456,16 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     old = register(c, james, "James's iPhone")
     pin(c, studio, old.fp)
     for version in (0, 1):                                       # its own layout, at version 2
-        r = c.patch(layout, headers=old.headers, json={"version": version, "windows": windows(core["thread"], core["thread"])})
+        r = c.patch(layout, headers=old.headers, json={"version": version, "windows": windows(core["channel"], core["channel"])})
         assert r.status_code == 200, r.text
     new = register(c, james, "James's iPhone", "desktop", signed_in=old)
     assert "version" not in c.get(layout, headers=new.headers).json()["layout"]   # the newest key is the sign-in's: nothing yet
-    assert c.patch(layout, headers=new.headers, json={"version": 0, "windows": windows(core["thread"])}).status_code == 200
+    assert c.patch(layout, headers=new.headers, json={"version": 0, "windows": windows(core["channel"])}).status_code == 200
 
     r = join(c, new.headers, new, old, replaces=old.fp)
     assert r.status_code == 200, r.text
     got = c.get(layout, headers=new.headers).json()["layout"]
-    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == new.id
+    assert channels_in(got) == [core["channel"]] * 2 and got["version"] >= 2 and got["device"]["id"] == new.id
     assert {d["id"]: said(d)[0] for d in mine(c, james)} == {old.id: "root", new.id: "joined"}
     assert rows(core, "SELECT kind FROM devices WHERE id = ?", (int(new.id[4:]),))[0]["kind"] == "mobile"
     cx = db.connect(core["data"] / "board.db")
@@ -482,7 +482,7 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     newer = register(c, james, "James's iPhone", signed_in=old)
     assert join(c, new.headers, newer, new, replaces=new.fp).status_code == 200
     got = c.get(layout, headers=newer.headers).json()["layout"]
-    assert got["device"]["shares"] is True and threads_in(got) == [core["thread"]] * 2
+    assert got["device"]["shares"] is True and channels_in(got) == [core["channel"]] * 2
     # on the same sign-in but not saying it replaces the signer (James's Mac and iPhone share one): nothing moves
     mac = register(c, james, "James's Mac", "desktop", signed_in=newer)
     assert join(c, newer.headers, mac, newer).status_code == 200
@@ -515,7 +515,7 @@ def test_a_device_changing_is_an_event_for_its_person(core):
     assert leave(c, james, phone, mac).status_code == 200
     pin(c, studio)                                                 # unpinned
     got = seen("j", james)
-    assert len(got) == 6 and all("thread" not in e and e["workspace"]["id"] == "ws_1" for e in got)
+    assert len(got) == 6 and all("channel" not in e and e["workspace"]["id"] == "ws_1" for e in got)
     assert seen("e", editor) == []                                 # his devices are his alone
 
 

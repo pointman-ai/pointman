@@ -17,6 +17,7 @@ from . import secrets as sec
 from .agents import body, enum, handle_of, member_ids, page, paged, put, struct
 from .convert import linked, stamp
 from .routes import Call
+from .secrets import where
 
 E, P = extensions_pb2.Extension, extensions_pb2.Package
 
@@ -374,13 +375,14 @@ def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpSe
 
 
 def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerResponse:
-    """mcp_access.request posts the decision in the thread, the server by its full name."""
+    """mcp_access.request posts the decision in the channel itself, the server by its full name."""
+    ch = where(x.c, x.p, decode("channel", req.channel.id))
     try:
         with db.transaction(x.c):
-            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, decode("thread", req.thread.id),
+            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, ch["id"],
                                      extension_releases.manifests(getattr(x.ctx, "registry", None), x.c,
                                                                   workspace_id=x.w.id))
-            board.in_thread(x.c, x.p.member_id, mid, "posting")
+            board.in_channel(x.c, x.p.member_id, ch["id"], "posting")
             # a verified registry server is added at once: its post says so, with no card to read it from
             server = (db.loads(board.message(x.c, mid)["meta"], {}).get("access") or {}).get("server") or req.server
     except board.BoardError as e:

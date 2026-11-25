@@ -49,11 +49,11 @@ service FileService {
   rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which
+  // Share a file (a render, image, video, .blend, HTML page, PDF…) in a channel: from the Mac's watched folder, which
   // makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out);
   // any other file by its full path, as it is from your own machine (your folder there, your own home or scratch);
   // or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted
-  // there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at
+  // there mentioning them, which wakes them (with no channel, in your DM with them). Share each revision at
   // the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's
   // changes as they come: create_sync.
   rpc ShareFile(ShareFileRequest) returns (ShareFileResponse) {
@@ -67,7 +67,7 @@ service FileVersionService {
 }
 
 service FilePostService {
-  // The posts a file is on that you can see, newest first, each with its thread.
+  // The posts a file is on that you can see, newest first, each with its channel.
   rpc ListFilePosts(ListFilePostsRequest) returns (ListFilePostsResponse) {
     // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -283,16 +283,15 @@ message ShareFileRequest {
   // to one agent or one machine, or neither
   option (buf.validate.message).oneof = {fields: ["to_agent", "to_machine"]};
   WorkspaceRef workspace = 1;
-  // The file. Shared in a thread: under the Mac's watched folder, absolute or relative to it; else its full path on
+  // The file. Shared in a channel: under the Mac's watched folder, absolute or relative to it; else its full path on
   // your machine (/…: under your folder, your own home or scratch). Sent to an agent or a machine: on your machine,
   // absolute or ~/….
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1024}];
-  // The thread to post it in.
-  ThreadRef thread = 3;
-  // Or a channel, with a title, to start a thread there.
+  // Before MB-822: a thread to post it in, or an old channel and a title to start one.
+  reserved 3, 5;
+  reserved "thread", "title";
+  // The channel to post it in. ShareFile makes none: CreateChannel first for a new topic.
   ChannelRef channel = 4;
-  // A new thread's title.
-  optional string title = 5 [(pointman.v1.text) = TEXT_KIND_TITLE];
   // What to say with it.
   string text = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   // Any file exactly as it is, with no proxy (an archive, camera footage, any size): get_file then gives a direct
@@ -308,6 +307,8 @@ message ShareFileRequest {
   optional string into = 11 [(buf.validate.field).string.max_len = 512];
   // How long to wait for it to be posted (or to land), at most 5 minutes: 60 s unless you say.
   optional google.protobuf.Duration wait = 12 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 300}}];
+  // A thread in that channel, by its first post: it's posted as a reply there.
+  optional PostRef in_thread = 13;
 }
 
 message ShareFileResponse {

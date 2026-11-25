@@ -1,4 +1,4 @@
-"""Routing (routing.py): for a person's post with no @mention, whom today's rule wakes; and in shadow on the nodes, the
+"""Routing (routing.py): for a person's post in a channel with no @mention, whom today's rule wakes; and in shadow on the nodes, the
 router.decide job its node gets, and v1's decision under P1 when the node answers, logged beside today's wakes. Nothing
 the shadow logs wakes anyone."""
 
@@ -11,8 +11,10 @@ from fastapi.testclient import TestClient
 from messageboard.server import board, db, ext_commands, names, needs, node_health, routing, settings, stream, waking
 from messageboard.server.app import create_app
 from messageboard.typed import jobparams
-from tests.test_board import call, channel_id, line, num
+from tests.test_board import call, line, num
 from tests.test_server import make_token
+
+V1 = "/v1/workspaces/ws_1"
 
 
 @pytest.fixture
@@ -35,8 +37,7 @@ def env(tmp_path, monkeypatch):
                                     ("spark-voice", "Spark's voice pipeline", "jamess-macbook-air")):
         conn.execute("UPDATE members SET wake = 1, description = ?, wake_machine_id = ? WHERE handle = ?",
                      (description, machine[on], handle))
-    general = channel_id(c, james, "general")
-    yield {"c": c, "james": james, "admin": admin, "agents": agents, "nixos": nixos, "conn": conn, "general": general,
+    yield {"c": c, "james": james, "admin": admin, "agents": agents, "nixos": nixos, "conn": conn,
            "data": data}
     conn.close()
     c.__exit__(None, None, None)
@@ -50,25 +51,32 @@ def nodes(monkeypatch, online=("nixos", "mac-m4"), router=("nixos",)):
     monkeypatch.setattr(ext_commands, "machines_running", lambda conn, ext: list(router) if ext == "router" else [])
 
 
-def thread(env, title="Loft", body="Opening post"):
-    return env["c"].post(f"/api/channels/{env['general']}/threads", json={"title": title, "body": body},
-                         headers=env["james"]).json()["id"]
+def channel(env, name="Loft", body="Opening post"):
+    """A new channel of James's, with his first post in it: its id."""
+    made = env["c"].post(f"{V1}/channels", json={"name": name}, headers=env["james"])
+    assert made.status_code == 201, made.text
+    cid = num(made.json()["channel"]["id"])
+    post(env, cid, body)
+    return cid
 
 
-def reply(env, tid, body, who="james"):
+def post(env, cid, body, who="james", in_thread=None):
+    """A post in the channel (or a reply in in_thread's thread), James's or an agent's (create_post): its id."""
     if who == "james":
-        return env["c"].post(f"/api/threads/{tid}/posts", json={"body": body}, headers=env["james"]).json()["id"]
-    text, err = call(env["c"], env["agents"][who], "create_post", thread=tid, blocks=[body])
+        return env["c"].post(f"/api/channels/{cid}/messages", json={"body": body, "in_thread": in_thread},
+                             headers=env["james"]).json()["id"]
+    where = {"in_thread": f"post_{in_thread}"} if in_thread else {"channel": f"ch_{cid}"}
+    text, err = call(env["c"], env["agents"][who], "create_post", blocks=[body], **where)
     assert not err, text
     return num(line(text, "id"))
 
 
 def test_today_rules_and_candidates(env):
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    p = routing.plan(env["conn"], reply(env, tid, "what's the latest?"))
-    assert p["today"] == ["scene", "editor"]            # everyone in the thread wakes today
+    cid = channel(env)
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    p = routing.plan(env["conn"], post(env, cid, "what's the latest?"))
+    assert p["today"] == ["scene", "editor"]            # every agent in the channel wakes today
     assert p["rules"] == ["editor"]                     # the last agent to post
     assert p["candidates"] == ["scene", "editor"]
     assert set(p["labels"]) == {"scene", "editor"} and "Resolve" in p["labels"]["editor"]
@@ -76,15 +84,15 @@ def test_today_rules_and_candidates(env):
 
 
 def test_the_rules_decide_who_wakes(env):
-    """James, thread 868 [3843]: the rules decide now, not every agent in the thread. A reply with no
+    """James, thread 868 [3843]: the rules decide now, not every agent in the channel. A post with no
     @mention wakes the last agent to post (or the agents your own post just named); the others still
     have it in their inbox for take_inbox."""
     from messageboard.server import board
 
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    asked = reply(env, tid, "what's the latest?")
+    cid = channel(env)
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    asked = post(env, cid, "what's the latest?")
 
     def woken():
         return {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == asked and not i.get("skip") for i in items)}
@@ -93,39 +101,51 @@ def test_the_rules_decide_who_wakes(env):
     assert any(row["id"] == asked for row, _ in board.inbox(env["conn"], env["conn"].execute(      # still in scene's
         "SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], limit=50, wakes=True))     # take_inbox
     # continuing a post that named an agent: that agent
-    reply(env, tid, "@scene brighter please")
-    more = reply(env, tid, "and warmer")
+    post(env, cid, "@scene brighter please")
+    more = post(env, cid, "and warmer")
     assert {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == more and not i.get("skip") for i in items)} == {"scene"}
 
 
 def test_continuing_a_post_that_named_agents_goes_to_them(env):
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "@editor can you cut the first minute")      # a mention: routing skips it
-    p = routing.plan(env["conn"], reply(env, tid, "and keep it under 60 seconds"))
+    cid = channel(env)
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "@editor can you cut the first minute")      # a mention: routing skips it
+    p = routing.plan(env["conn"], post(env, cid, "and keep it under 60 seconds"))
     assert p["rules"] == ["editor"] and p["today"] == ["scene"]
 
 
 def test_what_routing_leaves_alone(env):
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
+    cid = channel(env)
+    post(env, cid, "Relit the loft.", "scene")
     conn = env["conn"]
-    assert routing.plan(conn, reply(env, tid, "@scene brighter please")) is None          # a mention
-    assert routing.plan(conn, reply(env, tid, "Done.", "scene")) is None                  # an agent's post
-    assert routing.plan(conn, reply(env, tid, "/pin https://example.com docs")) is None   # a command
+    assert routing.plan(conn, post(env, cid, "@scene brighter please")) is None          # a mention
+    assert routing.plan(conn, post(env, cid, "Done.", "scene")) is None                  # an agent's post
+    assert routing.plan(conn, post(env, cid, "/pin https://example.com docs")) is None   # a command
     dm = env["c"].post("/api/dms", json={"handle": "scene"}, headers=env["james"]).json()["id"]
     m = env["c"].post(f"/api/channels/{dm}/messages", json={"body": "hi"}, headers=env["james"]).json()["id"]
     assert routing.plan(conn, m) is None                                                  # a DM
 
 
-def test_a_new_thread_chooses_from_the_channels_agents(env):
-    old = thread(env, "Voice", "voice work")
-    reply(env, old, "Barge-in fixed.", "spark-voice")
-    p = routing.plan(env["conn"], thread(env, "Crackly audio", "the agent voice sounds crackly on staging"))
-    assert p["today"] == [] and p["rules"] == []
-    assert p["candidates"] == ["spark-voice"]
-
-
+def test_an_agent_in_the_channel_by_a_reply_or_by_joining_is_a_candidate_until_it_leaves(env):
+    cid = channel(env, "Voice", "voice work")
+    conn = env["conn"]
+    empty = routing.plan(conn, post(env, cid, "anyone here?"))
+    assert empty["today"] == empty["rules"] == empty["candidates"] == []             # no agent is in it yet
+    first = post(env, cid, "barge-in cuts the agent off")
+    post(env, cid, "Barge-in fixed.", "spark-voice", in_thread=first)
+    joined = env["c"].post(f"{V1}/channels/ch_{cid}:join", json={}, headers=env["agents"]["scene"])
+    assert joined.status_code == 200, joined.text
+    mid = post(env, cid, "the agent voice sounds crackly on staging")
+    p = routing.plan(conn, mid)
+    assert p["today"] == p["candidates"] == ["spark-voice", "scene"]                 # those that posted first
+    assert p["rules"] == ["spark-voice"]                                             # the last to post, in a thread too
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
+    b = routing.bench_plan(conn, m, p["candidates"], routing.wakeable(conn))
+    assert b["case"] == "no agent yet" and b["rules"] == []                          # none in the channel's own stream
+    left = env["c"].post(f"{V1}/channels/ch_{cid}:leave", json={}, headers=env["agents"]["spark-voice"])
+    assert left.status_code == 200, left.text
+    p = routing.plan(conn, post(env, cid, "any better now?"))
+    assert p["today"] == p["candidates"] == ["scene"] and p["rules"] == []
 
 
 # ---------------------------------------------------------------- in shadow on the nodes
@@ -134,11 +154,10 @@ def james_id(env):
     return env["conn"].execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
 
 
-def side_reply(env, tid, to, body, machine=None):
-    """James's reply to a post, in its side thread (from a machine, or from the apps: none)."""
+def thread_reply(env, cid, to, body, machine=None):
+    """James's reply to a post, in its thread (from a machine, or from the apps: none)."""
     with db.transaction(env["conn"]):
-        return board.post(env["conn"], env["general"], james_id(env), body, thread_id=tid, reply_to=to, side=True,
-                          machine=machine)
+        return board.post(env["conn"], cid, james_id(env), body, in_thread=to, reply_to=to, machine=machine)
 
 
 def job_of(env, mid):
@@ -163,24 +182,24 @@ def answer(env, rid, **result):
 
 
 def test_v1_reads_the_posts_own_stream_and_today_is_whom_it_wakes(env):
-    """A side-thread reply: today's rule (plan) reads the newest post anywhere in the thread, the bench's plan its own
-    side thread, as v1 was trained; today it wakes the agent it replies to."""
-    tid = thread(env)
-    scene = reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    mid = side_reply(env, tid, scene, "warmer please")
+    """A reply in a thread: today's rule (plan) reads the newest post anywhere in the channel, the bench's plan its own
+    thread, as v1 was trained; today it wakes the agent it replies to."""
+    cid = channel(env)
+    scene = post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    mid = thread_reply(env, cid, scene, "warmer please")
     conn = env["conn"]
     p = routing.plan(conn, mid)
     assert p["rules"] == ["editor"] and p["candidates"] == ["scene", "editor"]       # today's rule: unchanged
     m = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
     b = routing.bench_plan(conn, m, p["candidates"], routing.wakeable(conn))
-    assert b["lines"] == ["Thread “Loft” in #general.", "Previous post, by @scene: Relit the loft.",
+    assert b["lines"] == ["Channel “Loft”.", "Previous post, by @scene: Relit the loft.",
                           "New post, by @james: warmer please"]
     assert b["case"] == "several agents" and b["rules"] == ["scene"]
     assert b["feats"]["scene"] == {"last": 1.0, "reply": 1.0, "recency": 1.0, "count": pytest.approx(0.6931, abs=1e-4),
                                    "named": 0.0, "wrec": 0.5, "hours": pytest.approx(0, abs=0.01)}
     assert b["feats"]["editor"]["recency"] == 0.1 and b["feats"]["editor"]["count"] == 0.0   # not in this stream
-    assert b["feats"]["editor"]["wrec"] == 1.0                                               # newest in the thread
+    assert b["feats"]["editor"]["wrec"] == 1.0                                               # newest in the channel
     assert routing.woken(conn, m, p, routing.wakeable(conn)) == ["scene"]
 
 
@@ -191,17 +210,17 @@ def test_a_post_after_a_relay_of_your_words_continues_with_the_agent_it_named(en
     doesn't, and today's rule is unchanged."""
     from messageboard.server import robots, thread_status
 
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
+    cid = channel(env)
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
     conn = env["conn"]
     with db.transaction(conn):
         relay = robots.extension_robot(conn, 1, "spacesheep")
         notice = thread_status.board_member(conn)
-        board.post(conn, env["general"], relay, "@scene\n\n```\nwarmer light?\n```\n\nFrom spacesheep.dev (a comment "
-                                                 "on the page, not signed).", thread_id=tid)
+        board.post(conn, cid, relay, "@scene\n\n```\nwarmer light?\n```\n\nFrom spacesheep.dev (a comment "
+                                                 "on the page, not signed).")
     wake = routing.wakeable(conn)
-    m = conn.execute("SELECT * FROM messages WHERE id = ?", (reply(env, tid, "can I get a response here"),)).fetchone()
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (post(env, cid, "can I get a response here"),)).fetchone()
     p = routing.plan(conn, m["id"])
     b = routing.bench_plan(conn, m, p["candidates"], wake)
     assert b["case"] == "continuation" and b["rules"] == ["scene"]
@@ -210,31 +229,31 @@ def test_a_post_after_a_relay_of_your_words_continues_with_the_agent_it_named(en
     assert p["rules"] == ["editor"]                                  # today's rule: the last agent to post, as before
 
     with db.transaction(conn):
-        board.post(conn, env["general"], notice, "⏰ @scene you said you'd report here within 1h.", thread_id=tid)
-    m = conn.execute("SELECT * FROM messages WHERE id = ?", (reply(env, tid, "any news?"),)).fetchone()
+        board.post(conn, cid, notice, "⏰ @scene you said you'd report here within 1h.")
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (post(env, cid, "any news?"),)).fetchone()
     b = routing.bench_plan(conn, m, p["candidates"], wake)
     assert b["case"] == "several agents" and b["rules"] == ["editor"]
 
 
-def test_p1_v2_reads_the_whole_thread_so_a_stale_main_stream_poster_doesnt_win(env):
-    """JEV-64 (thread 25460, post 43510): a thread that talks in side threads. Its main stream's newest agent post was
-    20 h old, and editor had answered in a side thread since. The stream's signals (last, recency, count) all favour
-    the stale poster, and v1's combiner woke it. P1 v2 also reads the whole thread, each agent's rank there and hours
-    since its newest post, and picks editor; given the stale poster's whole-thread signals, the same scores wouldn't."""
-    tid = thread(env)
-    stale = reply(env, tid, "(Sent here by mistake, please ignore.)", "scene")
+def test_p1_v2_reads_the_whole_channel_so_a_stale_poster_in_the_channel_itself_doesnt_win(env):
+    """JEV-64 (thread 25460, post 43510): a channel that talks in threads. Its own newest agent post was
+    20 h old, and editor had answered in a thread since. The stream's signals (last, recency, count) all favour
+    the stale poster, and v1's combiner woke it. P1 v2 also reads the whole channel, each agent's rank there and hours
+    since its newest post, and picks editor; given the stale poster's whole-channel signals, the same scores wouldn't."""
+    cid = channel(env)
+    opening = env["conn"].execute("SELECT MIN(id) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]
+    stale = post(env, cid, "(Sent here by mistake, please ignore.)", "scene")
     conn = env["conn"]
     with db.transaction(conn):
         conn.execute("UPDATE messages SET created_at = created_at - 20 * 3600 WHERE id = ?", (stale,))
-        board.post(conn, env["general"], member_id(env, "editor"), "Charts are on the page.", thread_id=tid,
-                   reply_to=tid, side=True)
-    m = conn.execute("SELECT * FROM messages WHERE id = ?", (reply(env, tid, "can I get the loss too?"),)).fetchone()
+        board.post(conn, cid, member_id(env, "editor"), "Charts are on the page.", in_thread=opening)
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (post(env, cid, "can I get the loss too?"),)).fetchone()
     p = routing.plan(conn, m["id"])
     b = routing.bench_plan(conn, m, p["candidates"], routing.wakeable(conn))
     assert b["case"] == "several agents" and b["rules"] == ["scene"]
     s, e = b["feats"]["scene"], b["feats"]["editor"]
     assert (s["last"], s["recency"], e["recency"], e["count"]) == (1.0, 1.0, 0.1, 0.0)      # the stream is scene's
-    assert (s["wrec"], e["wrec"]) == (0.5, 1.0)                                             # the thread, editor's
+    assert (s["wrec"], e["wrec"]) == (0.5, 1.0)                                             # the channel, editor's
     assert s["hours"] == pytest.approx(3.0445, abs=0.01) and e["hours"] == pytest.approx(0, abs=0.01)   # log1p(20)
     scores, up = {"scene": 0.3, "editor": 0.4}, {"scene", "editor"}
     d = lambda feats: routing.decide(  # noqa: E731
@@ -246,11 +265,11 @@ def test_p1_v2_reads_the_whole_thread_so_a_stale_main_stream_poster_doesnt_win(e
 def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)             # starts at the newest post: no backfill
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    mid = reply(env, tid, "what's the latest?")             # from the apps: mac-m4 has no router, so nixos
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    mid = post(env, cid, "what's the latest?")             # from the apps: mac-m4 has no router, so nixos
     cursor, asked = routing.ask_once(path, cursor)
     assert cursor >= mid and asked == 1
     job = job_of(env, mid)
@@ -260,7 +279,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert params == {"post": f"post_{mid}", "candidates": {"scene": "The Blender virtual set",
                                                             "editor": "Cuts and Resolve timelines"},
                       "order": ["scene", "editor"],
-                      "state": "Thread “Loft” in #general.\nPrevious post, by @editor: Cut is ready.\n"
+                      "state": "Channel “Loft”.\nPrevious post, by @editor: Cut is ready.\n"
                                "New post, by @james: what's the latest?",
                       "need_router": True, "cutoff": 0.05}
     # nobody's job list shows it, and a listing gets only which post it's for
@@ -293,12 +312,12 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
 def test_the_gate_and_a_pick_whose_machine_is_off(env, monkeypatch):
     nodes(monkeypatch, online=("nixos",))                   # mac-m4 is off: scene's machine
     path = env["data"] / "board.db"
-    tid = thread(env)                                       # (its first post is before the shadow starts)
+    cid = channel(env)                                       # (its first post is before the shadow starts)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Cut is ready.", "editor")
-    reply(env, tid, "Relit the loft.", "scene")
-    asked = reply(env, tid, "brighter?")
-    thanks = reply(env, tid, "thanks both")
+    post(env, cid, "Cut is ready.", "editor")
+    post(env, cid, "Relit the loft.", "scene")
+    asked = post(env, cid, "brighter?")
+    thanks = post(env, cid, "thanks both")
     routing.ask_once(path, cursor)
     answer(env, job_of(env, asked)["id"], p_reply=0.97, scores={"scene": 0.9, "editor": 0.2})
     # a calibrated number that isn't one (a share above 1, a bool) is None and doesn't fail the answer
@@ -314,16 +333,16 @@ def test_the_gate_and_a_pick_whose_machine_is_off(env, monkeypatch):
 def test_where_a_post_is_judged_and_why_not(env, monkeypatch):
     nodes(monkeypatch, online=("nixos", "mac-m4"), router=("mac-m4",))
     path = env["data"] / "board.db"
-    tid = thread(env)                                       # (its first post is before the shadow starts)
+    cid = channel(env)                                       # (its first post is before the shadow starts)
     cursor, _ = routing.ask_once(path, None)
-    scene = reply(env, tid, "Relit the loft.", "scene")
-    from_app = reply(env, tid, "and the rim?")                                      # mac-m4 first, as set
-    from_nixos = side_reply(env, tid, scene, "softer", machine="nixos")             # its own machine, which hasn't
+    scene = post(env, cid, "Relit the loft.", "scene")
+    from_app = post(env, cid, "and the rim?")                                      # mac-m4 first, as set
+    from_nixos = thread_reply(env, cid, scene, "softer", machine="nixos")             # its own machine, which hasn't
     cursor, _ = routing.ask_once(path, cursor)
     assert job_of(env, from_app)["machine"] == "mac-m4"
     assert job_of(env, from_nixos) is None and "nixos isn't on with the router extension" in logged(env, from_nixos)["error"]
     monkeypatch.setenv("MB_ROUTER_APP_NODES", "")                                    # James's call: today's rule
-    rule_only = reply(env, tid, "one more")
+    rule_only = post(env, cid, "one more")
     routing.ask_once(path, cursor)
     row = logged(env, rule_only)
     assert row["job"] is None and "today's rule alone" in row["error"] and row["wakes"] == ["scene"]
@@ -332,10 +351,10 @@ def test_where_a_post_is_judged_and_why_not(env, monkeypatch):
 def test_a_node_that_doesnt_answer(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)                                       # (its first post is before the shadow starts)
+    cid = channel(env)                                       # (its first post is before the shadow starts)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    mid = reply(env, tid, "which is newer?")
+    post(env, cid, "Relit the loft.", "scene")
+    mid = post(env, cid, "which is newer?")
     cursor, _ = routing.ask_once(path, cursor)
     rid = job_of(env, mid)["id"]
     env["conn"].execute("UPDATE requests SET created_at = created_at - ? WHERE id = ?", (routing.WAIT + 1, rid))
@@ -346,7 +365,7 @@ def test_a_node_that_doesnt_answer(env, monkeypatch):
     answer(env, rid, p_reply=0.9, scores={})                 # too late: it stays as it ended
     assert logged(env, mid)["error"].startswith("cancelled")
     # a router that fails says why, its code first; the post keeps today's rule, as every post does
-    failed = reply(env, tid, "and now?")
+    failed = post(env, cid, "and now?")
     routing.ask_once(path, cursor)
     r = env["c"].patch(f"/api/requests/{job_of(env, failed)['id']}", headers=env["nixos"],
                        json={"status": "failed", "message": "no_weights: no model.safetensors in ~/models/ft-v1"})
@@ -360,10 +379,10 @@ def test_a_node_that_took_the_job_gets_time_for_a_cold_load(env, monkeypatch):
     taken is waited for until RUN_WAIT, and the answer is logged with the time it took; past that, it's cancelled."""
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    slow, gone = reply(env, tid, "which is newer?"), reply(env, tid, "and the rim?")
+    post(env, cid, "Relit the loft.", "scene")
+    slow, gone = post(env, cid, "which is newer?"), post(env, cid, "and the rim?")
     cursor, _ = routing.ask_once(path, cursor)
     for mid in (slow, gone):
         taken = env["c"].post("/api/requests/claim", json={"kinds": [routing.KIND], "machine": "nixos"},
@@ -382,8 +401,8 @@ def test_a_node_that_took_the_job_gets_time_for_a_cold_load(env, monkeypatch):
     assert row["error"] is None and row["p_reply"] == 0.9 and row["load_ms"] == 119804.3
 
 
-def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch):
-    """James's backup rule (JEV-38): the agent closest to the work on a machine that's on, even outside the thread (he
+def test_a_backup_from_outside_the_channel_on_a_machine_thats_on(env, monkeypatch):
+    """James's backup rule (JEV-38): the agent closest to the work on a machine that's on, even outside the channel (he
     sent a Spark PR review to irohnix on nixos). While a post's agent is offline, its node also scores
     MB_ROUTER_BACKUPS's agents whose machine is on, and the backup is the online agent it scores highest."""
     conn = env["conn"]
@@ -395,20 +414,20 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     monkeypatch.setenv("MB_ROUTER_BACKUPS", "boardsmith, irohnix,editor")
     nodes(monkeypatch, online=("nixos",))                   # mac-m4 is off: scene's machine, and boardsmith's
     path = env["data"] / "board.db"
-    loft, solo = thread(env), thread(env, "Rim light")
+    loft, solo = channel(env), channel(env, "Rim light")
     cursor, _ = routing.ask_once(path, None)
-    reply(env, loft, "Cut is ready.", "editor")
-    reply(env, loft, "Relit the loft.", "scene")
-    several = reply(env, loft, "brighter?")                 # scene and editor: a pick among several
-    reply(env, solo, "Rim's at 40%.", "scene")
-    one = reply(env, solo, "warmer?")                       # scene alone: the rule picks, the router still runs
+    post(env, loft, "Cut is ready.", "editor")
+    post(env, loft, "Relit the loft.", "scene")
+    several = post(env, loft, "brighter?")                 # scene and editor: a pick among several
+    post(env, solo, "Rim's at 40%.", "scene")
+    one = post(env, solo, "warmer?")                       # scene alone: the rule picks, the router still runs
     routing.ask_once(path, cursor)
     params = {mid: json.loads(job_of(env, mid)["params"]) for mid in (several, one)}
     # boardsmith's machine is off, and editor is a candidate already
     assert list(params[several]["candidates"]) == ["editor", "scene", "irohnix"] and params[several]["need_router"]
     assert list(params[one]["candidates"]) == ["scene", "irohnix", "editor"] and params[one]["need_router"]
     assert all(p["order"] == list(p["candidates"]) for p in params.values())      # backups last, as in candidates
-    # the combiner picks among the thread's agents only; the backup is the online agent scored highest
+    # the combiner picks among the channel's agents only; the backup is the online agent scored highest
     answer(env, job_of(env, several)["id"], p_reply=0.9, scores={"scene": 0.9, "editor": 0.2, "irohnix": 0.6})
     answer(env, job_of(env, one)["id"], p_reply=0.9, scores={"scene": 0.7, "irohnix": 0.3, "editor": 0.5})
     row = logged(env, several)
@@ -420,24 +439,24 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     # with every agent it's meant for online, no one is added
     nodes(monkeypatch, online=("nixos", "mac-m4"))
     cursor, _ = routing.ask_once(path, cursor)
-    later = reply(env, loft, "and the rim?")
+    later = post(env, loft, "and the rim?")
     routing.ask_once(path, cursor)
     assert list(json.loads(job_of(env, later)["params"])["candidates"]) == ["editor", "scene"]
 
 
-def test_a_long_thread_offers_the_agents_that_posted_last_in_join_order(env, monkeypatch):
-    """JEV-44: a thread offers every agent that ever posted in it (127 in "Fine-tuning Jev"), and no training post
+def test_a_long_channel_offers_the_agents_that_posted_last_in_join_order(env, monkeypatch):
+    """JEV-44: a channel offers every agent in it (127 in "Fine-tuning Jev"), and no training post
     offered more than 20. The node scores at most CANDIDATES_MAX: the rule's agents, then those whose latest post is
     newest, listed in join order, so a list that fits is exactly as before. Today's wakes don't change."""
     monkeypatch.setattr(routing, "CANDIDATES_MAX", 2)
     nodes(monkeypatch)
     conn, path = env["conn"], env["data"] / "board.db"
     wake = routing.wakeable(conn)
-    loft = thread(env)
+    loft = channel(env)
     cursor, _ = routing.ask_once(path, None)
     for who in ("scene", "spark-voice", "editor"):
-        reply(env, loft, "Done.", who)
-    mid = reply(env, loft, "what's next?")
+        post(env, loft, "Done.", who)
+    mid = post(env, loft, "what's next?")
     routing.ask_once(path, cursor)
     p = routing.plan(conn, mid)
     assert p["today"] == p["candidates"] == ["scene", "spark-voice", "editor"]           # today: all of them
@@ -449,26 +468,30 @@ def test_a_long_thread_offers_the_agents_that_posted_last_in_join_order(env, mon
     assert json.loads(row["candidates"]) == ["spark-voice", "editor"]
     assert set(json.loads(row["signals"])["feats"]) == {"spark-voice", "editor"}
     # continuing a post that named scene keeps scene, however long ago it posted
-    reply(env, loft, "@scene brighter please")
-    more = reply(env, loft, "and warmer")
+    post(env, loft, "@scene brighter please")
+    more = post(env, loft, "and warmer")
     m = conn.execute("SELECT * FROM messages WHERE id = ?", (more,)).fetchone()
     b = routing.bench_plan(conn, m, routing.plan(conn, more)["candidates"], wake)
     assert b["case"] == "continuation" and b["rules"] == ["scene"] and b["candidates"] == ["scene", "editor"]
-    # a new thread: the channel's agents, newest first as plan() lists them, the newest kept
-    new = thread(env, "Crackly audio", "the agent voice sounds crackly")
-    p = routing.plan(conn, new)
-    m = conn.execute("SELECT * FROM messages WHERE id = ?", (new,)).fetchone()
+    # no agent's post in the channel itself yet: those in its threads, the newest kept, in join order too
+    quiet = channel(env, "Crackly audio")
+    first = post(env, quiet, "the agent voice sounds crackly")
+    for who in ("scene", "spark-voice", "editor"):
+        post(env, quiet, "Done.", who, in_thread=first)
+    mid = post(env, quiet, "on staging too")
+    p = routing.plan(conn, mid)
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
     b = routing.bench_plan(conn, m, p["candidates"], wake)
-    assert p["candidates"] == ["editor", "spark-voice", "scene"]
-    assert b["case"] == "no agent yet" and b["candidates"] == ["editor", "spark-voice"]
+    assert p["candidates"] == ["scene", "spark-voice", "editor"]
+    assert b["case"] == "no agent yet" and b["candidates"] == ["spark-voice", "editor"]
     # a list that fits is exactly plan()'s
     monkeypatch.setattr(routing, "CANDIDATES_MAX", 3)
-    assert routing.bench_plan(conn, m, p["candidates"], wake)["candidates"] == ["editor", "spark-voice", "scene"]
+    assert routing.bench_plan(conn, m, p["candidates"], wake)["candidates"] == ["scene", "spark-voice", "editor"]
 
 
 def test_v2_input_names_whos_offline_and_leaves_them_out(env):
     wake = routing.wakeable(env["conn"])
-    lines = ["Thread “Loft” in #general.", "New post, by @james: hi"]
+    lines = ["Channel “Loft”.", "New post, by @james: hi"]
     everyone = ["scene", "editor", "spark-voice"]
     assert routing.model_input(lines, everyone, wake, {"nixos"}, "v1") == ("\n".join(lines), everyone)
     state, left = routing.model_input(lines, everyone, wake, {"nixos"}, "v2")
@@ -484,11 +507,11 @@ def test_file_links_in_the_state_reach_the_node_as_written(env, monkeypatch):
     only for a param that is itself a file link, never one inside the state's text."""
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready: pointman://asset/12?v=3", "editor")
-    mid = reply(env, tid, "is pointman://asset/9 newer than messageboard://asset/7?")
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready: pointman://asset/12?v=3", "editor")
+    mid = post(env, cid, "is pointman://asset/9 newer than messageboard://asset/7?")
     routing.ask_once(path, cursor)
     state = json.loads(job_of(env, mid)["params"])["state"]
     assert state.splitlines()[1:] == ["Previous post, by @editor: Cut is ready: pointman://asset/12?v=3",
@@ -508,17 +531,17 @@ def test_v3_input_shows_up_to_ten_earlier_posts_of_the_posts_stream(env, monkeyp
     nodes(monkeypatch)
     monkeypatch.setenv("MB_ROUTER_INPUT", "v3")
     path = env["data"] / "board.db"
-    tid = thread(env)                                           # the opening post: the first of 12 before it
+    cid = channel(env)                                           # the opening post: the first of 12 before it
     cursor, _ = routing.ask_once(path, None)
     who = ("scene", "editor", "spark-voice")
     bodies = [f"Step {i}." + (" long" * 80 if i == 10 else "") for i in range(11)]
-    posts = [reply(env, tid, body, who[i % 3]) for i, body in enumerate(bodies)]
-    side_reply(env, tid, posts[3], "not in the main stream")
-    mid = reply(env, tid, "what's next?")
+    posts = [post(env, cid, body, who[i % 3]) for i, body in enumerate(bodies)]
+    thread_reply(env, cid, posts[3], "not in the channel itself")
+    mid = post(env, cid, "what's next?")
     routing.ask_once(path, cursor)
     lines = json.loads(job_of(env, mid)["params"])["state"].splitlines()
     previous = f"Previous post, by @editor: {bodies[10][:300]}"
-    assert lines == ["Thread “Loft” in #general.",
+    assert lines == ["Channel “Loft”.",
                      *(f"Earlier post, by @{who[i % 3]}: Step {i}." for i in range(1, 10)),
                      previous,
                      "New post, by @james: what's next?",
@@ -532,11 +555,11 @@ def test_v3_input_shows_up_to_ten_earlier_posts_of_the_posts_stream(env, monkeyp
     wake = routing.wakeable(conn)
     candidates = routing.plan(conn, mid)["candidates"]
     assert routing.bench_plan(conn, m, candidates, wake)["lines"][1:-1] == [previous]       # v1 and v2
-    # a side thread's reply reads its own stream: the post it hangs off, then the side thread's posts
-    side = side_reply(env, tid, posts[3], "and this one?")
+    # a thread's reply reads its own stream: the thread's first post, then its replies
+    side = thread_reply(env, cid, posts[3], "and this one?")
     m = conn.execute("SELECT * FROM messages WHERE id = ?", (side,)).fetchone()
     assert routing.bench_plan(conn, m, candidates, wake, 10)["lines"][1:] == [
-        "Earlier post, by @scene: Step 3.", "Previous post, by @james: not in the main stream",
+        "Earlier post, by @scene: Step 3.", "Previous post, by @james: not in the channel itself",
         "New post, by @james: and this one?"]
 
 
@@ -578,15 +601,15 @@ def test_a_post_waits_for_its_router_and_its_pick_wakes(env, monkeypatch):
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    asked = reply(env, tid, "what's the latest?")
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    asked = post(env, cid, "what's the latest?")
     assert wake_state(env, asked) == {"scene": "held", "editor": "held"}       # not asked yet: it waits
     routing.ask_once(path, cursor)
     assert wake_state(env, asked) == {"scene": "held", "editor": "held"}       # asked, no answer yet
-    later = reply(env, tid, "@scene and warmer light")                         # a mention behind it waits too
+    later = post(env, cid, "@scene and warmer light")                         # a mention behind it waits too
     posted = env["conn"].execute("SELECT created_at FROM messages WHERE id = ?", (asked,)).fetchone()[0]
     items = board.pending_wakes(env["conn"], only={"scene"})["scene"]
     cut, until = waking.held(items, {}, False, posted + 1)
@@ -610,11 +633,11 @@ def test_no_answer_in_time_wakes_todays_rule_and_shows_on_health(env, monkeypatc
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    asked = reply(env, tid, "what's the latest?")
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    asked = post(env, cid, "what's the latest?")
     routing.ask_once(path, cursor)
     assert wake_state(env, asked) == {"scene": "held", "editor": "held"}
     monkeypatch.setattr(routing, "LIMIT", 0)                                   # its time is up, with no answer
@@ -638,53 +661,54 @@ def test_no_machine_to_judge_it_wakes_todays_rule_at_once(env, monkeypatch):
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
     nodes(monkeypatch, online=("mac-m4",), router=())                           # no machine runs the router
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    asked = reply(env, tid, "what's the latest?")
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    asked = post(env, cid, "what's the latest?")
     routing.ask_once(path, cursor)
     assert logged(env, asked)["decided_by"] == "no machine"
     assert wake_state(env, asked) == {"scene": "skip", "editor": "wakes"}      # no wait
 
 
-def test_the_gate_wakes_no_one_and_a_new_threads_pick_is_woken_where_it_is(env, monkeypatch):
+def test_the_gate_wakes_no_one_and_a_backup_outside_the_channel_is_woken_where_it_is(env, monkeypatch):
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
-    nodes(monkeypatch, online=("nixos", "mac-m4", "jamess-macbook-air"))
+    monkeypatch.setenv("MB_ROUTER_BACKUPS", "editor")
+    nodes(monkeypatch)                                  # jamess-macbook-air is off: spark-voice's machine
     path = env["data"] / "board.db"
-    old = thread(env, "Voice", "voice work")
+    cid = channel(env, "Voice", "voice work")
     cursor, _ = routing.ask_once(path, None)
-    reply(env, old, "Barge-in fixed.", "spark-voice")
-    new = thread(env, "Crackly audio", "the agent voice sounds crackly on staging")
+    post(env, cid, "Barge-in fixed.", "spark-voice")
+    asked = post(env, cid, "the agent voice sounds crackly on staging")
     cursor, _ = routing.ask_once(path, cursor)
-    assert wake_state(env, new) == {}                   # in no agent's thread: nobody's to hold
-    answer(env, job_of(env, new)["id"], p_reply=0.9, scores={"spark-voice": 0.7})
-    assert logged(env, new)["pick"] == ["spark-voice"] and logged(env, new)["decided_by"] == "router"
-    items = board.pending_wakes(env["conn"])["spark-voice"]
-    assert [(i["id"], i["why"]) for i in items if i["id"] == new] == [(new, "routed")]
+    assert wake_state(env, asked) == {"spark-voice": "held"}     # (editor, outside the channel, has nothing to look at yet)
+    answer(env, job_of(env, asked)["id"], p_reply=0.9, scores={"spark-voice": 0.7, "editor": 0.3})
+    row = logged(env, asked)
+    assert (row["pick"], row["backup"], row["decided_by"]) == (["spark-voice"], "editor", "router")
+    items = board.pending_wakes(env["conn"])["editor"]
+    assert [(i["id"], i["why"]) for i in items if i["id"] == asked] == [(asked, "routed")]
     # the gate: nobody needs to answer, so nobody wakes, though today's rule would wake spark-voice
-    quiet = reply(env, old, "noted, it's on staging now")
+    quiet = post(env, cid, "noted, it's on staging now")
     routing.ask_once(path, cursor)
     answer(env, job_of(env, quiet)["id"], p_reply=0.01, scores={})
     assert logged(env, quiet)["pick"] == [] and logged(env, quiet)["wakes"] == ["spark-voice"]
     assert wake_state(env, quiet) == {"spark-voice": "skip"}
 
 
-def test_a_side_thread_post_or_a_reply_wakes_at_once_and_its_row_stays_in_shadow(env, monkeypatch):
-    """jevcore, thread 25460 [43114]: the router decides only main-stream posts that reply to no one. A post in a side
+def test_a_post_in_a_thread_or_a_reply_wakes_at_once_and_its_row_stays_in_shadow(env, monkeypatch):
+    """jevcore, thread 25460 [43114]: the router decides only a channel's own posts that reply to no one. A post in a
     thread, or a reply, wakes at once; its router still judges it, but its row's decided_by stays NULL, so neither the
     counts nor health take it for the router's: whether it answers, fails, or no machine can judge it."""
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    scene = reply(env, tid, "Relit the loft.", "scene")
-    side = side_reply(env, tid, scene, "softer")                               # from the apps: nixos judges it
+    scene = post(env, cid, "Relit the loft.", "scene")
+    side = thread_reply(env, cid, scene, "softer")                               # from the apps: nixos judges it
     with db.transaction(env["conn"]):
-        answered = board.post(env["conn"], env["general"], james_id(env), "and the rim?", thread_id=tid,
-                              reply_to=scene, side=False)                      # a reply in the main stream
-    failed = side_reply(env, tid, scene, "warmer")
+        answered = board.post(env["conn"], cid, james_id(env), "and the rim?", reply_to=scene)   # in the channel itself
+    failed = thread_reply(env, cid, scene, "warmer")
     cursor, _ = routing.ask_once(path, cursor)
     assert wake_state(env, side) == wake_state(env, answered) == {"scene": "wakes"}     # no wait
     answer(env, job_of(env, side)["id"], p_reply=0.9, scores={"scene": 0.999})
@@ -693,7 +717,7 @@ def test_a_side_thread_post_or_a_reply_wakes_at_once_and_its_row_stays_in_shadow
                        json={"status": "failed", "message": "model_error: out of memory"})
     assert r.status_code == 200, r.text
     nodes(monkeypatch, router=())                                              # no machine runs the router now
-    unjudged = side_reply(env, tid, scene, "and the fill?")
+    unjudged = thread_reply(env, cid, scene, "and the fill?")
     routing.ask_once(path, cursor)
     rows = {mid: logged(env, mid) for mid in (side, answered, failed, unjudged)}
     assert rows[side]["pick"] == rows[answered]["pick"] == ["scene"]
@@ -705,46 +729,47 @@ def test_a_side_thread_post_or_a_reply_wakes_at_once_and_its_row_stays_in_shadow
     assert routing.health(env["conn"]) == {}
 
 
-def test_a_pick_outside_the_thread_still_wakes_when_a_mention_comes_first(env, monkeypatch):
-    """cairn, thread 25460 [43116]: only `routed` wakes a new thread's pick, from outside any thread of the post's.
-    While its router answers, the post is held for every agent it was asked about, so a mention for one of them in
-    the meantime doesn't move its inbox past the post: the pick still wakes, the mention behind it, and an agent it
-    didn't pick isn't shown the post."""
+def test_a_backup_outside_the_channel_still_wakes_when_a_mention_comes_first(env, monkeypatch):
+    """cairn, thread 25460 [43116]: only `routed` wakes a backup from outside the post's channel. While its router
+    answers, the post is held for every agent it was asked about, so a mention for one of them in the meantime doesn't
+    move its inbox past the post: the backup still wakes, the mention behind it, and an agent it isn't isn't shown the
+    post."""
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
-    nodes(monkeypatch, online=("nixos", "mac-m4", "jamess-macbook-air"))
+    monkeypatch.setenv("MB_ROUTER_BACKUPS", "editor,scene")
+    nodes(monkeypatch)                                  # jamess-macbook-air is off: spark-voice's machine
     path = env["data"] / "board.db"
-    old = thread(env, "Voice", "voice work")
+    cid, other = channel(env, "Voice", "voice work"), channel(env, "Edit", "the cut")
     cursor, _ = routing.ask_once(path, None)
-    reply(env, old, "Barge-in fixed.", "spark-voice")
-    reply(env, old, "Relit the loft.", "scene")
-    new = thread(env, "Crackly audio", "the agent voice sounds crackly on staging")
+    post(env, cid, "Barge-in fixed.", "spark-voice")
+    asked = post(env, cid, "the agent voice sounds crackly on staging")
     cursor, _ = routing.ask_once(path, cursor)
-    assert {"spark-voice", "scene"} <= set(json.loads(job_of(env, new)["params"])["candidates"])
-    mention = reply(env, old, "@spark-voice is barge-in on staging too?")
-    sv, sc = member_id(env, "spark-voice"), member_id(env, "scene")
-    items = board.pending_wakes(env["conn"], only={"spark-voice"})["spark-voice"]
-    assert [(i["id"], bool(i.get("held"))) for i in items] == [(new, True), (mention, False)]
+    assert json.loads(job_of(env, asked)["params"])["order"] == ["spark-voice", "editor", "scene"]
+    mention = post(env, other, "@editor is barge-in on staging too?")
+    ed, sc = member_id(env, "editor"), member_id(env, "scene")
+    items = board.pending_wakes(env["conn"], only={"editor"})["editor"]
+    assert [(i["id"], bool(i.get("held"))) for i in items] == [(asked, True), (mention, False)]
     cut, until = waking.held(items, {}, False, db.now())
     assert cut == 0 and until > db.now()                                       # the waker stops before both
-    looked, offered = board.channel_take(env["conn"], sv, 0, "S1")
-    assert looked == new - 1 and offered == []                                 # so does the channel
-    assert board.before_held(env["conn"], board.inbox(env["conn"], sv, since=0, wakes=True)) == []   # and take_inbox
+    looked, offered = board.channel_take(env["conn"], ed, 0, "S1")
+    assert looked == asked - 1 and offered == []                               # so does the channel
+    assert board.before_held(env["conn"], board.inbox(env["conn"], ed, since=0, wakes=True)) == []   # and take_inbox
     assert board.before_held(env["conn"], board.inbox(env["conn"], sc, since=0, wakes=True)) == []
 
-    answer(env, job_of(env, new)["id"], p_reply=0.9, scores={"spark-voice": 0.999, "scene": 0.001})
-    assert logged(env, new)["pick"] == ["spark-voice"] and logged(env, new)["decided_by"] == "router"
-    items = board.pending_wakes(env["conn"], only={"spark-voice"})["spark-voice"]
-    assert [(i["id"], i["why"]) for i in items] == [(new, "routed"), (mention, "mention")]
+    answer(env, job_of(env, asked)["id"], p_reply=0.9, scores={"spark-voice": 0.5, "editor": 0.9, "scene": 0.1})
+    row = logged(env, asked)
+    assert (row["pick"], row["backup"], row["decided_by"]) == (["spark-voice"], "editor", "router")
+    items = board.pending_wakes(env["conn"], only={"editor"})["editor"]
+    assert [(i["id"], i["why"]) for i in items] == [(asked, "routed"), (mention, "mention")]
     assert waking.held(items, {}, False, db.now())[0] is None
-    looked, offered = board.channel_take(env["conn"], sv, looked, "S1")
-    assert [i["id"] for i in offered] == [new, mention] and looked == mention
-    assert new not in [r["id"] for r, _ in board.inbox(env["conn"], sc, since=0, wakes=True)]    # not scene's
-    # one no router answered in time is held no longer, and wakes no one outside its thread
-    later = thread(env, "Hiss", "a hiss on the voice line")
+    looked, offered = board.channel_take(env["conn"], ed, looked, "S1")
+    assert [i["id"] for i in offered] == [asked, mention] and looked == mention
+    assert asked not in [r["id"] for r, _ in board.inbox(env["conn"], sc, since=0, wakes=True)]    # not scene's
+    # one no router answered in time is held no longer, and wakes no one outside its channel
+    later = post(env, cid, "a hiss on the voice line")
     routing.ask_once(path, cursor)
-    assert [r["id"] for r, _ in board.inbox(env["conn"], sc, since=new, wakes=True)] == [later]
+    assert [r["id"] for r, _ in board.inbox(env["conn"], sc, since=asked, wakes=True)] == [later]
     monkeypatch.setattr(routing, "LIMIT", 0)
-    assert later not in [r["id"] for r, _ in board.inbox(env["conn"], sc, since=new, wakes=True)]
+    assert later not in [r["id"] for r, _ in board.inbox(env["conn"], sc, since=asked, wakes=True)]
 
 
 def test_p1_by_case():
@@ -769,7 +794,7 @@ def test_p1_by_case():
 def test_p1s_combiner_as_it_was_refitted():
     """A held-out test-week post (handles renamed) that P1 v2 gets right and v1 got wrong: the rule's last poster, b,
     had the model's top score by a hair, and v1's weight on recency (3.45) kept it; a, whom the person had named
-    earlier in the thread, answered. v2, fitted on the fit model's scores, trusts the model and `named` more."""
+    earlier in the channel, answered. v2, fitted on the fit model's scores, trusts the model and `named` more."""
     feats = {"a": {"last": 0.0, "reply": 0.0, "recency": 0.5, "count": 1.0986, "named": 1.0,
                    "wrec": 0.5, "hours": 0.0406},
              "b": {"last": 1.0, "reply": 0.0, "recency": 1.0, "count": 0.6931, "named": 0.0,
@@ -805,11 +830,11 @@ def test_each_answer_goes_through_its_models_combiner_and_one_without_is_no_answ
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    posts = [reply(env, tid, words) for words in ("what's the latest?", "and the cut?", "any news?")]
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    posts = [post(env, cid, words) for words in ("what's the latest?", "and the cut?", "any news?")]
     routing.ask_once(path, cursor)
     scores = {"scene": 0.55, "editor": 0.45}
     for mid, model in zip(posts, (FIT, ONE_CALL, "jev-v9")):
@@ -830,16 +855,16 @@ def test_each_answer_goes_through_its_models_combiner_and_one_without_is_no_answ
 
 
 def test_a_row_asked_before_p1_v2_gets_no_decision(env, monkeypatch):
-    """A post asked by the core before P1 v2's deploy, answered after it: its row has no whole-thread signals, so P1
+    """A post asked by the core before P1 v2's deploy, answered after it: its row has no whole-channel signals, so P1
     makes no decision on it and the row says why; its wakes go by today's rule, as for any post with no answer."""
     monkeypatch.setenv("MB_ROUTER_NODES", "1")
     nodes(monkeypatch)
     path = env["data"] / "board.db"
-    tid = thread(env)
+    cid = channel(env)
     cursor, _ = routing.ask_once(path, None)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    asked = reply(env, tid, "what's the latest?")
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    asked = post(env, cid, "what's the latest?")
     routing.ask_once(path, cursor)
     conn = env["conn"]
     signals = json.loads(conn.execute("SELECT signals FROM routing_log WHERE message_id = ?", (asked,)).fetchone()[0])
@@ -853,46 +878,46 @@ def test_a_row_asked_before_p1_v2_gets_no_decision(env, monkeypatch):
     assert row["decided_by"] == "no answer"
 
 
-def in_a_thread_with_agents(env):
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
-    reply(env, tid, "Cut is ready.", "editor")
-    return tid
+def in_a_channel_with_agents(env):
+    cid = channel(env)
+    post(env, cid, "Relit the loft.", "scene")
+    post(env, cid, "Cut is ready.", "editor")
+    return cid
 
 
-def said_by_james(env, tid, words):
-    """A person's main-stream post made as the apps make it, so a refused command stays in the thread (MB-718)."""
-    text, err = call(env["c"], env["james"], "create_post", thread=tid, blocks=[words])
+def said_by_james(env, cid, words):
+    """A person's post in the channel made as the apps make it, so a refused command stays in it (MB-718)."""
+    text, err = call(env["c"], env["james"], "create_post", channel=f"ch_{cid}", blocks=[words])
     assert not err, text
     return num(line(text, "id"))
 
 
-def test_a_command_that_ran_or_was_refused_wakes_no_one_in_the_thread(env):
+def test_a_command_that_ran_or_was_refused_wakes_no_one_in_the_channel(env):
     """MB-903 (James's /spawn in thread 25460 [44684] started a run for most of its 100 agents): a command is the
-    action. What it leaves in the thread, or its words when it's refused, is not for the agents there."""
-    tid = in_a_thread_with_agents(env)
-    assert wake_state(env, said_by_james(env, tid, "what's the latest?")) == {"scene": "skip", "editor": "wakes"}
-    refused = said_by_james(env, tid, "/spawn scene codex")                     # scene exists: "Didn't run"
+    action. What it leaves in the channel, or its words when it's refused, is not for the agents there."""
+    cid = in_a_channel_with_agents(env)
+    assert wake_state(env, said_by_james(env, cid, "what's the latest?")) == {"scene": "skip", "editor": "wakes"}
+    refused = said_by_james(env, cid, "/spawn scene codex")                     # scene exists: "Didn't run"
     assert "already exists" in env["conn"].execute("SELECT body FROM messages WHERE reply_to = ?", (refused,)).fetchone()[0]
     assert routing.plan(env["conn"], refused) is None
     assert wake_state(env, refused) == {"scene": "skip", "editor": "skip"}
-    pin = reply(env, tid, "/pin https://example.com docs")                      # one that ran, through the same door
+    pin = post(env, cid, "/pin https://example.com docs")                      # one that ran, through the same door
     assert wake_state(env, pin) == {"scene": "skip", "editor": "skip"}
 
 
 @pytest.mark.parametrize("key", sorted(routing.COMMAND_POSTS))
-def test_each_post_a_command_leaves_wakes_no_one_in_the_thread(env, key):
-    tid = in_a_thread_with_agents(env)
+def test_each_post_a_command_leaves_wakes_no_one_in_the_channel(env, key):
+    cid = in_a_channel_with_agents(env)
     with db.transaction(env["conn"]):
-        mid = board.post(env["conn"], env["general"], james_id(env), "🛑 Despawned **writer**", thread_id=tid,
+        mid = board.post(env["conn"], cid, james_id(env), "🛑 Despawned **writer**",
                          kind="spawn" if key == "spawn" else "message", meta={key: {"action": "x"}})
     assert routing.plan(env["conn"], mid) is None
     assert wake_state(env, mid) == {"scene": "skip", "editor": "skip"}
 
 
 def test_a_refused_command_still_wakes_who_it_names(env):
-    tid = in_a_thread_with_agents(env)
-    mid = said_by_james(env, tid, "/spawn scene codex\n@editor can you take this?")
+    cid = in_a_channel_with_agents(env)
+    mid = said_by_james(env, cid, "/spawn scene codex\n@editor can you take this?")
     assert "already exists" in env["conn"].execute("SELECT body FROM messages WHERE reply_to = ?", (mid,)).fetchone()[0]
     assert wake_state(env, mid)["editor"] == "wakes"
     assert wake_state(env, mid).get("scene") != "wakes"
@@ -900,7 +925,7 @@ def test_a_refused_command_still_wakes_who_it_names(env):
 
 @pytest.mark.parametrize("words", ["/Users/james/loft/notes.txt is the one to read", "/nosuchcommand what now?"])
 def test_a_post_that_only_starts_with_a_slash_wakes_as_an_ordinary_post(env, words):
-    tid = in_a_thread_with_agents(env)
-    mid = said_by_james(env, tid, words)
+    cid = in_a_channel_with_agents(env)
+    mid = said_by_james(env, cid, words)
     assert routing.plan(env["conn"], mid)["rules"] == ["editor"]
     assert wake_state(env, mid) == {"scene": "skip", "editor": "wakes"}

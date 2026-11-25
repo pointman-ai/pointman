@@ -1,7 +1,7 @@
 """What every /v1 route shares (docs/dev/api-v1.md): ids, errors, times, the caller, the workspace.
 
-- **Ids** are opaque strings with a prefix for what they name (`thr_868`, `post_1803`), so clients
-  never do arithmetic on them and a post id can't be passed where a thread's is meant.
+- **Ids** are opaque strings with a prefix for what they name (`ch_868`, `post_1803`), so clients
+  never do arithmetic on them and a post id can't be passed where a channel's is meant.
 - **Errors** are always `{"error": {"code", "message"}}`, with stable codes.
 - **Times** are RFC 3339, in UTC.
 - **The caller** is a bearer token: an app (signed in as a person), a node, or an agent's own.
@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import answer, board, db as core_db, names, numbers, timings
 
-PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
+PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "group": "grp", "post": "post",
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "memory": "memo", "item": "item", "move": "move", "sprint": "sprint",
             "milestone": "milestone", "secret": "sec", "sign_in": "sgn", "timing": "tim",
             "question": "q", "terminal": "term", "device": "dev",

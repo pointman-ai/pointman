@@ -209,10 +209,10 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
     return out
 
 
-def thread_pb(n) -> refs_pb2.ThreadRef:
+def channel_pb(n) -> refs_pb2.ChannelRef:
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
-        raise NoHome("a thread that isn't a thread's number")
-    return refs_pb2.ThreadRef(id=f"thr_{n}")
+        raise NoHome("a channel that isn't a channel's number")
+    return refs_pb2.ChannelRef(id=f"ch_{n}")
 
 
 def totals_pb(d: dict, out: waterfall_pb2.WaterfallView.Totals) -> None:
@@ -223,15 +223,15 @@ def totals_pb(d: dict, out: waterfall_pb2.WaterfallView.Totals) -> None:
 
 
 def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
-    """A waterfall block (docs/dev/panes.md) as its view: its thread a ThreadId, its agents' handles MemberRefs."""
+    """A waterfall block (docs/dev/panes.md) as its view: its channel a ChannelRef, its agents' handles MemberRefs."""
     out.title = text_of(d.get("title"), "a waterfall's title")
     out.state = W.State.Value("STATE_" + text_of(d.get("state"), "a waterfall's state").upper())
     if d.get("started") is not None:
         out.started.CopyFrom(stamp(d["started"]))
     totals_pb(d.get("totals") or {}, out.totals)
     out.compact = bool(d.get("compact"))
-    if d.get("thread") is not None:
-        out.thread.CopyFrom(thread_pb(d["thread"]))
+    if d.get("channel") is not None:
+        out.channel.CopyFrom(channel_pb(d["channel"]))
     if d.get("machine") is not None:
         out.machine.name = text_of(d["machine"], "a waterfall's machine")
     for x in d.get("spans") or []:
@@ -256,7 +256,7 @@ def traces_pb(d: dict, out: traces_pb2.TracesView) -> None:
     out.days, out.more, out.loading = int(d.get("days") or 0), bool(d.get("more")), bool(d.get("loading"))
     for r in d.get("items") or []:
         row = out.items.add(id=text_of(r.get("id"), "a row's id"), title=r.get("title") or "")
-        row.thread.CopyFrom(thread_pb(r.get("thread")))
+        row.channel.CopyFrom(channel_pb(r.get("channel")))
         row.state = W.State.Value("STATE_" + text_of(r.get("state"), "a row's state").upper())
         if r.get("start") is not None:
             row.start.CopyFrom(stamp(r["start"]))
@@ -511,8 +511,8 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
         out["started"] = v.started.ToJsonString()
     if v.compact:
         out["compact"] = True
-    if v.HasField("thread"):
-        out["thread"] = int(v.thread.id.removeprefix("thr_"))
+    if v.HasField("channel"):
+        out["channel"] = int(v.channel.id.removeprefix("ch_"))
     if v.HasField("machine"):
         out["machine"] = v.machine.name
     spans = []
@@ -533,7 +533,7 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
 def traces_dict(v: traces_pb2.TracesView) -> dict:
     items = []
     for r in v.items:
-        items.append({"id": r.id, "thread": int(r.thread.id.removeprefix("thr_")), "title": r.title,
+        items.append({"id": r.id, "channel": int(r.channel.id.removeprefix("ch_")), "title": r.title,
                       "state": word(W.State, r.state, "STATE_"),
                       "start": r.start.ToJsonString() if r.HasField("start") else None,
                       "end": r.end.ToJsonString() if r.HasField("end") else None,

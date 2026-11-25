@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The name as the brand draws it (brand v2, route A "Point": thread 31330, MB-800): the outlined SVGs in the asset
+/// The name as the brand draws it (brand v2, route A "Point": channel 31330, MB-800): the outlined SVGs in the asset
 /// catalog, day in black and night in white as appearance variants, from ios/Tools/brand-assets.py. The wordmark's Geist
 /// lives inside the art, outlined.
 struct BrandLogo: View {

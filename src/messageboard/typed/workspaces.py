@@ -334,7 +334,8 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     got = v1_conv.get_profile(handle_of(x, req.member), req.page.after if req.page.HasField("after") else None,
                          req.page.limit if req.page.HasField("limit") else 30, w=x.w, p=x.p, c=x.c, x=x.ctx)
     s = got.stats
-    profile = workspaces_pb2.Profile(member=refs_pb2.MemberRef(id=got.member.id), posts=s.posts, threads=s.threads)
+    profile = workspaces_pb2.Profile(member=refs_pb2.MemberRef(id=got.member.id), posts=s.posts,
+                                     channels_made=s.channels_made)
     if s.first_post_at:
         profile.first_post_at.CopyFrom(stamp(s.first_post_at))
     if s.last_post_at:

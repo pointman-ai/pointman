@@ -1,7 +1,7 @@
 // Initiatives, projects, epics and tasks, and what plans them: moves, sprints, milestones, and the files they're
 // written in. Each level is its own resource with the same calls (List, Get, Create, Update, Delete, Transition, Rank,
-// Discuss), over today's one items table (types.md). A project's threads and the posts about a task are filters on
-// ListThreads and ListPosts (conversations). DRAFT for review.
+// Discuss), over today's one items table (types.md). The channels for an item and the posts about a task are filters on
+// ListChannels and ListPosts (conversations). DRAFT for review.
 //
 //   ListTasks       GET    /v1/workspaces/{workspace}/tasks                  list_tasks
 //   GetTask         GET    /v1/workspaces/{workspace}/tasks/{task}           get_task          (an id or a ref)
@@ -47,7 +47,7 @@ service TaskService {
   rpc TransitionTask(TransitionTaskRequest) returns (TransitionTaskResponse);
   // Put a task just before or after another, in the one manual order boards and backlogs use.
   rpc RankTask(RankTaskRequest) returns (RankTaskResponse);
-  // A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  // A task's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
   rpc DiscussTask(DiscussTaskRequest) returns (DiscussTaskResponse);
   // Move a task to another project (MB-625): same id, a new ref, its old ref still opens it.
   rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse);
@@ -80,7 +80,7 @@ service EpicService {
   rpc TransitionEpic(TransitionEpicRequest) returns (TransitionEpicResponse);
   // Put a epic just before or after another, in the one manual order boards and backlogs use.
   rpc RankEpic(RankEpicRequest) returns (RankEpicResponse);
-  // A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  // A epic's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
   rpc DiscussEpic(DiscussEpicRequest) returns (DiscussEpicResponse);
   // Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still
   // opening them.
@@ -115,7 +115,7 @@ service ProjectService {
   rpc TransitionProject(TransitionProjectRequest) returns (TransitionProjectResponse);
   // Put a project just before or after another, in the one manual order boards and backlogs use.
   rpc RankProject(RankProjectRequest) returns (RankProjectResponse);
-  // A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  // A project's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
   rpc DiscussProject(DiscussProjectRequest) returns (DiscussProjectResponse);
   // Archive a project: it leaves the lists, task search and auto mode, and stays as it is, read by its key, until
   // it's restored. Any person in the workspace; an agent only one it owns.
@@ -151,7 +151,7 @@ service InitiativeService {
   rpc TransitionInitiative(TransitionInitiativeRequest) returns (TransitionInitiativeResponse);
   // Put an initiative just before or after another, in the one manual order boards and backlogs use.
   rpc RankInitiative(RankInitiativeRequest) returns (RankInitiativeResponse);
-  // An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+  // An initiative's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
   rpc DiscussInitiative(DiscussInitiativeRequest) returns (DiscussInitiativeResponse);
 }
 
@@ -538,7 +538,7 @@ message RankTaskResponse {
   Linked linked = 2;
 }
 
-// What DiscussTask answers: the task, its thread in work.thread, with the summaries of what it links.
+// What DiscussTask answers: the task, its channel in work.channel, with the summaries of what it links.
 message DiscussTaskResponse {
   Task task = 1;
   Linked linked = 2;
@@ -673,7 +673,7 @@ message RankEpicResponse {
   Linked linked = 2;
 }
 
-// What DiscussEpic answers: the epic, its thread in work.thread, with the summaries of what it links.
+// What DiscussEpic answers: the epic, its channel in work.channel, with the summaries of what it links.
 message DiscussEpicResponse {
   Epic epic = 1;
   Linked linked = 2;
@@ -792,7 +792,7 @@ message RankProjectResponse {
   Linked linked = 2;
 }
 
-// What DiscussProject answers: the project, its thread in work.thread, with the summaries of what it links.
+// What DiscussProject answers: the project, its channel in work.channel, with the summaries of what it links.
 message DiscussProjectResponse {
   Project project = 1;
   Linked linked = 2;
@@ -919,7 +919,7 @@ message RankInitiativeResponse {
   Linked linked = 2;
 }
 
-// What DiscussInitiative answers: the initiative, its thread in work.thread, with the summaries of what it links.
+// What DiscussInitiative answers: the initiative, its channel in work.channel, with the summaries of what it links.
 message DiscussInitiativeResponse {
   Initiative initiative = 1;
   Linked linked = 2;

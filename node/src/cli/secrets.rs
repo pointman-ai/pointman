@@ -30,9 +30,9 @@ pub struct AddArgs {
     /// What it's for
     #[arg(long)]
     pub note: Option<String>,
-    /// Say it in this thread too, as `/secrets add NAME pointman://secret/NAME` (the thread's number)
+    /// Say it in this channel too, as `/secrets add NAME pointman://secret/NAME` (ch_N)
     #[arg(long)]
-    pub thread: Option<String>,
+    pub channel: Option<String>,
 }
 
 /// A new version of `name`: core says which machines to seal it to, with their approved keys; it's
@@ -40,9 +40,9 @@ pub struct AddArgs {
 /// copies go back.
 /// `add`, once you approve it on your device. A value given on the command line never goes on the card. Then it's
 /// said as /secrets add says it, by its pointer (`/secrets add NAME pointman://secret/NAME`; thread 7431 [13774]),
-/// in `--thread` if there's one.
+/// in `--channel` if there's one.
 pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
-    let said = super::slash::secrets_add(&a.name, a.thread.as_deref())?;
+    let said = super::slash::secrets_add(&a.name, a.channel.as_deref())?;
     let value = if a.file.is_some() { Zeroizing::new(String::new()) } else { value(a.value)? };
     let payload = match &a.file {
         Some(f) => Zeroizing::new(pointman_vault::read(f, &[], &crate::config::home()).map_err(|e| anyhow!("{e}"))?.0),
@@ -61,9 +61,9 @@ pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     let access: Vec<&str> = a.access.iter().map(|h| h.trim_start_matches('@')).collect();
     drop(value);
     println!("{}", store(core, &ws, &a.name, payload, &access, a.note.as_deref())?);
-    let answer = super::slash::send(core, &said.text, said.thread.as_deref())
+    let answer = super::slash::send(core, &said.text, said.channel.as_deref())
         .map_err(|e| anyhow!("it's stored, but `{}` wasn't taken: {e:#}", said.text))?;
-    if said.thread.is_some() {
+    if said.channel.is_some() {
         println!("{}", super::slash::said(&answer));
     }
     Ok(())

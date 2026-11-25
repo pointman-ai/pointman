@@ -29,15 +29,15 @@ final class WorkflowsTouchTests: XCTestCase {
         let tiles = TouchTiles(defaults: kept, key: "tiles")
         tiles.connect(model)
         model.useColumns(true)
-        model.sidebarPick = .channel(3)
-        tiles.show(thread: 40)                      // a thread in the tiles, as a thread picked in the list goes
+        model.sidebarPick = .board
+        tiles.show(channel: 40)                      // a channel in the tiles, as a channel picked in the list goes
         let before = tiles.count
         model.openTile?(.workflows)
         XCTAssertEqual(tiles.focusedPanel?.content, .list(.workflows), "a Workflows tile, in front")
         XCTAssertEqual(tiles.focusedPanel?.content?.label, "Workflows", "its tile's title")
-        XCTAssertEqual(tiles.count, before + 1, "beside the thread")
-        XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isThread(40) == true }, "the thread where it was")
-        XCTAssertEqual(model.sidebarPick, .channel(3), "the middle column keeps the channel")
+        XCTAssertEqual(tiles.count, before + 1, "beside the channel")
+        XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isChannel(40) == true }, "the channel where it was")
+        XCTAssertEqual(model.sidebarPick, .board, "the middle column keeps your channels")
         model.openTile?(.inbox)
         model.openTile?(.workflows)
         XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .workflows)
@@ -48,11 +48,11 @@ final class WorkflowsTouchTests: XCTestCase {
         kept.removePersistentDomain(forName: "workflows-tile")
     }
 
-    /// Past five, iOS's More holds it: it's in the tabs where your sidebar has it.
-    func testItsATabWhereYourSidebarHasIt() {
+    /// Past five, iOS's More holds it: it's in the tabs where you put it (the iPhone's own setting, the iPad's sidebar).
+    func testItsATabWhereYouPutIt() {
         let model = AppModel()
         model.useColumns(false)
-        model.config = AppConfig(values: [SidebarLayout.itemsKey: .array(["today", "needs_you", "extensions", "board", "projects", "workflows"].map(JSONValue.string))])
+        model.config = AppConfig(values: [UIDevice.current.userInterfaceIdiom == .pad ? SidebarLayout.itemsKey : PhoneTabs.key: .array(["today", "needs_you", "extensions", "board", "projects", "workflows"].map(JSONValue.string))])
         XCTAssertEqual(model.tabs, [.today, .needsYou, .extensions, .board, .projects, .workflows])
         model.showList(.workflows)
         XCTAssertEqual(model.tab, .workflows)
@@ -91,11 +91,11 @@ final class WorkflowsRenderTests: XCTestCase {
 
     [[step]]
     id = "say"
-    post = { channel = "#message-board", thread = "PR {{ event.number }}: {{ event.pull_request.title }}", text = "Opened by {{ event.pull_request.user.login }}" }
+    post = { channel = "#message-board", channel = "PR {{ event.number }}: {{ event.pull_request.title }}", text = "Opened by {{ event.pull_request.user.login }}" }
 
     [[step]]
     id = "review"
-    wake = { agent = "shipwright", thread = "{{ steps.say.post }}", instructions = "Review it: {{ event.pull_request.html_url }}, “{{ event.pull_request.title }}” by {{ event.pull_request.user.login }}." }
+    wake = { agent = "shipwright", channel = "{{ steps.say.post }}", instructions = "Review it: {{ event.pull_request.html_url }}, “{{ event.pull_request.title }}” by {{ event.pull_request.user.login }}." }
     """
 
     /// the revision that runs, then an agent's draft beside it: a reviewer of its own, and Needs you when it's big
@@ -184,7 +184,7 @@ final class WorkflowsRenderTests: XCTestCase {
                 #"{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "\#(at(now - ago + 1))", "did": "Posted in #message-board › “PR 42: Add the canary webhook”"}"#
             }
             func woke(_ ago: TimeInterval) -> String {
-                #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 3))", "did": "Woke @shipwright in that thread"}"#
+                #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 3))", "did": "Woke @shipwright in that channel"}"#
             }
             func busy(_ ago: TimeInterval) -> String {
                 #"{"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "\#(at(now - ago + 182))", "error": "@shipwright was busy in another session; tried 3 times, gave up"}"#
@@ -216,9 +216,8 @@ final class WorkflowsRenderTests: XCTestCase {
         WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [WorkflowsRenderCore.self] }   // a dry run, a save
         let model = AppModel(api: api)
         // the Board's channels, so the iPad's sidebar has its rows rather than the stand-in's "can't load"
-        model.channels = ["general", "security", "message-board"].enumerated().compactMap { i, name in
-            try? API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
-                "id": i + 1, "name": name, "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
+        model.channels = ["General", "Security", "Message Board"].enumerated().map { i, name in
+            Channel(id: i + 1, kind: "channel", title: name, createdAt: 1, lastPostAt: 1, joined: true)
         }
         model.config = AppConfig(values: [:])           // the default sidebar: Workflows before Board (FLOW-6)
         model.columns = columns
@@ -227,10 +226,10 @@ final class WorkflowsRenderTests: XCTestCase {
 
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
 
-    static let threadID = 21258
+    static let channelID = 21258
 
-    /// The thread the iPad's Workflows tile goes beside, in #message-board, from the app's cache.
-    private static func thread(in model: AppModel) {
+    /// The channel the iPad's Workflows tile goes beside, from the app's cache.
+    private static func channel(in model: AppModel) {
         let now = Date().timeIntervalSince1970
         func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T? {
             try? API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
@@ -241,21 +240,17 @@ final class WorkflowsRenderTests: XCTestCase {
         model.members = [james, loupe].compactMap { decode(Member.self, $0) }
         Directory.shared.learn(members: model.members)
         func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) -> Message? {
-            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": threadID, "author": who, "body": body, "kind": "message",
-                                    "meta": [:], "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [],
+            let m: [String: Any] = ["id": id, "channel_id": channelID, "author": who, "body": body, "kind": "message",
+                                    "meta": [:], "created_at": now - ago, "deleted": false, "attachments": [],
                                     "attachment_count": 0, "reactions": [], "mentions": []]
-            if id == threadID { m["thread_id"] = nil }
             return decode(Message.self, m)
         }
-        guard let thread = decode(ForumThread.self, ["id": threadID, "channel_id": 3, "title": "Workflow Builders", "author": james,
-                                                     "created_at": now - 7200, "kind": "thread", "last_post_at": now - 60, "reply_count": 2,
-                                                     "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
-        else { return }
-        model.channelCache[3] = [thread]
-        model.threadCache[threadID] = ThreadDetail(thread: thread, posts: [
-            post(threadID, james, "Development of the workflow builder interface", ago: 7200),
+        let channel = Channel(id: channelID, kind: "channel", title: "Workflow Builders", createdAt: now - 7200, lastPostAt: now - 60, joined: true)
+        model.channels.append(channel)
+        model.channelCache[channelID] = ChannelDetail(channel: channel, posts: [
+            post(21259, james, "Development of the workflow builder interface", ago: 7200),
             post(21273, james, "workflows should exist as a panel type, and it be possible to add as a sidebar item", ago: 3600),
-            post(21276, loupe, "Workflows opens beside the thread now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
+            post(21276, loupe, "Workflows opens beside the channel now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
         ].compactMap { $0 })
     }
 
@@ -337,7 +332,7 @@ final class WorkflowsRenderTests: XCTestCase {
         try await shoot("graph-loop-refused", in: dir, wait: 1.5, panel("A loop back", run: false, selected: "f"))
     }
 
-    /// The iPad: a thread in its tile with Workflows' tile beside it (FLOW-6), opened from the sidebar's row, then a
+    /// The iPad: a channel in its tile with Workflows' tile beside it (FLOW-6), opened from the sidebar's row, then a
     /// workflow's sheet over them on Make, a draft's diff, and the Log.
     func testRenderTheIPadsTileAndSheet() async throws {
         let dir = try renderDir()
@@ -346,13 +341,13 @@ final class WorkflowsRenderTests: XCTestCase {
         func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil, alone: Bool = false) -> () -> AnyView {
             {
                 let model = self.model(columns: true)
-                model.sidebarPick = .channel(3)
-                Self.thread(in: model)
+                model.sidebarPick = .board
+                Self.channel(in: model)
                 let kept = UserDefaults(suiteName: "workflow-tiles")!
                 kept.removePersistentDomain(forName: "workflow-tiles")
                 let tiles = TouchTiles(defaults: kept, key: "tiles")
                 tiles.connect(model)
-                tiles.show(thread: Self.threadID)
+                tiles.show(channel: Self.channelID)
                 model.openTile?(.workflows)
                 let editor = sheet.map { s in
                     let e = WorkflowEditor(name: s.name)

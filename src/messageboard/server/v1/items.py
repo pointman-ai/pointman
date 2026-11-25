@@ -18,9 +18,9 @@ from .. import projects as pj
 from .. import refs as refs_, text_refs
 from ..project_evidence import after_move
 from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
-from .conversations import actor, core, once, posts_out, threads_out
-from .models import (ItemChanges, ItemOut, ItemThreadOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
-                     NewSprint, Page, PostInThread, RankChange, SprintOut, TextRefOut)
+from .conversations import actor, channels_out, core, once, posts_out
+from .models import (ItemChanges, ItemChannelOut, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
+                     NewSprint, Page, PostInChannel, RankChange, SprintOut, TextRefOut)
 
 router = APIRouter()
 
@@ -154,7 +154,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict], reader: int | None = None
     started = _started(c, rows)
     posts = pj.post_counts(c, ids)
     found = text_refs.load(c, "item", ids)
-    named = refs_.Refs(c, rows[0]["workspace_id"], reader)   # without a reader, DMs' threads and posts stay closed
+    named = refs_.Refs(c, rows[0]["workspace_id"], reader)   # without a reader, DMs and their posts stay closed
     for fs in found.values():
         for f in fs:
             named.want(f["kind"], f["target"])
@@ -189,7 +189,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict], reader: int | None = None
             attention=attention, ready=r["category"] in pj.OPEN and not r["held"] and "blocked" not in attention,
             auto=bool(r["auto"]), post_count=posts.get(r["id"], 0),
             working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
-            thread=encode("thread", r["thread_id"]), channel=encode("channel", r["channel_id"]),
+            channel=encode("channel", r["channel_id"]),
             revision=r["revision"], created_at=iso(r["created_at"]), updated_at=iso(r["updated_at"]),
             started_at=iso(started.get(r["id"])), closed_at=iso(r["closed_at"]), archived_at=iso(r["archived_at"])))
     return out
@@ -243,19 +243,19 @@ def _started(c: sqlite3.Connection, rows: list[dict]) -> dict[int, float]:
 
 
 def _working(c: sqlite3.Connection, rows: list[dict]) -> dict[int, set[str]]:
-    """Who's at work on each item now: a live run in its thread, or one that changed it (item_runs)."""
+    """Who's at work on each item now: a live run in its own channel, or one that changed it (item_runs)."""
     out: dict[int, set[str]] = {}
     ids = [r["id"] for r in rows]
     for iid, handle in c.execute(f"""SELECT ir.item_id, m.handle FROM item_runs ir JOIN agent_runs r ON r.id = ir.run_id
                                      JOIN members m ON m.id = r.member_id
                                      WHERE r.status = 'running' AND ir.item_id IN ({marks(ids)})""", ids):
         out.setdefault(iid, set()).add(handle)
-    threads = {r["thread_id"]: r["id"] for r in rows if r["thread_id"]}
-    if threads:
-        for tid, handle in c.execute(f"""SELECT r.thread_id, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
-                                         WHERE r.status = 'running' AND r.thread_id IN ({marks(threads)})""",
-                                     list(threads)):
-            out.setdefault(threads[tid], set()).add(handle)
+    channels = {r["channel_id"]: r["id"] for r in rows if r["channel_id"]}
+    if channels:
+        for cid, handle in c.execute(f"""SELECT r.channel_id, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
+                                         WHERE r.status = 'running' AND r.channel_id IN ({marks(channels)})""",
+                                     list(channels)):
+            out.setdefault(channels[cid], set()).add(handle)
     return out
 
 
@@ -445,14 +445,6 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
         changes["sprint_id"] = sprint_id(c, w, body.sprint)
     if "milestone" in sent:
         changes["milestone_id"] = milestone_id(c, (to or {}).get("id", it["project_id"]), body.milestone)
-    if "channel" in sent:
-        if it["level"] != "project":
-            raise ApiError(400, "invalid_request", "a project names the channel its items' threads go in")
-        cid = decode("channel", body.channel) if body.channel else None
-        if cid is not None and not c.execute("""SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?
-                                                AND kind = 'channel' AND deleted_at IS NULL""", (cid, w.id)).fetchone():
-            raise ApiError(400, "invalid_request", "a channel in this workspace (not a DM)")
-        changes["channel_id"] = cid
     people = {r: [member_id(c, w, h) for h in getattr(body, r + "s")] for r in ("doer", "reviewer") if r + "s" in sent}
     people = {k + "s": v for k, v in people.items()}
     relations = {r: [item_row(c, w, x)["id"] for x in getattr(body, r)] for r in ("needs", "relates", "duplicates")
@@ -536,26 +528,26 @@ def undo_move(move: str, w: Workspace = Depends(workspace), p=Depends(actor), c:
     return move_out(c, c.execute("SELECT * FROM item_moves WHERE id = ?", (back,)).fetchone())
 
 
-@router.post("/workspaces/{ws}/items/{item}/thread", response_model=ItemThreadOut, tags=["projects"])
-def item_thread(item: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """The item's own thread, made the first time it's asked for (in its project's channel, else
-    #projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes."""
+@router.post("/workspaces/{ws}/items/{item}/channel", response_model=ItemChannelOut, tags=["projects"])
+def item_channel(item: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """The item's own channel, made the first time it's asked for, named with its ref and linked to it: its talk,
+    PRs and agents' runs. Read and post in it with the channel routes."""
     it = item_row(c, w, item)
-    if it["thread_id"] is None and w.role == "guest":
-        raise ApiError(403, "forbidden", "guests read items' threads once someone has started them")
+    if it["channel_id"] is None and w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read items' channels once someone has made them")
     with core_db.transaction(c):
-        tid = pj.thread_for(c, pj.item(c, w.id, it["id"]), p.member_id)
-    return ItemThreadOut(item=encode("item", it["id"]), thread=encode("thread", tid))
+        cid = pj.channel_for(c, pj.item(c, w.id, it["id"]), p.member_id)
+    return ItemChannelOut(item=encode("item", it["id"]), channel=encode("channel", cid))
 
 
-@router.get("/workspaces/{ws}/items/{item}/posts", response_model=Page[PostInThread], tags=["projects"])
+@router.get("/workspaces/{ws}/items/{item}/posts", response_model=Page[PostInChannel], tags=["projects"])
 def item_posts(item: str, after: str | None = None, limit: int = Query(50, ge=1, le=200),
-               elsewhere: bool = Query(False, description="only posts outside the item's own thread (its card shows "
-                                                          "that thread already): post_count counts these"),
+               elsewhere: bool = Query(False, description="only posts outside the item's own channel (its card shows "
+                                                          "that channel already): post_count counts these"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """The posts about an item (create_post's task, /v1's `item`, its own thread's, and those whose text names
-    it: MB-618), newest first, each with its thread: in channels, as its card lists them (a DM's post can carry or
+    """The posts about an item (create_post's task, /v1's `item`, its own channel's, and those whose text names
+    it: MB-618), newest first, each with its channel: in channels, as its card lists them (a DM's post can carry or
     name it, but isn't listed). `next`, passed as `after`, is the page before."""
     it = item_row(c, w, item)
     before = decode("post", after) if after else None
@@ -567,12 +559,12 @@ def item_posts(item: str, after: str | None = None, limit: int = Query(50, ge=1,
                      (*args, *([before] if before else []), limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
-    roots = {r["thread_id"] or r["id"] for r in rows}
-    threads = {decode("thread", t.id): t for t in threads_out(c, x, p.member_id, c.execute(
-        f"SELECT * FROM messages WHERE id IN ({marks(roots)})", list(roots)).fetchall())} if roots else {}
-    return Page[PostInThread](items=[PostInThread(post=post, thread=threads[r["thread_id"] or r["id"]])
-                                     for r, post in zip(rows, posts_out(c, x, p.member_id, rows))],
-                              next=encode("post", rows[-1]["id"]) if more else None)
+    cids = {r["channel_id"] for r in rows}
+    channels = {decode("channel", ch.id): ch for ch in channels_out(c, x, p.member_id, c.execute(
+        f"SELECT * FROM channels WHERE id IN ({marks(cids)})", list(cids)).fetchall())} if cids else {}
+    return Page[PostInChannel](items=[PostInChannel(post=post, channel=channels[r["channel_id"]])
+                                      for r, post in zip(rows, posts_out(c, x, p.member_id, rows))],
+                               next=encode("post", rows[-1]["id"]) if more else None)
 
 
 @router.get("/workspaces/{ws}/items/{item}/evidence", response_model=list[MoveOut], tags=["projects"])

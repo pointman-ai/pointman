@@ -118,7 +118,7 @@ SETTINGS: tuple[Setting, ...] = (
       "candidates, comma-separated handles. When an agent the post is meant for is on a machine that's off, the node "
       "also scores those of them whose machine is on, and the backup is the online agent it scores highest. Empty: "
       "the backup is one of the post's own candidates.", "switches"),
-    S("ROUTER_INPUT", "enum", "v1", "With ROUTER_NODES: what the model reads. `v1` as v1 was trained: the thread, the "
+    S("ROUTER_INPUT", "enum", "v1", "With ROUTER_NODES: what the model reads. `v1` as v1 was trained: the channel, the "
       "previous post and the new one, and every candidate. `v2` adds a last line naming the candidates whose machine "
       "is off, and leaves them out. `v3` is v2 with up to 10 earlier posts, oldest first; the node drops the oldest "
       "until the model's input fits.", "switches", values=("v1", "v2", "v3")),

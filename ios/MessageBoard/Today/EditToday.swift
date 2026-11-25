@@ -1,8 +1,8 @@
 import SwiftUI
 
-// Today's sections (docs/dev/today.md, "Your order"; thread 7945): which sections Today shows and in what order,
+// Today's sections (docs/dev/today.md, "Your order"; channel 7945): which sections Today shows and in what order,
 // saved as `app.today.sections`. Shown ones first, in order; under them the rest you could add, core's and
-// your extensions'. Opened from Settings › General › Today's sections (thread 649 [9176]). On the iPhone and
+// your extensions'. Opened from Settings › General › Today's sections (channel 649 [9176]). On the iPhone and
 // the iPad, a page of Settings like any other: a switch each, Edit to drag the shown ones, saved as you go.
 // On the Mac, a sheet, all of it by keyboard (James, 5179 [5994]): ↑/↓ pick, ⌥↑/⌥↓ move, Space or ⌫ hides or
 // shows, A adds from a KeyPicker, Return saves and Esc cancels. In step with the config files (James, 7945

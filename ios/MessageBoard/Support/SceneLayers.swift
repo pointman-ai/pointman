@@ -178,7 +178,7 @@ struct SceneLayer: Equatable {
 struct SceneKind {
     let name: String
     /// a soft picture of light (marble's paint): ThemeScene draws it on its own at half the screen's
-    /// resolution, scaled up and added to what's below, for a third of the GPU (thread 3621 [12584])
+    /// resolution, scaled up and added to what's below, for a third of the GPU (channel 3621 [12584])
     var soft = false
     let draw: (GraphicsContext, CGSize, SceneLayer, Double) -> Void
 }

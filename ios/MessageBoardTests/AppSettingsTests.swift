@@ -5,7 +5,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// settings/app.toml (James, thread 649 [7053]): every `app.*` setting with its type, default and range, in the
+/// settings/app.toml (James, channel 649 [7053]): every `app.*` setting with its type, default and range, in the
 /// apps as a folder (as keys/ is), since core stores settings as they come and fills in no defaults. AppConfig
 /// reads the same ones with the same defaults: each it reads is listed and each listed is read, a number keeps
 /// to its min and max, and an enum takes its values and nothing else. Compiled into the Mac's tests too.
@@ -124,17 +124,11 @@ final class AppSettingsTests: XCTestCase {
                 XCTAssertEqual(try read(s.key, .array([])), .array([]), "\(s.key): none shown is a choice")
             case "enums":
                 // each once, and one that isn't of its values left out: in the order written where the order is the
-                // point (the sidebar's items, thread 9921 [12920]), else in the file's (folded sections, a set)
+                // point (the sidebar's items, channel 9921 [12920]; the phone's tabs, MB-972), else in the file's (folded sections, a set)
                 let all = s.values.map(JSONValue.string)
-                let ordered = s.key == SidebarLayout.itemsKey ? Array(all.reversed()) : all
+                let ordered = [SidebarLayout.itemsKey, PhoneTabs.key].contains(s.key) ? Array(all.reversed()) : all
                 XCTAssertEqual(try read(s.key, .array(all.reversed() + [.string("someday")] + all)), .array(ordered), s.key)
                 XCTAssertEqual(try read(s.key, .array([])), .array([]), s.key)
-            case "channel_groups":
-                // as written; a group left without `folded` is unfolded, and one with no name isn't a group
-                let spark: JSONValue = .object(["name": .string("Spark"), "channels": .array([.number(12), .number(40)]), "folded": .bool(true)])
-                let ops: JSONValue = .object(["name": .string("Ops"), "channels": .array([.number(3)])])
-                XCTAssertEqual(try read(s.key, .array([spark, ops, .object(["channels": .array([.number(5)])])])),
-                               .array([spark, .object(["name": .string("Ops"), "channels": .array([.number(3)]), "folded": .bool(false)])]), s.key)
             default:
                 XCTAssertEqual(try read(s.key, .string("miami")), .string("miami"), s.key)
             }

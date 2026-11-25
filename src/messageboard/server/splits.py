@@ -1,7 +1,7 @@
 """One render split across machines (patchbay, thread 868 [1904]; what scene needed, [1821]: the
 loft's frames shared by the Mac and the RTX box by hand).
 
-- **Asking:** `create_job(kind="blender.render", params={"extension": {file, frames}}, thread=…, split=true)`. The file must be one
+- **Asking:** `create_job(kind="blender.render", params={"extension": {file, frames}}, channel=…, split=true)`. The file must be one
   every machine can fetch: a board file shared as it is (`pointman://asset/<id>`). Core makes
   the render (the parent job, never taken by a node) and its parts: runs of its frames, small enough
   that each machine takes several.
@@ -100,7 +100,7 @@ def create(conn, *, kind: str, params: dict, by: str, member_id: int, machines: 
                           VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (kind, db.dumps(parent_params), _waiting(len(parts), machines), by, member_id,
                         workspace_id, t, t)).fetchone()[0]
-    base = {k: v for k, v in params.items() if k not in ("frames", "thread_id")}
+    base = {k: v for k, v in params.items() if k not in ("frames", "channel_id")}     # (a part posts nothing)
     for i, run in enumerate(parts):
         conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, parent_id,
                                               created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -214,7 +214,7 @@ def _queue_join(conn, parent, parts, sign) -> None:
     conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, workspace_id, parent_id, created_at,
                                           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                  (JOIN, db.dumps(jobparams.params(JOIN, {"render": parent["id"], "kind": parent["kind"], "file": pp.get("file"),
-                                                         "name": name, "thread_id": pp.get("thread_id"), "parts": pieces})),
+                                                         "name": name, "channel_id": pp.get("channel_id"), "parts": pieces})),
                   parent["created_by"], parent["member_id"], parent["workspace_id"], parent["id"], t, t))
 
 

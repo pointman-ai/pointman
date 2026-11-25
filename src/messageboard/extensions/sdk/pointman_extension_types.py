@@ -252,10 +252,10 @@ class DeviceRef(Message):
 
 
 @dataclass(kw_only=True)
-class ThreadRef(Message):
-    """A thread."""
+class ChannelRef(Message):
+    """A channel: a list of posts, each with its thread. By id only, since names repeat (MB-822)."""
 
-    # Core's id: thr_412. It never changes.
+    # Core's id: ch_412. It never changes.
     id: str = ""
 
 
@@ -365,7 +365,7 @@ class WaterfallView(Message):
 
     @dataclass(kw_only=True)
     class Totals(Message):
-        """The numbers at the top of a waterfall, and of a traces block's row (summed over the thread's runs)."""
+        """The numbers at the top of a waterfall, and of a traces block's row (summed over the channel's runs)."""
 
         ms: int = 0
         cost_usd: float = 0.0
@@ -430,13 +430,13 @@ class WaterfallView(Message):
     totals: WaterfallView.Totals | None = None
     # The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
     compact: bool = False
-    # The thread it's the trace of: ↩ on a compact one's header opens its full trace.
-    thread: ThreadRef | None = None
     # Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
     # its id.
     spans: list[WaterfallView.Span] = _field(default_factory=list)
     # Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
     machine: MachineRef | None = None
+    # The channel it's the trace of: ↩ on a compact one's header opens its full trace.
+    channel: ChannelRef | None = None
 
 
 # ---------------------------------------------------------------- pointman/v1/traces.proto
@@ -447,12 +447,11 @@ class TracesView(Message):
 
     @dataclass(kw_only=True)
     class Row(Message):
-        """A thread's trace in the list: core's routes for the traces list and search come from its pattern
+        """A channel's trace in the list: core's routes for the traces list and search come from its pattern
         (MB-669).
         """
 
         id: str = ""
-        thread: ThreadRef | None = None
         title: str = ""
         state: WaterfallView.State = 0
         # Its first and last agent activity; no end while it's live.
@@ -463,6 +462,7 @@ class TracesView(Message):
         # The machine the row is from; merged rows join theirs.
         machines: list[MachineRef] = _field(default_factory=list)
         totals: WaterfallView.Totals | None = None
+        channel: ChannelRef | None = None
 
     # How far back it lists.
     days: int = 0
@@ -1114,7 +1114,6 @@ class PaneFormat(enum.IntEnum):
 class PaneContext(Message):
     """What the person is looking at, ids only, passed to the pane."""
 
-    thread: ThreadRef | None = None
     # A task, epic or project: its ref (MB-321) or id.
     item: ItemRef | None = None
     agent: MemberRef | None = None
@@ -1124,6 +1123,7 @@ class PaneContext(Message):
     path: str | None = None
     line: int | None = None
     end: int | None = None
+    channel: ChannelRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -1984,7 +1984,7 @@ class AgentsJoinRequest(Message):
         EFFORT_MAX = 5
 
     agent: MemberRef | None = None
-    # One of its own call panes, whose context names a thread.
+    # One of its own call panes, whose context names a channel.
     pane: PaneRef | None = None
     instructions: str | None = None
     effort: AgentsJoinRequest.Effort | None = None
@@ -2224,16 +2224,15 @@ class AgentSessionOnMachine(Message):
     client: str | None = None
     # What the node resumes it with.
     session_id: str = ""
-    # The thread of the latest post it was woken for or had typed into its session.
-    thread: ThreadRef | None = None
     # The folder that wake started it in.
     folder: str | None = None
+    # The channel of the latest post it was woken for or had typed into its session.
+    channel: ChannelRef | None = None
 
 
 @dataclass(kw_only=True)
 class BoardPostRequest(Message):
 
-    thread: ThreadRef | None = None
     # Not a slash command.
     text: str = ""
     # Drawn under the text.
@@ -2242,8 +2241,10 @@ class BoardPostRequest(Message):
     # posted by the extension's own robot (EXT-83).
     tasks: list[TaskRef] = _field(default_factory=list)
     links: list[str] = _field(default_factory=list)
-    # The main-stream post whose side thread it goes in, in the same thread.
-    side_of: PostRef | None = None
+    # The channel.
+    channel: ChannelRef | None = None
+    # A thread in that channel, by its first post: the post is a reply there.
+    in_thread: PostRef | None = None
 
 
 @dataclass(kw_only=True)
@@ -2280,7 +2281,7 @@ ItemRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'st
 MachineRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
 SecretRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
 DeviceRef._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'one', None))
-ThreadRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
+ChannelRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 PostRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 FileRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 FileVersionRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
@@ -2293,8 +2294,8 @@ CommandRef._SPEC = (('id', 'id', 'string', None, 'one', None),)
 SecretField._SPEC = (('name', 'name', 'string', None, 'one', None), ('title', 'title', 'string', None, 'opt', None), ('plain', 'plain', 'bool', None, 'one', None), ('optional', 'optional', 'bool', None, 'one', None))
 WaterfallView.Totals._SPEC = (('ms', 'ms', 'int64', None, 'one', None), ('cost_usd', 'costUsd', 'double', None, 'one', None), ('tokens', 'tokens', 'int64', None, 'one', None), ('tokens_cached', 'tokensCached', 'int64', None, 'one', None), ('llm_calls', 'llmCalls', 'int64', None, 'one', None), ('tool_calls', 'toolCalls', 'int64', None, 'one', None), ('errors', 'errors', 'int64', None, 'one', None))
 WaterfallView.Span._SPEC = (('id', 'id', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('kind', 'kind', 'enum', WaterfallView.Span.Kind, 'one', None), ('name', 'name', 'string', None, 'one', None), ('detail', 'detail', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('model', 'model', 'string', None, 'opt', None), ('service', 'service', 'string', None, 'opt', None), ('start_ms', 'startMs', 'int64', None, 'one', None), ('end_ms', 'endMs', 'int64', None, 'opt', None), ('cost_usd', 'costUsd', 'double', None, 'opt', None), ('tokens_in', 'tokensIn', 'int64', None, 'opt', None), ('tokens_out', 'tokensOut', 'int64', None, 'opt', None), ('tokens_cached', 'tokensCached', 'int64', None, 'opt', None), ('state', 'state', 'enum', WaterfallView.Span.State, 'one', None), ('input', 'input', 'string', None, 'opt', None), ('output', 'output', 'string', None, 'opt', None), ('withheld', 'withheld', 'bool', None, 'one', None))
-WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineRef, 'opt', None))
-TracesView.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('start', 'start', 'timestamp', None, 'opt', None), ('end', 'end', 'timestamp', None, 'opt', None), ('agents', 'agents', 'message', MemberRef, 'rep', None), ('machines', 'machines', 'message', MachineRef, 'rep', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None))
+WaterfallView._SPEC = (('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('started', 'started', 'timestamp', None, 'opt', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('compact', 'compact', 'bool', None, 'one', None), ('spans', 'spans', 'message', WaterfallView.Span, 'rep', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
+TracesView.Row._SPEC = (('id', 'id', 'string', None, 'one', None), ('title', 'title', 'string', None, 'one', None), ('state', 'state', 'enum', WaterfallView.State, 'one', None), ('start', 'start', 'timestamp', None, 'opt', None), ('end', 'end', 'timestamp', None, 'opt', None), ('agents', 'agents', 'message', MemberRef, 'rep', None), ('machines', 'machines', 'message', MachineRef, 'rep', None), ('totals', 'totals', 'message', WaterfallView.Totals, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
 TracesView._SPEC = (('days', 'days', 'int32', None, 'one', None), ('more', 'more', 'bool', None, 'one', None), ('loading', 'loading', 'bool', None, 'one', None), ('items', 'items', 'message', TracesView.Row, 'rep', None))
 Block._SPEC = (('id', 'id', 'string', None, 'one', None), ('name', 'name', 'string', None, 'opt', None), ('text', 'text', 'message', Text, 'opt', 'family'), ('chart', 'chart', 'message', Chart, 'opt', 'family'), ('list', 'list', 'message', List, 'opt', 'family'), ('files', 'files', 'message', Files, 'opt', 'family'), ('code', 'code', 'message', Code, 'opt', 'family'), ('layout', 'layout', 'message', Layout, 'opt', 'family'), ('ask', 'ask', 'message', Ask, 'opt', 'family'), ('spawn', 'spawn', 'message', Spawn, 'opt', 'family'), ('input', 'input', 'message', Input, 'opt', 'family'), ('view', 'view', 'message', View, 'opt', 'family'), ('custom', 'custom', 'message', Custom, 'opt', 'family'), ('empty', 'empty', 'message', Empty, 'opt', 'family'), ('extension_answer', 'extensionAnswer', 'message', ExtensionAnswer, 'opt', 'family'))
 Block._ONEOFS = {'family': ('text', 'chart', 'list', 'files', 'code', 'layout', 'ask', 'spawn', 'input', 'view', 'custom', 'empty', 'extension_answer')}
@@ -2349,7 +2350,7 @@ ExtensionAnswer.Pane._SPEC = (('open', 'open', 'string', None, 'one', None), ('a
 ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionRef, 'opt', None), ('name', 'name', 'string', None, 'one', None), ('command', 'command', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineRef, 'opt', None), ('asked_by', 'askedBy', 'message', MemberRef, 'opt', None), ('state', 'state', 'enum', ExtensionAnswer.State, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('problems', 'problems', 'string', None, 'rep', None), ('job', 'job', 'message', JobRef, 'opt', None), ('tapped', 'tapped', 'string', None, 'opt', None), ('tapped_by', 'tappedBy', 'message', MemberRef, 'opt', None), ('asked_on', 'askedOn', 'message', DeviceRef, 'opt', None), ('pane', 'pane', 'message', ExtensionAnswer.Pane, 'opt', None))
 Empty._SPEC = (('title', 'title', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
 Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
-PaneContext._SPEC = (('thread', 'thread', 'message', ThreadRef, 'opt', None), ('item', 'item', 'message', ItemRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('file', 'file', 'message', FileRef, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None))
+PaneContext._SPEC = (('item', 'item', 'message', ItemRef, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostRef, 'opt', None), ('file', 'file', 'message', FileRef, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
 PaneContent._SPEC = (('blocks', 'blocks', 'message', Block, 'rep', None), ('board', 'board', 'struct', None, 'opt', None))
 PaneEdit.Insert._SPEC = (('block', 'block', 'message', Block, 'opt', None), ('parent', 'parent', 'string', None, 'opt', None), ('after', 'after', 'string', None, 'opt', None))
 PaneEdit.Replace._SPEC = (('block', 'block', 'message', Block, 'opt', None), ('keep_items', 'keepItems', 'bool', None, 'one', None))
@@ -2470,8 +2471,8 @@ FilesGetRequest._SPEC = (('path', 'path', 'string', None, 'one', None), ('versio
 FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
-AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadRef, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
-BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadRef, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None), ('side_of', 'sideOf', 'message', PostRef, 'opt', None))
+AgentSessionOnMachine._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('folder', 'folder', 'string', None, 'opt', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None))
+BoardPostRequest._SPEC = (('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None), ('channel', 'channel', 'message', ChannelRef, 'opt', None), ('in_thread', 'inThread', 'message', PostRef, 'opt', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostRef, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))

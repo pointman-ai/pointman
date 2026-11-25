@@ -2,8 +2,8 @@
 cards, their sessions watched, and a shell on any node.
 
 **Questions.** A node whose resident agent's session is `blocked` reads the question there and sends
-it (POST /v1/node/questions). Core posts it as a card, by the agent, in the thread of its running run (else
-its latest: one agent is one session, in no thread of its own): the post's `question`. A workspace owner answers with a tap, and core sends the node `session.answer`, which types
+it (POST /v1/node/questions). Core posts it as a card, by the agent, in the channel of its running run (else
+its latest: one agent is one session, in no channel of its own): the post's `question`. A workspace owner answers with a tap, and core sends the node `session.answer`, which types
 the key into the pane. When the pane is no longer blocked the node says the question is gone. Each
 change of state is a `question.updated` event (pg.SCHEMA's trigger on questions).
 
@@ -107,25 +107,22 @@ class Refused(Exception):
 # ---------------------------------------------------------------- questions
 
 
-def thread_number(value) -> int | None:
-    """A thread as a node or an app names it: its number, or "thr_868"."""
+def channel_number(value) -> int | None:
+    """A channel as a node or an app names it: its number, or "ch_2800"."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
     if isinstance(value, str):
-        n = value.removeprefix("thr_")
+        n = value.removeprefix("ch_")
         return int(n) if NUMBER.fullmatch(n) else None
     return None
 
 
-def root_in(conn, workspace_id: int, thread: int):
-    """The thread's first post, if it's in this workspace."""
-    row = conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-                          WHERE m.id = ? AND c.workspace_id = ? AND m.deleted = 0""", (thread, workspace_id)).fetchone()
-    if row is not None and row["thread_id"]:
-        return root_in(conn, workspace_id, row["thread_id"])
-    return row
+def channel_in(conn, workspace_id: int, channel_id: int):
+    """The channel, if it's in this workspace."""
+    return conn.execute("SELECT * FROM channels WHERE id = ? AND workspace_id = ?",
+                        (channel_id, workspace_id)).fetchone()
 
 
 def agent_in(conn, workspace_id: int, handle: str):
@@ -136,11 +133,11 @@ def agent_in(conn, workspace_id: int, handle: str):
                         ((handle or "").lstrip("@").lower(), workspace_id)).fetchone()
 
 
-def run_thread(conn, workspace_id: int, agent):
-    """The thread the agent is working in: its running run's, else its latest run's. None if it has had none."""
-    row = conn.execute("""SELECT thread_id FROM agent_runs WHERE member_id = ? AND thread_id IS NOT NULL
+def run_channel(conn, workspace_id: int, agent):
+    """The channel the agent is working in: its running run's, else its latest run's. None if it has had none."""
+    row = conn.execute("""SELECT channel_id FROM agent_runs WHERE member_id = ? AND channel_id IS NOT NULL
                           ORDER BY (status = 'running') DESC, id DESC LIMIT 1""", (agent["id"],)).fetchone()
-    return root_in(conn, workspace_id, row["thread_id"]) if row else None
+    return channel_in(conn, workspace_id, row["channel_id"]) if row else None
 
 
 def on_machine(conn, agent, machine: str) -> bool:
@@ -179,7 +176,7 @@ def steady(text: str) -> str:
 
 
 def card_text(kind: str, text: str, options: list[dict]) -> str:
-    """The card as words, for an app that doesn't draw cards and an agent reading the thread. The pane's
+    """The card as words, for an app that doesn't draw cards and an agent reading the channel. The pane's
     text is all in a code block, so nothing in it can @mention anyone."""
     head = "🔐 **Waiting for permission**" if kind == "permission" else "❓ **Waiting for an answer**"
     inner = text.rstrip() + "\n\n" + "\n".join(f"  {o['key']}. {o['label']}" for o in options)
@@ -191,9 +188,9 @@ def card_text(kind: str, text: str, options: list[dict]) -> str:
     return f"{head} · answer in the app\n{fence}\n{inner}\n{fence}"
 
 
-def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: str, text: str,
+def ask(conn, *, workspace_id: int, machine: str, agent, channel, pane: str, kind: str, text: str,
         options: list[dict]) -> tuple[int, bool]:
-    """The question a pane is blocked on, as a card in the agent's thread. The same question again from
+    """The question a pane is blocked on, as a card in the agent's channel itself. The same question again from
     the same pane (a node that reconnected) is the one already open; a different one replaces it.
     Returns (its id, whether it's new)."""
     text = steady(text)
@@ -201,19 +198,19 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
                                        AND q.state = 'open'""", (machine, pane)).fetchall()
     for q in open_:
         if q["text"] == text and db.loads(q["options"], []) == options and q["handle"] == agent["handle"] \
-                and q["thread"] == root["id"]:
+                and q["channel_id"] == channel["id"]:
             return q["id"], False
     t = db.now()
     with db.transaction(conn):
         for q in open_:
             conn.execute("UPDATE questions SET state = 'gone', updated_at = ? WHERE id = ?", (t, q["id"]))
-        mid = board.post(conn, root["channel_id"], agent["id"], card_text(kind, text, options), thread_id=root["id"],
-                         kind="question", machine=machine)
-        qid = conn.execute("""INSERT INTO questions (workspace_id, channel_id, message_id, machine_id, member_id, thread,
+        mid = board.post(conn, channel["id"], agent["id"], card_text(kind, text, options), kind="question",
+                         machine=machine)
+        qid = conn.execute("""INSERT INTO questions (workspace_id, channel_id, message_id, machine_id, member_id,
                                                      pane, kind, text, options, created_at, updated_at)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (workspace_id, root["channel_id"], mid, names.machine_number(conn, machine, make=True),
-                            agent["id"], root["id"], pane, kind, text, json.dumps(options), t, t)).fetchone()[0]
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (workspace_id, channel["id"], mid, names.machine_number(conn, machine, make=True),
+                            agent["id"], pane, kind, text, json.dumps(options), t, t)).fetchone()[0]
         from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
         blockrows.carded(conn, mid, "question")
     return qid, True

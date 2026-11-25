@@ -4,6 +4,7 @@ everything core keeps under the old name moves, so the webhooks, which name it a
 import time
 
 from messageboard.server import db
+from tests import fake_waker
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -18,18 +19,15 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
                      headers=james)                                                                 # CreateProject
     assert project.status_code == 201, project.text
     iid = int(project.json()["project"]["id"].removeprefix("project_"))
-    thread = c.post(f"{base}/threads", headers=james, json={                                         # CreateThread
-        "channel": {"id": f"ch_{general}"}, "title": "PR 7", "blocks": [{"text": {"markdown": "watching"}}]})
-    assert thread.status_code == 201, thread.text
-    root = int(thread.json()["thread"]["id"].removeprefix("thr_"))
+    watched = fake_waker.channel(env["data"], "PR 7", "james", "watching")
     conn = db.connect(env["data"] / "board.db")
     try:
         t = time.time()
         conn.execute("INSERT INTO github_follows (repo, channel_id, created_at) VALUES (?, ?, ?)", (OLD, general, t))
         conn.execute("INSERT INTO github_follows (repo, channel_id, created_at) VALUES ('someone/else', ?, ?)",
                      (general, t))
-        conn.execute("INSERT INTO github_watches (repo, number, thread_id, member_id, created_at) VALUES (?, 7, ?, 1, ?)",
-                     (OLD, root, t))
+        conn.execute("INSERT INTO github_watches (repo, number, channel_id, member_id, created_at) VALUES (?, 7, ?, 1, ?)",
+                     (OLD, watched, t))
         # an item's link to an issue, as github_links.refresh keeps it: in its links, and in github_issue_links
         conn.execute("INSERT INTO item_links (item_id, kind, url, created_at) VALUES (?, 'link', ?, ?)",
                      (iid, f"https://github.com/{OLD}/issues/4", t))

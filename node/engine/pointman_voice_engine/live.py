@@ -337,9 +337,9 @@ class Speaker:
 
 
 class Call:
-    def __init__(self, engine: Engine, call_id: str, thread: str, agents: list[str]):
+    def __init__(self, engine: Engine, call_id: str, channel: str, agents: list[str]):
         self.engine, self.host = engine, engine.host
-        self.id, self.thread = call_id, thread
+        self.id, self.channel = call_id, channel
         self.wanted = list(agents)
         self.agents: dict[str, Agent] = {}             # by live id
         self.listeners: dict[str, Listener] = {}       # by pane
@@ -686,8 +686,8 @@ class Engine:
 
     # --------------------------------------------- the host's calls
 
-    def start(self, call: str, thread: str, agents: list[str]) -> None:
-        self.calls.setdefault(call, Call(self, call, thread, agents))
+    def start(self, call: str, channel: str, agents: list[str]) -> None:
+        self.calls.setdefault(call, Call(self, call, channel, agents))
 
     def _call(self, call: str) -> Call:
         c = self.calls.get(call)

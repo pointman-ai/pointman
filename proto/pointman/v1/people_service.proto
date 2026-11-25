@@ -122,9 +122,9 @@ message GetProfileResponse {
   Member member = 2;
   // Their posts you can see, newest first.
   repeated Post posts = 3;
-  // Reactions and side threads, beside the posts.
+  // Reactions and threads, beside the posts.
   repeated PostActivity activity = 6;
-  // The summaries of the threads and channels they're in, and the channels they post in most.
+  // The summaries of the channels they're in, and those they post in most.
   Linked linked = 4;
   PageInfo page = 5;
 }

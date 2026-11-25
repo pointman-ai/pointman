@@ -7,7 +7,7 @@ import XCTest
 final class TilesLayoutTests: XCTestCase {
     /// Several tiles in a column smaller than their gaps (as on a first layout pass) draw: insetting the
     /// room by the gap made it CGRect.null, whose origin is infinite, and the tiles' offset and clip took
-    /// it, so CALayer threw "position contains NaN" and the app crashed at launch (iobugs, thread 7376).
+    /// it, so CALayer threw "position contains NaN" and the app crashed at launch (iobugs, channel 7376).
     func testTilesDrawInARoomSmallerThanTheirGaps() async throws {
         let kept = try XCTUnwrap(UserDefaults(suiteName: "tiles-layout"))
         kept.removePersistentDomain(forName: "tiles-layout")

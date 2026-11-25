@@ -48,8 +48,8 @@ MEANT = "text IS NOT NULL AND kind IN ('prompt', 'text', 'thinking')"   # the ru
 BATCH = 32               # posts a drain sends at once (the service embeds them one at a time on one CPU: seconds)
 REF_QUERY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*$")     # a task's ref, typed whole: AGC-16
 # ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
-KINDS = ("thread", "item")
-POSTS = 200              # posts from each side, before they're summed into threads
+KINDS = ("channel", "item")
+POSTS = 200              # posts from each side, before they're summed into channels
 THREAD_REST = 0.3        # a thread: its best post's score + this × the sum of its THREAD_TOP next best
 THREAD_TOP = 1           # (all of them made the longest threads win every query: MRR 0.84 -> 0.39)
 W_NAV = 0.05             # navboost: + W_NAV × (nav_score - 0.5), 0.5 being no evidence either way (untuned
@@ -126,25 +126,26 @@ def fuse(rankings: dict[str, list], weights: dict[str, float] = WEIGHTS, k: floa
 
 
 def visible_channels(conn, member_id: int, workspace_id: int | None = None) -> list[int]:
-    return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE deleted_at IS NULL AND (kind = 'channel'
+    return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE (kind = 'channel'
                                           OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
                                           AND (CAST(? AS BIGINT) IS NULL OR workspace_id = ?)""",
                                        (member_id, workspace_id, workspace_id))]
 
 
 def search(conn, member_id: int, query: str, limit: int = 20, service: Service | None = None,
-           workspace_id: int | None = None, now: float | None = None) -> list:
+           workspace_id: int | None = None, now: float | None = None, channel_id: int | None = None) -> list:
     """Posts that match, best first (see the module), in the workspace if one is given: by words alone, or, for
     a question, by words and (with the service) meaning, fused alike; each score then raised a little for
-    newer posts, × (1 + SEARCH_RECENCY · 2^(−age / SEARCH_HALF_LIFE days))."""
-    words = board.search(conn, member_id, query, max(limit, CANDIDATES), workspace_id=workspace_id)
+    newer posts, × (1 + SEARCH_RECENCY · 2^(−age / SEARCH_HALF_LIFE days)). channel_id: only that channel's."""
+    words = board.search(conn, member_id, query, max(limit, CANDIDATES), workspace_id=workspace_id,
+                         channel_id=channel_id)
     text, filters = board.search_filters(query)
     if board.NUMBER_QUERY.match(text):          # that post first, as board.search put it, whatever its age
         return words[:limit]
     rows = {r["id"]: r for r in words}
     rankings = {"words": list(rows)}
     if service is not None and QUESTION.match(text.strip()):
-        found = meaning(conn, member_id, text.strip(), filters, service, CANDIDATES, workspace_id)
+        found = meaning(conn, member_id, text.strip(), filters, service, CANDIDATES, workspace_id, channel_id)
         if found is not None:
             rankings["meaning"] = [r["id"] for r in found]
             rows.update({r["id"]: r for r in found})
@@ -158,15 +159,13 @@ def search(conn, member_id: int, query: str, limit: int = 20, service: Service |
 
 
 def meaning(conn, member_id: int, text: str, filters: dict[str, str], service: Service, limit: int,
-            workspace_id: int | None = None) -> list | None:
-    """Posts that match by meaning, best first: the service asked about the channels the member sees (in:), by
-    the author (from:) and dates, and each post checked again here, visible, not deleted and meeting every
-    filter. None when the service doesn't answer (search() goes on with words; recall() says so)."""
+            workspace_id: int | None = None, channel_id: int | None = None) -> list | None:
+    """Posts that match by meaning, best first: the service asked about the channels the member sees (or just
+    channel_id), by the author (from:) and dates, and each post checked again here, visible, not deleted and meeting
+    every filter. None when the service doesn't answer (search() goes on with words; recall() says so)."""
     channels = visible_channels(conn, member_id, workspace_id)
-    if "in" in filters:
-        channels = [c for c in channels if c in {r[0] for r in conn.execute(
-            "SELECT COALESCE((SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL), "
-            "(SELECT channel_id FROM channel_names WHERE name = ?))", (filters["in"].lower(),) * 2)}]
+    if channel_id is not None:
+        channels = [c for c in channels if c == channel_id]
     author = None
     if "from" in filters:
         m = board.member_by_handle(conn, filters["from"].lower())
@@ -190,27 +189,26 @@ def meaning(conn, member_id: int, text: str, filters: dict[str, str], service: S
 
 # ---------------------------------------------------------------- threads and items, ranked
 
-Key = tuple[str, int]          # ("thread", root post id) or ("item", item id)
+Key = tuple[str, int]          # ("channel", channel id) or ("item", item id)
 
 
-def thread_score(scores: list[float]) -> float:
-    """A thread from its posts' scores: the best, and THREAD_REST of the rest (many good posts beat one)."""
+def channel_score(scores: list[float]) -> float:
+    """A channel from its posts' scores: the best, and THREAD_REST of the rest (many good posts beat one)."""
     best, *rest = sorted(scores, reverse=True)
     return best + THREAD_REST * sum(rest[:THREAD_TOP])
 
 
-def _threads(conn, posts: dict[int, float], cond: str, args: list) -> dict[Key, float]:
-    """Post scores summed into their threads (thread_score), counting only posts that meet `cond`
+def _channels(conn, posts: dict[int, float], cond: str, args: list) -> dict[Key, float]:
+    """Post scores summed into their channels (channel_score), counting only posts that meet `cond`
     (board.search_where: visible, not deleted, the filters)."""
     if not posts:
         return {}
     ids = list(posts)
     by: dict[int, list[float]] = {}
-    for r in conn.execute(f"""SELECT m.id, COALESCE(m.thread_id, m.id) AS thread FROM messages m
-                              JOIN channels c ON c.id = m.channel_id
+    for r in conn.execute(f"""SELECT m.id, m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id
                               WHERE m.id IN ({','.join('?' * len(ids))}) AND {cond}""", (*ids, *args)):
-        by.setdefault(r["thread"], []).append(posts[r["id"]])
-    return {("thread", t): thread_score(s) for t, s in by.items()}
+        by.setdefault(r["channel_id"], []).append(posts[r["id"]])
+    return {("channel", ch): channel_score(s) for ch, s in by.items()}
 
 
 def _item_where(member_id: int, filters: dict[str, str], workspace_id: int | None) -> tuple[str, list] | None:
@@ -259,15 +257,13 @@ def nav_scores(conn, keys: list[Key], key: str, now: float) -> dict[Key, float]:
 
 
 def last_activity(conn, keys: list[Key]) -> dict[Key, float]:
-    """A thread's newest post that isn't deleted; an item's last change."""
+    """A channel's newest post; an item's last change."""
     out: dict[Key, float] = {}
-    threads = [i for k, i in keys if k == "thread"]
-    if threads:
-        marks = ",".join("?" * len(threads))
-        for r in conn.execute(f"""SELECT COALESCE(thread_id, id) AS t, MAX(created_at) AS at FROM messages
-                                  WHERE deleted = 0 AND (id IN ({marks}) OR thread_id IN ({marks}))
-                                  GROUP BY COALESCE(thread_id, id)""", (*threads, *threads)):
-            out[("thread", r["t"])] = r["at"]
+    chans = [i for k, i in keys if k == "channel"]
+    if chans:
+        for r in conn.execute(f"SELECT id, COALESCE(last_post_at, created_at) AS at FROM channels "
+                              f"WHERE id IN ({','.join('?' * len(chans))})", chans):
+            out[("channel", r["id"])] = r["at"]
     items = [i for k, i in keys if k == "item"]
     if items:
         for r in conn.execute(f"SELECT id, updated_at FROM items WHERE id IN ({','.join('?' * len(items))})", items):
@@ -277,16 +273,16 @@ def last_activity(conn, keys: list[Key]) -> dict[Key, float]:
 
 def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service | None = None,
            workspace_id: int | None = None, kinds: tuple[str, ...] = KINDS, now: float | None = None) -> list[dict]:
-    """Threads and items that match by words and, with the service, by meaning, best first:
-    [{kind, id, score, relevance, nav, recency, row}], row the thread's first post or the item.
+    """Channels and items that match by words and, with the service, by meaning, best first:
+    [{kind, id, score, relevance, nav, recency, row}], row the channel or the item.
 
-    Each side scores posts (words: full-text relevance; meaning: cosine), a thread is thread_score of
+    Each side scores posts (words: full-text relevance; meaning: cosine), a channel is channel_score of
     its posts' scores, an item scores as itself; each side's ranking is fused (RRF, WEIGHTS) per kind,
-    so threads and items each have their own best at the top, then
+    so channels and items each have their own best at the top, then
         score = relevance / best relevance + W_REC × recency(last activity) + W_NAV × (nav − 0.5)
-    Filters as for posts (from:, in:, has:, is:, before:, after:): a thread is found by its posts that
-    meet them; items take from: (creator) and dates. A number ("217", "thread 217") finds the thread
-    with that post first. A task's ref ("AGC-16") finds that task first."""
+    Filters as for posts (from:, has:, is:, before:, after:): a channel is found by its posts that
+    meet them; items take from: (creator) and dates. A number ("217") finds the channel with that post
+    first. A task's ref ("AGC-16") finds that task first."""
     text, filters = board.search_filters(query)
     if not text.strip():
         return []
@@ -300,15 +296,15 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
         items = (items[0] + whole, [*items[1], *whole_args])
     words: dict[Key, float] = {}
     meaning: dict[Key, float] = {}
-    if "thread" in kinds:
-        words.update(_threads(conn, _words(conn, "post", board.POST_WORDS, cond, text, args, POSTS), cond, args))
+    if "channel" in kinds:
+        words.update(_channels(conn, _words(conn, "post", board.POST_WORDS, cond, text, args, POSTS), cond, args))
     if items:
         words.update({("item", i): s for i, s in _words(conn, "item", "JOIN items i ON i.id = hit.doc_id", items[0],
                                                         text, items[1], CANDIDATES).items()})
     number = board.NUMBER_QUERY.match(text)
     ref = REF_QUERY.match(text) if items else None
-    if service is not None and not number and not ref and ("thread" in kinds or items is not None):
-        channels = visible_channels(conn, member_id, workspace_id) if "thread" in kinds else []
+    if service is not None and not number and not ref and ("channel" in kinds or items is not None):
+        channels = visible_channels(conn, member_id, workspace_id) if "channel" in kinds else []
         spaces = [r[0] for r in conn.execute(
             "SELECT workspace_id FROM workspace_members WHERE member_id = ?", (member_id,))
             if workspace_id is None or r[0] == workspace_id] if items else []
@@ -316,7 +312,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
         dates = board.search_dates(filters)
         hits = []
         # one question per kind, so the many posts never crowd the items out of the nearest
-        for kind, on, limit_ in (("post", "thread" in kinds, POSTS), ("item", items is not None, CANDIDATES)):
+        for kind, on, limit_ in (("post", "channel" in kinds, POSTS), ("item", items is not None, CANDIDATES)):
             if not on or ("from" in filters and author is None):
                 continue
             try:
@@ -324,7 +320,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
                                      dates.get("after"), dates.get("before"))
             except (httpx.HTTPError, ValueError, KeyError) as e:
                 log.warning("ranked: the service didn't answer for %ss (%s); words alone", kind, e)
-        meaning.update(_threads(conn, {i: s for k, i, s in hits if k == "post"}, cond, args))
+        meaning.update(_channels(conn, {i: s for k, i, s in hits if k == "post"}, cond, args))
         found = [i for k, i, _ in hits if k == "item"]
         if found and items:       # checked again here: the service never decides who sees what
             ok = {r[0] for r in conn.execute(f"SELECT i.id FROM items i WHERE i.id IN ({','.join('?' * len(found))}) "
@@ -334,10 +330,10 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     for kind in kinds:
         relevance.update(fuse({side: sorted((k for k in got if k[0] == kind), key=lambda k: -got[k])
                                 for side, got in (("words", words), ("meaning", meaning))}))
-    if number and "thread" in kinds:        # that post's thread, first
-        for r in conn.execute(f"SELECT COALESCE(m.thread_id, m.id) AS t FROM messages m JOIN channels c "
+    if number and "channel" in kinds:        # that post's channel, first
+        for r in conn.execute(f"SELECT m.channel_id FROM messages m JOIN channels c "
                               f"ON c.id = m.channel_id WHERE m.id = ? AND {cond}", (int(number[1]), *args)):
-            relevance[("thread", r["t"])] = max(relevance.values(), default=1.0) * 10
+            relevance[("channel", r["channel_id"])] = max(relevance.values(), default=1.0) * 10
     if ref:                                  # that task, first (James, thread 9495 [16492])
         for r in conn.execute(f"SELECT i.id FROM items i WHERE UPPER(i.ref) = ? AND {items[0]}",
                               (ref[1].upper(), *items[1])):
@@ -383,15 +379,16 @@ def prune_impressions(conn, days: float = IMPRESSION_DAYS) -> int:
 
 
 def _subjects(conn, member_id: int, keys: list[Key], workspace_id: int | None) -> dict[Key, object]:
-    """The rows behind the keys that the member may see: a thread's first post (not deleted, in a
-    channel they see), an item in one of their workspaces."""
+    """The rows behind the keys that the member may see: a channel they see (in the workspace, if given), an item
+    in one of their workspaces."""
     out: dict[Key, object] = {}
-    threads = [i for k, i in keys if k == "thread"]
-    if threads:
-        cond, args = board.search_where(member_id, {}, workspace_id)
-        for r in conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-                                  WHERE m.id IN ({','.join('?' * len(threads))}) AND {cond}""", (*threads, *args)):
-            out[("thread", r["id"])] = r
+    chans = [i for k, i in keys if k == "channel"]
+    if chans:
+        for r in conn.execute(f"""SELECT c.* FROM channels c WHERE c.id IN ({','.join('?' * len(chans))})
+                                  AND {board.visible_sql("c", member_id)}
+                                  AND (CAST(? AS BIGINT) IS NULL OR c.workspace_id = ?)""",
+                              (*chans, workspace_id, workspace_id)):
+            out[("channel", r["id"])] = r
     items = [i for k, i in keys if k == "item"]
     if items:
         cond, args = _item_where(member_id, {}, workspace_id)
@@ -405,24 +402,20 @@ def _subjects(conn, member_id: int, keys: list[Key], workspace_id: int | None) -
 
 
 def doc(conn, r) -> dict:
-    """A post as MorpheusBench embedded it (deploy/embedder's post_text): '#channel › thread title', then '[id]
+    """A post as MorpheusBench embedded it (deploy/embedder's post_text): its channel's name, then '[id]
     2026-10-06T22:29Z @author: text', '(agent)' after an agent's handle."""
-    root = r["thread_id"] or r["id"]
-    title = r["title"] if r["thread_id"] is None else conn.execute(
-        "SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]
     head = conn.execute("SELECT c.name, a.handle, a.kind FROM channels c, members a WHERE c.id = ? AND a.id = ?",
                         (r["channel_id"], r["author_id"])).fetchone()
-    where = f"#{head['name']}" if head["name"] else "a DM"
+    where = head["name"] or "a DM"
     who = f"@{head['handle']}" + (f" ({head['kind']})" if head["kind"] in ("agent", "robot") else "")
     when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(r["created_at"]))
-    return {"id": r["id"], "thread_id": root, "channel_id": r["channel_id"], "author_id": r["author_id"],
+    return {"id": r["id"], "channel_id": r["channel_id"], "author_id": r["author_id"],
             "created_at": r["created_at"], "kind": "post", "title": "",
-            "text": f"{where} › {title or ''}\n[{r['id']}] {when} {who}: {r['body']}"}
+            "text": f"{where}\n[{r['id']}] {when} {who}: {r['body']}"}
 
 
 def item_doc(r) -> dict:
-    return {"id": r["id"], "kind": "item", "workspace_id": r["workspace_id"], "thread_id": r["thread_id"],
-            "channel_id": r["channel_id"], "author_id": r["created_by"], "created_at": r["created_at"],
+    return {"id": r["id"], "kind": "item", "workspace_id": r["workspace_id"], "channel_id": r["channel_id"], "author_id": r["created_by"], "created_at": r["created_at"],
             "title": r["title"], "text": r["body"] or ""}
 
 
@@ -439,10 +432,9 @@ def memory_doc(conn, r) -> dict:
 
 
 def trace_doc(r) -> dict:
-    """A run's event (MB-669): its agent the author, its run's thread and channel, its kind and tool the title. Core
+    """A run's event (MB-669): its agent the author, its run's channel, its kind and tool the title. Core
     decides who may read it (typed/traces.py: the runs whose words they read)."""
-    return {"id": r["id"], "kind": "trace", "workspace_id": r["workspace_id"], "thread_id": r["thread_id"],
-            "channel_id": r["channel_id"], "author_id": r["member_id"], "created_at": r["at"],
+    return {"id": r["id"], "kind": "trace", "workspace_id": r["workspace_id"], "channel_id": r["channel_id"], "author_id": r["member_id"], "created_at": r["at"],
             "title": r["tool"] or r["kind"], "text": (r["text"] or "")[:TRACE_TEXT]}
 
 
@@ -459,8 +451,8 @@ def drain_traces(conn, service: Service, batch: int = BATCH) -> int:
     if not queued:
         return 0
     marks = ",".join("?" * len(queued))
-    keep = [r for r in conn.execute(f"""SELECT e.id, e.at, e.kind, e.tool, e.text, r.member_id, r.thread_id,
-                                               r.channel_id, c.workspace_id
+    keep = [r for r in conn.execute(f"""SELECT e.id, e.at, e.kind, e.tool, e.text, r.member_id, r.channel_id,
+                                               c.workspace_id
                                         FROM run_events e JOIN agent_runs r ON r.id = e.run_id
                                         JOIN channels c ON c.id = r.channel_id
                                         WHERE e.id IN ({marks}) AND e.text IS NOT NULL""", queued)]

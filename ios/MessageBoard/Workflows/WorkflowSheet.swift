@@ -549,7 +549,7 @@ struct WorkflowTriggerSection: View {
                     .labelsHidden()
                     .accessibilityIdentifier("workflow-event")
                 }
-                Label(Workflows.ownThreads, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                Label(Workflows.ownChannels, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("workflow-own-threads")
             default:
                 Text("A \(Workflows.triggerName(kind)) trigger: edit it in the file.").foregroundStyle(.secondary)
@@ -564,7 +564,7 @@ struct WorkflowTriggerSection: View {
     static func eventName(_ e: String) -> String {
         switch e {
         case "post.created": "A post"
-        case "thread.created": "A new thread"
+        case "channel.created": "A new channel"
         case "item.created": "A task made"
         case "item.updated": "A task changed"
         case "item.moved": "A task moved"
@@ -742,8 +742,8 @@ struct WorkflowFilterSection: View {
         .accessibilityIdentifier("workflow-field-\(f.id)")
     }
 
-    /// What an event's field names, when it's an id or a name the app opens: `thr_12`, `ch_3`, `flow_4`, `run_56`, a
-    /// thread's or channel's number under its key, an author's handle, a machine's name.
+    /// What an event's field names, when it's an id or a name the app opens: `ch_3`, `flow_4`, `run_56`, a
+    /// channel's number under its key, an author's handle, a machine's name.
     static func ref(_ f: EventField) -> RefTarget? {
         let key = f.key.lowercased()
         var url: URL?
@@ -753,7 +753,6 @@ struct WorkflowFilterSection: View {
             if parts.count == 2, Int(parts[1]) != nil {
                 let n = String(parts[1])
                 switch parts[0] {
-                case "thr": url = Ref.thread(Int(n)!)
                 case "ch": url = Ref.channel(Int(n)!)
                 case "flow": url = Ref.workflow(v)
                 case "run": url = Ref.run(v)
@@ -768,7 +767,6 @@ struct WorkflowFilterSection: View {
                 url = Ref.machine(v)
             }
         case .number(let n) where n == n.rounded() && n > 0:
-            if key == "thread" || key == "thread_id" { url = Ref.thread(Int(n)) }
             if key == "channel" || key == "channel_id" { url = Ref.channel(Int(n)) }
         default:
             break
@@ -964,10 +962,10 @@ struct WorkflowStepCard: View {
 
     private func placeholder(_ name: String) -> String {
         switch name {
-        case "channel": "#security"
+        case "channel": "ch_2800"
         case "agent": "shipwright"
         case "person": "james"
-        case "thread": "a thread's title, or steps.<id>.post"
+        case "thread": "steps.<id>.post"
         case "reply_to", "in": "steps.<id>.post"
         case "for": "reply or time"
         case "as": "done or failed"

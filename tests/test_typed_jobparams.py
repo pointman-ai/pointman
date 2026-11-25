@@ -58,7 +58,7 @@ def test_kinds_without_a_result():
 
 def test_today_has_what_the_types_dont_say():
     wake = jobparams.params_pb("agent.wake", JOBS["agent.wake"]["params"]).agent_wake
-    assert (wake.run.id, wake.thread.id) == ("run_3301", "thr_18120")                  # core's numbers, as ids
+    assert (wake.run.id, wake.channel.id) == ("run_3301", "ch_18120")                  # core's numbers, as ids
     assert wake.agent.name == "scene" and not wake.agent.id                           # a stored handle, its name
     assert wake.mcp_records[0].secrets["docs_token"].secret_version.id == "sec_77"
     assert not wake.mcp_records[0].secrets["spare"].ListFields()                      # null: no seal here
@@ -85,7 +85,7 @@ def test_references_one_word_today_both_halves_typed():
         return json_format.MessageToDict(jobparams.params_pb(kind, d))[jobparams._camel(jobparams.member(kind))]
     assert typed("agent.stop", {"handle": "scene"}) == {"agent": {"name": "scene"}}           # a name
     assert typed("agent.stop", {"handle": "mem_7"}) == {"agent": {"id": "mem_7"}}            # id-shaped: the id
-    assert typed("spawn", {"handle": "scene", "dir": "~/a", "thread_id": 5918})["thread"] == {"id": "thr_5918"}
+    assert typed("spawn", {"handle": "scene", "dir": "~/a", "channel_id": 5918})["channel"] == {"id": "ch_5918"}
     assert typed("extension.install", {"id": "jamesedit"}) == {"extension": {"id": "jamesedit"}}  # no name: the id
     assert typed("secret.reveal", {"name": "openai_key", "secret": 415})["secret"] == {"name": "openai_key"}
     # back to today's: what core fills in both halves goes as the node reads it
@@ -95,12 +95,12 @@ def test_references_one_word_today_both_halves_typed():
     stop.agent_stop.agent.name = ""
     assert jobparams.params_dict(stop) == {"handle": "mem_7"}                                 # no name: the id
     spawn = jobs_pb2.JobParams()
-    spawn.spawn.thread.id = "thr_5918"
-    spawn.spawn.channel.id, spawn.spawn.channel.name = "ch_2", "general"
-    assert jobparams.params_dict(spawn) == {"thread_id": 5918, "channel_id": 2}                # v1_form NUMBER
+    spawn.spawn.channel.id = "ch_5918"
+    spawn.spawn.card.id = "post_2"
+    assert jobparams.params_dict(spawn) == {"channel_id": 5918, "card_id": 2}                  # v1_form NUMBER
     # a stored handle with its @ (a pane's context, as /v1 keeps it): the wire's name has none, and it still fits
     ctx = {"pane": "pane_3", "extension": "resolve", "open": "timeline",
-           "context": {"agent": "@scene", "thread": "thr_5"}}
+           "context": {"agent": "@scene", "channel": "ch_5"}}
     assert typed("pane.open", ctx)["context"]["agent"] == {"name": "scene"}
     assert jobparams.params("pane.open", ctx) is ctx
     # already typed (a test's job, a later core's) is taken as it is
@@ -120,7 +120,7 @@ def test_open_lists_skip_the_unknown():
     got = jobparams.params_pb("terminal.drive", {"terminal": "term_1", "op": "scroll", "lines": 5, "colour": "red"})
     assert jobparams.params_dict(got) == {"terminal": "term_1", "lines": 5}
     # and a value of the wrong type is left out, not the job refused
-    got = jobparams.params_pb("agent.wake", {"handle": "scene", "mcp": "none", "notes": 4, "thread": [1]})
+    got = jobparams.params_pb("agent.wake", {"handle": "scene", "mcp": "none", "notes": 4, "channel": [1]})
     assert jobparams.params_dict(got) == {"handle": "scene"}
     # a later node's result (types.md's rule 4): a state, an action and fields core doesn't know are left out, the
     # rest of the part kept
@@ -135,7 +135,7 @@ def test_core_builds_only_what_fits():
     with pytest.raises(jobparams.Unfit, match="agent_stop"):
         jobparams.params("agent.stop", {"handle": "scene", "reason": "renewed"})       # a field it hasn't got
     with pytest.raises(jobparams.Unfit, match="spawn"):
-        jobparams.params("spawn", {"handle": "scene", "dir": "~/a", "thread_id": "five"})  # a wrong type
+        jobparams.params("spawn", {"handle": "scene", "dir": "~/a", "channel_id": "five"})  # a wrong type
     with pytest.raises(jobparams.Unfit, match="extension.s command"):
         jobparams.params("rota.status", {})
     # nulls and empties are as good as left out, and come back as they were

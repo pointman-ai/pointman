@@ -1,7 +1,8 @@
 """Agents asking a machine's extension for work over MCP (docs/dev/extensions.md): create_job
 queues a job for a node that has the extension, get_job follows it."""
 
-from tests.test_board import call, channel_id, env, mcp  # noqa: F401  (env is a fixture)
+from tests.fake_waker import channel
+from tests.test_board import call, env, mcp  # noqa: F401  (env is a fixture)
 from tests.test_typed_mcp import line
 from tests.test_v1 import machine_ref as machine
 
@@ -21,13 +22,11 @@ def test_create_a_job_and_follow_it(env):  # noqa: F811
     hb = {"hostname": "nixos", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=mac).status_code == 200
 
-    general = channel_id(c, james, "general")
-    root = c.post(f"/api/channels/{general}/messages", json={"body": "Loft renders", "title": "Loft"},
-                  headers=james).json()
-    text, err = call(c, scene, "create_job", kind="blender.render", machine="nixos", thread=root["id"],
+    loft = channel(env["data"], "Loft", "james", "Loft renders")
+    text, err = call(c, scene, "create_job", kind="blender.render", machine="nixos", channel=f"ch_{loft}",
                      params={"extension": {"file": "/loft/shot.blend", "frames": "1-250"}})
     assert not err and line(text, "machine") == f"nixos ({nixos['id']})" \
-        and f'"thread_id":{root["id"]}' in line(text, "extension")
+        and f'"channel_id":{loft}' in line(text, "extension")
     rid = int(line(text, "id").removeprefix("job_"))
 
     # mistakes say what would work
@@ -45,7 +44,7 @@ def test_create_a_job_and_follow_it(env):  # noqa: F811
     assert c.post("/api/requests/claim", json={"kinds": ["blender.render"], "machine": "studio"},
                   headers=mac).json() is None
     got = c.post("/api/requests/claim", json={"kinds": ["blender.render"], "machine": "nixos"}, headers=mac).json()
-    assert got["id"] == rid and got["params"] == {"file": "/loft/shot.blend", "frames": "1-250", "thread_id": root["id"]}
+    assert got["id"] == rid and got["params"] == {"file": "/loft/shot.blend", "frames": "1-250", "channel_id": loft}
 
     c.patch(f"/api/requests/{rid}", json={"progress": 48, "message": "render: 120 of 250 frames, 52 s a frame"},
             headers=mac)

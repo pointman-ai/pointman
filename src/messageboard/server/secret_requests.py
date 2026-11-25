@@ -1,7 +1,7 @@
 """An agent asking for a secret it needs (MB-67; James, thread 2332 [2332], loupe [2333]).
 
-An agent never asks for a key in a post, where it would be pasted into the thread. It calls
-`ask_secret(secret, why, thread)`: a post in its thread, @mentioning the workspace's owners, with
+An agent never asks for a key in a post, where it would be pasted into the channel. It calls
+`ask_secret(secret, why, channel)`: a post in its channel, @mentioning the workspace's owners, with
 `secret_request` {name, why, by, status} that the apps draw as a card with "Add it", and in their Needs
 you until they reply. "Add it" opens the app's sheet, which stores the secret sealed on the device
 (POST …/secrets with `request`, MB-62). When that version goes live, the agent is given access, the
@@ -62,8 +62,8 @@ def fields_of(raw) -> list[dict]:
     return out
 
 
-def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=None, title: str | None = None) -> int:
-    """The agent's request, as a post in its thread (inside the caller's transaction). Returns its id. `fields`:
+def request(conn, agent_id: int, name: str, why: str, channel_id: int, fields=None, title: str | None = None) -> int:
+    """The agent's request, as a post in the channel itself (inside the caller's transaction). Returns its id. `fields`:
     the values it needs by name, for a login with several (fields_of). `title`: what the form is called (MB-935)."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
@@ -81,16 +81,15 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=Non
     if not why:
         raise board.BoardError("why: what you need it for, in a line")
     asked = fields_of(fields)
-    root = board.message(conn, thread_id)
     stored = vault.item(conn, name)
     if stored is not None and stored["revoked_at"] is None and vault.current(conn, name) is not None:
-        return _ask_to_use(conn, agent, name, why, root)
+        return _ask_to_use(conn, agent, name, why, channel_id)
     owners = mcp_access.owners(conn, agent_id)
     who = " ".join(f"@{o['handle']}" for o in owners)
     values = f" ({', '.join(f['name'] for f in asked)})" if asked else ""
     text = (f"{who} I need **{name}**{values}: {why}\n\nAdd it with the card here. It's sealed on your device, and "
             "I never see it.")
-    mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
+    mid = board.post(conn, channel_id, agent_id, text)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["secret_request"] = {"name": name, "why": why, "by": agent["handle"], "status": "open"}
     if asked:
@@ -104,14 +103,14 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int, fields=Non
     return mid
 
 
-def _ask_to_use(conn, agent, name: str, why: str, root) -> int:
+def _ask_to_use(conn, agent, name: str, why: str, channel_id: int) -> int:
     """A decision for whoever stored the item: let the agent use it, or not now."""
     by = board.member(conn, vault.item(conn, name)["created_by"])
     deciders = [dict(by)] if by["kind"] == "human" else mcp_access.owners(conn, agent["id"])
     who = " ".join(f"@{d['handle']}" for d in deciders)
     text = (f"{who} may I use **{name}**? {why}\n\nIt stays sealed: I'd use it on my machine with use_secret "
             "and never see it.")
-    mid = board.post(conn, root["channel_id"], agent["id"], text, thread_id=root["thread_id"] or root["id"])
+    mid = board.post(conn, channel_id, agent["id"], text)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["secret_access"] = {"agent": agent["id"], "name": name}       # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
@@ -177,15 +176,15 @@ def answered(conn, secret, by: int) -> int | None:
     who = board.member(conn, by)["handle"]
     req.update(status="stored", stored_by=who, version=secret["version"])
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post_id))
-    # under the card, in its side thread (its own when it's in the main stream; James, 649 [35011], MB-866)
-    under = {} if m["deleted"] else {"reply_to": post_id, "side_of": m["side_of"] or m["id"]}
+    # under the card, in its thread (its own when it's in the channel itself; James, 649 [35011], MB-866)
+    under = {} if m["deleted"] else {"reply_to": post_id, "in_thread": m["in_thread"] or m["id"]}
     text = (f"@{req['by']} **{req['name']}** is in the vault for its extension: use it by its label (browser.run's "
             "login). It isn't shared with you; ask_secret it again if you need the values yourself."
             if for_extension else
             f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it by name.")
     if note := (secret["text"] or "").strip():     # this form's "When to use" (MB-935), not one the item had before
         text += f"\n\nWhen to use it: {note}"
-    return board.post(conn, m["channel_id"], by, text, thread_id=m["thread_id"] or m["id"], **under)
+    return board.post(conn, m["channel_id"], by, text, **under)
 
 
 def out(meta: dict) -> dict | None:

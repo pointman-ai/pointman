@@ -345,15 +345,15 @@ class SocketHookReport(_message.Message):
     pid: int
     def __init__(self, event: _Optional[str] = ..., session_id: _Optional[str] = ..., seq: _Optional[int] = ..., cwd: _Optional[str] = ..., source: _Optional[str] = ..., reason: _Optional[str] = ..., notification: _Optional[str] = ..., message: _Optional[str] = ..., error: _Optional[str] = ..., error_text: _Optional[str] = ..., tool: _Optional[str] = ..., subagent: _Optional[str] = ..., pane: _Optional[str] = ..., pid: _Optional[int] = ...) -> None: ...
 
-class SocketSessionThreadRequest(_message.Message):
-    __slots__ = ("agent", "thread")
+class SocketSessionChannelRequest(_message.Message):
+    __slots__ = ("agent", "channel")
     AGENT_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     agent: _refs_pb2.MemberRef
-    thread: _refs_pb2.ThreadRef
-    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
-class SocketSessionThreadAnswer(_message.Message):
+class SocketSessionChannelAnswer(_message.Message):
     __slots__ = ("ok", "moved")
     OK_FIELD_NUMBER: _ClassVar[int]
     MOVED_FIELD_NUMBER: _ClassVar[int]

@@ -21,11 +21,11 @@ def test_create_post_takes_each_block_its_description_shows(env):  # noqa: F811
     shown = examples()
     families = [next(iter(b)) for b in shown]
     assert families == ["text", "chart", "chart", "chart", "list", "code", "ask"], families   # heading, table, stat…
-    text, err = call(c, scene, "create_thread", channel="#general", title="Release 18", blocks=["Release 18 is out."])
+    text, err = call(c, scene, "create_channel", name="Release 18", blocks=["Release 18 is out."])
     assert not err, text
-    thread = line(text, "id")
+    channel = line(text, "id")
     for block in shown:
-        text, err = call(c, scene, "create_post", thread=thread, blocks=["What it shows.", block])
+        text, err = call(c, scene, "create_post", channel=channel, blocks=["What it shows.", block])
         assert not err, (block, text)
         post = line(text, "id")
         got = c.get(f"/v1/workspaces/ws_1/posts/{post}", headers=scene).json()["post"]["blocks"]

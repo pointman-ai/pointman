@@ -4,9 +4,10 @@ owners' and admins' calls, the values protovalidate checks)."""
 
 from messageboard import __version__
 from messageboard.server.v1 import API_VERSION
+from tests.fake_waker import channel
 from tests.test_server import make_token
 from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; editor; scene; mac)
-from tests.test_v1 import general_id, new_post, new_thread, ok
+from tests.test_v1 import ok
 
 NEXT = "/v1"
 WS = f"{NEXT}/workspaces/ws_1"
@@ -89,21 +90,21 @@ def test_members_one_member_and_unlocking(core):  # noqa: F811
 
 def test_a_profile_and_its_posts(core):  # noqa: F811
     c, james, scene = core["c"], core["james"], core["scene"]
-    general = general_id(c, james)
-    t = new_thread(c, scene, "Profiles", "post 0")["id"]
-    made = [new_post(c, scene, t, f"post {i}")["id"] for i in (1, 2)]
+    ch = f"ch_{channel(core['data'], 'Profiles', 'scene', 'post 0')}"
+    made = [ok(c.post(f"{WS}/posts", headers=scene, json={"channel": {"id": ch}, "blocks": [
+        {"text": {"markdown": f"post {i}"}}]}), 201)["post"]["id"] for i in (1, 2)]
     r = c.get(f"{WS}/members/scene/profile", headers=james, params={"limit": 2})
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["member"]["handle"] == "scene" and got["profile"]["member"] == {"id": got["member"]["id"], "name": "scene"}
-    assert (got["profile"]["posts"], got["profile"]["threads"]) == (3, 1)
-    assert got["profile"]["channels"][0] == {"channel": {"id": general, "name": "general"}, "posts": 3}
-    # newest first, each a Post; the threads, channels and author they name come once, beside them
+    assert (got["profile"]["posts"], got["profile"]["channelsMade"]) == (3, 1)
+    assert got["profile"]["channels"][0] == {"channel": {"id": ch}, "posts": 3}
+    # newest first, each a Post; the channels and author they name come once, beside them
     assert ids(got["posts"]) == made[::-1]
     assert [b["text"]["markdown"] for p in got["posts"] for b in p["blocks"]] == ["post 2", "post 1"]
     assert [a["post"] for a in got["activity"]] == [{"id": p["id"]} for p in got["posts"]]
-    assert got["linked"]["threads"] == [{"id": t, "title": "Profiles", "channel": {"id": general, "name": "general"}}]
-    assert got["linked"]["channels"] == [{"id": general, "kind": "KIND_CHANNEL", "name": "general"}]
+    assert "threads" not in got["linked"]
+    assert got["linked"]["channels"] == [{"id": ch, "kind": "KIND_CHANNEL", "name": "Profiles"}]
     assert [m["handle"] for m in got["linked"]["members"]] == ["scene"]
     older = c.get(f"{WS}/members/scene/profile", headers=james, params={"after": got["page"]["next"]}).json()
     assert older["posts"][0]["blocks"][0]["text"]["markdown"] == "post 0"

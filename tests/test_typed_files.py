@@ -10,16 +10,12 @@ from tests.test_v1 import png, upload
 NEXT = "/v1/workspaces/ws_1"
 
 
-def general(c, who) -> str:
-    return next(ch["id"] for ch in c.get(f"{NEXT}/channels", headers=who).json()["channels"]
-                if ch.get("name") == "general")
-
-
-def thread_with(c, who, title, file_id, *words) -> None:
-    """A new thread in #general whose first post is `words` and the file."""
-    r = c.post(f"{NEXT}/threads", headers=who, json={"channel": {"id": general(c, who)}, "title": title, "blocks": [
+def channel_with(c, who, name, file_id, *words) -> str:
+    """A new channel named `name` whose first post is `words` and the file (CreateChannel): its id."""
+    r = c.post(f"{NEXT}/channels", headers=who, json={"name": name, "blocks": [
         *({"text": {"markdown": w}} for w in words), {"files": {"files": [{"file": {"id": file_id}}]}}]})
     assert r.status_code == 201, r.text
+    return r.json()["channel"]["id"]
 
 
 def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):  # noqa: F811
@@ -53,7 +49,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
 
     # not posted yet: only its uploader sees it
     assert c.get(f"{NEXT}/files/{f['id']}", headers=scene).status_code == 404
-    thread_with(c, james, "Loft", f["id"], "v1")
+    loft = channel_with(c, james, "Loft", f["id"], "v1")
     got = c.get(f"{NEXT}/files/{f['id']}", headers=editor)
     assert got.status_code == 200, got.text
     [read] = got.json()["file"]["versions"]   # (an image's size is measured after it's made, so it's here now)
@@ -62,7 +58,8 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     on = c.get(f"{NEXT}/files/{f['id']}/posts", headers=editor)
     assert on.status_code == 200, on.text
     [where] = on.json()["filePosts"]
-    assert where["thread"]["title"] == "Loft" and where["post"]["thread"] == {"id": where["thread"]["id"]}
+    assert where["channel"] == {"id": loft, "kind": "KIND_CHANNEL", "name": "Loft"} and "thread" not in where
+    assert where["post"]["channel"] == {"id": loft}
 
     # a new version, newest first; listed by kind and by words
     data2 = png((40, 40, 200))
@@ -90,7 +87,7 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     up = upload(c, james, png())
     f = c.post(f"{NEXT}/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"],
                "name": "shot.png"}]}, headers=james).json()["file"]
-    thread_with(c, james, "Shot", f["id"])
+    channel_with(c, james, "Shot", f["id"])
     r = c.post(f"{NEXT}/notes", headers=scene, json={"file": {"id": f["id"]}, "text": "too dark here", "x": 0.4, "y": 0.6})
     assert r.status_code == 201, r.text
     n = r.json()["note"]

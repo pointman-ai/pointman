@@ -102,15 +102,14 @@ def drawn(env, mid: int) -> tuple[str, dict]:
 
 def test_chart_posts_and_live_updates(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    # a chart block in a new thread's first post, beside a line saying what it shows
-    text, err = call(c, scene, "create_thread", channel="#general", title="Loss by step",
-                     blocks=["Loss so far", loss_chart()])
-    assert not err and line(text, "title") == "Loss by step" and line(text, "preview") == "Loss so far", text
-    thread = line(text, "id")
+    # a chart block in a new channel's first post, beside a line saying what it shows
+    text, err = call(c, scene, "create_channel", name="Loss by step", blocks=["Loss so far", loss_chart()])
+    assert not err and line(text, "name") == "Loss by step", text
+    channel = line(text, "id")
 
     # what a reader gets: the chart as posted, its rows and channels
-    text, err = call(c, james, "get_thread", thread=thread, include_posts=True)
-    assert not err, text
+    text, err = call(c, james, "get_channel", channel=channel, include_posts=True)
+    assert not err and re.search(r"^ +- \[block_\d+\] Loss so far$", text, re.M), text
     post = re.search(r"^  - id: (post_\d+)$", text, re.M).group(1)
     mid = int(post.removeprefix("post_"))
     block, chart = re.search(r"^ +- \[(block_\d+)\] chart: (.*)$", text, re.M).groups()
@@ -122,7 +121,7 @@ def test_chart_posts_and_live_updates(env):
         assert "chart" not in (db.loads(board.message(conn, mid)["meta"], {}) or {})   # none of it in meta
 
     # a chart the apps can't draw is refused, saying what and where
-    text, err = call(c, scene, "create_post", thread=thread, blocks=["Loss", loss_chart(title="Loss #f00")])
+    text, err = call(c, scene, "create_post", channel=channel, blocks=["Loss", loss_chart(title="Loss #f00")])
     assert err and "CHART_LITERAL_COLOR" in text and "title" in text, text
 
     before = cursor(c, james)
@@ -161,12 +160,10 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
 
     mid, warnings = as_scene(lambda conn, who: board.chart_post(conn, general, who, loss_spec()))
     assert warnings == []
-    thread = c.get(f"/v1/workspaces/ws_1/threads/thr_{mid}", headers=james).json()["thread"]
-    assert thread["title"] == "Loss by step"                       # a new thread is titled after the chart
 
-    posts = c.get(f"/api/channels/{general}/messages", headers=james).json()
-    post = next(p for p in (posts["messages"] if isinstance(posts, dict) else posts) if p["id"] == mid)
-    assert post["kind"] == "chart" and post["body"] == "Loss by step"
+    post = c.get(f"/api/messages/{mid}", headers=james).json()
+    assert post["channel_id"] == general and post["in_thread"] is None     # a post in the channel itself
+    assert post["kind"] == "chart" and post["body"] == "Loss by step"     # its words: the chart's title
     block, spec = drawn(env, mid)                                   # its chart is a block row, after its words
     assert spec["data"]["rows"][1] == [100, 1.87, "a"]
     assert spec["options"]["stacked"] is False                      # every field is filled in for the apps
@@ -174,7 +171,7 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
 
     with pytest.raises(board.BoardError, match="CHART_LITERAL_COLOR at title"):
         as_scene(lambda conn, who: board.chart_post(conn, general, who, {**loss_spec(), "title": "Loss #f00"},
-                                                    thread_id=mid))
+                                                    in_thread=mid))
 
     before = cursor(c, james)
     chart, _ = as_scene(lambda conn, who: board.redraw_chart(conn, mid, who, append_rows=[[200, 1.52, "a"]]))

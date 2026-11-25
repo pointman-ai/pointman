@@ -1,6 +1,6 @@
 import SwiftUI
 
-// A project's board, the kanban (design: thread 2141, option A's columns): a column per category,
+// A project's board, the kanban (design: channel 2141, option A's columns): a column per category,
 // the cards in the manual order. Drop a card on a column, or on its name in the strip, to move it
 // there; drop it on a card to put it just before that one. Every move shows at once, with Undo.
 // On the iPhone you page through the columns (the next one peeks in); on the iPad and the Mac
@@ -36,7 +36,7 @@ struct ProjectBoardView: View {
     @State private var page: ProjectColumn? = .todo
     @State private var failed: String?
     /// Board or the Timeline, and the Timeline's zoom (the days across it): each board's own, so two side by side (a
-    /// project's and the Roadmap, thread 2141 [16126]) don't change each other. One opens as a project's board was left.
+    /// project's and the Roadmap, channel 2141 [16126]) don't change each other. One opens as a project's board was left.
     @State private var view: ProjectView
     @State private var days: Double
     /// what the Gantt view shows: this project, or (zoomed out) the Roadmap
@@ -145,7 +145,7 @@ struct ProjectBoardView: View {
         #else
         .safeAreaInset(edge: .top, spacing: 0) {
             if inPane {
-                // its name over the pickers, as a thread's title is over where it is: in a panel the window's title
+                // its name over the pickers, as a channel's title is over where it is: in a panel the window's title
                 // doesn't say it (2141 [15646])
                 VStack(alignment: .leading, spacing: Space.s) {
                     if !(inPanel && panelBar == .always) {           // a strip that's always there has it
@@ -164,7 +164,7 @@ struct ProjectBoardView: View {
                     if scope != .roadmap {
                         archiveItem
                         Button {                                  // its own name: its link to copy (MB-660)
-                            ThreadMenuItems.copy(Ref.project(key).absoluteString)
+                            ChannelMenuItems.copy(Ref.project(key).absoluteString)
                             model.notice = "Copied \(key)'s link"
                         } label: { Label("Copy Link", systemImage: "link") }
                     }
@@ -1058,7 +1058,7 @@ struct OutcomeChip: View {
 }
 
 /// A task's Move to Project… (MB-627), Close as › Done / Not needed / Duplicate of…, and Delete… for the workspace's
-/// owners and admins (MB-576; James, thread 2141 [17201]): in its card's menu on the board, its rows' in My work, the
+/// owners and admins (MB-576; James, channel 2141 [17201]): in its card's menu on the board, its rows' in My work, the
 /// Schedule and the Timeline, and in its own card's ⋯. Close as is off once it's closed (Move to opens it again); Delete…
 /// isn't there at all for others (core refuses them anyway).
 struct TaskCloseItems: View {
@@ -1245,7 +1245,7 @@ struct MoveToast: View {
 
 // MARK: - a board's filter (MB-660)
 
-/// A project link's filter (`pointman://project/MB?milestone=milestone_3`; loupe, thread 22629 [22809]): its board shows
+/// A project link's filter (`pointman://project/MB?milestone=milestone_3`; loupe, channel 22629 [22809]): its board shows
 /// only what's in it, on the Board, the Timeline and the Schedule alike, until the chip's × or Esc clears it. The link's
 /// route puts it in ProjectFilter.asked by the project's key (RefLink.swift), where every board of that project reads it.
 extension ProjectFilter {

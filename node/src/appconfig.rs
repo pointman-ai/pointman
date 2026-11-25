@@ -189,8 +189,6 @@ const LONGEST: usize = 2000;
 const MOST_FIELDS: usize = 16;
 /// … each shaped like a part of a setting's name, of at most this many characters ([`field_name`]).
 const LONGEST_FIELD: usize = 32;
-/// A sidebar group's name, once trimmed: at most this many characters.
-const LONGEST_GROUP: usize = 64;
 
 /// A value for `k` (null: back to its default), checked as core checked it while it kept the list
 /// (person_config.check, its words), and as core kept it: handles lowercase and sorted, a number a float,
@@ -265,7 +263,6 @@ pub fn check(k: &Key, v: &Value) -> Result<Value, String> {
             }
             json!(out)
         }
-        "channel_groups" => channel_groups(key, v)?,
         "keys" => {
             let Some(list) = strings(v) else {
                 return Err(format!("{key}: a list of keys, like [\"cmd+d\"] ([] for none)"));
@@ -310,73 +307,6 @@ fn today_section(s: &str) -> bool {
 /// A JSON list of strings.
 fn strings(v: &Value) -> Option<Vec<&str>> {
     v.as_array()?.iter().map(Value::as_str).collect()
-}
-
-/// The sidebar's groups of channels (James, thread 649 [11146]), in order: at most 64, each a table of its
-/// `name` (1 to 64 characters once trimmed, no two the same in any case), its `channels` (their ids, at most
-/// 64, each in one group only, once) and whether it's `folded` (left out: not), and nothing else. As kept:
-/// each name trimmed, its keys in that order.
-fn channel_groups(key: &str, v: &Value) -> Result<Value, String> {
-    let Some(list) = v.as_array() else {
-        return Err(format!(
-            "{key}: a list of groups, like [{{\"name\": \"Work\", \"channels\": [3, 5]}}] ([] for none)"
-        ));
-    };
-    if list.len() > MOST_ITEMS {
-        return Err(format!("{key}: at most {MOST_ITEMS} groups"));
-    }
-    let mut out = vec![];
-    // each channel's group, by its id
-    let mut placed: BTreeMap<u64, String> = BTreeMap::new();
-    for g in list {
-        let Some(g) = g.as_object() else {
-            return Err(format!("{key}: each group is a table of its name, channels and folded, not {g}"));
-        };
-        if let Some(other) = g.keys().find(|k| !["name", "channels", "folded"].contains(&k.as_str())) {
-            return Err(format!("{key}: a group has a name, its channels and whether it's folded, not {other:?}"));
-        }
-        let name = match g.get("name").and_then(Value::as_str).map(str::trim) {
-            Some(n) if (1..=LONGEST_GROUP).contains(&n.chars().count()) => n,
-            _ => {
-                return Err(format!(
-                    "{key}: a group's name is 1 to {LONGEST_GROUP} characters, not {}",
-                    g.get("name").unwrap_or(&Value::Null)
-                ))
-            }
-        };
-        if let Some(same) =
-            out.iter().filter_map(|o: &Value| o["name"].as_str()).find(|n| n.to_lowercase() == name.to_lowercase())
-        {
-            return Err(format!("{key}: {same:?} and {name:?} are one name: give each group its own"));
-        }
-        let Some(channels) = g.get("channels").and_then(Value::as_array) else {
-            return Err(format!("{key}: {name}'s channels are a list of their ids, like [3, 5]"));
-        };
-        if channels.len() > MOST_ITEMS {
-            return Err(format!("{key}: {name} has more than {MOST_ITEMS} channels"));
-        }
-        for c in channels {
-            let Some(id) = c.as_u64().filter(|id| *id > 0) else {
-                return Err(format!("{key}: {name}'s channels are their ids, whole numbers like 3, not {c}"));
-            };
-            if let Some(was) = placed.insert(id, name.to_string()) {
-                return Err(match was == name {
-                    true => format!("{key}: channel {id} is in {name} twice"),
-                    false => format!("{key}: channel {id} is in {was} and {name}: a channel is in one group only"),
-                });
-            }
-        }
-        let mut kept = Map::from_iter([("name".to_string(), json!(name)), ("channels".to_string(), json!(channels))]);
-        match g.get("folded") {
-            None => {}
-            Some(Value::Bool(f)) => {
-                kept.insert("folded".into(), json!(f));
-            }
-            Some(f) => return Err(format!("{key}: {name}'s folded is true or false, not {f}")),
-        }
-        out.push(Value::Object(kept));
-    }
-    Ok(Value::Array(out))
 }
 
 /// Whether core takes the value at all (person_config.check): true or false, a finite number, a string of at
@@ -676,8 +606,6 @@ pub fn render(keys: &[Key], config: &Value) -> String {
             let mut about = format!("default {}", toml_value(&k.default));
             if k.kind == "enums" {
                 about = format!("any of {}, in order; [] for none · {about}", k.values.join(" | "));
-            } else if k.kind == "channel_groups" {
-                about = format!("groups in order, each {{ name, channels = [their ids], folded }} · {about}");
             } else if !k.values.is_empty() {
                 about = format!("{} · {about}", k.values.join(" | "));
             } else if let (Some(lo), Some(hi)) = (k.min, k.max) {
@@ -1559,7 +1487,7 @@ pub mod tests {
             // core takes any key of this shape (James, thread 649 [7053])
             assert!(shape.is_match(&k.key) && k.key.len() <= 128, "{} isn't a key core takes", k.key);
             assert!(
-                ["enum", "enums", "bool", "number", "handles", "theme", "keys", "sections", "channel_groups"]
+                ["enum", "enums", "bool", "number", "handles", "theme", "keys", "sections"]
                     .contains(&k.kind.as_str()),
                 "{}",
                 k.key
@@ -1579,7 +1507,6 @@ pub mod tests {
         assert_eq!(key("app.keys.panels.split_right").default, json!(["ctrl+w>v"]));
         let folded = key("app.sidebar.folded");
         assert_eq!((folded.kind.as_str(), &folded.values[..], &folded.default), ("enums", &["projects".to_string(), "board".to_string()][..], &json!([])));
-        assert_eq!((key("app.sidebar.groups").kind.as_str(), &key("app.sidebar.groups").default), ("channel_groups", &json!([])));
         // keys.toml's own keys don't clash
         assert_eq!(clash(&BTreeMap::new()), None);
     }
@@ -1674,10 +1601,10 @@ pub mod tests {
         assert!(text.contains("(in order: rings, needs_you, todos, done, or ext:<extension>/<id> · default"), "{text}");
     }
 
-    /// James, thread 649 [11146]: the sidebar's folded sections (an `enums`) and its groups of channels (a
-    /// `channel_groups`), as they're checked.
+    /// James, thread 649 [11146]: the sidebar's folded sections (an `enums`), as they're checked. Its groups of
+    /// channels are each person's own rows in core (GroupService, MB-822), not a setting.
     #[test]
-    fn the_sidebar_s_folds_and_groups_are_checked() {
+    fn the_sidebar_s_folds_are_checked() {
         let folded = key("app.sidebar.folded");
         assert_eq!(
             check(folded, &json!(["board", "projects", "board"])).unwrap(),
@@ -1698,38 +1625,6 @@ pub mod tests {
         assert_eq!(check(items, &json!(["board", "today", "board"])).unwrap(), json!(["board", "today"]));
         assert_eq!(check(items, &json!(["channels"])).unwrap_err(),
                    "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines, workflows, pinned");
-
-        let groups = key("app.sidebar.groups");
-        let typed = r#"[{"name": " Work ", "folded": true, "channels": [3, 5]}, {"name": "Later", "channels": []}]"#;
-        assert_eq!(
-            check(groups, &serde_json::from_str(typed).unwrap()).unwrap(),
-            json!([{"name": "Work", "channels": [3, 5], "folded": true}, {"name": "Later", "channels": []}]),
-            "names trimmed; folded only when given"
-        );
-        assert_eq!(check(groups, &json!([])).unwrap(), json!([]));
-        for (bad, says) in [
-            (r#"[{"name": "Work", "channels": [3]}, {"name": "work", "channels": [4]}]"#, "\"Work\" and \"work\" are one name"),
-            (r#"[{"name": "Work", "channels": [3]}, {"name": "Later", "channels": [5, 3]}]"#, "channel 3 is in Work and Later: a channel is in one group only"),
-            (r#"[{"name": "Work", "channels": [3, 3]}]"#, "channel 3 is in Work twice"),
-            (r#"[{"name": "Work", "channels": [3], "colour": "red"}]"#, "not \"colour\""),
-            (r#"[{"name": "  ", "channels": []}]"#, "a group's name is 1 to 64 characters"),
-            (r#"[{"channels": []}]"#, "a group's name is 1 to 64 characters, not null"),
-            (r#"[{"name": "Work"}]"#, "Work's channels are a list of their ids"),
-            (r#"[{"name": "Work", "channels": [0]}]"#, "whole numbers like 3, not 0"),
-            (r#"[{"name": "Work", "channels": [3.5]}]"#, "not 3.5"),
-            (r#"[{"name": "Work", "channels": ["general"]}]"#, "not \"general\""),
-            (r#"[{"name": "Work", "channels": [], "folded": "yes"}]"#, "Work's folded is true or false"),
-            (r#"["Work"]"#, "each group is a table"),
-        ] {
-            let got = check(groups, &serde_json::from_str(bad).unwrap());
-            assert!(got.as_ref().unwrap_err().contains(says), "{bad}: {got:?}");
-        }
-        let name = |n: usize| json!([{"name": "x".repeat(n), "channels": []}]);
-        assert!(check(groups, &name(64)).is_ok() && check(groups, &name(65)).is_err());
-        let many = |n: u64| json!([{"name": "Work", "channels": (1..=n).collect::<Vec<_>>()}]);
-        assert!(check(groups, &many(64)).is_ok() && check(groups, &many(65)).unwrap_err().contains("more than 64 channels"));
-        let lots = |n: usize| Value::Array((0..n).map(|i| json!({"name": format!("g{i}"), "channels": []})).collect());
-        assert!(check(groups, &lots(64)).is_ok() && check(groups, &lots(65)).unwrap_err().contains("at most 64 groups"));
     }
 
     /// Core's rule for what it keeps (person_config.check): a list of strings, or of tables whose keys are shaped
@@ -1764,65 +1659,39 @@ pub mod tests {
         }
     }
 
-    /// The sidebar's settings through app.toml: the node writes them on one line each (inline tables), and they
-    /// read back as they were; `[[sidebar.groups]]` written by hand is app.sidebar.groups too.
+    /// The sidebar's folded sections through app.toml: written on one line, read back as they were.
     #[test]
-    fn the_sidebar_s_groups_go_through_app_toml_and_back() {
-        let groups = json!([{"name": "Work \"now\"", "channels": [3, 5], "folded": true}, {"name": "Later", "channels": []}]);
-        let config = json!({"version": 4, "values": {"app.sidebar.groups": groups, "app.sidebar.folded": ["board"]},
-                            "set": ["app.sidebar.folded", "app.sidebar.groups"]});
+    fn the_sidebar_s_folds_go_through_app_toml_and_back() {
+        let config = json!({"version": 4, "values": {"app.sidebar.folded": ["board"]}, "set": ["app.sidebar.folded"]});
         let text = render(all(), &config);
         assert!(text.contains("\n[sidebar]\n"), "{text}");
         assert!(text.contains("# (any of projects | board, in order; [] for none · default [])\nfolded = [\"board\"]\n"), "{text}");
-        assert!(
-            text.contains(
-                "# (groups in order, each { name, channels = [their ids], folded } · default [])\n\
-                 groups = [{ name = \"Work \\\"now\\\"\", channels = [3, 5], folded = true }, { name = \"Later\", channels = [] }]\n"
-            ),
-            "{text}"
-        );
+        assert!(!text.contains("\ngroups = ") && !text.contains("\n# groups = "), "groups are core's rows: {text}");
         let back = parse(&text, all(), None).unwrap();
-        assert_eq!(Value::Object(back.clone()), config["values"]);
-        assert_eq!(check(key("app.sidebar.groups"), &back["app.sidebar.groups"]).unwrap(), groups, "as it was");
-        // unset: both commented out with their defaults
+        assert_eq!(Value::Object(back), config["values"]);
+        // unset: commented out with its default
         let text = render(all(), &json!({"version": 1, "values": {}, "set": []}));
-        assert!(text.contains("\n# folded = []\n") && text.contains("\n# groups = []\n"), "{text}");
-
-        let hand = "[sidebar]\nfolded = [\"projects\"]\n\n[[sidebar.groups]]\nname = \"Work\"\nchannels = [3, 5]\n\n\
-                    [[sidebar.groups]]\nname = \"Later\"\nchannels = [7]\nfolded = true\n";
-        assert_eq!(
-            Value::Object(parse(hand, all(), None).unwrap()),
-            json!({"app.sidebar.folded": ["projects"],
-                   "app.sidebar.groups": [{"name": "Work", "channels": [3, 5]}, {"name": "Later", "channels": [7], "folded": true}]})
-        );
+        assert!(text.contains("\n# folded = []\n"), "{text}");
     }
 
-    /// `[[sidebar.groups]]` added to app.toml by hand: sent once, checked; the file written back from core reads
-    /// as core has it, so the next sync sends nothing; a channel in two groups is refused with nothing sent.
+    /// The sidebar's groups of channels are GroupService's rows since the flatter board (MB-822): an app.toml a
+    /// node wrote before then, with its `groups` line, sends nothing and is written again without it.
     #[test]
-    fn sidebar_groups_written_by_hand_sync_once() {
+    fn an_app_toml_with_the_old_sidebar_groups_sends_nothing_and_is_written_without_them() {
         let d = tmp("sidebar");
         let file = d.join("app.toml");
         let core = Fake::new();
         sync_now(&core, &d, &d, true).unwrap();
         let fresh = std::fs::read_to_string(&file).unwrap();
-        let added = "\n[[sidebar.groups]]\nname = \" Work \"\nchannels = [3, 5]\n\n[[sidebar.groups]]\nname = \"Later\"\nchannels = [7]\nfolded = true\n";
-        std::fs::write(&file, format!("{fresh}{added}")).unwrap();
+        let before = fresh.replace("\n[sidebar]\n", "\n[sidebar]\ngroups = [{ name = \"Work\", channels = [3, 5] }]\n");
+        assert_ne!(before, fresh);
+        std::fs::write(&file, &before).unwrap();
+        std::fs::write(synced_file(&d, None), &before).unwrap();
         let (_, did) = sync_now(&core, &d, &d, true).unwrap();
-        let kept = json!([{"name": "Work", "channels": [3, 5]}, {"name": "Later", "channels": [7], "folded": true}]);
-        assert_eq!(Value::Object(did.sent[0].1.clone()), json!({"app.sidebar.groups": kept}), "{did:?}");
-        assert_eq!(core.values(None), json!({"app.sidebar.groups": kept}));
-        let written = std::fs::read_to_string(&file).unwrap();
-        assert!(written.contains("\ngroups = [{ name = \"Work\", channels = [3, 5] }, { name = \"Later\", channels = [7], folded = true }]\n"), "{written}");
-        assert!(!written.contains("\n[[sidebar.groups]]\n"), "written inline, not as the tables added: {written}");
-        assert_eq!(sync_now(&core, &d, &d, true).unwrap().1, Synced::default(), "read back the same");
-
-        let bad = written.replace("channels = [7]", "channels = [7, 3]");
-        std::fs::write(&file, &bad).unwrap();
-        let (_, did) = sync_now(&core, &d, &d, true).unwrap();
-        assert!(did.refused[0].1.contains("channel 3 is in Work and Later: a channel is in one group only"), "{did:?}");
-        assert_eq!(core.puts.borrow().len(), 1, "nothing more sent");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), bad, "left as it was saved");
+        assert!(did.sent.is_empty() && did.refused.is_empty(), "{did:?}");
+        assert_eq!(core.puts.borrow().len(), 0, "nothing sent");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), fresh, "written again without them");
+        assert_eq!(sync_now(&core, &d, &d, true).unwrap().1, Synced::default(), "and nothing after");
     }
 
     #[test]

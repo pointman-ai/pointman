@@ -48,7 +48,7 @@ MAX_IN_FLIGHT = 512                # calls one stream may have running at once, 
 APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
 EVENT_BATCH = 200                  # events read at once for an app
 WORKSPACES_RECHECK = 300           # a node's workspaces read again at least this often, for its `notes` frames (VEL-9)
-TRACES_HELD = 50                   # runs, and threads, an app's traces_held names at most (stream.proto)
+TRACES_HELD = 50                   # runs, and channels, an app's traces_held names at most (stream.proto)
 FILE_PATHS = ("/media/", "/p/", "/api/blobs/")   # files are fetched over HTTPS, never through the stream
 STREAMS_PER_TOKEN = 8              # one node or app needs one or two; more is a runaway or an attack
 CALL_HEADERS = {"authorization", "x-mb-session", "x-mb-machine", "accept", "content-type",
@@ -107,7 +107,7 @@ class App:
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)
     token_id: int | None = None         # which app it is: a terminal's frames go only to the app that opened it
-    # the traces it shows now (traces_held, MB-669): run.events go to it only for these runs and threads' runs
+    # the traces it shows now (traces_held, MB-669): run.events go to it only for these runs and channels' runs
     traces: tuple[list[int], list[int]] = field(default_factory=lambda: ([], []))
 
 
@@ -273,13 +273,13 @@ def _answer(raw: bytes) -> str | None:
 
 
 def held_traces(f) -> tuple[list[int], list[int]]:
-    """A traces_held frame's runs and threads, as core's numbers: at most TRACES_HELD of each, ids that aren't
+    """A traces_held frame's runs and channels, as core's numbers: at most TRACES_HELD of each, ids that aren't
     passed over."""
     def numbers(ids, prefix: str) -> list[int]:
         got = [int(n) for i in ids if (n := i.id.removeprefix(prefix + "_")) != i.id and n.isdigit()]
         return got[:TRACES_HELD]
 
-    return numbers(f.runs, "run"), numbers(f.threads, "thr")
+    return numbers(f.runs, "run"), numbers(f.channels, "ch")
 
 
 def read(text: str):

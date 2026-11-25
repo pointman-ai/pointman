@@ -14,7 +14,7 @@
 //!   in order as it comes, checked against the sha256 once it's all in, and put in `<inbox>/<into>/<name>`, never
 //!   over another file. A sender it can't reach directly within [`DIRECT_WITHIN`] (no direct path, or no way to it
 //!   at all) is left to the board, which brings it in seconds.
-//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a thread): the file up to core as
+//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a channel): the file up to core as
 //!   push sends it (files.rs), from the same folders as an offer.
 //!
 //! A failed fetch says whether the relay could still bring it: `result.relay` is false when it's this node that

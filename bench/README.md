@@ -7,7 +7,7 @@ in `results/*.jsonl`, and agent transcripts in `results/transcripts/`.
 | Script | Measures |
 |---|---|
 | `media.py` | A cold screenful of thumbnails and posters, fetched the way the app does |
-| `latency.py` | What the apps wait for: read routes and opening threads, each split into core's time and the network's (MB-197) |
+| `latency.py` | What the apps wait for: read routes and opening a channel or a thread, each split into core's time and the network's (MB-197) |
 | `core_reads.py` | Core's hot reads in process on a copy of a board: statements, time and JSON per route, to compare two trees (VEL-9) |
 | `agents/harness.py` | Woken agents: real `claude -p` sessions on a throwaway board, 8 tasks with automatic checks |
 | `agents/sessions.py` | Ordinary sessions using the skill: 5 tasks, with skill variants |

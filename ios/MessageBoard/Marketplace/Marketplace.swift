@@ -1,6 +1,6 @@
 import Foundation
 
-// The extensions marketplace (James, thread 9921 [12540]: a viewer, search and manager like VS Code's): one index of
+// The extensions marketplace (James, channel 9921 [12540]: a viewer, search and manager like VS Code's): one index of
 // every Pointman extension on GitHub, on api.pointman.ai, which the apps browse and install from and pointman.ai's
 // pages read too. The shapes are the spec's (docs/dev/marketplace.md, patchbay [12554]; `manifest` as mktindex sends
 // it, [12569]). Public, no sign-in: plain requests to the index, never core's token. Installing goes through the
@@ -220,9 +220,9 @@ enum Marketplace {
             var folders: [String] = []
             var drivesApps: [String] = []
             var gpu = false
-            /// it may read its node's agents and their sessions (thread 6914 [15602])
+            /// it may read its node's agents and their sessions (channel 6914 [15602])
             var agents = false
-            /// it may post text in a thread as its machine
+            /// it may post text in a channel as its machine
             var post = false
             /// it reads the board's posts, as its robot member sees them (EXT-151)
             var read = false
@@ -470,7 +470,7 @@ enum Marketplace {
     }
 
     /// Whether Install asks first: a community one (or a tier this app doesn't know), its publisher not verified by
-    /// Pointman. An owner or admin confirms the warning, which sends `allow_unverified` (James, thread 9921 [12616];
+    /// Pointman. An owner or admin confirms the warning, which sends `allow_unverified` (James, channel 9921 [12616];
     /// docs/dev/marketplace.md, "Installing from it").
     static func unverified(_ card: Card) -> Bool { card.tier != .official && card.tier != .verified }
 

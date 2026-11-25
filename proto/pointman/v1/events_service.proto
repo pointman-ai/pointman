@@ -36,7 +36,7 @@ message ListEventsRequest {
   // Kinds this app never wants, by their payload's name (work_updated): left out, and the cursor moves past them. A
   // name core doesn't know is passed over.
   repeated string skip = 5 [(buf.validate.field).repeated = {max_items: 32, items: {string: {max_len: 64}}}];
-  // Kinds that can wait, by their payload's name (thread_status, thread_present, run_updated): with `wait`, they
+  // Kinds that can wait, by their payload's name (channel_status, channel_present, run_updated): with `wait`, they
   // gather for up to `batch_wait` and come as one page, while any other kind (a post) answers at once with them.
   repeated string batch = 6 [(buf.validate.field).repeated = {max_items: 32, items: {string: {max_len: 64}}}];
   // How long `batch` kinds gather: at most 30 seconds, 5 unless given.

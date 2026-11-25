@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// The Gantt view of projects (MB-81; design: thread 2141, the options page [2501]; James's pick [2513]).
+// The Gantt view of projects (MB-81; design: channel 2141, the options page [2501]; James's pick [2513]).
 // A, a project's Timeline, on the iPad, the Mac and an iPhone turned sideways; zoomed out past Quarter
 // it becomes B, the Roadmap across projects, its bars easing from tasks to epics to projects; C, the
 // Schedule, on an upright iPhone. Here: the days, the bars and the rows the three views draw, and
@@ -164,7 +164,7 @@ struct GanttBar: Equatable {
 /// A bar's left or right end, as dragged (which field each is: GanttBar.leftEnd, rightEnd).
 enum GanttSide { case left, right }
 
-/// How a row is drawn, in the chart's one bar language (MB-533; James, thread 2141 [15129]): done a muted
+/// How a row is drawn, in the chart's one bar language (MB-533; James, channel 2141 [15129]): done a muted
 /// solid bar, at work the accent with how far along it is filled, planned an outline, late in red; a day or
 /// less a dot; what has rows under it (an epic over its tasks, an open project over its epics) a thin line
 /// across them. The Timeline, the Roadmap and the iPhone's Schedule all draw it (GanttInk).

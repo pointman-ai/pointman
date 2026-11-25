@@ -204,7 +204,7 @@ const CORE_CALLS: &[(&str, &str)] = &[
 const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST", "/v1/node/github/token")];
 
 /// And core's posts as the extension's robot member sees them, for one whose permissions say `read = true` (EXT-151;
-/// James, thread 49759 [54148]), GET only: `posts` (those linking pages), `posts/search`, and `threads/{id}/posts`.
+/// James, thread 49759 [54148]), GET only: `posts` (those linking pages), `posts/search`, and `channels/{id}/posts`.
 /// The node names the extension to core (`extension=`), over any the extension sent.
 const READ_POSTS: &str = "/v1/node/ext/";
 
@@ -213,9 +213,9 @@ fn reads_posts(path: &str) -> bool {
     match path.strip_prefix(READ_POSTS) {
         Some("posts" | "posts/search") => true,
         Some(rest) => rest
-            .strip_prefix("threads/")
-            .and_then(|t| t.strip_suffix("/posts"))
-            .is_some_and(|t| !t.is_empty() && !t.contains('/')),
+            .strip_prefix("channels/")
+            .and_then(|c| c.strip_suffix("/posts"))
+            .is_some_and(|c| !c.is_empty() && !c.contains('/')),
         None => false,
     }
 }
@@ -225,7 +225,7 @@ fn reads_posts(path: &str) -> bool {
 /// turns the marker green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
 const OWN_POST: &str = "/v1/node/messages/";
 /// What of its own post an extension gets back.
-const OWN_POST_KEYS: &[&str] = &["id", "thread_id", "deleted", "reactions"];
+const OWN_POST_KEYS: &[&str] = &["id", "channel_id", "in_thread", "deleted", "reactions"];
 /// How many of each extension's posts the node keeps, newest, in `extension-posts/<id>.json` in its state folder
 /// (not the extension's own, which it can write).
 const OWN_POSTS_KEPT: usize = 5000;
@@ -851,7 +851,7 @@ impl Extensions {
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
         let agent = wire::handle_of(&join.agent).filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
         let pane = Some(join.pane.id.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
-        let thread = self.panes.call_thread(&pane, ext)?;
+        let channel = self.panes.call_channel(&pane, ext)?;
         let instructions = join.instructions.clone();
         if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
             return Err(format!("agents.join's instructions are over {} KiB", MAX_INSTRUCTIONS >> 10));
@@ -900,7 +900,7 @@ impl Extensions {
         let join = crate::wakes::LiveJoin {
             agent: agent.to_string(),
             pane: pane.clone(),
-            thread,
+            channel,
             // a hosted call's: an agent on another machine joins it through core (callrelay.rs, VOICE-23)
             call: hosted.as_ref().and_then(|(h, _)| h.call_of(&pane)),
             instructions,
@@ -1352,7 +1352,7 @@ impl Extensions {
                 Ok(json!({"ok": true, "message": format!("{id} is starting again on {}", self.opts.machine)}))
             }
             "update" => Err(format!("update {id} with `pointman upgrade {id}` on {}", self.opts.machine)),
-            "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any thread")),
+            "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any channel")),
             other => Err(format!("nothing to {other} for {part}")),
         }
     }
@@ -1866,7 +1866,7 @@ impl Extensions {
                     None,
                     "stopped",
                     &["auth"],
-                    Some(format!("No {} yet: /{id} add in any thread", c.title)),
+                    Some(format!("No {} yet: /{id} add in any channel", c.title)),
                 );
                 q["parent"] = json!(pid);
                 out.push(q);
@@ -2307,15 +2307,16 @@ impl Extensions {
         let ws = self.workspace().await?;
         let mut blocks = vec![json!({"text": {"markdown": r.text}})];
         blocks.extend(r.blocks.iter().map(|b| serde_json::to_value(b).expect("encodes")));
-        let mut post = json!({"thread": {"id": r.thread.id}, "blocks": blocks, "asExtension": {"id": ext}});
+        let mut post = json!({"blocks": blocks, "asExtension": {"id": ext}});
+        match r.in_thread.as_option() {
+            Some(first) => post["inThread"] = json!({"id": first.id}),
+            None => post["channel"] = json!({"id": r.channel.id}),
+        }
         if !r.tasks.is_empty() {
             post["tasks"] = serde_json::to_value(&r.tasks).expect("encodes");
         }
         if !r.links.is_empty() {
             post["links"] = json!(r.links);
-        }
-        if let Some(side) = r.side_of.as_option() {
-            post["sideOf"] = json!({"id": side.id});
         }
         let (status, posted) = self.core("POST", &format!("/v1/workspaces/{ws}/posts"), Map::new(), Some(post)).await?;
         let id = posted["post"]["id"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
@@ -3349,8 +3350,8 @@ impl NodeMethods for Extensions {
                         let why = format!("{id} may not post on the board: its permissions have no post = true");
                         return Err(why.into());
                     }
-                    let thread = wire::thread_number(&r.thread)
-                        .ok_or("board.post needs the thread to post in (thr_<number>)")?;
+                    let channel = wire::channel_number(&r.channel)
+                        .ok_or("board.post needs the channel to post in (ch_<number>)")?;
                     if r.text.trim().is_empty() {
                         return Err("board.post needs the text to post".into());
                     }
@@ -3360,14 +3361,14 @@ impl NodeMethods for Extensions {
                     if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
                         return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}").into());
                     }
-                    if r.side_of.as_option().is_some_and(|p| wire::post_number(p).is_none()) {
-                        return Err("board.post's side_of is the post whose side thread it's in (post_<number>)".into());
+                    if r.in_thread.as_option().is_some_and(|p| wire::post_number(p).is_none()) {
+                        return Err("board.post's in_thread is its thread's first post (post_<number>)".into());
                     }
                     // from the extension's own robot, with its tasks and links (EXT-83); its blocks (stats, tables,
                     // charts) under the text, as agents' posts have them (James, thread 649 [16650])
                     let message = self.post_as(id, &r).await?;
                     self.keep_own_post(id, message);
-                    info!("extension {id} posted [{message}] in thread {thread}");
+                    info!("extension {id} posted [{message}] in channel {channel}");
                     Ok(Reply::BoardPost(BoardPostResponse { post: wire::post_id(message).into(), ..Default::default() }))
                 }
                 Call::CoreCall(r) => {

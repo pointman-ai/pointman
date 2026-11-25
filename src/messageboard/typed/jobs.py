@@ -9,7 +9,7 @@ from pointman.v1 import refs_pb2, jobs_pb2, jobs_service_pb2 as svc
 from ..server import ext_commands, names, splits
 from ..server.v1 import jobs as v1_jobs
 from ..server.v1.common import ApiError
-from ..server.v1.conversations import once, thread_row
+from ..server.v1.conversations import channel_row, once
 from ..server.v1.models import JobOut, NewJob
 from . import jobparams
 from .agents import body, enum, member_id, paged, put, word
@@ -63,11 +63,11 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
     if given not in (None, want):
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind} takes {want}, not {given}")
     params = jobparams.params_dict(req.job.params)
-    if req.HasField("thread"):
-        # where an extension's command posts its result: a thread the caller sees, as /v1's thread_id
+    if req.HasField("channel"):
+        # where an extension's command posts its result: a channel the caller sees, as /v1's channel_id
         if jobparams.built_in(req.job.kind):
-            raise ApiError(422, "invalid_request", f"thread: {req.job.kind}'s own params say where it posts")
-        params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.id)["id"]
+            raise ApiError(422, "invalid_request", f"channel: {req.job.kind}'s own params say where it posts")
+        params["channel_id"] = channel_row(x.c, x.w, x.p, req.channel.id)["id"]
     if not jobparams.built_in(req.job.kind):
         checked(req, params, x)
     if req.split:
@@ -90,7 +90,7 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
         raise ApiError(400, "invalid_request", f"unknown kind {req.job.kind!r}. Extensions' commands: "
                                                f"{', '.join(sorted(found)) or 'none'}")
     m, c = found[req.job.kind]
-    if req.HasField("thread") and (why := no_thread(req.job.kind, c.params)) is not None:
+    if req.HasField("channel") and (why := no_channel(req.job.kind, c.params)) is not None:
         raise ApiError(422, "invalid_request", why)
     problem = next(Draft202012Validator(c.params).iter_errors(params), None)
     if problem is not None:
@@ -102,13 +102,13 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
                                                f"{', '.join(where) or 'none'}")
 
 
-def no_thread(kind: str, schema: dict) -> str | None:
-    """Why a job given a thread is refused, when its command never posts to one: its params are closed and have no
-    thread_id. Only a command that posts its result itself takes one (resolve's, blender's); core posts nothing for a
-    job. Its schema alone would only say that thread_id wasn't expected (EXT-110)."""
-    if "thread_id" in (schema.get("properties") or {}) or schema.get("additionalProperties", True) is not False:
+def no_channel(kind: str, schema: dict) -> str | None:
+    """Why a job given a channel is refused, when its command never posts to one: its params are closed and have no
+    channel_id. Only a command that posts its result itself takes one (resolve's, blender's); core posts nothing for
+    a job. Its schema alone would only say that channel_id wasn't expected (EXT-110)."""
+    if "channel_id" in (schema.get("properties") or {}) or schema.get("additionalProperties", True) is not False:
         return None
-    return f"thread: {kind} doesn't post to a thread (its params have no thread_id): leave out thread"
+    return f"channel: {kind} doesn't post to a channel (its params have no channel_id): leave out channel"
 
 
 def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:

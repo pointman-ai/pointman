@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import SwiftUI
 
-// Projects in the apps (docs/dev/projects.md; design options: thread 2141): the projects you can see,
+// Projects in the apps (docs/dev/projects.md; design options: channel 2141): the projects you can see,
 // and each one's board, its items in the fixed categories every kind maps onto. A card moves by a
 // transition (logged and undoable), never by editing its state, and the board shows the
 // move at once and takes it back if core says no. Shared with the Mac.
@@ -49,7 +49,7 @@ struct ShownMove: Identifiable, Equatable {
     }
 }
 
-/// How a task is closed (MB-576; James, thread 2141 [17201]): done, not needed, or as a duplicate of another (its
+/// How a task is closed (MB-576; James, channel 2141 [17201]): done, not needed, or as a duplicate of another (its
 /// original, by ref). Each is a move to the done category with core's outcome.
 enum TaskClose: Hashable {
     case done, notNeeded
@@ -571,7 +571,7 @@ extension ProjectsModel {
     }
 
     /// Moves a task, with everything under it, to another project, under one of its epics or none (MoveTask, with the
-    /// revision it was read at). It keeps its id, and so its own thread, posts and links: the card shows its ref there
+    /// revision it was read at). It keeps its id, and so its own channel, posts and links: the card shows its ref there
     /// at once, the old board drops it and the new one gains it. What was under it is read again, each with its ref
     /// there. Core's refusal, or a stale revision's 409, is thrown with nothing changed here.
     func transfer(_ id: String, to key: String, under epic: String?, api: API, ws: String) async throws {
@@ -627,7 +627,7 @@ extension AppModel {
     static let staleMove = "someone changed it just now. Try again."
 }
 
-/// Move to Project… (MB-627; James, thread 5918 [19407]), by keyboard (KeyPicker): type to find a project by its name or
+/// Move to Project… (MB-627; James, channel 5918 [19407]), by keyboard (KeyPicker): type to find a project by its name or
 /// key, Return; then an epic there, None first, under a line saying what the move changes; Return moves it, Esc goes
 /// back a step, and from the projects closes it.
 struct MovePicker: View {

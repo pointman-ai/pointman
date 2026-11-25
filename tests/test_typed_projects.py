@@ -4,7 +4,7 @@ protobuf's standard JSON, ids for what an item links with the summaries pills dr
 wherever an id is, and only each call's callers let through."""
 
 from messageboard.server import db
-from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -93,15 +93,15 @@ def test_a_task_through_the_typed_routes(env):  # noqa: F811
     assert [m["id"] for m in moves] == [move["id"]]
     back = ok(c.post(f"{NEXT}/moves/{move['id']}:undo", headers=james))["move"]
     assert back["undoOf"] == {"id": move["id"]} and back["toState"]["name"] == "Backlog"
-    # ranked, and its own thread
+    # ranked, and its own channel
     second = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"name": "MB"},
                                                              "task": {"work": {"title": "Second"}}}), 201)["task"]
     ok(c.post(f"{NEXT}/tasks/{second['ref']}:rank", headers=scene, json={"before": {"name": "MB-2"}}))
     order = [t["ref"] for t in ok(c.get(f"{NEXT}/tasks", headers=james, params={"project": "MB"}))["tasks"]]
     assert order.index(second["ref"]) < order.index("MB-2")
     talk = ok(c.post(f"{NEXT}/tasks/MB-2:discuss", headers=scene))
-    thread = talk["task"]["work"]["thread"]
-    assert thread["id"].startswith("thr_") and talk["linked"]["threads"][0]["id"] == thread["id"]
+    channel = talk["task"]["work"]["channel"]
+    assert channel["id"].startswith("ch_") and channel["id"] in [ch["id"] for ch in talk["linked"]["channels"]]
     # deleting is a person's, an owner's or admin's: not an agent's, nor a member's
     assert c.delete(f"{NEXT}/tasks/MB-2", headers=scene).status_code == 403
     ok(c.delete(f"{NEXT}/tasks/MB-2", headers=james))
@@ -151,7 +151,7 @@ def test_epics_projects_and_initiatives_have_the_same_calls(env):  # noqa: F811
     assert "archivedAt" not in ok(c.get(f"{NEXT}/projects/MB", headers=james))["project"]
     # initiatives list, rank and discuss as the others do
     assert [i["id"] for i in ok(c.get(f"{NEXT}/initiatives", headers=james))["initiatives"]] == [iid]
-    assert ok(c.post(f"{NEXT}/initiatives/{iid}:discuss", headers=scene))["initiative"]["work"]["thread"]
+    assert ok(c.post(f"{NEXT}/initiatives/{iid}:discuss", headers=scene))["initiative"]["work"]["channel"]
     assert ok(c.post(f"{NEXT}/projects/MB:transition", headers=scene, json={"to": "active"}))["move"]["item"] == \
         {"id": mb["id"], "name": "MB"}
     # an extension's project: made with its source, by anyone who makes projects; deleting takes it off the panes
@@ -343,9 +343,9 @@ def test_linked_names_only_who_the_reader_may_see(env):  # noqa: F811
     project(c, james)
     task = ok(c.post(f"{NEXT}/tasks", headers=scene, json={"project": {"name": "MB"}, "task": {
         "work": {"title": "Linked", "reviewers": [{"id": member(env, "editor")}]}}}), 201)["task"]
-    general = next(ch for ch in ok(c.get(f"{NEXT}/channels", headers=james))["channels"] if ch.get("name") == "general")
-    ok(c.post(f"{NEXT}/threads", headers=editor, json={"channel": {"id": general["id"]}, "title": "Hi",
-                                                       "blocks": [{"text": {"markdown": "Hello"}}]}), 201)
+    general = f"ch_{channel_id(c, james, 'general')}"
+    ok(c.post(f"{NEXT}/posts", headers=editor, json={"channel": {"id": general},
+                                                     "blocks": [{"text": {"markdown": "Hello"}}]}), 201)
     conn = db.connect(env["data"] / "board.db")
     try:   # editor is taken out of the workspace; an outsider is made a doer behind /v1's back
         gone = number(member(env, "editor"))

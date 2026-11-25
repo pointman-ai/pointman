@@ -1,10 +1,10 @@
-"""What one answer has read already (TYPES-15): the channels, posts, threads, members and items its reads looked up, so
+"""What one answer has read already (TYPES-15): the channels, posts, members and items its reads looked up, so
 its Linked (typed/convert.linked) takes those rows rather than reading them again, and each kind is read at most once.
 
 A typed request starts one (typed/routes.py; GetLaunch's parts share their request's). The reads that look these up
 keep their rows here, and Linked keeps to its own rule of what the reader may see:
 - a channel is kept only by a read that checked the reader may see it (`channels`), and counts in its own workspace;
-- a post or a thread's first post (`messages`) counts once it isn't deleted and its channel is one of those;
+- a post (`messages`) counts once it isn't deleted and its channel is one of those;
 - a member (`members`) once a read says they're in the answer's workspace, or they wrote one of those posts;
 - an item (`items`) of the answer's workspace.
 Anything else, Linked reads as before. A write to the tables these come from (or one that doesn't say which) forgets
@@ -21,7 +21,7 @@ class Rows:
     def __init__(self):
         self.catalogues: dict[tuple, dict] = {}  # request-local, keyed by connection and complete visibility/pin scope
         self.channels: dict[int, object] = {}     # those the reader may see (id, kind, name, workspace_id)
-        self.messages: dict[int, object] = {}     # posts and threads' first posts, any the answer read
+        self.messages: dict[int, object] = {}     # posts, any the answer read
         self.members: dict[int, object] = {}      # by id: any the answer read (id, kind, handle, name, avatar_sha)
         self.here: set[tuple[int, int]] = set()   # (member, workspace): in it, as a read checked
         self.items: dict[int, object] = {}        # tasks, epics, projects, initiatives: their rows, any the answer read
@@ -44,11 +44,6 @@ class Rows:
 
     def post(self, n: int, workspace: int):
         return self.message(n, workspace, "author_id", "body", "created_at")
-
-    def thread(self, n: int, workspace: int):
-        """A thread's first post, with its title."""
-        r = self.message(n, workspace, "title")
-        return r if r is not None and r["thread_id"] is None else None
 
     def member(self, n: int, workspace: int, wrote: set[int]):
         """A member the reader may see: in the workspace, or one who `wrote` a post they may see (`authors`)."""
@@ -86,11 +81,10 @@ def channels(rows) -> None:
 
 
 def messages(rows) -> None:
-    """Messages read (with their id, thread_id, channel_id and deleted; a post's author_id, body and created_at, a
-    thread's title, as read)."""
+    """Messages read (with their id, channel_id and deleted; a post's author_id, body and created_at, as read)."""
     if (got := ROWS.get()) is not None:
         for r in rows:
-            if {"id", "thread_id", "channel_id", "deleted"} <= set(r.keys()):
+            if {"id", "channel_id", "deleted"} <= set(r.keys()):
                 got.messages[r["id"]] = {**got.messages.get(r["id"], {}), **dict(r)}   # what each read has of it
 
 

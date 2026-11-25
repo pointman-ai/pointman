@@ -210,10 +210,10 @@ def stored(b: blocks_pb2.Block) -> str:
 
 def write(c, mid: int, blocks) -> None:
     """The post's rows made to match `blocks`: a block given with its id keeps that row and id, one without gets a
-    new row, and the rows not given go. Never in an archived thread (MB-638): board.writable refuses it."""
-    root = c.execute("SELECT COALESCE(thread_id, id) FROM messages WHERE id = ?", (mid,)).fetchone()
-    if root is not None:
-        board.writable(c, root[0])
+    new row, and the rows not given go. Never in an archived channel (MB-638): board.writable refuses it."""
+    row = c.execute("SELECT channel_id FROM messages WHERE id = ?", (mid,)).fetchone()
+    if row is not None:
+        board.writable(c, row[0])
     old = {r[0] for r in c.execute("SELECT id FROM post_blocks WHERE message_id = ?", (mid,))}
     given: set[int] = set()
     for b, where in walk(blocks):

@@ -1,4 +1,4 @@
-"""Auto-sync: a folder or file on a machine, published into a thread whenever it changes; and the
+"""Auto-sync: a folder or file on a machine, published into a channel (or a thread in it) whenever it changes; and the
 machine's watched folders, to pick one from (the file list its node last sent)."""
 
 from __future__ import annotations
@@ -7,26 +7,27 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import board
+from .. import board, replies
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
-from .conversations import actor, thread_row, visible
+from .conversations import actor, visible
 from .models import FolderEntryOut, FolderOut, NewSync, SyncItemOut
 
 router = APIRouter()
 
 
 def seen_syncs(c: sqlite3.Connection, w: Workspace, p) -> list[dict]:
-    chans = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND deleted_at IS NULL
-                                        AND (kind = 'channel'
-                                        OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
-                                     (w.id, p.member_id))}
-    return [s for s in board.syncs(c) if s["channel_id"] in chans]
+    syncs = board.syncs(c)
+    ids = sorted({s["channel_id"] for s in syncs})
+    chans = {r[0] for r in c.execute(f"""SELECT k.id FROM channels k WHERE k.id IN ({",".join("?" * len(ids))})
+                                         AND k.workspace_id = ? AND {board.visible_sql("k", p.member_id)}""",
+                                     (*ids, w.id))} if ids else set()
+    return [s for s in syncs if s["channel_id"] in chans]
 
 
 def sync_out(s: dict) -> SyncItemOut:
     return SyncItemOut(id=encode("sync", s["id"]), path=s["path"], channel=encode("channel", s["channel_id"]),
-                       thread=encode("thread", s["thread_id"]), thread_title=s["thread_title"],
+                       in_thread=encode("post", s["in_thread"]),
                        created_by=s.get("created_by_handle"), created_at=iso(s["created_at"]),
                        include_existing=bool(s["include_existing"]), paused=bool(s["paused"]),
                        last_synced_at=iso(s["last_synced_at"]))
@@ -34,26 +35,24 @@ def sync_out(s: dict) -> SyncItemOut:
 
 @router.get("/workspaces/{ws}/syncs", response_model=list[SyncItemOut], tags=["syncs"])
 def list_syncs(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """What's synced, into threads you can see."""
+    """What's synced, into channels you can see."""
     return [sync_out(s) for s in seen_syncs(c, w, p)]
 
 
 @router.post("/workspaces/{ws}/syncs", response_model=SyncItemOut, status_code=201, tags=["syncs"])
 def new_sync(body: NewSync, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Publish a folder or file into a thread whenever it changes: an existing thread, or a new one in
-    a channel. Not for guests."""
+    """Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for
+    guests."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't sync folders")
-    if body.thread:
-        root = thread_row(c, w, p, body.thread)
-        channel_id, thread_id = root["channel_id"], root["id"]
-    elif body.channel:
-        channel_id, thread_id = visible(c, w, p, decode("channel", body.channel))["id"], None
-    else:
-        raise ApiError(400, "invalid_request", "say where: a thread, or a channel (a new thread there)")
-    with core_db.transaction(c):
-        sid = board.add_sync(c, body.path, p.member_id, channel_id=channel_id, thread_id=thread_id, title=body.title,
-                             include_existing=body.include_existing)
+    channel_id = visible(c, w, p, decode("channel", body.channel))["id"]
+    in_thread = decode("post", body.in_thread) if body.in_thread else None
+    try:
+        with core_db.transaction(c):
+            sid = board.add_sync(c, body.path, p.member_id, channel_id=channel_id, in_thread=in_thread,
+                                 include_existing=body.include_existing)
+    except replies.Misplaced as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
     return sync_out(next(s for s in board.syncs(c) if s["id"] == sid))
 
 

@@ -35,7 +35,7 @@ enum DeviceKey {
     static var service: String { PairedBoard.keychain("ai.aurelio.pointman.device-key") }
     static let account = "p256-signing"
 
-    /// The prefix every signed payload goes under (thread 2800 [4002]).
+    /// The prefix every signed payload goes under (channel 2800 [4002]).
     static let domain = "pointman-sig-v1\n"
 
     enum Problem: LocalizedError, Equatable {
@@ -232,7 +232,7 @@ enum DeviceKey {
     }
 }
 
-/// A payload as core and the nodes check it: JSON with sorted keys and no spaces (thread 2800 [4002]).
+/// A payload as core and the nodes check it: JSON with sorted keys and no spaces (channel 2800 [4002]).
 enum SignedPayload {
     /// `fields` plus `ws`, `machine`, `ts` (whole seconds) and a fresh 32-hex `nonce`. A nil field
     /// goes as JSON null. With no `machine` (a join or a leave, which hold on every machine) it's left out.
@@ -281,7 +281,7 @@ enum DeviceRegistration {
     /// Makes the key if there isn't one and tells core its public half and kind, once per key and sign-in
     /// (and when the key changed, the old one goes). Core knows a device by the token that posted its key,
     /// which is how it finds this device's panes, so a new sign-in posts it again and core moves the device
-    /// onto the new token (panedev, thread 7235 [7416]). One registered before it sent its kind posts once
+    /// onto the new token (panedev, channel 7235 [7416]). One registered before it sent its kind posts once
     /// more with it, the same key being the same device. Quietly does nothing where there's no key to be
     /// had, or on a core without the route.
     static func ensure(_ api: API) async {

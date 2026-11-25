@@ -87,7 +87,7 @@ for line in sys.stdin:
             # each path it names
             asks = [("files.publish", {"body": {"project": {"slug": "demo"}, "asset": {"path": "a.txt"},
                                                 "files": [{"role": "main", "sha256": "ab" * 32}],
-                                                "post": {"thread_id": 5}}})][:1 if p["params"].get("post", True) else 0]
+                                                "post": {"channel_id": 5}}})][:1 if p["params"].get("post", True) else 0]
             asks += [(m, prm) for m, prm in p["params"].get("asks", [])]
             asks += [("core.call", {"method": c[0], "path": c[1], **({"body": c[2]} if len(c) > 2 else {})})
                      for c in p["params"]["calls"]]
@@ -684,7 +684,8 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
     let answers = posts_job(&mut core, &ctl, &node, 520, json!({"calls": calls})).await;
     assert_eq!(answers[0]["result"]["post"]["id"], "post_4301", "{answers}");
     let reactions = json!([{"emoji": "✅", "count": 1, "handles": ["james"], "mine": false}]);
-    let own = json!({"status": 200, "body": {"id": 4301, "thread_id": 5, "deleted": false, "reactions": reactions}});
+    let own = json!({"status": 200, "body": {"id": 4301, "channel_id": 5, "in_thread": null, "deleted": false,
+                                            "reactions": reactions}});
     assert_eq!(answers[1]["result"], own, "its own post, and only what it needs of it");
     for (n, id) in [(2, 4302), (3, 0)] {
         let missing = json!({"status": 404, "body": {"error": {"code": "not_found", "message": format!("demo made no post {id}")}}});
@@ -771,7 +772,7 @@ async fn only_the_github_extension_asks_core_for_the_github_app_and_its_tokens()
 }
 
 /// EXT-151 (James, thread 49759 [54148]): an extension whose permissions say `read = true` reads core's posts through
-/// `core.call`, GET only, at `/v1/node/ext/` (`posts`, `posts/search`, `threads/{id}/posts`). The node names the
+/// `core.call`, GET only, at `/v1/node/ext/` (`posts`, `posts/search`, `channels/{id}/posts`). The node names the
 /// extension to core itself (`extension=`), over whatever the extension sent, and a list in `query` (the links the
 /// Spacesheep extension looks for, patchbay [54302]) or a key the path repeats reaches core as every value. Without
 /// the permission, each is refused before core is asked; any other method or path there is refused either way.
@@ -785,9 +786,9 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
     let asks = json!([
         read("/v1/node/ext/posts", json!({"link": links, "limit": 10, "extension": "sheep"})),
         read("/v1/node/ext/posts/search?q=diagram&extension=sheep", json!({})),
-        read("/v1/node/ext/threads/5/posts?link=a&link=b&link=c", json!({"order": "newest"})),
+        read("/v1/node/ext/channels/5/posts?link=a&link=b&link=c", json!({"order": "newest"})),
         ["core.call", {"method": "POST", "path": "/v1/node/ext/posts"}],
-        read("/v1/node/ext/threads/5/6/posts", json!({})),
+        read("/v1/node/ext/channels/5/6/posts", json!({})),
         read("/v1/node/ext/members", json!({})),
     ]);
     let asked = |core: &Mock| -> Vec<Value> {
@@ -829,7 +830,7 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
     }
     let asked = asked(&core);
     let paths: Vec<&str> = asked.iter().filter_map(|f| f["path"].as_str()).collect();
-    assert_eq!(paths, ["/v1/node/ext/posts", "/v1/node/ext/posts/search", "/v1/node/ext/threads/5/posts"]);
+    assert_eq!(paths, ["/v1/node/ext/posts", "/v1/node/ext/posts/search", "/v1/node/ext/channels/5/posts"]);
     // the extension is the node's to say, never the extension's
     assert!(asked.iter().all(|f| f["method"] == "GET" && f["query"]["extension"] == "demo"), "{asked:?}");
     assert_eq!(asked[0]["query"]["link"], links, "every link, in order");
@@ -840,14 +841,14 @@ async fn reading_posts_needs_its_permission_and_the_node_names_the_extension() {
 }
 
 /// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs
-/// (`agents.sessions`: the session each resumes, its latest run's thread and folder, EXT-23), and one whose permissions say `post` posts text in a thread as the machine (`board.post`), kept as its own post so
+/// (`agents.sessions`: the session each resumes, its latest run's channel and folder, EXT-23), and one whose permissions say `post` posts text in a channel or a thread as the machine (`board.post`), kept as its own post so
 /// it can read the post back. Without them, each is refused before core is asked.
 #[tokio::test]
 async fn agents_sessions_and_board_post_each_need_their_permission() {
     let dir = Scratch::new("talk");
     setup(&dir);
     // what an earlier run of the node kept: scene and editor woken here; gone, since despawned (no token file, not in
-    // wake.toml); scout (a spawned agent's token file) woken by a node from before clients and threads were kept;
+    // wake.toml); scout (a spawned agent's token file) woken by a node from before clients and channels were kept;
     // foreman, a resident session it started whose token is the project's own (neither a file nor wake.toml), not
     // woken since this node began (EXT-72: shipwright on mac-m4). Kept as not running, so this node doesn't start it.
     let (scene, editor, gone, scout, foreman) = (
@@ -863,10 +864,10 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let kept = json!({"runs": [], "session_ids": {"scene": scene, "editor": editor, "gone": gone, "scout": scout,
                                                    "foreman": foreman},
                       "residents": [resident],
-                      "latest": {"scene": {"client": "claude", "thread": 1229, "folder": "/tmp/scene"},
-                                 "editor": {"client": "codex", "thread": 0},
-                                 "gone": {"client": "claude", "thread": 7},
-                                 "foreman": {"client": "claude", "thread": 2141, "folder": "/tmp/foreman"}}});
+                      "latest": {"scene": {"client": "claude", "channel": 1229, "folder": "/tmp/scene"},
+                                 "editor": {"client": "codex", "channel": 0},
+                                 "gone": {"client": "claude", "channel": 7},
+                                 "foreman": {"client": "claude", "channel": 2141, "folder": "/tmp/foreman"}}});
     std::fs::write(dir.path("wakes.json"), kept.to_string()).unwrap();
     std::fs::create_dir_all(dir.path("xdg/pointman/agents")).unwrap();
     std::fs::write(dir.path("xdg/pointman/agents/scout.token"), "mba_scout\n").unwrap();
@@ -894,8 +895,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
             ],
         )
     };
-    let thr = |n: i64| json!({"id": format!("thr_{n}")});
-    let post = |thread: Value, text: &str| json!(["board.post", {"thread": thread, "text": text}]);
+    let ch = |n: i64| json!({"id": format!("ch_{n}")});
+    let post = |channel: Value, text: &str| json!(["board.post", {"channel": channel, "text": text}]);
     let stats = json!([{"name": "t", "chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[12.0]]}}}]);
     let posted_in_core = |core: &Mock| -> Vec<Value> {
         let history = core.history.lock().unwrap();
@@ -913,7 +914,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
-    let asks = json!([["agents.sessions", {}], post(thr(5), "@scene hi")]);
+    let asks = json!([["agents.sessions", {}], post(ch(5), "@scene hi")]);
     let answers = posts_job(&mut core, &ctl, &node, 530, json!({"post": false, "asks": asks, "calls": []})).await;
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
     assert_eq!(refused(0), "demo may not list this node's agents: its permissions have no agents = true", "{answers}");
@@ -934,34 +935,34 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let text = "@scene from a page you made: can you make the diagram bigger?";
     let asks = json!([
         ["agents.sessions", {}],
-        post(thr(5), text),
-        post(thr(5), " /spawn x claude"),
-        post(thr(404), "hello?"),
+        post(ch(5), text),
+        post(ch(5), " /spawn x claude"),
+        post(ch(404), "hello?"),
         post(Value::Null, "hello?"),
-        post(thr(5), "  "),
-        json!(["board.post", {"thread": thr(5), "text": "Nightly: all green", "blocks": stats}]),
-        json!(["board.post", {"thread": thr(5), "text": "Nightly", "blocks": {"name": "stat"}}]),
-        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"name": "EXT-83"}],
+        post(ch(5), "  "),
+        json!(["board.post", {"channel": ch(5), "text": "Nightly: all green", "blocks": stats}]),
+        json!(["board.post", {"channel": ch(5), "text": "Nightly", "blocks": {"name": "stat"}}]),
+        json!(["board.post", {"channel": ch(5), "text": "A comment on your page", "tasks": [{"name": "EXT-83"}],
                               "links": ["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]}]),
-        json!(["board.post", {"thread": thr(5), "text": "x", "links": ["http://example.com"]}]),
-        json!(["board.post", {"thread": thr(5), "text": "Another comment on it", "sideOf": {"id": "post_4400"}}]),
-        json!(["board.post", {"thread": thr(5), "text": "x", "sideOf": {"id": "4400"}}]),
+        json!(["board.post", {"channel": ch(5), "text": "x", "links": ["http://example.com"]}]),
+        json!(["board.post", {"channel": ch(5), "text": "Another comment on it", "inThread": {"id": "post_4400"}}]),
+        json!(["board.post", {"channel": ch(5), "text": "x", "inThread": {"id": "4400"}}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
         // each agent with both halves, its id from core's agent list (TYPES-20; the stand-in's AGENTS)
         {"agent": {"id": "mem_108", "name": "editor"}, "client": "codex", "sessionId": editor},
-        {"agent": {"id": "mem_110", "name": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"id": "thr_2141"}, "folder": "/tmp/foreman"},
-        {"agent": {"id": "mem_100", "name": "scene"}, "client": "claude", "sessionId": scene, "thread": {"id": "thr_1229"}, "folder": "/tmp/scene"},
+        {"agent": {"id": "mem_110", "name": "foreman"}, "client": "claude", "sessionId": foreman, "folder": "/tmp/foreman", "channel": {"id": "ch_2141"}},
+        {"agent": {"id": "mem_100", "name": "scene"}, "client": "claude", "sessionId": scene, "folder": "/tmp/scene", "channel": {"id": "ch_1229"}},
         {"agent": {"id": "mem_101", "name": "scout"}, "sessionId": scout},
     ]});
     assert_eq!(answers[0]["result"], agents, "{answers}");
     assert_eq!(answers[1]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
     assert_eq!(refused(2), "board.post posts text, never a slash command");
-    assert_eq!(refused(3), "core didn't take the post: no such thread");
-    assert_eq!(refused(4), "board.post needs the thread to post in (thr_<number>)");
+    assert_eq!(refused(3), "core didn't take the post: no such channel");
+    assert_eq!(refused(4), "board.post needs the channel to post in (ch_<number>)");
     assert_eq!(refused(5), "board.post needs the text to post");
     // with blocks under its text (James, thread 649 [16650]): passed to core, which checks them
     assert_eq!(answers[6]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
@@ -970,13 +971,13 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(answers[8]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
     assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
     assert_eq!(answers[10]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
-    assert_eq!(refused(11), "board.post's side_of is the post whose side thread it's in (post_<number>)");
+    assert_eq!(refused(11), "board.post's in_thread is its thread's first post (post_<number>)");
     // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
     assert_eq!(posted.len(), 5, "{posted:?}");
     assert!(posted.iter().all(|p| p["method"] == "POST" && p["path"] == "/v1/workspaces/ws_1/posts"), "{posted:?}");
     let words = |t: &str| json!([{"text": {"markdown": t}}]);
-    assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"id": "demo"}}));
+    assert_eq!(posted[0]["body"], json!({"channel": ch(5), "blocks": words(text), "asExtension": {"id": "demo"}}));
     let mut with_stats = words("Nightly: all green");
     with_stats.as_array_mut().unwrap().extend(stats.as_array().unwrap().iter().cloned());
     assert_eq!(posted[2]["body"]["blocks"], with_stats);
@@ -984,8 +985,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(posted[3]["body"]["links"], json!(["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]));
     assert_eq!(
         posted[4]["body"],
-        json!({"thread": thr(5), "blocks": words("Another comment on it"),
-        "asExtension": {"id": "demo"}, "sideOf": {"id": "post_4400"}})
+        json!({"inThread": {"id": "post_4400"}, "blocks": words("Another comment on it"), "asExtension": {"id": "demo"}}),
+        "a reply goes in its thread, which names its channel"
     );
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");

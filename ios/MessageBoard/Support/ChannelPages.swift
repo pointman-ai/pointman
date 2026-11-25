@@ -1,33 +1,33 @@
 import SwiftUI
 
-// A thread opens on its newest 50 posts, and earlier ones load as you scroll up (MB-200; cairn's plan,
-// thread 1018 [2968]). Core serves a thread's posts newest first (…/posts?order=newest), with a cursor
-// that pages back, so a long thread shows after one round trip instead of after every page. A screen
+// A channel opens on its newest 50 posts, and earlier ones load as you scroll up (MB-200; cairn's plan,
+// channel 1018 [2968]). Core serves a channel's posts newest first (…/posts?order=newest), with a cursor
+// that pages back, so a long channel shows after one round trip instead of after every page. A screen
 // keeps what it has loaded: each reload asks only for the newest page and puts it after the earlier
 // posts already there. Shared with the Mac.
 
-enum ThreadPages {
-    /// Posts a thread opens on.
+enum ChannelPages {
+    /// Posts a channel opens on.
     static let first = 50
     /// Posts each scroll up brings in.
     static let more = 50
     /// Posts a page when paging back to reach a post (one you were sent to, the first unread, the whole
-    /// of a task card's thread): fewer round trips.
+    /// of a task card's channel): fewer round trips.
     static let reach = 200
 
-    /// Posts and the cursor for the ones before them (nil: they start at the thread's first post).
+    /// Posts and the cursor for the ones before them (nil: they start at the channel's first post).
     struct Page: Equatable {
         var posts: [Message]
         var earlier: String?
     }
 
     /// What's loaded, with a fresh newest page: the earlier posts kept, then the page as core has it
-    /// now (edits, reactions, deletions). A page that is the whole thread replaces everything; one
+    /// now (edits, reactions, deletions). A page that is the whole channel replaces everything; one
     /// that doesn't meet what's loaded (more new posts than a page since) starts again from it.
     ///
     /// `knownBefore`, the newest post loaded when the reload was asked for: posts after it and after the
     /// page came while core was answering (sent from here, arrived on events), so they stay. A reload
-    /// that ended after your post went out dropped it until the next one (thread 1018 [3280]).
+    /// that ended after your post went out dropped it until the next one (channel 1018 [3280]).
     static func merged(_ loaded: Page, newest page: Page, knownBefore: Int? = nil) -> Page {
         let since = max(page.posts.last?.id ?? 0, knownBefore ?? .max)
         let arrived = loaded.posts.filter { $0.id > since }
@@ -52,16 +52,13 @@ enum ThreadPages {
         return out.sorted { $0.id < $1.id }
     }
 
-    /// Posts as events left them, in place: edited or reacted to (each as it is now, a first post
-    /// keeping its title) and deleted. Nil when none of them is loaded.
+    /// Posts as events left them, in place: edited or reacted to (each as it is now) and deleted. Nil when none of them is loaded.
     static func changed(_ posts: [Message], edited: [Message], removed: Set<Int>) -> [Message]? {
         var out = posts
         var any = false
         for e in edited {
             guard let i = out.firstIndex(where: { $0.id == e.id }) else { continue }
-            var m = e
-            if m.title == nil { m.title = out[i].title }
-            if m != out[i] { out[i] = m; any = true }
+            if e != out[i] { out[i] = e; any = true }
         }
         let before = out.count
         out.removeAll { removed.contains($0.id) }
@@ -69,7 +66,7 @@ enum ThreadPages {
     }
 
     /// Whether to page back before showing: a post that must show isn't loaded yet (the one you were
-    /// sent to, or the first you haven't read), or the screen shows the whole thread (a task card's).
+    /// sent to, or the first you haven't read), or the screen shows the whole channel (a task card's).
     static func needsEarlier(_ loaded: Page, focus: Int?, unread: Int, me: Int?, whole: Bool = false) -> Bool {
         guard loaded.earlier != nil else { return false }
         if whole { return true }
@@ -78,12 +75,12 @@ enum ThreadPages {
     }
 }
 
-/// Where a thread's scroll view is, kept outside SwiftUI's state so scrolling doesn't redraw the thread
+/// Where a channel's scroll view is, kept outside SwiftUI's state so scrolling doesn't redraw the channel
 /// (as GanttScroll), and where it was as earlier posts went in above. The scroll view keeps its offset
 /// from the top while its content grows, so the posts on screen would jump: it's moved down by what
 /// went in, and they stay put. It can't be moved while you drag it or it glides, so posts wait for it
 /// to stop (as they wait for nothing else: a page comes in a moment before you'd reach it).
-final class ThreadScroll {
+final class ChannelScroll {
     struct Seen: Equatable {
         /// the content's y at the top of the view, below its bars (where ScrollPosition scrolls to)
         var top: CGFloat = 0
@@ -108,8 +105,8 @@ final class ThreadScroll {
     }
 
     /// Waits a moment at a time until `done` (the scroll view stopped, or earlier posts moved it), while the
-    /// thread is `shown`: off screen its scroll view says nothing more, and a wait left going there (you went
-    /// back as earlier posts came) went round 20 times a second for as long as the app ran (iobugs, thread
+    /// channel is `shown`: off screen its scroll view says nothing more, and a wait left going there (you went
+    /// back as earlier posts came) went round 20 times a second for as long as the app ran (iobugs, channel
     /// 7376). False if it went off screen first.
     @MainActor static func wait(until done: () -> Bool, while shown: () -> Bool) async -> Bool {
         while !done() {
@@ -122,17 +119,17 @@ final class ThreadScroll {
 
 extension API {
     /// `loaded` with earlier pages put before it, as long as `ThreadPages.needsEarlier` says so.
-    func reachBack(in thread: ForumThread, _ loaded: ThreadPages.Page, focus: Int?, unread: Int, me: Int?,
-                   whole: Bool = false) async throws -> ThreadPages.Page {
+    func reachBack(in channel: Channel, _ loaded: ChannelPages.Page, focus: Int?, unread: Int, me: Int?,
+                   whole: Bool = false) async throws -> ChannelPages.Page {
         var page = loaded
-        while ThreadPages.needsEarlier(page, focus: focus, unread: unread, me: me, whole: whole), let cursor = page.earlier {
-            page = ThreadPages.prepended(try await earlierPosts(in: thread, before: cursor, limit: ThreadPages.reach), to: page.posts)
+        while ChannelPages.needsEarlier(page, focus: focus, unread: unread, me: me, whole: whole), let cursor = page.earlier {
+            page = ChannelPages.prepended(try await earlierPosts(in: channel, before: cursor, limit: ChannelPages.reach), to: page.posts)
         }
         return page
     }
 }
 
-/// Above a thread's earliest loaded post while there are earlier ones: a spinner while they come, else
+/// Above a channel's earliest loaded post while there are earlier ones: a spinner while they come, else
 /// a button that asks for them (after a failed fetch, or where scrolling didn't).
 struct EarlierPostsRow: View {
     let loading: Bool
@@ -155,10 +152,10 @@ struct EarlierPostsRow: View {
     }
 }
 
-/// A thread's agents at work, kept current from run events (AppModel.liveRuns): a run that changed and
+/// A channel's agents at work, kept current from run events (AppModel.liveRuns): a run that changed and
 /// is still going (running or stopping, as core counts them) is put in or brought up to date, and one
 /// that ended goes. Only what changed since the last event is applied, so an event from before the
-/// thread loaded doesn't bring back a run its load already saw end.
+/// channel loaded doesn't bring back a run its load already saw end.
 enum LiveRuns {
     static func changed(_ old: [AgentRun]?, _ new: [AgentRun]?) -> [AgentRun] {
         (new ?? []).filter { run in !(old ?? []).contains(run) }

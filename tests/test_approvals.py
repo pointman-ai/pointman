@@ -266,17 +266,17 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
     c, mac, james = core["c"], core["mac"], core["james"]
     from messageboard.server import decisions
     dm = ok(c.post(f"{V1}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]
-    private = ok(c.post(f"{V1}/threads", headers=james, json={
-        "channel": {"id": dm["id"]}, "title": "Just us", "blocks": [{"text": {"markdown": "between us"}}]}), 201)["thread"]
-    thr = private["id"]
+    ok(c.post(f"{V1}/posts", headers=james, json={
+        "channel": {"id": dm["id"]}, "blocks": [{"text": {"markdown": "between us"}}]}), 201)
+    ch = dm["id"]
     asked = ok(c.post(f"{V1}/posts", headers=core["scene"], json={
-        "thread": {"id": core["thread"]}, "blocks": [{"text": {"markdown": "@james which model?"}}]}), 201)["post"]
+        "channel": {"id": core["channel"]}, "blocks": [{"text": {"markdown": "@james which model?"}}]}), 201)["post"]
     asked_id = asked["id"]
     cx = db.connect(core["data"] / "board.db")
     decisions.attach(cx, int(asked_id[5:]), ["SDXL", "FLUX"], 2)
     # the node's own token reads neither (test_node_reads)
     assert ok(c.get(f"{V1}/needsYou", headers=mac)).get("items", []) == []
-    assert c.get(f"{V1}/posts", params={"thread": thr}, headers=mac).status_code == 404
+    assert c.get(f"{V1}/posts", params={"channel": ch}, headers=mac).status_code == 404
 
     k, fp = james_device(core)
     r = c.post("/v1/node/approvals", headers=mac, json=READ)
@@ -296,29 +296,29 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
 
     def as_written():
         return {"seen": cx.execute("SELECT last_seen FROM members WHERE handle = 'james'").fetchone()[0],
-                "reads": cx.execute("SELECT count(*) FROM thread_reads").fetchone()[0],
-                "here": cx.execute("SELECT count(*) FROM thread_presence").fetchone()[0],
+                "reads": cx.execute("SELECT coalesce(sum(last_read), 0) FROM channel_members").fetchone()[0],
+                "here": cx.execute("SELECT count(*) FROM channel_presence").fetchone()[0],
                 "audit": cx.execute("SELECT count(*) FROM audit").fetchone()[0],
                 "card": cx.execute("SELECT calls FROM approvals WHERE id = ?", (int(a["id"][4:]),)).fetchone()[0]}
     before = as_written()
     got = call(c, mac, a, "GET", f"{V1}/needsYou").json()
     assert got["status"] == 200 and [x["post"]["id"] for x in got["body"]["items"]] == [asked_id], got
-    got = call(c, mac, a, "GET", f"{V1}/posts?thread={thr}").json()
+    got = call(c, mac, a, "GET", f"{V1}/posts?channel={ch}").json()
     assert got["status"] == 200 and [text_of(p) for p in got["body"]["posts"]] == ["between us"], got
     cursor = call(c, mac, a, "GET", f"{V1}/events").json()["body"]["next"]["id"]
     assert call(c, mac, a, "GET", f"{V1}/events?after={cursor}").json()["status"] == 200
     assert as_written() == before
     assert ok(c.get(f"{V1}/approvals/{a['id']}", headers=james))["approval"].get("calls", []) == []
     # it only reads, its routes
-    r = call(c, mac, a, "POST", f"{V1}/posts", {"thread": {"id": thr}, "blocks": [{"text": {"markdown": "hi"}}]})
+    r = call(c, mac, a, "POST", f"{V1}/posts", {"channel": {"id": ch}, "blocks": [{"text": {"markdown": "hi"}}]})
     assert r.status_code == 403 and r.json()["error"]["code"] == "not_on_card"
     assert call(c, mac, a, "GET", f"{V1}/channels").json()["error"]["code"] == "not_on_card"
     # and its token of his only reads, wherever it's sent
     token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
     assert c.get(f"{V1}/needsYou", headers=token).status_code == 200
     for method, path, body in (
-            ("POST", f"{V1}/posts", {"thread": {"id": thr}, "blocks": [{"text": {"markdown": "hi"}}]}),
-            ("PATCH", f"{V1}/threads/{thr}/readState", {}), ("PATCH", "/v1/me/config", {"values": {}}),
+            ("POST", f"{V1}/posts", {"channel": {"id": ch}, "blocks": [{"text": {"markdown": "hi"}}]}),
+            ("PATCH", f"{V1}/channels/{ch}/readState", {}), ("PATCH", "/v1/me/config", {"values": {}}),
             ("POST", f"{V1}/needsYou:clear", {"post": {"id": asked_id}})):
         r = c.request(method, path, headers=token, json=body)
         assert (r.status_code, r.json()["error"]["message"]) == (403, "a read-only approval only reads"), (method, path)
@@ -326,7 +326,7 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
     general = channel_id(c, james, "general")
     r = c.post(f"/api/channels/{general}/messages", json={"body": "as James"}, headers=token)
     assert r.status_code == 403 and "only reads" in r.text
-    text, err = mcp_call(c, token, "create_post", thread=thr, blocks=["as James"])
+    text, err = mcp_call(c, token, "create_post", channel=ch, blocks=["as James"])
     assert err and "only reads" in text, text
     text, err = mcp_call(c, token, "take_inbox")
     assert err and "only reads" in text, text

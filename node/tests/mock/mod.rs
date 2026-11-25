@@ -1001,21 +1001,32 @@ fn answer(
         }
         return Some((Duration::ZERO, 200, out));
     }
-    // a post in a channel, as the machine posts through core's node route: in the thread it names
-    if method == "POST" && path.starts_with("/api/channels/") && path.ends_with("/messages") {
-        return Some((Duration::ZERO, 200, json!({"id": 4401, "thread_id": body["thread_id"], "body": body["body"]})));
+    // a post in a channel, as the machine posts through core's node route: a reply in the thread it names, if any
+    if let Some(channel) = path
+        .strip_prefix("/api/channels/")
+        .and_then(|r| r.strip_suffix("/messages"))
+        .and_then(|n| n.parse::<i64>().ok())
+        .filter(|_| method == "POST")
+    {
+        let out = json!({"id": 4401, "channel_id": channel, "in_thread": body["in_thread"], "body": body["body"]});
+        return Some((Duration::ZERO, 200, out));
     }
     // whose token it is (MeService.GetMe): the node's workspace, where its extensions' posts go (EXT-83)
     if method == "GET" && path == "/v1/me" {
         return Some((Duration::ZERO, 200, json!({"me": {"workspaces": [{"id": "ws_1"}]}})));
     }
-    // an extension's post from its own robot (CreatePost with as_extension, EXT-83): in the thread it names, but
-    // thr_404, which there isn't
+    // an extension's post from its own robot (CreatePost with as_extension, EXT-83): in the channel it names, or the
+    // thread, but ch_404, which there isn't
     if method == "POST" && path == "/v1/workspaces/ws_1/posts" {
-        if body["thread"]["id"] == "thr_404" {
-            return Some((Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such thread"}})));
+        if body["channel"]["id"] == "ch_404" {
+            return Some((Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such channel"}})));
         }
-        return Some((Duration::ZERO, 201, json!({"post": {"id": "post_4401", "thread": body["thread"]}})));
+        let channel = if body["channel"].is_object() { body["channel"].clone() } else { json!({"id": "ch_5"}) };
+        let mut post = json!({"id": "post_4401", "channel": channel});
+        if body["inThread"].is_object() {
+            post["inThread"] = body["inThread"].clone();
+        }
+        return Some((Duration::ZERO, 201, json!({"post": post})));
     }
     // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id but 404, which there isn't
     if let Some(id) =
@@ -1028,7 +1039,7 @@ fn answer(
         return Some((
             Duration::ZERO,
             200,
-            json!({"id": id, "channel_id": 3, "thread_id": 5, "body": "a marker", "deleted": false,
+            json!({"id": id, "channel_id": 5, "in_thread": null, "body": "a marker", "deleted": false,
                    "author": {"handle": "editor", "name": "Editor"}, "mentions": ["james"], "reactions": reactions}),
         ));
     }

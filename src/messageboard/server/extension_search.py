@@ -64,11 +64,20 @@ def score(need: list[str], c: Candidate) -> int:
     return got
 
 
+def fits(need: list[str], c: Candidate) -> bool:
+    """A public registry server must match more than half of the need's words (EXT-177): its search is by one word, so
+    "design a page" found every server with a page in its name, and a verified one is added with no tap."""
+    if c.source != "registry":
+        return True
+    stems = {stem(w) for ws in c.words.values() for w in ws}
+    return 2 * sum(stem(w) in stems for w in set(need)) > len(set(need))
+
+
 def rank(need: str, candidates: list[Candidate], limit: int = LIMIT) -> list[Candidate]:
     """The best `limit` that fit, best first; what you have already first among equals, then by name. One that fits
     less than half as well as the best (a word in a tool's description) is left out."""
     asked = words(need)
-    scored = [(score(asked, c), c) for c in candidates]
+    scored = [(score(asked, c), c) for c in candidates if fits(asked, c)]
     best = max((s for s, _ in scored), default=0)
     scored = [(s, c) for s, c in scored if s > 0 and 2 * s >= best]
     # the public registry's after what the agent has and the workspace's own (grokbot's order, thread 649 [73201])
@@ -115,7 +124,7 @@ def registry(need: str, known_urls: set[str]) -> list[Candidate]:
                 continue
             seen.add(name)
             trust = mcp_registry.trust(s)
-            nxt = (f"ask_mcp_server(server=\"{name}\", why=…, thread=…): "
+            nxt = (f"ask_mcp_server(server=\"{name}\", why=…, channel=…): "
                    + ("added at once: it's verified" if trust == "verified" else "a card for an owner"))
             if url is None:
                 nxt = "runs as a package on a machine: an owner adds it (`pm add`)"
@@ -160,11 +169,11 @@ def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int,
                    f"you have it: create_job(kind=\"{m.commands[0].kind}\", …)" if m.commands else
                    "you have it: its guidance is in your runs")
         elif m.guidance_only:
-            nxt = f"a behaviour: an owner gives it you (`/agent {handle} add {ext_id}`); ask in the thread"
+            nxt = f"a behaviour: an owner gives it you (`/agent {handle} add {ext_id}`); ask in the channel"
         else:
             nxt = f"install_extension(extension=\"{ext_id}\"" + (f", nodes=[\"{machine}\"])" if machine else ")")
             if m.credentials:     # a person signs in: one card asks them first (mcp_access._extension)
-                nxt = f"ask_mcp_server(server=\"{ext_id}\", why=…, thread=…): once added, {nxt}"
+                nxt = f"ask_mcp_server(server=\"{ext_id}\", why=…, channel=…): once added, {nxt}"
         out.append(Candidate(m.extension.name, m.extension.summary, "connected" if have else "catalogue",
                              manifest_auth(m), "verified", ext_id, nxt,
                              {"name": words(f"{m.extension.name} {ext_id}"), "summary": words(m.extension.summary),
@@ -174,7 +183,7 @@ def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int,
         # through the gateway (EXT-174) at once, granted mid-turn too: no restart to wait for
         nxt = (f"you have it: list_tools(server=\"{s['name']}\") and call_tool(server=\"{s['name']}\", tool=…, "
                "arguments=…), in pointman-tools" if have else
-               f"ask_mcp_server(server=\"{s['name']}\", why=…, thread=…)")
+               f"ask_mcp_server(server=\"{s['name']}\", why=…, channel=…)")
         out.append(Candidate(s["name"], f"The workspace's {s['name']} MCP server", "connected" if have else
                              "workspace_mcp", server_auth(s), "verified", s["name"], nxt,
                              {"name": words(s["name"].replace("-", " ").replace("_", " ")),
@@ -185,7 +194,7 @@ def candidates(conn, registry, *, agent_id: int, handle: str, workspace_id: int,
             continue
         bare = k[len(CONNECTOR):]
         have = k in mine
-        nxt = f"you have it: its tools are {k}'s" if have else f"ask_mcp_server(server=\"{k}\", why=…, thread=…)"
+        nxt = f"you have it: its tools are {k}'s" if have else f"ask_mcp_server(server=\"{k}\", why=…, channel=…)"
         out.append(Candidate(k, f"The person's {bare} on claude.ai", "connected" if have else "claude_connector",
                              "oauth", "verified", k, nxt,
                              {"name": words(bare), "summary": words(HINTS.get(bare.lower(), ""))}))

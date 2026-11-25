@@ -1315,7 +1315,7 @@ pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
     if got.guidance_only() {
         "every agent on this node gets it from its next wake"
     } else if got.agent.is_some() {
-        "agents spawned from it here get its persona: /spawn <name> --profile <profile> in a thread"
+        "agents spawned from it here get its persona: /spawn <name> --profile <profile> in a channel"
     } else if upgrade {
         "the node starts it within 10 s, and stops the old version once it's running"
     } else {
@@ -1328,7 +1328,7 @@ fn needs_you(got: &Manifest) {
     for c in got.credentials.iter().filter(|c| c.needed > 0) {
         let help = if c.help.is_empty() { String::new() } else { format!(" {}", c.help) };
         println!(
-            "It needs a {}: in the apps, /{} add in any thread (or the alert on Machines).{help}",
+            "It needs a {}: in the apps, /{} add in any channel (or the alert on Machines).{help}",
             c.title,
             got.id()
         );
@@ -3010,7 +3010,7 @@ mod tests {
         let (got, dest) = add_local(&h, &dir.join("src/loupe")).unwrap();
         assert_eq!(
             when_it_runs(&got, false),
-            "agents spawned from it here get its persona: /spawn <name> --profile <profile> in a thread"
+            "agents spawned from it here get its persona: /spawn <name> --profile <profile> in a channel"
         );
         let p = crate::profiles::load(&h.extensions_dir, &h.state_dir.join("extensions"), "loupe").unwrap();
         assert_eq!((p.version.as_str(), p.skills), ("0.3.0", Some(dest.join("skills"))));

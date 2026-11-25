@@ -72,7 +72,7 @@ def test_each_project_made_or_gone_tells_the_apps(env):  # noqa: F811
     [made], after = changes(after)
     assert [(p["key"], p["work"]["title"], p["source"]) for p in made["projectUpdated"]["projects"]] == [
         ("ALA", "Alai Studios", LINEAR)] and "archivedAt" not in made["projectUpdated"]["projects"][0] \
-        and "thread" not in made
+        and "channel" not in made
     c.delete(f"{BASE}/projects/ALA", headers=james)
     [gone], _ = changes(after)
     assert gone["projectUpdated"].get("projects", []) == []

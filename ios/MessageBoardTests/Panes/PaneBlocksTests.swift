@@ -223,11 +223,9 @@ final class PaneBlocksTests: XCTestCase {
     }
 }
 
-/// Posts with components (blocks version 2 on any post; James, thread 649 [16405]), as a stand-in core sends them.
+/// Posts with components (blocks version 2 on any post; James, channel 649 [16405]), as a stand-in core sends them.
 enum PostFixture {
     static let at = "2026-10-21T02:40:00Z"
-
-    static let thread = #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-21T02:00:00Z", "replies": 2, "last_post_at": "\#(at)"}"#
 
     /// a chart/v1 spec as core keeps a checked one: p50 post latency by hour
     static let latency = #"{"spec_version": "1.0", "type": "line", "title": "Post latency, p50", "description": null, "data": {"columns": ["hour", "ms"], "rows": [["20:00", 212], ["21:00", 198], ["22:00", 240], ["23:00", 186], ["00:00", 171], ["01:00", 164], ["02:00", 158]]}, "encoding": {"x": {"field": "hour", "type": "ordinal", "label": null, "format": null, "timezone": null, "time_unit": null}, "y": {"field": "ms", "type": "quantitative", "label": "ms", "format": null, "timezone": null, "time_unit": null}, "series": null, "size": null, "label": null, "x2": null, "z": null}, "tooltip": null, "palette": "categorical", "options": {"stacked": false, "normalized": false, "grouped": false, "legend": false, "sorted_by": null, "sort_direction": "asc"}, "focus": null, "valence": null, "annotations": []}"#
@@ -319,22 +317,22 @@ enum PostFixture {
     ]
     """
 
-    /// A typed post in thread 649 by `handle`: its words first, then `blocks` (a JSON list of typed Blocks).
+    /// A typed post in channel 649 by `handle`: its words first, then `blocks` (a JSON list of typed Blocks).
     static func typedPost(_ id: Int, by handle: String, _ text: String, minute: Int, blocks: String? = nil) throws -> [String: Any] {
         let more = try blocks.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] ?? [] } ?? []
-        return Typed.post(id, thread: 649, author: handle.count, text: text, blocks: more,
+        return Typed.post(id, channel: 649, author: handle.count, text: text, blocks: more,
                           at: "2026-10-21T02:\(String(format: "%02d", minute)):00Z")
     }
 
-    /// What a typed answer about thread 649 links: its author, and the thread in #3.
+    /// What a typed answer about channel 649 links: its author, and the channel.
     static func typedLinked(_ handle: String, _ name: String) -> [String: Any] {
         Typed.linked(members: [Typed.member(handle.count, handle, name: name), Typed.member(5, "loupe"), Typed.member(2, "ci")],
-                     threads: [Typed.threadSummary(649)])
+                     channels: [Typed.channelSummary(649)])
     }
 
 }
 
-/// A post's components (James, thread 649 [16405]): every display block read from a stand-in core and drawn under the
+/// A post's components (James, channel 649 [16405]): every display block read from a stand-in core and drawn under the
 /// post's text, which stays its summary; taps only follow links; other versions are left alone; kept in the cache.
 final class PostComponentsTests: XCTestCase {
     /// A typed post as typed /v1 sends it, with what it links.
@@ -422,15 +420,15 @@ final class PostComponentsTests: XCTestCase {
     /// A post arriving in an event is drawn whole, its components with it.
     func testALivePostCarriesThem() throws {
         let post = try PostFixture.typedPost(908, by: "shipwright", PostFixture.reportText, minute: 47, blocks: PostFixture.typedReport)
-        let event = try Typed.boardEvent(Typed.event("7", "post.created", ["post": post], channel: 3, thread: 649),
+        let event = try Typed.boardEvent(Typed.event("7", "post.created", ["post": post], channel: 649),
                                          linked: PostFixture.typedLinked("shipwright", "Shipwright"))
         let live = try XCTUnwrap(LivePosts.message(event))
         XCTAssertEqual(live.message.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])
         XCTAssertEqual(live.message.body, PostFixture.reportText)
     }
 
-    /// Kept with the post in the thread cache, and read back the same.
-    func testKeptInTheThreadCache() throws {
+    /// Kept with the post in the channel cache, and read back the same.
+    func testKeptInTheChannelCache() throws {
         let m = try typed(try PostFixture.typedPost(909, by: "shipwright", PostFixture.reportText, minute: 48, blocks: PostFixture.typedReport),
                           by: "shipwright", "Shipwright")
         XCTAssertEqual(m.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])

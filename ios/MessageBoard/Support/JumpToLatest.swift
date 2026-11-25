@@ -2,26 +2,26 @@ import SwiftUI
 
 // MARK: - a jump to a post
 
-/// A jump to a post (James, thread 649 [14218]): a link (`pointman://thread/<id>?post=<id>`, a post's pill, a quote),
+/// A jump to a post (James, channel 649 [14218]): a link (`pointman://channel/<id>?post=<id>`, a post's pill, a quote),
 /// Needs you, the inbox or a notification, each the same way: where the post is (AppModel.place), then each app's
-/// navigator shows it (the Mac's Navigator.go, AppModel.show on the iPad and iPhone), and the thread view showing it
-/// goes there and marks it. Each ask has its own number, so the thread on screen goes to its post on every ask: the
+/// navigator shows it (the Mac's Navigator.go, AppModel.show on the iPad and iPhone), and the channel view showing it
+/// goes there and marks it. Each ask has its own number, so the channel on screen goes to its post on every ask: the
 /// same link clicked again after you'd scrolled away did nothing, its post unchanged. Shared with the Mac.
 struct PostJump: Equatable {
-    let thread: Int
+    let channel: Int
     let post: Int
-    /// the root of the side thread the post is in: its thread opens at the root, the side thread beside it at the post
+    /// the root of the thread the post is in: its channel opens at the root, the thread beside it at the post
     var root: Int? = nil
     /// the ask's number (PostJumps), and when it was made
     var n = 0
     var at = Date.distantPast
 
-    /// where it lands in the thread's main stream: the post, or the root of its side thread
-    var inThread: Int { root ?? post }
+    /// where it lands in the channel's main stream: the post, or the root of its thread
+    var inChannel: Int { root ?? post }
 }
 
-/// The asks to jump, one after another. A thread view (or side thread) on the latest's thread goes to its post when it
-/// comes; one opened by it opens at the post already, and a side thread opened by it lands as it appears (`fresh`).
+/// The asks to jump, one after another. A channel view (or thread) on the latest's channel goes to its post when it
+/// comes; one opened by it opens at the post already, and a thread opened by it lands as it appears (`fresh`).
 /// Observed.
 @MainActor @Observable final class PostJumps {
     static let shared = PostJumps()
@@ -37,63 +37,63 @@ struct PostJump: Equatable {
         return asked
     }
 
-    /// The latest ask, if it's for this side thread and was made a moment ago: a side thread opened for it lands on its
+    /// The latest ask, if it's for this thread and was made a moment ago: a thread opened for it lands on its
     /// post as it appears, and one opened later by hand doesn't.
-    func fresh(thread: Int, root: Int) -> PostJump? {
-        guard let j = latest, j.thread == thread, j.root == root, Date().timeIntervalSince(j.at) < 5 else { return nil }
+    func fresh(channel: Int, root: Int) -> PostJump? {
+        guard let j = latest, j.channel == channel, j.root == root, Date().timeIntervalSince(j.at) < 5 else { return nil }
         return j
     }
 }
 
-/// Where a jump lands in a thread view: the post it asked for and the ask, so the view goes there again on a new ask for
+/// Where a jump lands in a channel view: the post it asked for and the ask, so the view goes there again on a new ask for
 /// the same post (its `.task(id:)`), once that post is loaded.
 struct JumpLanding: Equatable {
     var post: Int?
     var ask = 0
 }
 
-// MARK: - where opening a thread lands
+// MARK: - where opening a channel lands
 
-/// An ask to open a thread, or one of its side threads (`root`), that you made: its row in a list, a search hit, ⌘K, Reply
-/// on a post (James, thread 649 [17099]: "when clicking on a thread I sometimes find it hard to know where to look,
+/// An ask to open a channel, or one of its threads (`root`), that you made: its row in a list, a search hit, ⌘K, Reply
+/// on a post (James, channel 649 [17099]: "when clicking on a channel I sometimes find it hard to know where to look,
 /// especially with multiple tabs open"). The view showing it marks the post it opens at as a jump marks its post, though
 /// it was open already. A tab or panel coming back, or a panel focused, asks none: it marks only what's new (OpenMark).
-struct ThreadOpen: Equatable {
-    let thread: Int
+struct ChannelOpen: Equatable {
+    let channel: Int
     var root: Int? = nil
     /// the ask's number, and when it was made
     var n = 0
     var at = Date.distantPast
 }
 
-/// The asks to open a thread, one after another. Each marks one post once: a view made again for the same open (its
+/// The asks to open a channel, one after another. Each marks one post once: a view made again for the same open (its
 /// panels' tree rebuilt) doesn't flash again. Observed.
-@MainActor @Observable final class ThreadOpens {
-    static let shared = ThreadOpens()
-    private(set) var latest: ThreadOpen?
+@MainActor @Observable final class ChannelOpens {
+    static let shared = ChannelOpens()
+    private(set) var latest: ChannelOpen?
     private var count = 0
     /// the newest ask whose post is marked
     private var done = 0
 
-    @discardableResult func ask(thread: Int, root: Int? = nil) -> ThreadOpen {
+    @discardableResult func ask(channel: Int, root: Int? = nil) -> ChannelOpen {
         count += 1
-        let asked = ThreadOpen(thread: thread, root: root, n: count, at: Date())
+        let asked = ChannelOpen(channel: channel, root: root, n: count, at: Date())
         latest = asked
         return asked
     }
 
-    /// The latest ask, if it's for this thread (or side thread), made a moment ago and not marked yet: a view it opened
+    /// The latest ask, if it's for this channel (or thread), made a moment ago and not marked yet: a view it opened
     /// takes it as it appears.
-    func fresh(thread: Int, root: Int? = nil) -> ThreadOpen? {
-        guard let o = latest, o.thread == thread, o.root == root, o.n > done, Date().timeIntervalSince(o.at) < 5 else { return nil }
+    func fresh(channel: Int, root: Int? = nil) -> ChannelOpen? {
+        guard let o = latest, o.channel == channel, o.root == root, o.n > done, Date().timeIntervalSince(o.at) < 5 else { return nil }
         return o
     }
 
     /// Its post is marked: nothing more for that ask.
-    func landed(_ open: ThreadOpen) { done = max(done, open.n) }
+    func landed(_ open: ChannelOpen) { done = max(done, open.n) }
 }
 
-/// The post opening a thread lands on and marks (James, thread 649 [17099]: "highlight the most recent message similar to
+/// The post opening a channel lands on and marks (James, channel 649 [17099]: "highlight the most recent message similar to
 /// how we highlight the message of a needs you"): the first post newer than you'd seen, else, when you opened it
 /// (`opened`), the newest. A tab or panel coming back marks only a new one. `seen`: the newest post the view had shown (it
 /// was open already), else nil, and the first unread (ReadPlace) says what's new. Posts of yours aren't new.
@@ -112,7 +112,7 @@ enum OpenMark {
 }
 
 extension View {
-    /// The post a jump landed on (James, thread 649 [14218]): the highlighted look (the row's own `highlighted`) and a
+    /// The post a jump landed on (James, channel 649 [14218]): the highlighted look (the row's own `highlighted`) and a
     /// 3 pt bar of the highlight on its leading edge, so which post it was is clear, and a flash of it as it lands
     /// (`pulse`; none under Reduce Motion, which the view leaves it off for).
     func landedMark(_ on: Bool, pulse: Bool) -> some View {
@@ -148,8 +148,8 @@ enum Landed {
 }
 
 extension View {
-    /// A thread that wasn't fetched ahead is laid out empty, and its posts then arrived below the
-    /// window, leaving it blank until you scrolled (thread 1018): once they're in, start at the
+    /// A channel that wasn't fetched ahead is laid out empty, and its posts then arrived below the
+    /// window, leaving it blank until you scrolled (channel 1018): once they're in, start at the
     /// newest post, unless it opens at a post you were sent to or at the first unread.
     func keepsNewestInViewOnOpen(posts: [Message], focus: Int?, firstUnread: Int?, proxy: ScrollViewProxy,
                                  bottomID: String = "bottom") -> some View {
@@ -161,16 +161,16 @@ extension View {
 }
 
 extension View {
-    /// Keeps a thread's newest post in view while `following` (James, thread 1018 [8977], [9028]): a lazy stack
+    /// Keeps a channel's newest post in view while `following` (James, channel 1018 [8977], [9028]): a lazy stack
     /// places the posts it hasn't drawn by estimate, and as it draws them the content grows and shrinks by
     /// thousands of points. SwiftUI's bottom anchor moved the view at each of those changes and lost its place:
-    /// above the posts (blank), at the thread's top or far back in it, and a send put it right. So the anchor places at
+    /// above the posts (blank), at the channel's top or far back in it, and a send put it right. So the anchor places at
     /// most the first frame (the Mac's ThreadView, .initialOffset), and after each change of size this goes to the end
     /// itself, until you scroll.
     /// Stopping at the end (scrolling there, Jump to Latest, a send) follows again. A new post from someone else never
-    /// moves the view (MB-854, James, thread 649 [34401]: "my current scroll position should never change"): it stops
-    /// following, the post lands below, and Jump to Latest counts it, unless the thread is still `opening` (posts newer
-    /// than the cache, in core's first answer). Your own post (`mine`) follows to it. Start it false for a thread that
+    /// moves the view (MB-854, James, channel 649 [34401]: "my current scroll position should never change"): it stops
+    /// following, the post lands below, and Jump to Latest counts it, unless the channel is still `opening` (posts newer
+    /// than the cache, in core's first answer). Your own post (`mine`) follows to it. Start it false for a channel that
     /// opens elsewhere (a post you were sent to, the first unread).
     func followsNewest(_ following: Binding<Bool>, newest: Int?, mine: Bool = false, opening: Bool = false,
                        proxy: ScrollViewProxy, bottomID: String = "bottom") -> some View {
@@ -184,7 +184,7 @@ private struct FollowsNewest: ViewModifier {
     let newest: Int?
     /// the newest post is yours: one you just sent
     let mine: Bool
-    /// the thread is still placing itself: posts from core's first answer
+    /// the channel is still placing itself: posts from core's first answer
     let opening: Bool
     let proxy: ScrollViewProxy
     let bottomID: String
@@ -252,7 +252,7 @@ private struct FollowsNewest: ViewModifier {
     }
 }
 
-/// Slack's "jump to latest" for a thread: once you scroll up from the newest post, a button floats
+/// Slack's "jump to latest" for a channel: once you scroll up from the newest post, a button floats
 /// above the composer, counting the posts that arrived since you were last at the bottom, and one
 /// tap scrolls back down. A post that arrives while you're at the end lands below without moving the
 /// view (MB-854), so it shows too, with its count, until you've had the end in view. Shared with the Mac
@@ -260,7 +260,7 @@ private struct FollowsNewest: ViewModifier {
 struct LatestState: Equatable {
     /// near enough the end that the plain button isn't needed
     var atBottom = true
-    /// the newest post you've had in view (nil until the thread first loads)
+    /// the newest post you've had in view (nil until the channel first loads)
     var seenThrough: Int?
 
     /// Within this many points of the end, the plain button stays away.
@@ -294,7 +294,7 @@ struct LatestState: Equatable {
         scrolled(fromEnd: now ? 0 : .infinity, newest: newest)
     }
 
-    /// The posts changed: what was there when the thread opened counts as seen. One that arrives after
+    /// The posts changed: what was there when the channel opened counts as seen. One that arrives after
     /// is seen once the end is in view, not before.
     mutating func loaded(newest: Int?) {
         if seenThrough == nil { seenThrough = newest }
@@ -311,9 +311,9 @@ struct LatestState: Equatable {
 }
 
 extension View {
-    /// Adds the jump-to-latest button to a thread's scroll view. Put it before the composer's
+    /// Adds the jump-to-latest button to a channel's scroll view. Put it before the composer's
     /// `safeAreaInset`, so the button sits just above the composer. `bottomID` is the id of the
-    /// view at the very end of the thread.
+    /// view at the very end of the channel.
     func jumpToLatest(posts: [Message], proxy: ScrollViewProxy, bottomID: String = "bottom") -> some View {
         modifier(JumpToLatest(ids: posts.map(\.id), proxy: proxy, bottomID: bottomID))
     }
@@ -325,7 +325,7 @@ private struct JumpToLatest: ViewModifier {
     let bottomID: String
     @State private var state = LatestState()
     /// whether there's room for the button above the reply box (not when the keyboard and the
-    /// rows above the reply box leave only a sliver of thread)
+    /// rows above the reply box leave only a sliver of channel)
     @State private var room = true
 
     func body(content: Content) -> some View {

@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 
-from messageboard.server import board, db
+from messageboard.server import board, db, replies
 from messageboard.server.app import create_app
 from messageboard.server.v1 import events
 
@@ -35,7 +35,8 @@ def test_a_cursor_never_skips_an_event_under_concurrent_writers(tmp_path, monkey
     james = db.ensure_member(conn, "james", "James", "human", None)
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
-    root = board.post(conn, general, james, "the thread", title="Events")
+    root = board.post(conn, general, james, "the thread")
+    replies.follow(conn, scene, root, "manual", db.now())      # (so reading its thread is scene's thread.read)
     start = db.last_event_id(conn)
     done = threading.Event()
     errors = []
@@ -45,7 +46,7 @@ def test_a_cursor_never_skips_an_event_under_concurrent_writers(tmp_path, monkey
         try:
             for i in range(12):
                 execute, commit = open_transaction(path)
-                execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, created_at)
+                execute("""INSERT INTO messages (channel_id, author_id, in_thread, body, created_at)
                            VALUES (?, ?, ?, ?, ?)""", (general, scene, root, f"writer {n} post {i}", time.time()))
                 time.sleep(rnd.random() * 0.02)      # held open while others commit
                 execute("UPDATE messages SET updated_at = ? WHERE id = ?", (time.time(), root))
@@ -57,9 +58,9 @@ def test_a_cursor_never_skips_an_event_under_concurrent_writers(tmp_path, monkey
         c = db.connect(path)
         try:
             for i in range(20):
-                p = board.post(c, general, james, f"autocommit post {i}", thread_id=root)
+                p = board.post(c, general, james, f"autocommit post {i}", in_thread=root)
                 board.toggle_reaction(c, p, scene, "👀")
-                board.mark_thread_read(c, root, scene)
+                replies.read(c, scene, root)
         except Exception as e:  # noqa: BLE001
             errors.append(e)
 

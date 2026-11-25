@@ -8,7 +8,7 @@ import XCTest
 #endif
 
 /// This device's key (MB-271; Support/DeviceKey.swift): its fingerprint, the payload's canonical form,
-/// and signatures in the form core and the nodes check (thread 2800 [4002], [4007]): ECDSA P-256
+/// and signatures in the form core and the nodes check (channel 2800 [4002], [4007]): ECDSA P-256
 /// over SHA-256 of "pointman-sig-v1\n" + payload, raw r ‖ s. The vectors are Python's `cryptography`.
 /// Compiled into the Mac's tests too.
 final class DeviceKeyTests: XCTestCase {
@@ -23,7 +23,7 @@ final class DeviceKeyTests: XCTestCase {
     }
 
     /// A sign-in is told apart without keeping its token: core knows a device by the token that posted its
-    /// key, so a new sign-in posts the key again (panes per device, thread 7235 [7416]).
+    /// key, so a new sign-in posts the key again (panes per device, channel 7235 [7416]).
     func testASignInIsKnownWithoutItsToken() {
         let a = DeviceRegistration.signIn("mb_first"), b = DeviceRegistration.signIn("mb_second")
         XCTAssertEqual(a.count, 16)

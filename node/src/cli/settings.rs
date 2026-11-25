@@ -680,7 +680,6 @@ fn takes(k: &Key) -> String {
             "Today's sections in order, of {} or ext:<extension>/<id>; like rings,todos on the command line, [] for none",
             appconfig::TODAY_SECTIONS.join(", ")
         ),
-        "channel_groups" => "groups in order, each { name, channels = [their ids], folded = true|false }; JSON on the command line".into(),
         "keys" => "keys, like cmd+d, shift+cmd+d or ctrl+w>h (ctrl, opt, shift, cmd and a key; > between keys pressed one after the other); [] for none".into(),
         "theme" => "auto, or a theme's id (`pointman themes new --help` names the built-in ones, `pointman themes list` yours)".into(),
         "bool" | "boolean" => "true or false".into(),
@@ -790,7 +789,8 @@ mod tests {
             every.contains("#   takes:   any of projects, board, in order; like projects,board on the\n#            command line, [] for none\napp.sidebar.folded = []\n"),
             "{every}"
         );
-        assert!(every.contains("; JSON on the command line\napp.sidebar.groups = []\n"), "{every}");
+        // your groups of channels are core's (GroupService), not a setting
+        assert!(!every.contains("app.sidebar.groups"), "{every}");
         assert!(every.contains("#   takes:   Today's sections in order, of rings, needs_you, todos, done"), "{every}");
         assert!(!every.contains("# a sections"), "{every}");
         assert_eq!(wrap("one two three", "# ", "# "), "# one two three\n");

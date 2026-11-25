@@ -191,7 +191,7 @@
     "id": "pane_12",
     "op": "context",
     "context": {
-     "thread": "thr_4159",
+     "channel": "ch_4159",
      "item": "MB-321",
      "agent": "scene",
      "path": "src/a.py",
@@ -206,8 +206,8 @@
      },
      "context": {
       "context": {
-       "thread": {
-        "id": "thr_4159"
+       "channel": {
+        "id": "ch_4159"
        },
        "item": {
         "name": "MB-321"

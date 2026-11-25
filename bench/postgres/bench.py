@@ -56,13 +56,14 @@ print(f"loaded {loaded} rows into Postgres")
 pg = pgcompat.Connection(pgplugin.uri("mb_bench"))
 
 me = lite.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-thread_id = lite.execute("SELECT id FROM messages WHERE thread_id IS NULL ORDER BY reply_count DESC LIMIT 1").fetchone()[0]
-channel_id = lite.execute("SELECT channel_id FROM messages WHERE id = ?", (thread_id,)).fetchone()[0]
+# the post with the most replies (its thread), and its channel
+thread = lite.execute("SELECT id FROM messages WHERE in_thread IS NULL ORDER BY reply_count DESC LIMIT 1").fetchone()[0]
+channel_id = lite.execute("SELECT channel_id FROM messages WHERE id = ?", (thread,)).fetchone()[0]
 
 cases = {
     "inbox": lambda c: board.inbox(c, me, limit=50),
-    "thread (biggest)": lambda c: board.thread(c, thread_id),
-    "list_available": lambda c: board.available_members(c, me, thread_id=thread_id),
+    "thread (biggest)": lambda c: board.thread(c, thread),
+    "list_available": lambda c: board.available_members(c, me, in_thread=thread),
     "search": lambda c: board.search(c, me, "spacesheep"),
 }
 
@@ -79,7 +80,7 @@ def time_it(fn, conn, n=60):
 
 def post_once(c):
     with db.transaction(c):
-        board.post(c, channel_id, me, "bench post", thread_id=thread_id)
+        board.post(c, channel_id, me, "bench post", in_thread=thread)
 
 
 print(f"\n{'path':32} {'SQLite p50':>11} {'p95':>7} {'Postgres p50':>13} {'p95':>7}")

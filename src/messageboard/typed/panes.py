@@ -122,7 +122,7 @@ def layout_pb(c, q: LayoutOut) -> tuple[panes_pb2.PaneLayout, common_pb2.Linked]
 
 def context_dict(c, ctx: panes_pb2.PaneContext) -> dict:
     out = {}
-    for name in ("thread", "post", "file"):
+    for name in ("channel", "post", "file"):
         if ctx.HasField(name):
             out[name] = getattr(ctx, name).id
     if ctx.HasField("agent"):
@@ -244,7 +244,7 @@ def seen(x: Call, person: int, device: dict | None) -> bool:
 
 
 def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension=None, pane="view", target=None,
-            thread_id=None, terminal_of=None, project=None, list_=None, page=None, shell=None, machine=None) -> dict:
+            channel_id=None, terminal_of=None, project=None, list_=None, page=None, shell=None, machine=None) -> dict:
     """How to open what the agent asks for, as a layout keeps it."""
     if machine and not extension and shell is None:
         raise ApiError(422, "invalid_request", "machine names a shell's machine, or which node opens an extension's "
@@ -257,9 +257,8 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension
                                                        "- and _)")
             spec["machine"] = name
         return spec
-    if thread_id:
-        m = board.message(x.c, thread_id)
-        return {"kind": "thread", "thread": f"thr_{m['thread_id'] or m['id']}"}
+    if channel_id:
+        return {"kind": "channel", "channel": f"ch_{board.channel(x.c, channel_id)['id']}"}
     if terminal_of:
         return {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
     if project:
@@ -272,9 +271,9 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension
         if not pane_agents.pages_in_panes(x.c, person):
             raise ApiError(409, "conflict", f"@{handle} opens web links in their browser (app.links.open): post the "
                                             "link instead")
-        # with the thread it's for, as a link opened from a thread is: the Mac draws a page with its thread, where Add to
-        # Chat goes (thread 6914)
-        return {"kind": "page", "url": page.strip()} | ({"thread": working} if working else {})
+        # with the channel it's for, as a link opened from a channel is: the Mac draws a page with its channel, where
+        # Add to Chat goes (thread 6914)
+        return {"kind": "page", "url": page.strip()} | ({"channel": working} if working else {})
     if shell is not None:
         on = sessions.clean_machine(str(shell.get("machine") or ""))
         folder = str(shell.get("folder") or "").strip() or None
@@ -288,20 +287,20 @@ def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension
                 raise ApiError(422, "invalid_request", f"shell: command, {why}")
             spec["terminal"]["command"] = command
         return spec
-    raise ApiError(422, "invalid_request", "say what to open: extension (+ pane, target), thread_id, terminal_of, "
+    raise ApiError(422, "invalid_request", "say what to open: extension (+ pane, target), channel, terminal_of, "
                                            "project, list, page or shell")
 
 
 def open_pane(x: Call, *, device: str | None = None, at: str | None = None, split: str = "h",
               new_tab: str | None = None, **what) -> dict:
-    """open_pane: a pane on a screen of the person the agent works for, beside `at` or the thread it's working in.
+    """open_pane: a pane on a screen of the person the agent works for, beside `at` or the channel it's working in.
     {address, version, handle, device, open_now, spec}."""
     person, ws, handle = for_person(x)
     on, (at,) = on_device(x, person, device, at)
     working = pane_agents.working_in(x.c, x.p.member_id)
     spec = spec_of(x, person, handle, working, **what)
     try:
-        version, address = pane_agents.open_pane(x.c, x.p, person, ws, pane=spec, at=at, split=split, thread=working,
+        version, address = pane_agents.open_pane(x.c, x.p, person, ws, pane=spec, at=at, split=split, channel=working,
                                                  tab=new_tab, device=on)
     except (pane_agents.Refused, relay.Refused) as e:
         raise refused(e) from None
@@ -332,7 +331,7 @@ def close_pane(x: Call, *, address: str) -> dict:
 
 
 def set_pane(x: Call, *, address: str, state: dict) -> dict:
-    """set_pane: where a pane is at (a project's view, filter and open card; a thread's post), which their app
+    """set_pane: where a pane is at (a project's view, filter and open card; a channel's post), which their app
     follows. {version, state: now, handle, device, open_now}."""
     person, ws, handle = for_person(x)
     on, (place,) = on_device(x, person, None, address)
@@ -419,7 +418,7 @@ def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
         new_tab=req.new_tab if req.HasField("new_tab") else None,
         extension=req.extension.id if req.HasField("extension") else None, pane=req.open or "view",
         target=json_format.MessageToDict(req.target) if req.HasField("target") else None,
-        thread_id=refs.number(req.thread.id) if req.HasField("thread") else None,
+        channel_id=refs.number(req.channel.id) if req.HasField("channel") else None,
         terminal_of=req.terminal_of.name if req.HasField("terminal_of") else None,
         project=req.project.name if req.HasField("project") else None,
         list_=panes_service_pb2.PaneList.Name(req.list).removeprefix("PANE_LIST_").lower() if req.list else None,

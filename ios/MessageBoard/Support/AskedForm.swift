@@ -1,6 +1,6 @@
 import SwiftUI
 
-// An agent's asked form (ask_secret; MB-935, James's pick A, thread 649 [76830]): its card's Continue opens one large
+// An agent's asked form (ask_secret; MB-935, James's pick A, channel 649 [76830]): its card's Continue opens one large
 // field per value, its label above it, and "When to use" last, a note agents read. Cancel · title · Done. A sheet on the
 // phone; on the Mac in place under its card. `/secrets add` and an extension's `add` keep SecretSheet. Shared with the Mac.
 
@@ -16,7 +16,7 @@ final class AskedDraft: Identifiable {
     private(set) var saving = false
     /// saving, for over 400 ms
     private(set) var slow = false
-    /// stored from here, before the thread reloads
+    /// stored from here, before the channel reloads
     private(set) var stored = false
     private let blank: SecretDraft
 
@@ -29,7 +29,7 @@ final class AskedDraft: Identifiable {
         self.slow = slow
         var blank = draft
         blank.request = nil                              // a Change answers no request, and is announced nowhere
-        blank.thread = nil
+        blank.channel = nil
         blank.value = ""
         blank.note = ""
         blank.rows = draft.rows.map { rows in

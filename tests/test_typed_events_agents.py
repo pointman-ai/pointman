@@ -12,7 +12,7 @@ from tests.test_approvals import ASK
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_integrations import SHEEP
 from tests.test_terminals import eventually, next_of, stream
-from tests.test_typed_events import NEXT, cursor, general, new_thread, of, ok, since
+from tests.test_typed_events import NEXT, cursor, new_channel, of, ok, since
 from tests.test_typed_extensions import TERSE
 from tests.test_video_panes import APP, NODE, URL, core, opened  # noqa: F401  (core is a fixture)
 
@@ -24,20 +24,19 @@ def members(body) -> dict[str, str]:
 
 def test_a_runs_start_its_activity_and_its_stop(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
-    thr = new_thread(c, james, "Loft", "@scene relight the loft")
-    tid = thr["id"]
+    ch = new_channel(c, james, "Loft", "@scene relight the loft")
+    cid, root = ch["id"], ch["lastPost"]["id"]
     start = cursor(c, james)
-    rid = open_run(env["data"], "scene", int(tid[4:]))
+    rid = open_run(env["data"], "scene", int(root[5:]))
     r = c.patch(f"/api/runs/{rid}", json={"activity": "Rendering frame 12", "steps": 4}, headers=mac)
     assert r.status_code == 200, r.text
     page = since(c, james, start)
     runs = of(page, "runUpdated")
-    assert len(runs) == 2 and all(e["thread"] == {"id": thr["id"]} and e["channel"]["id"] == general(c, james) for e in runs)
+    assert len(runs) == 2 and all(e["channel"] == {"id": cid} and "inThread" not in e for e in runs)
     run = runs[-1]["runUpdated"]["run"]
     ids = members(page)
     assert run["id"] == f"run_{rid}" and run["agent"] == {"id": ids["scene"], "name": "scene"}
-    assert (run["state"], run["thread"], run["trigger"]) == (
-        "STATE_RUNNING", {"id": thr["id"]}, {"id": tid.replace("thr", "post")})
+    assert (run["state"], run["channel"], run["trigger"]) == ("STATE_RUNNING", {"id": cid}, {"id": root})
     assert (run["activity"], run["steps"]) == ("Rendering frame 12", 4) and run["startedAt"].endswith("Z")
     assert "finishedAt" not in run
     # a person stops it (/next's door), and its node says it's ended
@@ -49,7 +48,7 @@ def test_a_runs_start_its_activity_and_its_stop(env):  # noqa: F811
     later = since(c, james, stopping["next"])
     [e] = of(later, "runUpdated")
     assert e["runUpdated"]["run"]["state"] == "STATE_CANCELLED" and e["runUpdated"]["run"]["finishedAt"].endswith("Z")
-    assert "scene" in members(later) and tid in {t["id"] for t in later["linked"]["threads"]}
+    assert "scene" in members(later) and cid in {x["id"] for x in later["linked"]["channels"]}
 
 
 def test_an_agents_settings(env):  # noqa: F811
@@ -60,7 +59,7 @@ def test_an_agents_settings(env):  # noqa: F811
         "resident": True, "limits": {"maxDuration": "1800s"}, "voice": "af_heart", "voiceSpeed": 1.2}}))
     page = since(c, james, start)
     [e] = of(page, "agentUpdated")
-    assert "channel" not in e and "thread" not in e                       # the workspace's, not a channel's
+    assert "channel" not in e and "inThread" not in e                     # the workspace's, not a channel's
     agent, ids = e["agentUpdated"]["agent"], members(page)
     assert agent["id"].startswith("mem_") and agent["handle"] == "scene"     # (its own id: not in linked)
     assert (agent["machine"]["name"], agent["folder"], agent["clientExtension"], agent["model"]) == (
@@ -112,9 +111,9 @@ def test_who_is_at_work(env):  # noqa: F811
        201)
     ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {"work": {"title": "At work"}}}),
        201)                                                                                             # MB-1
-    thr = new_thread(c, james, "Work", "@scene MB-1 please")
+    ch = new_channel(c, james, "Work", "@scene MB-1 please")
     start = cursor(c, james)
-    rid = open_run(env["data"], "scene", int(thr["id"][4:]))
+    rid = open_run(env["data"], "scene", int(ch["lastPost"]["id"][5:]))
     page = since(c, james, start)
     [e] = of(page, "workUpdated")
     ids = members(page)
@@ -123,7 +122,7 @@ def test_who_is_at_work(env):  # noqa: F811
     [row] = said["work"]
     assert (row["agent"], row["how"], row["state"], row["run"]) == (
         {"id": ids["scene"], "name": "scene"}, "HOW_RUN", "STATE_WORKING", {"id": f"run_{rid}"})
-    assert (row["channel"]["id"], row["thread"]) == (general(c, james), {"id": thr["id"]}) and row["since"].endswith("Z")
+    assert row["channel"] == {"id": ch["id"]} and "thread" not in row and row["since"].endswith("Z")
     assert row["item"]["how"] == "HOW_MENTIONED"
     task = row["item"]["item"]["id"]
     assert [(t["id"], t["ref"]) for t in page["linked"]["tasks"]] == [(task, "MB-1")]
@@ -236,7 +235,7 @@ def test_who_controls_a_pane(core):  # noqa: F811
 def test_a_layout_saved(env):  # noqa: F811
     c, james, editor = env["client"], env["james"], env["editor"]
     root = {"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [
-        {"pane": {"kind": "thread", "thread": "thr_4815"}},
+        {"pane": {"kind": "channel", "channel": "ch_4815"}},
         {"pane": {"kind": "project", "project": "MB"}}]}}
     start = cursor(c, james)
     windows = [{"tabs": [{"title": "Loft", "root": root}], "tab": 0}]

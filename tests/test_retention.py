@@ -9,7 +9,8 @@ import time
 from messageboard.server import audit, db, pg
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_cells import bucket, host, make, provisioner, s3_server  # noqa: F401  (fixtures)
-from tests.test_v1 import new_post, new_thread, ok
+from tests.test_typed_conversations import new_channel, new_post
+from tests.test_v1 import ok
 
 DAY = 86400
 NOW = 1_793_000_000.0           # (26 Oct 2026: the purge's tests' clock)
@@ -37,7 +38,7 @@ def edit(c, who, pid, words):
 
 def test_deleting_a_post_leaves_none_of_its_words_in_the_audit(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "T", "first")
+    t = new_channel(c, james, "T", "first")
     pid = new_post(c, scene, t["id"], "the launch code is tangerine")["id"]
     ok(c.delete(f"/v1/workspaces/ws_1/posts/{pid}", headers=james))         # the owner may delete any post
     rows = audit_rows(env)
@@ -51,7 +52,7 @@ def test_deleting_a_post_leaves_none_of_its_words_in_the_audit(env):
 
 def test_an_edit_then_a_delete_leaves_none_of_its_words_and_other_posts_edits_keep_theirs(env):
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "T", "first")
+    t = new_channel(c, james, "T", "first")
     pid = new_post(c, scene, t["id"], "the plan is apricot")["id"]
     edit(c, scene, pid, "the plan was always blueberry")
     edit(c, scene, pid, "the plan is cherry")
@@ -76,7 +77,7 @@ def test_the_start_takes_deleted_posts_words_out_of_the_audit_from_before(env):
     """pg.SCHEMA, once: rows written before MB-647 kept a deleted post's words in its delete's `was` and in its
     edits'. Every other row stays as it was, and a second start changes nothing."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "T", "first")
+    t = new_channel(c, james, "T", "first")
     gone = new_post(c, scene, t["id"], "fig")["id"]
     edit(c, scene, gone, "grape")
     ok(c.delete(f"/v1/workspaces/ws_1/posts/{gone}", headers=james))

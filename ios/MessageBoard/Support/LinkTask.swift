@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Link to Task… on a post (MB-536; James, thread 2141 [15655]: link a message to a project task, recommending the most
+// Link to Task… on a post (MB-536; James, channel 2141 [15655]: link a message to a project task, recommending the most
 // likely ones): a post is given a task after it's written, and the task's chip shows on it. The picker (KeyPicker) opens
 // with core's suggestions, each with its reason; typing searches the board's tasks below them. Return links, Esc backs
 // out. Unlink MB-12 takes a task off that the post was given, but not one its words name: core refuses that, and the
@@ -28,7 +28,7 @@ struct LinkTaskAsk: Identifiable, Equatable {
 }
 
 extension AppModel {
-    /// Whether a post can be given a task: one that's there and not deleted (its callers leave an archived thread's out).
+    /// Whether a post can be given a task: one that's there and not deleted (its callers leave an archived channel's out).
     func canLinkTask(_ post: Message) -> Bool { !post.deleted && post.id > 0 }
 
     /// Link to Task…: the picker for this post.
@@ -75,24 +75,24 @@ extension AppModel {
         }
     }
 
-    /// A post with the tasks core now gives it, in the thread cache and in the open thread (as an edit's event leaves it).
+    /// A post with the tasks core now gives it, in the channel cache and in the open channel (as an edit's event leaves it).
     /// Core's answer to link and unlink has the post and its tasks but no activity, so what it doesn't carry (reactions,
-    /// mentions, named, a first post's reply count) stays as the cached post has it: only `task` and `items` are taken.
+    /// mentions, named, its thread) stays as the cached post has it: only `task` and `items` are taken.
     func put(_ answered: Message, was post: Message) {
-        let cached = (answered.threadId ?? post.threadId ?? answered.id).flatMap { threadCache[$0]?.posts.first { $0.id == answered.id } }
+        let cached = channelCache[answered.channelId]?.posts.first { $0.id == answered.id }
         var m = cached ?? post
         m.task = answered.task
         m.items = answered.items
-        let thread = m.threadId ?? post.threadId ?? m.id        // a thread's first post has no threadId: its thread is its own id
-        if let kept = threadCache[thread], let i = kept.posts.firstIndex(where: { $0.id == m.id }) {
+        let channel = m.channelId
+        if let kept = channelCache[channel], let i = kept.posts.firstIndex(where: { $0.id == m.id }) {
             var posts = kept.posts
             posts[i] = m
-            remember(ThreadDetail(thread: kept.thread, posts: posts, present: kept.present, status: kept.status, earlier: kept.earlier))
+            remember(ChannelDetail(channel: kept.channel, posts: posts, present: kept.present, status: kept.status, earlier: kept.earlier))
         }
-        var list = edited[thread] ?? []
+        var list = edited[channel] ?? []
         list.removeAll { $0.id == m.id }
         list.append(m)
-        edited[thread] = Array(list.suffix(LivePosts.keep))
+        edited[channel] = Array(list.suffix(LivePosts.keep))
     }
 }
 

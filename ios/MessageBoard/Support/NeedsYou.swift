@@ -7,7 +7,7 @@ import SwiftUI
 /// One thing waiting on you: a decision (the hand) or a question, where, who asked and what. Drawn from
 /// Needs you's own items (the Inbox) and from a `cards` list's items (Today's Waiting on you, any pane's),
 /// the same either way.
-/// A Needs you row's background in a list: lit (NeedsYouLit), or the highlight's chip while its thread is open.
+/// A Needs you row's background in a list: lit (NeedsYouLit), or the highlight's chip while its channel is open.
 struct NeedsYouRowBackground: View {
     let open: Bool
 
@@ -60,7 +60,7 @@ struct AskedHeader: View {
     static let allDoneTitle = "All done"
 }
 
-/// An Asked of you row's background in a list (MB-849): its orange tint, or the highlight's chip while its thread is open.
+/// An Asked of you row's background in a list (MB-849): its orange tint, or the highlight's chip while its channel is open.
 struct AskedRowBackground: View {
     let open: Bool
 
@@ -75,7 +75,7 @@ struct AskedRowBackground: View {
 
 struct NeedsYouRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// who you are: a mention of you in what they said is red, as in the thread (MentionsOfYou)
+    /// who you are: a mention of you in what they said is red, as in the channel (MentionsOfYou)
     @Environment(AppModel.self) private var model: AppModel?
     /// who asked: their face, and their name before what they said
     let face: Member?
@@ -83,10 +83,8 @@ struct NeedsYouRow: View {
     let tint: Color
     /// "Decision", "Request" or "Question"
     let label: String
-    /// where it is: "#board-eng" or "DM"
+    /// where it is, when the title doesn't say: "DM"
     let context: String?
-    /// its channel, which `context` opens (MB-660)
-    var channel: Int? = nil
     let at: Double?
     let title: String
     /// what they said (markdown)
@@ -94,14 +92,13 @@ struct NeedsYouRow: View {
     /// the decision's options, on a line
     let note: String?
 
-    init(face: Member?, icon: String, tint: Color, label: String, context: String?, channel: Int? = nil, at: Double?,
+    init(face: Member?, icon: String, tint: Color, label: String, context: String?, at: Double?,
          title: String, text: String, note: String?) {
         self.face = face
         self.icon = icon
         self.tint = tint
         self.label = label
         self.context = context
-        self.channel = channel
         self.at = at
         self.title = title
         self.text = text
@@ -114,9 +111,9 @@ struct NeedsYouRow: View {
         self.init(face: m.author, icon: item.symbol,
                   // a decision here waits on you: Needs you's red (brand v2); a request or question, Asked of you's orange
                   tint: asked ? Tone.warm : Tone.needsYou, label: item.label,
-                  context: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" }, channel: item.channel.id,
+                  context: item.channel.isDM ? "DM" : nil,
                   at: m.createdAt,
-                  title: item.thread.title ?? "Thread \(item.thread.id)", text: m.body,
+                  title: item.channel.title ?? "Channel \(item.channel.id)", text: m.body,
                   note: m.decision.map { d in d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   ") })
     }
 
@@ -178,28 +175,19 @@ struct NeedsYouRow: View {
         }
     }
 
-    /// where it is: its channel, a tap of its own
+    /// where it is, when it's a DM
     @ViewBuilder private var whereLink: some View {
-        let words = Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        if let channel, let context {
-            RefLink(RefTarget.channel(channel, name: context).url) { words }
-                #if os(macOS)
-                .help("Open \(context)")
-                #endif
-        } else {
-            words
-        }
+        if context != nil { Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
     }
 
     /// What it names, for its row's menu (RefMenuItems) and the selection's references: who asked, the channel, the
-    /// thread, then the links in what they said.
+    /// channel, then the links in what they said.
     @MainActor
     static func refs(_ item: NeedsYouItem) -> [RefTarget] {
         let m = item.message
         var out: [RefTarget] = []
         if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        out.append(.channel(item.channel.id, name: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" } ?? ""))
-        out.append(.thread(item.thread.id, title: item.thread.title))
+        out.append(.channel(item.channel.id, title: item.channel.title))
         return out + RefTargets.links(inPost: m.body)
     }
 }
@@ -219,7 +207,7 @@ struct NeedsRecordRow: View {
         HStack(alignment: .top, spacing: 10) {
             mark
             VStack(alignment: .leading, spacing: Space.xs) {
-                threadLink {
+                channelLink {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         header
                         Text(record.name).fontWeight(.semibold)
@@ -291,22 +279,22 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// what it is and says opens the thread it's about, when core says which (MB-611's record.thread); else it's words
-    @ViewBuilder private func threadLink(@ViewBuilder _ content: () -> some View) -> some View {
-        if let thread = record.thread {
-            RefLink(Ref.thread(thread)) { content() }
+    /// what it is and says opens the channel it's about, when core says which (MB-611's record.channel); else it's words
+    @ViewBuilder private func channelLink(@ViewBuilder _ content: () -> some View) -> some View {
+        if let channel = record.channel {
+            RefLink(Ref.channel(channel)) { content() }
                 #if os(macOS)
-                .help("Open its thread")
+                .help("Open its channel")
                 #endif
         } else {
             content()
         }
     }
 
-    /// What it names, for its row's menu and the selection's references: its thread, the agent, the machine.
+    /// What it names, for its row's menu and the selection's references: its channel, the agent, the machine.
     static func refs(_ record: NeedRecord) -> [RefTarget] {
         var out: [RefTarget] = []
-        if let thread = record.thread { out.append(.thread(thread, title: nil)) }
+        if let channel = record.channel { out.append(.channel(channel, title: nil)) }
         if let agent = record.agent { out.append(.member(agent)) }
         if let machine = record.machine { out.append(.machine(machine)) }
         return out

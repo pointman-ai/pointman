@@ -106,7 +106,7 @@ service AtWorkService {
 }
 
 service AvailableService {
-  // Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer,
+  // Everyone you could @mention, best first: who's in the channel you name, who you mention and answer,
   // who posted lately, and agents that would answer now.
   rpc ListAvailable(ListAvailableRequest) returns (ListAvailableResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -291,9 +291,9 @@ message GetAtWorkResponse {
 
 message ListAvailableRequest {
   WorkspaceRef workspace = 1;
-  // Best for this thread: whoever's in it first.
-  optional ThreadRef thread = 2;
-  // Best for this channel.
+  reserved 2;
+  reserved "thread";
+  // Best for this channel: whoever's in it first.
   optional ChannelRef channel = 3;
   PageRequest page = 4;
 }

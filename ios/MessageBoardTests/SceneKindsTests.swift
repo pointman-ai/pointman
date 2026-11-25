@@ -156,7 +156,7 @@ final class SceneKindsTests: XCTestCase {
         XCTAssertEqual(try layer("marble", ["colors": "[\"#1A1FFF\", \"#FF149E\"]"]).number("speed"), 0.06)
     }
 
-    /// Marble alone is soft (thread 3621 [12584]): ThemeScene draws it on its own at half resolution, and the
+    /// Marble alone is soft (channel 3621 [12584]): ThemeScene draws it on its own at half resolution, and the
     /// other layers together between soft ones, the first run over the sky.
     func testSoftLayersDrawOnTheirOwn() throws {
         XCTAssertEqual(SceneKinds.all.values.filter(\.soft).map(\.name), ["marble"])
@@ -196,7 +196,7 @@ final class SceneKindsTests: XCTestCase {
         }
     }
 
-    /// What once trapped or hung the draw on the main thread, then crash-looped from the cache (thread
+    /// What once trapped or hung the draw on the main thread, then crash-looped from the cache (channel
     /// 5827 [6372]): the file check refuses each, and drawn anyway, each finishes.
     func testValuesThatHungOrTrappedAreRefusedAndDrawAtOnce() throws {
         let cases: [(String, [String: String])] = [
@@ -242,7 +242,7 @@ final class SceneKindsTests: XCTestCase {
     }
 }
 
-/// How long each built-in theme's scene takes to draw (thread 9175: Settings › Theme froze on the iPhone as
+/// How long each built-in theme's scene takes to draw (channel 9175: Settings › Theme froze on the iPhone as
 /// Lava lamp's Background preview came on screen). A bench, not a check: it runs with
 /// TEST_RUNNER_SCENE_BENCH set (`all`, or theme ids with commas), best on the simulator in Release, and prints
 /// a SCENEBENCH line for each theme and size: on screen, moving as ThemeScene draws it, how much of the time

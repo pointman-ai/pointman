@@ -3,7 +3,7 @@ Mac made of it, one per machine (agent/vault.py reads, seals and writes). The bo
 a value: only sealed bytes, names and sizes.
 
 A secret starts 'reading' (the sharer's Mac has been asked to read it) and becomes 'ready' when
-that Mac hands over its seals; then it's announced in the thread, @mentioning who may save it.
+that Mac hands over its seals; then it's announced in its channel, @mentioning who may save it.
 It lasts until revoked, unless it was stored with an expiry (a quick share: an hour, say).
 
 Machines: each sends its public key, but nothing is sealed to a key until a person approves it,
@@ -38,15 +38,17 @@ def fingerprint(public: str) -> str:
 
 
 def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel_id: int | None,
-           thread_id: int | None, title: str | None, text: str, hours: float | None,
+           in_thread: int | None = None, text: str, hours: float | None,
            item: str | None = None, version: int | None = None) -> int:
+    """A secret waiting for `machine` to read it. channel_id: where it's announced once sealed (none: a vault item
+    stored without saying so); in_thread: the post whose thread the announcement replies in (none: the channel)."""
     if hours and not board.within(hours, 0, HOURS_MAX):
         raise board.BoardError(f"expires_hours: from 0 to {HOURS_MAX} (a year), or none to last until revoked")
     t = db.now()
-    return conn.execute(f"""INSERT INTO secrets (shared_by, machine_id, recipients, channel_id, thread_id, title,
+    return conn.execute(f"""INSERT INTO secrets (shared_by, machine_id, recipients, channel_id, in_thread,
                                                  text, created_at, expires_at, item_id, version)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, {ITEM_ID}, ?) RETURNING id""",
-                        (shared_by, machine_number(conn, machine), db.dumps(recipients), channel_id, thread_id, title,
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, {ITEM_ID}, ?) RETURNING id""",
+                        (shared_by, machine_number(conn, machine), db.dumps(recipients), channel_id, in_thread,
                          text, t, t + max(0.05, hours) * 3600 if hours else None, item, version)).fetchone()[0]
 
 
@@ -224,11 +226,9 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
     if s["channel_id"] is None:               # a vault item stored without announcing it
         return None
     mid = board.post(conn, s["channel_id"], s["shared_by"], announcement(conn, get(conn, secret_id), name),
-                     thread_id=s["thread_id"], title=s["title"], meta={"secret": secret_id},
+                     in_thread=s["in_thread"], meta={"secret": secret_id},
                      machine=None if s["machine"] == APP else s["machine"])    # an app's has no machine
-    root = board.message(conn, mid)
-    conn.execute("UPDATE secrets SET message_id = ?, thread_id = ? WHERE id = ?",
-                 (mid, root["thread_id"] or mid, secret_id))
+    conn.execute("UPDATE secrets SET message_id = ? WHERE id = ?", (mid, secret_id))
     return mid
 
 
@@ -288,7 +288,7 @@ def current(conn, name: str) -> sqlite3.Row | None:
 
 
 def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], hours: float | None, note: str,
-          channel_id: int | None, thread_id: int | None, title: str | None, text: str) -> int:
+          channel_id: int | None, text: str) -> int:
     """A new version of a named item (made on first store, by whoever stores it: they're on its
     access list from then on). Only someone on the list can store a new version or grant it.
     Returns the new version's secret id, still to be read by `machine`."""
@@ -314,7 +314,7 @@ def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], ho
     version = (conn.execute(f"SELECT MAX(version) FROM secrets WHERE item_id = {ITEM_ID}", (name,)).fetchone()[0]
                or 0) + 1
     return create(conn, shared_by=member_id, machine=machine, recipients=access(conn, name), channel_id=channel_id,
-                  thread_id=thread_id, title=title, text=text, hours=hours, item=name, version=version)
+                  text=text, hours=hours, item=name, version=version)
 
 
 def give(conn, name: str, member_id: int, by: int) -> bool:

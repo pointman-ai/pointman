@@ -13,20 +13,20 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class CreatePermissionRequest(_message.Message):
-    __slots__ = ("workspace", "rule", "list", "why", "thread", "machine")
+    __slots__ = ("workspace", "rule", "list", "why", "machine", "channel")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RULE_FIELD_NUMBER: _ClassVar[int]
     LIST_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
-    THREAD_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
     workspace: _refs_pb2.WorkspaceRef
     rule: str
     list: _permissions_pb2.PermissionList
     why: str
-    thread: _refs_pb2.ThreadRef
     machine: _refs_pb2.MachineRef
-    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[_permissions_pb2.PermissionList, str]] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., rule: _Optional[str] = ..., list: _Optional[_Union[_permissions_pb2.PermissionList, str]] = ..., why: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class CreatePermissionResponse(_message.Message):
     __slots__ = ("permission", "linked", "post")

@@ -86,7 +86,7 @@ struct TelemetryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 #if os(macOS)
-                // a panel on the Mac (James, thread 5179 [12954]): its own header, not the window's title or toolbar
+                // a panel on the Mac (James, channel 5179 [12954]): its own header, not the window's title or toolbar
                 HStack(spacing: 12) {
                     controls
                     addPanel
@@ -136,12 +136,12 @@ struct TelemetryView: View {
             }
         }
         .sheet(item: $picked) { pick in
-            TelemetryEventsSheet(pick: pick) { thread in
+            TelemetryEventsSheet(pick: pick) { channel in
                 picked = nil
                 #if os(macOS)
-                nav?.open(.thread(thread, focus: nil))
+                nav?.open(.channel(channel, focus: nil))
                 #else
-                model.open(.thread(thread))
+                model.open(.channel(channel))
                 #endif
             }
         }
@@ -389,7 +389,7 @@ struct TelemetryEvent: Identifiable, Hashable {
     var how: String? = nil
     var machine: String? = nil
     var folder: String? = nil
-    var thread: String? = nil
+    var channel: String? = nil
     var old: String? = nil
     var id: String { "\(at)-\(what)-\(agent)" }
 }
@@ -398,7 +398,7 @@ extension TelemetryEvent {
     /// ListTelemetryEvents' event: its time as /v1 wrote it, what happened as a word (`joined`, `renamed`…).
     init(_ e: Components.Schemas.TelemetryEvent) {
         self.init(at: e.at.map { BoardV1.fractional.string(from: $0) } ?? "", what: BoardV1.word(e.what, "WHAT_") ?? "",
-                  agent: e.agent ?? "", by: e.by, how: e.how, machine: MachineNames.shared.key(e.machine), folder: e.folder, thread: e.thread?.id,
+                  agent: e.agent ?? "", by: e.by, how: e.how, machine: MachineNames.shared.key(e.machine), folder: e.folder, channel: e.channel?.id,
                   old: e.old)
     }
 }
@@ -434,7 +434,7 @@ struct AgentEventRow: View {
     }
 
     /// Its words with the agent, who brought it in and the machine each opening theirs (MB-660); where the row's own
-    /// tap opens its thread, its menu has them (`refs`).
+    /// tap opens its channel, its menu has them (`refs`).
     static func linked(_ words: String, _ e: TelemetryEvent) -> AttributedString {
         var out = AttributedString(words)
         for handle in [e.agent, e.by].compactMap({ $0 }) where !handle.isEmpty {
@@ -445,13 +445,13 @@ struct AgentEventRow: View {
     }
 
     /// What it names, for its row's menu and the selection's references: the agent, who brought it in, the machine
-    /// and the thread it happened in.
+    /// and the channel it happened in.
     static func refs(_ e: TelemetryEvent) -> [RefTarget] {
         var out: [RefTarget] = []
         if !e.agent.isEmpty { out.append(.member(e.agent)) }
         if let by = e.by, by != e.agent { out.append(.member(by)) }
         if let machine = e.machine { out.append(.machine(machine)) }
-        if let n = BoardV1.number(e.thread) { out.append(.thread(n, title: nil)) }
+        if let n = BoardV1.number(e.channel) { out.append(.channel(n, title: nil)) }
         return out
     }
 
@@ -482,7 +482,7 @@ struct AgentEventRow: View {
 
 /// New agents, quietly, where people look (MB-58; James, 649 [2270]): those that arrived in the last
 /// three days under Machines, newest first, who brought each in and where; one that registered
-/// itself says so. A row opens the thread it was spawned in. Nothing new: no section.
+/// itself says so. A row opens the channel it was spawned in. Nothing new: no section.
 struct NewAgentsSection: View {
     @Environment(AppModel.self) private var model
     let open: (Int) -> Void
@@ -493,7 +493,7 @@ struct NewAgentsSection: View {
         if !model.newAgents.isEmpty {
             Section {
                 ForEach(model.newAgents) { e in
-                    if let n = BoardV1.number(e.thread) {
+                    if let n = BoardV1.number(e.channel) {
                         Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain).clickable()
                             .contextMenu { RefMenuItems(AgentEventRow.refs(e)) }       // what it names (MB-660)
                     } else {
@@ -515,7 +515,7 @@ struct NewAgentsSection: View {
 }
 
 /// The events behind the tapped day, newest first: who arrived, by whom and where, each opening the
-/// thread it happened in.
+/// channel it happened in.
 struct TelemetryEventsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -529,7 +529,7 @@ struct TelemetryEventsSheet: View {
         NavigationStack {
             List {
                 ForEach(events) { e in
-                    if let n = BoardV1.number(e.thread) {
+                    if let n = BoardV1.number(e.channel) {
                         Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain)
                             .contextMenu { RefMenuItems(AgentEventRow.refs(e)) }       // what it names (MB-660)
                     } else {

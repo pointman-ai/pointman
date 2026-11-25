@@ -2,17 +2,17 @@ import CryptoKit
 import Foundation
 import SwiftUI
 
-// Approvals (James, thread 10562 [11200]; irohnix's spec [11205], [11215]; core's routes [11221], [11245]): a
+// Approvals (James, channel 10562 [11200]; irohnix's spec [11205], [11215]; core's routes [11221], [11245]): a
 // command on one of your machines that acts as you (`pm import-mcp`, `pm grant`, …) asks first, and nothing that
 // can act as you stays on the machine. Its card says which machine asks, what for, the command as typed, and the
 // routes it may call and how many times, for 10 minutes. Approve asks Face ID, Touch ID or the device's password,
 // then signs the card's hash with this device's key (DeviceKey, as a terminal's open is signed); core checks it
 // came from one of your devices that's in, and runs the command's calls as you for 2 minutes, keeping each on the
 // card. Deny needs neither. Owners only. Cards come from GET …/approvals, then approval.created and
-// approval.updated; a push opens one. A setup card (kind `setup`, AP4 and AP5: patchbay, thread 7431 [13370]) is a
+// approval.updated; a push opens one. A setup card (kind `setup`, AP4 and AP5: patchbay, channel 7431 [13370]) is a
 // /spawn from an agent profile that needs something first: each need, the rules and capabilities it gets, and the
 // calls Approve makes; it's signed with all of that, and waits a day. A read card (kind `read`, PT-3 and PT-9,
-// thread 2800 [17141]) is a node asking to read as you, GET routes only, while `pm`'s view is open: no limit, and it
+// channel 2800 [17141]) is a node asking to read as you, GET routes only, while `pm`'s view is open: no limit, and it
 // lasts `lasts` seconds once approved (12 h at most), which its hash covers, with what asked (`asker`, PT-10) when
 // the node says. A kind this app doesn't know is shown, never signed: its hash may cover more than the app writes.
 // Shared with the Mac.
@@ -65,7 +65,7 @@ struct Approval: Codable, Hashable, Identifiable {
     var asker: Asker? = nil
     /// a setup card's: what it sets up
     var setup: Setup? = nil
-    /// a setup or upgrade card's: the calls Approve runs, in order (patchbay, thread 7431 [13452]; depcore [13463])
+    /// a setup or upgrade card's: the calls Approve runs, in order (patchbay, channel 7431 [13452]; depcore [13463])
     var plan: [PlanCall]? = nil
     /// an upgrade card's: the profile's versions and what the new one asks for (AP6, MB-404; patchbay [13456])
     var upgrade: Upgrade? = nil
@@ -102,7 +102,7 @@ struct Approval: Codable, Hashable, Identifiable {
         }
     }
 
-    /// A read card's asker (PT-10, thread 2800 [17314]): the process that asked, as its node saw it. Signed as served.
+    /// A read card's asker (PT-10, channel 2800 [17314]): the process that asked, as its node saw it. Signed as served.
     struct Asker: Codable, Hashable {
         /// its command line (pm)
         let command: String
@@ -135,7 +135,7 @@ struct Approval: Codable, Hashable, Identifiable {
         }
     }
 
-    /// A setup card's (depcore, thread 7431 [13387]): the profile, the agent and its machine, what it needs, and the
+    /// A setup card's (depcore, channel 7431 [13387]): the profile, the agent and its machine, what it needs, and the
     /// rules and capabilities it gets. Signed as core serves it.
     struct Setup: Codable, Hashable {
         /// One dependency of the profile, as that machine and the workspace have it.
@@ -324,7 +324,7 @@ extension JSONValue {
 }
 
 enum ApprovalSigning {
-    /// What Approve signs (thread 10562 [11221]): `{op: "approval", id, request_sha256, ws, machine, ts, nonce}`.
+    /// What Approve signs (channel 10562 [11221]): `{op: "approval", id, request_sha256, ws, machine, ts, nonce}`.
     static func payload(_ a: Approval, ws: String, now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
         try SignedPayload.make(ws: ws, machine: a.machine,
                                ["op": "approval", "id": a.id, "request_sha256": a.requestSHA256], now: now, nonce: nonce)
@@ -593,7 +593,7 @@ struct ApprovalCard: View {
         let open = a.isOpen(at: now)
         return VStack(alignment: .leading, spacing: Space.s) {
             header(now: now, open: open)
-            if !a.isSetup && !a.isUpgrade {       // core's cards' headlines say it all (loupe, thread 7431 [13429])
+            if !a.isSetup && !a.isUpgrade {       // core's cards' headlines say it all (loupe, channel 7431 [13429])
                 Text(a.summary)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -939,7 +939,7 @@ struct UpgradeAdds: View {
     /// the card's plan: its catalogue adds say which dependencies come from an unverified publisher
     var plan: [Approval.PlanCall]? = nil
 
-    /// the new dependencies the plan adds with `allow_unverified` (loupe, thread 7431 [13530])
+    /// the new dependencies the plan adds with `allow_unverified` (loupe, channel 7431 [13530])
     private var unverified: [String] { upgrade.added.dependencies.filter { UpgradeWords.unverified($0, plan: plan) } }
 
     var body: some View {

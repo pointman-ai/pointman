@@ -72,9 +72,9 @@ enum NotificationActions {
 
     /// What a tap on an action stands for (worked out without the network, so it can be tested).
     enum Act: Equatable {
-        case reply(thread: Int, body: String)
+        case reply(channel: Int, body: String)
         case answer(message: Int, choice: Int)
-        case open(thread: Int, focus: Int?)
+        case open(channel: Int, focus: Int?)
         /// opens the approval's card, approving (the app asks Face ID, then signs)
         case approve(approval: String)
         case deny(approval: String)
@@ -83,18 +83,18 @@ enum NotificationActions {
     static func act(action: String, text: String?, info: [AnyHashable: Any]) -> Act? {
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
         let message = int("message_id")
-        let thread = int("thread_id") ?? message
+        let channel = int("channel_id")
         switch action {
         case reply:
             let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let thread, !words.isEmpty else { return nil }
+            guard let channel, !words.isEmpty else { return nil }
             let author = info["author"] as? String
             let mine = author != nil && author == (info["me"] as? String)
             // like Reply in the app: to someone else's post, it starts with their @handle
             let body = author.map { mine || words.contains("@\($0)") ? words : "@\($0) \(words)" } ?? words
-            return .reply(thread: thread, body: body)
+            return .reply(channel: channel, body: body)
         case other:
-            return thread.map { .open(thread: $0, focus: message) }
+            return channel.map { .open(channel: $0, focus: message) }
         case approve:
             return (info["approval"] as? String).map { .approve(approval: $0) }
         case deny:
@@ -109,9 +109,9 @@ enum NotificationActions {
     static func perform(_ act: Act, api: API) async {
         do {
             switch act {
-            case .reply(let thread, let body):
-                _ = try await api.reply(in: thread, body: body)
-                try? await api.markThreadRead(thread)
+            case .reply(let channel, let body):
+                _ = try await api.post(in: channel, body: body)
+                try? await api.markChannelRead(channel)
             case .answer(let message, let choice):
                 _ = try await api.answer(message, choice: choice)
             case .deny(let approval):
@@ -123,10 +123,10 @@ enum NotificationActions {
         } catch {
             let content = UNMutableNotificationContent()
             switch act {
-            case .reply(let thread, let body):
+            case .reply(let channel, let body):
                 content.title = "Your reply didn't send"
                 content.body = body
-                content.userInfo = ["thread_id": thread]
+                content.userInfo = ["channel_id": channel]
             case .answer(let message, let choice):
                 content.title = "Your answer didn't send"
                 content.body = "Option \(choice). Tap to answer in the app."
@@ -156,24 +156,24 @@ enum NotificationActions {
 
     /// A notification for one inbox item: its post, with Reply, or its decision's buttons; one in your Needs you
     /// (`needs`) Mark Complete and Dismiss beside Reply (MB-616).
-    static func content(for m: Message, threadTitle: String?, me: (id: Int, handle: String)?,
+    static func content(for m: Message, channelTitle: String?, me: (id: Int, handle: String)?,
                         needs: Bool = false) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = m.author?.name ?? "Pointman"
-        if let threadTitle { content.subtitle = threadTitle }
+        if let channelTitle { content.subtitle = channelTitle }
         content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
-        let thread = m.threadId ?? m.id
-        var info: [String: Any] = ["channel_id": m.channelId, "message_id": m.id, "thread_id": thread]
+        let channel = m.channelId
+        var info: [String: Any] = ["channel_id": channel, "message_id": m.id]
         if let author = m.author?.handle { info["author"] = author }
         if let me { info["me"] = me.handle }
         content.userInfo = info
         if let d = m.decision, d.isOpen, d.options.count >= 2, let me, d.for?.contains(me.id) ?? false {
             content.categoryIdentifier = decisionCategory(m.id)
-            content.subtitle = [threadTitle, "Your call: \(d.options.count) options"].compactMap { $0 }.joined(separator: " · ")
+            content.subtitle = [channelTitle, "Your call: \(d.options.count) options"].compactMap { $0 }.joined(separator: " · ")
         } else {
             content.categoryIdentifier = needs ? NeedsBanner.postCategory : postCategory
         }
-        content.threadIdentifier = "thread-\(thread)"
+        content.threadIdentifier = "channel-\(channel)"
         content.sound = .default
         return content
     }

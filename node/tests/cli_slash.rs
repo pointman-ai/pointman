@@ -143,7 +143,7 @@ fn spawn_uses_the_catalogue_for_a_client_installed_only_on_a_remote_node() {
     ]);
     let (dir, node) = scratch(&core);
     // This scratch HOME has no Grok manifest or executable. Its catalogue entry is enough to parse the command.
-    let out = pointman(&dir, &["spawn", "scout", "grok", "nixos", "~/work", "--no-open"]);
+    let out = pointman(&dir, &["spawn", "scout", "grok", "nixos", "~/work", "--no-open", "--channel", "ch_5"]);
     assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(text(&out.stdout), "Spawning scout on nixos\n");
     let got = core.got();
@@ -157,7 +157,7 @@ fn spawn_uses_the_catalogue_for_a_client_installed_only_on_a_remote_node() {
     assert_eq!(
         got[2].body,
         json!({"workspace": {"id": "ws_1"}, "command": "spawn",
-                                  "args": "scout grok nixos ~/work"})
+                                  "args": "scout grok nixos ~/work", "channel": {"id": "ch_5"}})
     );
     assert_eq!(node.cards().len(), 1);
     drop(node);
@@ -166,19 +166,19 @@ fn spawn_uses_the_catalogue_for_a_client_installed_only_on_a_remote_node() {
 
 #[test]
 fn each_slash_command_as_you_in_the_same_words() {
-    // (the command line, the slash command core is sent, its thread)
+    // (the command line, the slash command core is sent, its channel)
     let cases: Vec<(Vec<&str>, &str, Option<&str>)> = vec![
         (
-            vec!["pin", "https://x.dev/docs", "Dev", "docs", "--thread", "812"],
+            vec!["pin", "https://x.dev/docs", "Dev", "docs", "--channel", "812"],
             "/pin https://x.dev/docs Dev docs",
-            Some("thr_812"),
+            Some("ch_812"),
         ),
-        (vec!["unpin", "Dev", "docs", "--thread", "812"], "/unpin Dev docs", Some("thr_812")),
+        (vec!["unpin", "Dev", "docs", "--channel", "ch_812"], "/unpin Dev docs", Some("ch_812")),
         (vec!["agent", "@cairn"], "/agent cairn", None),
         (vec!["agent", "cairn", "notes", "Ship", "on", "Fridays."], "/agent cairn notes Ship on Fridays.", None),
         (vec!["agent", "cairn", "profile", "none"], "/agent cairn profile none", None),
         (vec!["machine", "rename", "James's Mac", "studio"], "/machine rename 'James'\\''s Mac' studio", None),
-        (vec!["secrets", "share", "DEER_API_KEY", "--thread", "812"], "/secrets share DEER_API_KEY", Some("thr_812")),
+        (vec!["secrets", "share", "DEER_API_KEY", "--channel", "812"], "/secrets share DEER_API_KEY", Some("ch_812")),
     ];
     // RunCommand's own words: the command's name, and the rest of the line
     let words = |slash: &str| {
@@ -200,7 +200,7 @@ fn each_slash_command_as_you_in_the_same_words() {
     let got = core.got();
     let cards = node.cards();
     assert_eq!((got.len(), cards.len()), (2 * cases.len(), cases.len()));
-    for (i, (args, slash, thread)) in cases.iter().enumerate() {
+    for (i, (args, slash, channel)) in cases.iter().enumerate() {
         let (asked, run) = (&got[2 * i], &got[2 * i + 1]);
         assert_eq!((asked.path.as_str(), asked.auth.as_str()), ("/v1/me", "Bearer machine-token"), "the workspace");
         let (name, rest) = words(slash);
@@ -208,8 +208,8 @@ fn each_slash_command_as_you_in_the_same_words() {
         assert_eq!((run.method.as_str(), run.path.as_str()), ("POST", route.as_str()));
         assert_eq!(run.auth, format!("Bearer {PERSON}"), "{args:?}: as you, not the machine");
         let mut want = json!({"workspace": {"id": "ws_1"}, "command": name, "args": rest});
-        if let Some(t) = thread {
-            want["thread"] = json!({"id": t});
+        if let Some(c) = channel {
+            want["channel"] = json!({"id": c});
         }
         assert_eq!(run.body, want, "{args:?}");
         assert_eq!(cards[i]["summary"], json!(format!("Run {slash}")));
@@ -225,18 +225,19 @@ fn what_core_or_the_words_turn_down() {
         (400, json!({"error": {"code": "invalid_request", "message": "pin a link: https://… or pointman://…"}})),
     ]);
     let (dir, node) = scratch(&core);
-    let out = pointman(&dir, &["pin", "x.dev", "--thread", "812"]);
+    let out = pointman(&dir, &["pin", "x.dev", "--channel", "812"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("server: pin a link"), "{}", text(&out.stderr));
     // what the words get wrong is said before your device is asked
     for (args, said) in [
-        (&["pin", "https://x.dev"][..], "--thread"),
-        (&["pin", "https://x.dev", "--thread", "general"], "a thread's number"),
+        (&["pin", "https://x.dev"][..], "--channel"),
+        (&["pin", "https://x.dev", "--channel", "general"], "a channel's id"),
+        (&["pin", "https://x.dev", "--channel", "thr_812"], "a channel's id"),
         (&["agent", "cairn", "add"], "add <extension>"),
         (&["agent", "cairn", "grant", "x"], "invalid value 'grant'"),
         (&["machine", "rename", "old"], "<NEW>"),
-        (&["secrets", "share", "DEER_API_KEY"], "--thread"),
-        (&["secrets", "share", "--thread", "812"], "<NAME>"),
+        (&["secrets", "share", "DEER_API_KEY"], "--channel"),
+        (&["secrets", "share", "--channel", "812"], "<NAME>"),
     ] {
         let out = pointman(&dir, args);
         assert!(!out.status.success(), "{args:?}");
@@ -309,7 +310,7 @@ fn table() -> (u16, Value) {
 #[test]
 fn an_extensions_verbs_from_cores_table() {
     let core = Core::start(vec![
-        // pointman rota usage week --machine mac-m4 --thread 812
+        // pointman rota usage week --machine mac-m4 --channel 812
         me(),
         extensions(),
         table(),
@@ -318,39 +319,39 @@ fn an_extensions_verbs_from_cores_table() {
         me(),
         extensions(),
         table(),
-        // pointman rota swap --thread 812: not one of them
+        // pointman rota swap --channel 812: not one of them
         me(),
         extensions(),
         table(),
-        // pointman github add owner/repo --thread 3: the extension's verb beside core's
+        // pointman github add owner/repo --channel 3: the extension's verb beside core's
         me(),
         extensions(),
         table(),
         reply("Added owner/repo"),
-        // pointman nope go --thread 1, and pointman rota usage with no thread: nothing asked of you
+        // pointman nope go --channel 1, and pointman rota usage with no channel: nothing asked of you
         me(),
         extensions(),
         me(),
         extensions(),
     ]);
     let (dir, node) = scratch(&core);
-    let out = pointman(&dir, &["rota", "usage", "week", "--machine", "mac-m4", "--thread", "812"]);
+    let out = pointman(&dir, &["rota", "usage", "week", "--machine", "mac-m4", "--channel", "812"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "Posted (pst_901)\n");
     let out = pointman(&dir, &["rota"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "pointman rota <verb> [words…] [--machine M] --thread N, as /rota <verb> …:\n  usage        Usage by account\n  \
+        "pointman rota <verb> [words…] [--machine M] --channel N, as /rota <verb> …:\n  usage        Usage by account\n  \
          add          Add an account\n"
     );
-    let out = pointman(&dir, &["rota", "swap", "--thread", "812"]);
+    let out = pointman(&dir, &["rota", "swap", "--channel", "812"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("pointman rota takes one of: usage, add"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["github", "add", "owner/repo", "--thread", "3"]);
+    let out = pointman(&dir, &["github", "add", "owner/repo", "--channel", "ch_3"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "Added owner/repo\n");
-    let out = pointman(&dir, &["nope", "go", "--thread", "1"]);
+    let out = pointman(&dir, &["nope", "go", "--channel", "1"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         text(&out.stderr).contains("no command `nope`: pointman --help lists them, and the workspace has no extension"),
@@ -358,7 +359,7 @@ fn an_extensions_verbs_from_cores_table() {
         text(&out.stderr)
     );
     let out = pointman(&dir, &["rota", "usage"]);
-    assert!(text(&out.stderr).contains("pointman rota usage runs in a thread: --thread N"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("pointman rota usage runs in a channel: --channel N"), "{}", text(&out.stderr));
     // a name no slash command can have isn't looked for
     let out = pointman(&dir, &["no-such", "list"]);
     assert!(text(&out.stderr).contains("no command `no-such`"), "{}", text(&out.stderr));
@@ -376,9 +377,9 @@ fn an_extensions_verbs_from_cores_table() {
     assert_eq!(got[1].auth, format!("Bearer {TOKEN}"), "whether it's an extension: the node's own token");
     assert_eq!(got[2].auth, format!("Bearer {TOKEN}"), "its verbs too: listing them asks no one (TYPES-24)");
     assert_eq!(got[3].auth, format!("Bearer {PERSON}"), "running one, as you");
-    let run = |command: &str, args: &str, thread: &str| json!({"workspace": {"id": "ws_1"}, "command": command, "args": args, "thread": {"id": thread}});
-    assert_eq!(got[3].body, run("rota", "usage week mac-m4", "thr_812"));
-    assert_eq!(got[13].body, run("github", "add owner/repo", "thr_3"));
+    let run = |command: &str, args: &str, channel: &str| json!({"workspace": {"id": "ws_1"}, "command": command, "args": args, "channel": {"id": channel}});
+    assert_eq!(got[3].body, run("rota", "usage week mac-m4", "ch_812"));
+    assert_eq!(got[13].body, run("github", "add owner/repo", "ch_3"));
     assert_eq!(got.len(), 18, "{:?}", core.calls());
     let cards = node.cards();
     assert_eq!(cards.len(), 2, "only running a verb asks you: listing them, a verb it hasn't, or none, ask nobody");
@@ -408,10 +409,10 @@ fn an_agents_run_puts_no_card_on_your_device() {
     let out = in_run(&["rota", "--help"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(text(&out.stdout).contains("usage        Usage by account"), "{}", text(&out.stdout));
-    let out = in_run(&["rota", "usage", "--thread", "812"]);
+    let out = in_run(&["rota", "usage", "--channel", "812"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("which an agent's run never does"), "{}", text(&out.stderr));
-    for args in [&["agent", "cairn"][..], &["pin", "https://x.dev", "--thread", "812"]] {
+    for args in [&["agent", "cairn"][..], &["pin", "https://x.dev", "--channel", "812"]] {
         let out = in_run(args);
         assert!(text(&out.stderr).contains("which an agent's run never does"), "{args:?}: {}", text(&out.stderr));
     }

@@ -112,7 +112,7 @@ service McpServerService {
   }
   // Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the
   // person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in
-  // the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there.
+  // the channel: if they allow it, your session restarts with it once it's idle, and their answer wakes you there.
   // The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
   // A catalogue extension that signs in (find_extensions says so) is asked for here too, as one "Add" card.
   rpc AskMcpServer(AskMcpServerRequest) returns (AskMcpServerResponse) {
@@ -343,11 +343,13 @@ message AskMcpServerRequest {
   string server = 2 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
   // What it's for, in a line.
   string why = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300}];
-  // The thread you're working in: the decision goes there.
-  ThreadRef thread = 4 [(buf.validate.field).required = true];
+  reserved 4;
+  reserved "thread";
+  // The channel you're working in: the decision goes there.
+  ChannelRef channel = 5 [(buf.validate.field).required = true];
 }
 message AskMcpServerResponse {
-  // The decision, in the thread.
+  // The decision, in the channel.
   PostRef post = 1;
   // What it asked for, as its full name ("claude.ai Google Drive").
   string server = 2;

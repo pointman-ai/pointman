@@ -1,14 +1,14 @@
 import SwiftUI
 
-// Panes' settings, on the pages they belong to (thread 649 [9176]: Settings › Panes held five topics). Agents
+// Panes' settings, on the pages they belong to (channel 649 [9176]: Settings › Panes held five topics). Agents
 // arrange the panes of the person they work for unless that person turns it off, for all of them or for some
 // (docs/dev/panes.md, "Agents drive panes"; MB-345): Agents & Extensions. How see-through panes are and their
-// bar: Appearance. A terminal's end, colours and see-through: Terminals (James, thread 5827 [6494]). Whether this
+// bar: Appearance. A terminal's end, colours and see-through: Terminals (James, channel 5827 [6494]). Whether this
 // device shares its panes: General. Your settings (`app.panes.*`; docs/dev/config.md, MB-367) are kept in core,
 // so each is the same on your devices and in app.toml; a value set in a group's or device's file says which,
 // small, and a change goes to that file. Shared with the Mac.
 
-/// Settings › General › Panes: whether this device shows the same panes as your others (James, thread 7235
+/// Settings › General › Panes: whether this device shows the same panes as your others (James, channel 7235
 /// [7331]: off, its panes are its own).
 struct SharePanesSection: View {
     @Environment(AppModel.self) private var model

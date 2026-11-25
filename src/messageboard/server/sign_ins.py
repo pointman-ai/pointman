@@ -361,7 +361,7 @@ def store(conn, s, name: str, machine: str) -> int:
     if not now["item"] or name != now["item"]:
         raise SignInError(403, f"that sign-in stores {now['item'] or 'nothing yet'}, not {name}")
     sid = vault.store(conn, name=name, member_id=s["member_id"], machine=vault.APP, grant=[], hours=None,
-                      note="", channel_id=None, thread_id=None, title=None, text="")
+                      note="", channel_id=None, text="")
     conn.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (s["workspace_id"], name))
     conn.execute("UPDATE sign_ins SET secret_id = ? WHERE id = ?", (sid, s["id"]))
     audit.record(conn, s["member_id"], "secret.store", name,

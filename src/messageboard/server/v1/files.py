@@ -40,7 +40,7 @@ from .. import audit, board, node_binding
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
-from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, PostInThread, RenditionOut,
+from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, PostInChannel, RenditionOut,
                      StartUpload,
                      UploadOut, UploadPartOut, VersionOut)
 
@@ -62,7 +62,7 @@ def seen_where(w: Workspace, p) -> tuple[str, tuple]:
     return ("""p.workspace_id = ? AND (substr(a.path, 1, ?) = ?
                OR EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id
                           JOIN channels c ON c.id = m.channel_id
-                          WHERE x.asset_id = a.id AND m.deleted = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel'
+                          WHERE x.asset_id = a.id AND m.deleted = 0 AND (c.kind = 'channel'
                                 OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)))
                OR (substr(a.path, 1, ?) != ? AND NOT EXISTS (SELECT 1 FROM message_attachments x
                                                             WHERE x.asset_id = a.id)))""",
@@ -170,10 +170,11 @@ def list_files(request: Request, kind: str | None = None, project: str | None = 
 
 
 def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit: int,
-                 filters: dict[str, str] | None = None) -> list[FileOut]:
+                 filters: dict[str, str] | None = None, channel_id: int | None = None) -> list[FileOut]:
     """Files you can see whose name or path has every word, the most recently changed first. With a search's
-    filters (from:, in:, is:, before:, after:), only files a post that meets them attaches: they were left out, so
-    "from:@dawn footer" listed files nobody but Loupe had posted, and "is:decision" every file (macaudit, thread 9175)."""
+    filters (from:, is:, before:, after:) or its channel, only files a post that meets them attaches: they were left
+    out, so "from:@dawn footer" listed files nobody but Loupe had posted, and "is:decision" every file (macaudit,
+    thread 9175)."""
     terms = [t for t in words.split() if t][:8]
     if not terms:
         return []
@@ -181,8 +182,8 @@ def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit:
     where = " AND ".join([f"({core_db.contains('a.title')} OR {core_db.contains('a.path')})"] * len(terms))
     likes = [f"%{core_db.like_escape(t)}%" for t in terms]
     posted, posted_args = "", ()
-    if {k for k in (filters or {}) if k != "has"}:
-        m_where, m_args = board.search_where(p.member_id, filters or {}, w.id)
+    if {k for k in (filters or {}) if k != "has"} or channel_id is not None:
+        m_where, m_args = board.search_where(p.member_id, filters or {}, w.id, channel_id)
         posted = (" AND EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id"
                   f" JOIN channels c ON c.id = m.channel_id WHERE x.asset_id = a.id AND {m_where})")
         posted_args = tuple(m_args)
@@ -541,21 +542,21 @@ def delete_note(note: str, request: Request, w: Workspace = Depends(workspace), 
 # ---------------------------------------------------------------- where a file is, and deleting one
 
 
-@router.get("/workspaces/{ws}/files/{file}/posts", response_model=list[PostInThread], tags=["files"])
+@router.get("/workspaces/{ws}/files/{file}/posts", response_model=list[PostInChannel], tags=["files"])
 def file_posts(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                c: sqlite3.Connection = Depends(conn)):
-    """The posts a file is on that you can see, newest first, each with its thread."""
-    from .conversations import posts_out, threads_out
+    """The posts a file is on that you can see, newest first, each with its channel."""
+    from .conversations import channels_out, posts_out
 
     ctx = request.app.state.ctx
     a = file_row(c, ctx, w, p, file)
     rows = [r for r in board.asset_messages(c, a["id"], p.member_id, limit=50)
             if c.execute("SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?", (r["channel_id"], w.id)).fetchone()]
     posts = posts_out(c, ctx, p.member_id, rows)
-    roots = {r["thread_id"] or r["id"] for r in rows}
-    threads = {t.id: t for t in threads_out(c, ctx, p.member_id, c.execute(
-        f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(roots))})", list(roots)).fetchall())} if roots else {}
-    return [PostInThread(post=o, thread=threads[o.thread]) for o in posts if o.thread in threads]
+    cids = {r["channel_id"] for r in rows}
+    channels = {ch.id: ch for ch in channels_out(c, ctx, p.member_id, c.execute(
+        f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(cids))})", list(cids)).fetchall())} if cids else {}
+    return [PostInChannel(post=o, channel=channels[o.channel]) for o in posts if o.channel in channels]
 
 
 @router.delete("/workspaces/{ws}/files/{file}", status_code=204, tags=["files"])

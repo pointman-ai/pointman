@@ -78,7 +78,7 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
     assert!(hello["kinds"].as_array().unwrap().contains(&json!("agent.run")));
 
-    let wake = json!({"run_id": 5, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 5, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -94,7 +94,7 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
 
     // a post while it works goes into the session
     ctl.send(Ctl::Send(json!({"t": "command", "id": 72, "kind": "agent.prompt",
-                              "params": {"run_id": 5, "handle": "scene", "thread": 9, "text": "Also the sky."}})))
+                              "params": {"run_id": 5, "handle": "scene", "channel": 9, "text": "Also the sky."}})))
         .unwrap();
     let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/72").await.expect("the prompt's report");
     assert_eq!(report["body"]["status"], "done", "{report}");
@@ -125,7 +125,7 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     assert_eq!(kept["session_ids"]["scene"], "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c");
     // and the folder it ran in, where its review opens (EXT-23), as the node made it real
     let real = folder.canonicalize().unwrap();
-    assert_eq!(kept["latest"]["scene"], json!({"client": "claude", "thread": 9, "folder": real}), "{kept}");
+    assert_eq!(kept["latest"]["scene"], json!({"client": "claude", "channel": 9, "folder": real}), "{kept}");
 }
 
 /// James, thread 6914 [9835]: an extension installed into a node applies to every agent on it. A run gets
@@ -200,7 +200,7 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     // its agent asks for a behaviour this node hasn't got, and none of those it has
-    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 6, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto", "behaviors": ["gone"],
                       "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -260,13 +260,13 @@ async fn a_stopped_run_is_cancelled() {
         ],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 6, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
                       "how": "new"}, "prompt": "Work slowly.", "resident": false});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake}))).unwrap();
     core.call(10.0, |f| f["path"] == "/v1/node/requests/81").await.expect("the wake's report");
     ctl.send(Ctl::Send(
-        json!({"t": "command", "id": 82, "kind": "agent.stop", "params": {"handle": "scene", "thread": 9}}),
+        json!({"t": "command", "id": 82, "kind": "agent.stop", "params": {"handle": "scene", "channel": 9}}),
     ))
     .unwrap();
     let end =
@@ -439,7 +439,7 @@ async fn a_run_carries_on_while_the_node_restarts_and_the_next_node_picks_it_up(
     let mut core = Mock::start(Opts::default()).await;
     let first = Node::start(&dir, &core.url(), TOKEN, &args);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 6, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -457,7 +457,7 @@ async fn a_run_carries_on_while_the_node_restarts_and_the_next_node_picks_it_up(
 
     // the next node has the run: a post goes into the same session, and its end is reported
     ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.prompt",
-                              "params": {"run_id": 6, "handle": "scene", "thread": 9, "text": "Also the sky."}})))
+                              "params": {"run_id": 6, "handle": "scene", "channel": 9, "text": "Also the sky."}})))
         .unwrap();
     let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/82").await.expect("the prompt's report");
     assert_eq!(report["body"]["status"], "done", "{report}");
@@ -509,7 +509,7 @@ async fn a_run_that_ends_while_the_node_is_down_is_reported_by_the_next_node() {
     let mut core = Mock::start(Opts::default()).await;
     let first = Node::start(&dir, &core.url(), TOKEN, &args);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let wake = json!({"run_id": 7, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 7, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-9f0a1b2c3d4e", "how": "new"},
                       "prompt": "You are @scene. Light it.", "resident": false});
@@ -571,7 +571,7 @@ async fn a_run_picked_up_after_a_restart_reports_its_last_step_once_and_its_end_
     let mut core = Mock::start(opts).await;
     let first = Node::start(&dir, &core.url(), TOKEN, &args);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let wake = json!({"run_id": 7, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 7, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-9f0a1b2c3d4e", "how": "new"},
                       "prompt": "You are @scene. Light it.", "resident": false});
@@ -713,7 +713,7 @@ fn booted_now(ahead: u64) -> u64 {
 
 /// Starts run `run` on `ctl`'s node and waits until it's working.
 async fn wake_restart(ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>, setup: &Restarts, run: i64) {
-    let wake = json!({"run_id": run, "handle": "scene", "thread": 9, "folder": setup.folder.to_string_lossy(),
+    let wake = json!({"run_id": run, "handle": "scene", "channel": 9, "folder": setup.folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "8a19f6b7-5c9d-4eaf-9a2b-2c3d4e5f6a7b", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -974,7 +974,7 @@ async fn a_run_that_hits_its_accounts_limit_carries_on_on_the_next_one() {
     let mut core = Mock::start(Opts::default()).await;
     let (node, ctl) = setup.start(&dir, &mut core).await;
 
-    let wake = json!({"run_id": 8, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 8, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "6e97d4f5-3a7b-4c8d-9e0f-0a1b2c3d4e5f", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -1032,7 +1032,7 @@ async fn a_run_picked_up_after_a_restart_still_carries_on_on_the_next_account() 
     let mut core = Mock::start(Opts::default()).await;
     let (first, ctl) = setup.start(&dir, &mut core).await;
 
-    let wake = json!({"run_id": 12, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 12, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "7f08e5a6-4b8c-4d9e-8f1a-1b2c3d4e5f60", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -1122,7 +1122,7 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
         &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("8"))],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 6, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"},
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
@@ -1191,7 +1191,7 @@ async fn a_resume_of_a_session_never_saved_starts_it_afresh() {
         ],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let wake = json!({"run_id": 7, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+    let wake = json!({"run_id": 7, "handle": "scene", "channel": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
                       "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-0f1a2b3c4d5e", "how": "resume"},
                       "prompt": "You are @scene. Carry on.", "resident": false});
@@ -1259,7 +1259,7 @@ async fn run_node(dir: &Scratch, script: &str) -> (Mock, Node, tokio::sync::mpsc
 }
 
 fn wake_of(run: i64, folder: &str, prompt: &str) -> Value {
-    json!({"run_id": run, "handle": "scene", "thread": 9, "folder": folder, "client": "claude", "mcp": "board",
+    json!({"run_id": run, "handle": "scene", "channel": 9, "folder": folder, "client": "claude", "mcp": "board",
            "permission_mode": "auto", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
            "prompt": prompt, "resident": false})
 }

@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Settings' pages (thread 649 [9176]): every setting on one page, found by search, opened by a link, and on the
+/// Settings' pages (channel 649 [9176]): every setting on one page, found by search, opened by a link, and on the
 /// Mac each row a stop in the order it's drawn.
 @MainActor
 final class SettingsPagesTests: XCTestCase {
@@ -51,7 +51,7 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertEqual(open("pointman://settings/devices")?.0, .account)
         XCTAssertNil(open("pointman://settings/nowhere"))
         XCTAssertNil(open("https://james.pointman.network/settings/appearance"))
-        XCTAssertNil(open("pointman://thread/649"))
+        XCTAssertNil(open("pointman://channel/649"))
         let back = try XCTUnwrap(SettingsNav.link(SettingsNav.link(.security, item: "security.vault")))
         XCTAssertEqual(back.0, .security)
         XCTAssertEqual(back.1, "security.vault")
@@ -174,7 +174,7 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertEqual(sent.withLock { $0 }, [#"{"changes":{"traceDays":0}}"#, #"{"changes":{"traceDays":365}}"#])
     }
 
-    /// A shorter time deletes words for good (loupe, thread 23172 [23644]): it asks first and sends nothing until it's
+    /// A shorter time deletes words for good (loupe, channel 23172 [23644]): it asks first and sends nothing until it's
     /// confirmed; Cancel sends nothing; a longer one goes at once.
     func testTracesKeptForAsksBeforeShortening() async throws {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_tracekeep_ask")

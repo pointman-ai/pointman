@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Projects tab on the iPhone, and the Projects section of the iPad's sidebar (design: thread 2141,
+// The Projects tab on the iPhone, and the Projects section of the iPad's sidebar (design: channel 2141,
 // the options page [2149]): My work on top, then the projects, each opening its board. Colours keep
 // their meanings (ui-rules.md): red only for what waits on you or failed, the accent for work going
 // on, green for done.
@@ -85,7 +85,7 @@ struct ProjectsView: View {
         }
         .lookSky()
         .navigationTitle("Projects")
-        // the gear, as every other tab has (Projects had none: Settings was a tab away; iobugs, thread 7376)
+        // the gear, as every other tab has (Projects had none: Settings was a tab away; iobugs, channel 7376)
         .toolbar { if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } } }   // the iPad's sidebar has it
         .task { await load() }
         .refreshable { await load() }

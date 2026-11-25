@@ -17,18 +17,20 @@ import tempfile
 import time
 from pathlib import Path
 
-from messageboard.server import board, db, pg
+from messageboard.server import board, db, pg, replies
 
 WORDS = ("deploy router postgres sqlite thread render loft light blue search index cursor event node stream "
          "vault secret machine agent session wake review version upload bucket shadow model gliner board").split()
 
 
 def build(conn, posts: int, seed: int = 7) -> dict:
+    """Channels of posts, some of them with threads of replies: about 8% of posts start a thread, the rest
+    reply in one (the newest, or any), and one thread takes 4% of all replies."""
     rnd = random.Random(seed)
     people = [db.ensure_member(conn, f"person{i}", f"Person {i}", "human", None) for i in range(3)]
     agents = [db.ensure_member(conn, f"agent{i}", f"Agent {i}", "agent", None) for i in range(40)]
-    channels = [board.create_channel(conn, f"chan-{i}", None, people[0]) for i in range(20)]
-    roots: list[tuple[int, int]] = []
+    channels = [board.create_channel(conn, 1, f"chan-{i}", people[0]) for i in range(20)]
+    roots: list[tuple[int, int]] = []       # (channel, the post a thread is in)
     biggest = None
     for n in range(posts):
         author = rnd.choice(people + agents)
@@ -37,22 +39,28 @@ def build(conn, posts: int, seed: int = 7) -> dict:
             text += " kubernetes"           # a word few posts have, as most searches are
         if n == 0 or rnd.random() < 0.08:
             ch = rnd.choice(channels)
-            mid = board.post(conn, ch, author, text, title=" ".join(rnd.sample(WORDS, 3)))
+            mid = board.post(conn, ch, author, text)
             roots.append((ch, mid))
+            root = None
         else:
             ch, root = roots[-1] if rnd.random() < 0.5 else rnd.choice(roots)
             if biggest is None and len(roots) > 3:
                 biggest = roots[2]
             if rnd.random() < 0.04 and biggest:
                 ch, root = biggest
-            mid = board.post(conn, ch, author, text + (" @person0" if rnd.random() < 0.05 else ""), thread_id=root)
+            mid = board.post(conn, ch, author, text + (" @person0" if rnd.random() < 0.05 else ""), in_thread=root)
         if rnd.random() < 0.2:
             board.toggle_reaction(conn, mid, rnd.choice(people + agents), rnd.choice("👍👀🎉"))
-        if rnd.random() < 0.1:
-            board.mark_thread_read(conn, mid, rnd.choice(people))
-    for _, root in roots:                   # the person reads most threads, as people do
+        if rnd.random() < 0.1:              # someone reads up to here
+            if root is None:
+                board.read_channel(conn, ch, rnd.choice(people), mid)
+            else:
+                replies.read(conn, rnd.choice(people), root, mid)
+    for ch in channels:                     # the person reads their channels, and most threads, as people do
+        board.read_channel(conn, ch, people[0])
+    for _, root in roots:
         if rnd.random() < 0.95:
-            board.mark_thread_read(conn, root, people[0])
+            replies.read(conn, people[0], root)
     return {"me": people[0], "thread": biggest[1]}
 
 
@@ -73,7 +81,7 @@ def run(path: Path, posts: int, given: bool = False) -> dict[str, tuple[float, f
     conn = db.connect(path)
     if given:       # a board you gave (--board): its owner, and its thread with the most replies
         me = conn.execute("SELECT id FROM members WHERE kind = 'human' ORDER BY id LIMIT 1").fetchone()[0]
-        thread = conn.execute("SELECT id FROM messages WHERE thread_id IS NULL AND deleted = 0 "
+        thread = conn.execute("SELECT id FROM messages WHERE in_thread IS NULL AND deleted = 0 "
                               "ORDER BY reply_count DESC LIMIT 1").fetchone()[0]
         built = 0.0
     else:
@@ -93,7 +101,7 @@ def run(path: Path, posts: int, given: bool = False) -> dict[str, tuple[float, f
         "inbox": timed(lambda: board.inbox(conn, me, limit=50)),
         "search, a rare word": timed(lambda: board.search(conn, me, "kubernetes", 20)),
         "search, common words": timed(lambda: board.search(conn, me, "postgres router", 20)),
-        "a post, committed": timed(lambda: board.post(conn, eng, me, "a timed post", thread_id=thread), 100),
+        "a post, committed": timed(lambda: board.post(conn, eng, me, "a timed post", in_thread=thread), 100),
     }
     out["a post waking the long polls"] = asyncio.run(wake_latency(path, conn, eng, me, thread))
     conn.close()
@@ -107,7 +115,7 @@ async def wake_latency(path, conn, channel: int, me: int, thread: int, n: int = 
     for i in range(n + 2):
         waiting = asyncio.ensure_future(feed.__anext__())
         await asyncio.sleep(0.25)             # settled: nothing else pending
-        await asyncio.to_thread(board.post, conn, channel, me, "a post for the feed", thread_id=thread)
+        await asyncio.to_thread(board.post, conn, channel, me, "a post for the feed", in_thread=thread)
         t = time.perf_counter()
         await waiting
         if i >= 2:

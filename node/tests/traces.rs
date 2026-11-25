@@ -98,7 +98,7 @@ impl Setup {
     }
 
     fn wake(&self, ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>, run: i64, prompt: &str) {
-        let wake = json!({"run_id": run, "handle": "scene", "thread": 9, "folder": self.folder.to_string_lossy(),
+        let wake = json!({"run_id": run, "handle": "scene", "channel": 9, "folder": self.folder.to_string_lossy(),
                           "client": "claude", "mcp": "board", "permission_mode": "auto",
                           "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
                           "prompt": prompt, "resident": false});
@@ -111,7 +111,7 @@ impl Setup {
 
 fn say(ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>, id: i64, run: i64, text: &str) {
     ctl.send(Ctl::Send(json!({"t": "command", "id": id, "kind": "agent.prompt",
-                              "params": {"run_id": run, "handle": "scene", "thread": 9, "text": text}})))
+                              "params": {"run_id": run, "handle": "scene", "channel": 9, "text": text}})))
         .unwrap();
 }
 

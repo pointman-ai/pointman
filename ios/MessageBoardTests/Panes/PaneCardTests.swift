@@ -148,7 +148,7 @@ final class PaneCardTests: XCTestCase {
                        Data(#"{"fields":{"fields":{"title":"x"}},"kind":"create"}"#.utf8), "a create's own `fields` among them")
     }
 
-    /// An estimate shows whole without its ".0", and one too big for an Int as it is (iobugs, thread 7376).
+    /// An estimate shows whole without its ".0", and one too big for an Int as it is (iobugs, channel 7376).
     func testAnEstimateOfAnySize() {
         XCTAssertEqual(PaneCardView.estimate(3), "3")
         XCTAssertEqual(PaneCardView.estimate(2.5), "2.5")

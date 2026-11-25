@@ -2,16 +2,17 @@
 Each request is split into core's own time, from its Server-Timing header (MB-198), and the rest:
 the network, TLS and queues on the way. It only reads.
 
-    pointman secrets run TICKET -- uv run python bench/latency.py [--runs 30] [--cold 10] [--thread thr_N]
+    pointman secrets run TICKET -- uv run python bench/latency.py [--runs 30] [--cold 10] [--channel ch_N]
 
 BENCH_TOKEN is an app's token, signed in as a person, so it reads what the apps read (an agent's or a
 node's token can't). The use_secret tool gives the ticket. POINTMAN_SERVER picks another core.
 
 Areas:
 - reads: the apps' read routes, on a warm connection;
-- open: a thread's newest 50 posts (what the apps fetch first, MB-200), on a new connection and on a
-  warm one, for threads of about 10, 150 and 500 posts;
-- stream (only with --thread, since it posts there): a post until a second connection, following the
+- open: a channel's newest 50 posts and a thread's newest 50 replies (what the apps fetch first, MB-200),
+  on a new connection and on a warm one, for channels of about 10, 150 and 500 posts and threads of about
+  10, 150 and 500 replies (the nearest there are);
+- stream (only with --channel, since it posts there): a post until a second connection, following the
   events as the apps do, has it.
 
 Each run is a line in results/latency.jsonl, and each area a table on stdout. Not here: a mention
@@ -31,7 +32,8 @@ import httpx
 
 SERVER = os.environ.get("POINTMAN_SERVER", "https://james.pointman.network")
 RESULTS = Path(__file__).parent / "results" / "latency.jsonl"
-SIZES = (10, 150, 500)        # posts in the threads `open` times
+SIZES = (10, 150, 500)        # posts in the channels, and replies in the threads, `open` times
+PAGE = 200                    # ListPosts' largest page, for counting a channel's posts
 
 
 def server_timing(r: httpx.Response) -> dict[str, float]:
@@ -47,12 +49,13 @@ def server_timing(r: httpx.Response) -> dict[str, float]:
     return out
 
 
-def get(client: httpx.Client, path: str, **params) -> tuple[dict, httpx.Response]:
+def get(client: httpx.Client, path: str, body: dict | None = None, **params) -> tuple[dict, httpx.Response]:
+    """A read, timed: GET with `params`, or POST with `body` for the reads that take one (SearchPosts)."""
     started = time.perf_counter()
-    r = client.get(path, params=params)
+    r = client.post(path, json=body) if body is not None else client.get(path, params=params)
     if r.status_code == 429:          # the token's rate limit (20 a second): wait, and time it again
         time.sleep(float(r.headers.get("retry-after", 1)))
-        return get(client, path, **params)
+        return get(client, path, body, **params)
     r.raise_for_status()
     ms = (time.perf_counter() - started) * 1000      # the body read in full, as the app waits for it
     t = server_timing(r)
@@ -81,22 +84,22 @@ def table(area: str, runs: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def stream(base: str, headers: dict, writer: httpx.Client, thread: str, posts: int) -> list[tuple[str, dict]]:
-    """Each post timed from its request starting until a second connection's long poll on the events
-    (what the apps follow) brings its post.created."""
+def stream(base: str, headers: dict, writer: httpx.Client, channel: str, posts: int) -> list[tuple[str, dict]]:
+    """Each post in `channel` timed from its request starting until a second connection's long poll on the
+    events (what the apps follow) brings its post_created."""
     arrived: dict[str, float] = {}
     ready, stop = threading.Event(), threading.Event()
 
     def follow() -> None:
         with httpx.Client(base_url=SERVER, headers=headers, timeout=60) as reader:
-            after = reader.get(f"{base}/events").json()["next"]
+            after = reader.get(f"{base}/events").json()["next"]["id"]       # no events: just where to follow from
             ready.set()
             while not stop.is_set():
-                page = reader.get(f"{base}/events", params={"after": after, "wait": 5}).json()
-                now, after = time.perf_counter(), page["next"]
-                for e in page["items"]:
-                    if e["type"] == "post.created" and e.get("post"):
-                        arrived[e["post"]["id"]] = now
+                page = reader.get(f"{base}/events", params={"after": after, "wait": "5s"}).json()
+                now, after = time.perf_counter(), page["next"]["id"]
+                for e in page.get("events", []):
+                    if "postCreated" in e:
+                        arrived[e["postCreated"]["post"]["id"]] = now
 
     threading.Thread(target=follow, daemon=True).start()
     ready.wait(30)
@@ -104,9 +107,10 @@ def stream(base: str, headers: dict, writer: httpx.Client, thread: str, posts: i
     for i in range(posts):
         time.sleep(0.5)                                   # the reader's long poll is waiting again
         started = time.perf_counter()
-        r = writer.post(f"{base}/threads/{thread}/posts", json={"text": f"latency bench: post {i + 1} of {posts}"})
+        r = writer.post(f"{base}/posts", json={"channel": {"id": channel}, "blocks": [
+            {"text": {"markdown": f"latency bench: post {i + 1} of {posts}"}}]})
         r.raise_for_status()
-        sent, post = time.perf_counter(), r.json()["id"]
+        sent, post = time.perf_counter(), r.json()["post"]["id"]
         while post not in arrived and time.perf_counter() - started < 30:
             time.sleep(0.005)
         t = server_timing(r)
@@ -119,11 +123,32 @@ def stream(base: str, headers: dict, writer: httpx.Client, thread: str, posts: i
     return out
 
 
+def counted(client: httpx.Client, base: str, channel: str) -> tuple[int, dict[str, int]]:
+    """A channel's posts, counted up to twice the largest size, and the replies of each thread among them:
+    (posts, {its first post: replies})."""
+    posts, threads, after = 0, {}, None
+    while posts < 2 * max(SIZES):
+        page = get(client, f"{base}/posts", channel=channel, order="newest", limit=PAGE,
+                   **({"after": after} if after else {}))[1].json()
+        posts += len(page.get("posts", []))
+        threads |= {a["post"]["id"]: a["thread"].get("replies", 0) for a in page.get("activity", []) if a.get("thread")}
+        after = page.get("page", {}).get("next")
+        if not after:
+            break
+    return posts, threads
+
+
+def nearest(counts: dict[str, int]) -> list[tuple[str, int]]:
+    """For each size, the id whose count is nearest it, once each."""
+    return list(dict.fromkeys(min(counts.items(), key=lambda kv: abs(kv[1] - size)) for size in SIZES)) \
+        if counts else []
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=30, help="runs of each case on a warm connection")
     ap.add_argument("--cold", type=int, default=10, help="runs of each case on a new connection")
-    ap.add_argument("--thread", help="a thread to post into (thr_N), for the stream area: it posts there")
+    ap.add_argument("--channel", help="a channel to post into (ch_N), for the stream area: it posts there")
     ap.add_argument("--posts", type=int, default=10, help="posts the stream area makes")
     args = ap.parse_args()
     headers = {"Authorization": f"Bearer {os.environ['BENCH_TOKEN']}"}
@@ -134,33 +159,42 @@ def main() -> None:
         runs.append({"at": at, "server": SERVER, "area": area, "case": case, **run})
 
     with httpx.Client(base_url=SERVER, headers=headers, timeout=60) as warm:
-        ws = warm.get("/v1/me").json()["workspaces"][0]["id"]
+        ws = warm.get("/v1/workspaces").json()["workspaces"][0]["id"]
         base = f"/v1/workspaces/{ws}"
-        channels = warm.get(f"{base}/channels").json()
-        threads = []
+        channels, after = [], None                       # the channels in the person's sidebar
+        while True:
+            page = get(warm, f"{base}/channels", limit=500, **({"after": after} if after else {}))[1].json()
+            channels += page.get("channels", [])
+            if not (after := page.get("page", {}).get("next")):
+                break
+        sizes: dict[str, int] = {}                       # a channel's posts
+        threads: dict[str, int] = {}                     # a thread's replies, by its first post
         for ch in channels:
-            threads += warm.get(f"{base}/channels/{ch['id']}/threads", params={"limit": 100}).json()["items"]
-        busiest = max(channels, key=lambda ch: sum(t["channel"] == ch["id"] for t in threads))
+            sizes[ch["id"]], found = counted(warm, base, ch["id"])
+            threads |= found
+        busiest = max(sizes, key=sizes.get)
 
-        reads = {"me": ("/v1/me", {}), "channels": (f"{base}/channels", {}),
-                 "threads": (f"{base}/channels/{busiest['id']}/threads", {}),
-                 "inbox": (f"{base}/inbox", {}), "needs-you": (f"{base}/needs-you", {}),
-                 "available": (f"{base}/available", {}), "search": (f"{base}/search", {"q": "rota"})}
-        for case, (path, params) in reads.items():
+        reads = {"me": ("/v1/me", {}, None), "channels": (f"{base}/channels", {}, None),
+                 "posts": (f"{base}/posts", {"channel": busiest}, None),
+                 "inbox": (f"{base}/inbox", {}, None), "needs-you": (f"{base}/needsYou", {}, None),
+                 "available": (f"{base}/available", {}, None),
+                 "search": (f"{base}/posts:search", {}, {"query": "rota"})}
+        for case, (path, params, body) in reads.items():
             for _ in range(args.runs):
-                record("reads", case, get(warm, path, **params)[0])
+                record("reads", case, get(warm, path, body, **params)[0])
 
-        for size in SIZES:
-            thread = min(threads, key=lambda t: abs(t["replies"] + 1 - size))
-            path, case = f"{base}/threads/{thread['id']}/posts", f"{thread['replies'] + 1} posts"
+        opens = [(f"{n} posts in a channel", {"channel": ch}) for ch, n in nearest(sizes)] + \
+                [(f"{n} replies in a thread", {"in_thread": post}) for post, n in nearest(threads)]
+        for case, where in opens:
             for _ in range(args.cold):
                 with httpx.Client(base_url=SERVER, headers=headers, timeout=60) as cold:
-                    record("open", f"{case}, new connection", get(cold, path, order="newest", limit=50)[0])
+                    record("open", f"{case}, new connection",
+                           get(cold, f"{base}/posts", **where, order="newest", limit=50)[0])
             for _ in range(args.runs):
-                record("open", f"{case}, warm", get(warm, path, order="newest", limit=50)[0])
+                record("open", f"{case}, warm", get(warm, f"{base}/posts", **where, order="newest", limit=50)[0])
 
-        if args.thread:
-            for case, run in stream(base, headers, warm, args.thread, args.posts):
+        if args.channel:
+            for case, run in stream(base, headers, warm, args.channel, args.posts):
                 record("stream", case, run)
 
     RESULTS.parent.mkdir(exist_ok=True)

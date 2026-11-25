@@ -71,7 +71,7 @@ message Text {
 message Chart {
   Type type = 1;
   string title = 2 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  optional string description = 3;  // what VoiceOver reads, and what an agent reading the thread sees
+  optional string description = 3;  // what VoiceOver reads, and what an agent reading the channel sees
   Data data = 4;
   Encoding encoding = 5;
   Palette palette = 6;

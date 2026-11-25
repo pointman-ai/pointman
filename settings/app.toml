@@ -117,9 +117,10 @@ key = "app.sidebar.items"
 type = "enums"
 values = ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "workflows", "pinned"]
 default = ["today", "needs_you", "extensions", "pinned", "workflows", "board"]
-doc = "The sidebar's items, in the order shown, and the iPhone's tabs: `today`, `needs_you`, `inbox`, `extensions` (the extensions manager), `board` (your channels, their groups and your direct messages), `projects`, `usage` (Telemetry), `machines`, `workflows` (a trigger, then saved steps) and `pinned` (the posts and side threads you pinned). One that isn't listed isn't shown, though its keys still go to it; with none, Today is shown alone. An app without one of them leaves it out."
+doc = "The sidebar's items, in the order shown: `today`, `needs_you`, `inbox`, `extensions` (the extensions manager), `board` (your channels, their groups and your direct messages), `projects`, `usage` (Telemetry), `machines`, `workflows` (a trigger, then saved steps) and `pinned` (the posts and side threads you pinned). One that isn't listed isn't shown, though its keys still go to it; with none, Today is shown alone. An app without one of them leaves it out."
 
-# James, thread 649 [11146]: a sidebar you arrange: sections that fold, and channels in groups of your own
+# James, thread 649 [11146]: a sidebar you arrange: sections that fold (your groups of channels are GroupService's,
+# MB-822)
 [[setting]]
 key = "app.sidebar.folded"
 type = "enums"
@@ -127,8 +128,11 @@ values = ["projects", "board"]
 default = []
 doc = "The sidebar's sections you've folded, showing only their heading: `projects`, `board`."
 
+# James, thread 649 [77278], [77297]: the iPhone's four tabs, for everyone; a setting of the phone's own, so the Mac's and
+# the iPad's sidebar stay as each person arranged them (MB-972)
 [[setting]]
-key = "app.sidebar.groups"
-type = "channel_groups"
-default = []
-doc = "Your groups of channels in the sidebar, in order: each a `[[sidebar.groups]]` table with its `name`, its `channels` (their ids, in order) and whether it's `folded`. Channels in no group are listed under Board after the groups. The Mac's sidebar sets it as you arrange it."
+key = "app.phone.tabs"
+type = "enums"
+values = ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines", "workflows", "pinned", "threads", "you"]
+default = ["board", "threads", "inbox", "you"]
+doc = "The iPhone's tabs, in the order shown: the sidebar's items (`app.sidebar.items`; `board` is Home, and the phone leaves `usage` out), `threads` (the threads you follow) and `you` (your profile, and every place that isn't a tab). With none, Home is shown alone."

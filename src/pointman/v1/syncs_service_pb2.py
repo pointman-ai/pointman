@@ -29,7 +29,7 @@ from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import syncs_pb2 as pointman_dot_v1_dot_syncs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/syncs_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x17pointman/v1/syncs.proto\"h\n\x10ListSyncsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListSyncsResponse\x12 \n\x05syncs\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Sync\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x94\x02\n\x11\x43reateSyncRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x04path\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xe8\x07\x12+\n\x06thread\x18\x03 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x00\x88\x01\x01\x12-\n\x07\x63hannel\x18\x04 \x01(\x0b\x32\x17.pointman.v1.ChannelRefH\x01\x88\x01\x01\x12 \n\x05title\x18\x05 \x01(\tB\x0c\xbaH\x05r\x03\x18\xc8\x01\xd0\xf3\x18\x02H\x02\x88\x01\x01\x12\x18\n\x10include_existing\x18\x06 \x01(\x08\x42\t\n\x07_threadB\n\n\x08_channelB\x08\n\x06_title\"Z\n\x12\x43reateSyncResponse\x12\x1f\n\x04sync\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Sync\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"m\n\x11\x44\x65leteSyncRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04sync\x18\x02 \x01(\x0b\x32\x14.pointman.v1.SyncRefB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65leteSyncResponse\"X\n\x10GetFolderRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x16\n\x04path\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xe8\x07\"]\n\x11GetFolderResponse\x12#\n\x06\x66older\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Folder\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\x80\x02\n\x0bSyncService\x12S\n\tListSyncs\x12\x1d.pointman.v1.ListSyncsRequest\x1a\x1e.pointman.v1.ListSyncsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\nCreateSync\x12\x1e.pointman.v1.CreateSyncRequest\x1a\x1f.pointman.v1.CreateSyncResponse\x12M\n\nDeleteSync\x12\x1e.pointman.v1.DeleteSyncRequest\x1a\x1f.pointman.v1.DeleteSyncResponse2d\n\rFolderService\x12S\n\tGetFolder\x12\x1d.pointman.v1.GetFolderRequest\x1a\x1e.pointman.v1.GetFolderResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/syncs_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\x1a\x17pointman/v1/syncs.proto\"h\n\x10ListSyncsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12&\n\x04page\x18\x02 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x7f\n\x11ListSyncsResponse\x12 \n\x05syncs\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Sync\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xfe\x01\n\x11\x43reateSyncRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x04path\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xe8\x07\x12\x30\n\x07\x63hannel\x18\x04 \x01(\x0b\x32\x17.pointman.v1.ChannelRefB\x06\xbaH\x03\xc8\x01\x01\x12\x18\n\x10include_existing\x18\x06 \x01(\x08\x12,\n\tin_thread\x18\x07 \x01(\x0b\x32\x14.pointman.v1.PostRefH\x00\x88\x01\x01\x42\x0c\n\n_in_threadJ\x04\x08\x03\x10\x04J\x04\x08\x05\x10\x06R\x06threadR\x05title\"Z\n\x12\x43reateSyncResponse\x12\x1f\n\x04sync\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Sync\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"m\n\x11\x44\x65leteSyncRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04sync\x18\x02 \x01(\x0b\x32\x14.pointman.v1.SyncRefB\x06\xbaH\x03\xc8\x01\x01\"\x14\n\x12\x44\x65leteSyncResponse\"X\n\x10GetFolderRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x16\n\x04path\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xe8\x07\"]\n\x11GetFolderResponse\x12#\n\x06\x66older\x18\x01 \x01(\x0b\x32\x13.pointman.v1.Folder\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked2\x80\x02\n\x0bSyncService\x12S\n\tListSyncs\x12\x1d.pointman.v1.ListSyncsRequest\x1a\x1e.pointman.v1.ListSyncsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12M\n\nCreateSync\x12\x1e.pointman.v1.CreateSyncRequest\x1a\x1f.pointman.v1.CreateSyncResponse\x12M\n\nDeleteSync\x12\x1e.pointman.v1.DeleteSyncRequest\x1a\x1f.pointman.v1.DeleteSyncResponse2d\n\rFolderService\x12S\n\tGetFolder\x12\x1d.pointman.v1.GetFolderRequest\x1a\x1e.pointman.v1.GetFolderResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -38,8 +38,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_CREATESYNCREQUEST'].fields_by_name['path']._loaded_options = None
   _globals['_CREATESYNCREQUEST'].fields_by_name['path']._serialized_options = b'\272H\007r\005\020\001\030\350\007'
-  _globals['_CREATESYNCREQUEST'].fields_by_name['title']._loaded_options = None
-  _globals['_CREATESYNCREQUEST'].fields_by_name['title']._serialized_options = b'\272H\005r\003\030\310\001\320\363\030\002'
+  _globals['_CREATESYNCREQUEST'].fields_by_name['channel']._loaded_options = None
+  _globals['_CREATESYNCREQUEST'].fields_by_name['channel']._serialized_options = b'\272H\003\310\001\001'
   _globals['_DELETESYNCREQUEST'].fields_by_name['sync']._loaded_options = None
   _globals['_DELETESYNCREQUEST'].fields_by_name['sync']._serialized_options = b'\272H\003\310\001\001'
   _globals['_GETFOLDERREQUEST'].fields_by_name['path']._loaded_options = None
@@ -53,19 +53,19 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LISTSYNCSRESPONSE']._serialized_start=285
   _globals['_LISTSYNCSRESPONSE']._serialized_end=412
   _globals['_CREATESYNCREQUEST']._serialized_start=415
-  _globals['_CREATESYNCREQUEST']._serialized_end=691
-  _globals['_CREATESYNCRESPONSE']._serialized_start=693
-  _globals['_CREATESYNCRESPONSE']._serialized_end=783
-  _globals['_DELETESYNCREQUEST']._serialized_start=785
-  _globals['_DELETESYNCREQUEST']._serialized_end=894
-  _globals['_DELETESYNCRESPONSE']._serialized_start=896
-  _globals['_DELETESYNCRESPONSE']._serialized_end=916
-  _globals['_GETFOLDERREQUEST']._serialized_start=918
-  _globals['_GETFOLDERREQUEST']._serialized_end=1006
-  _globals['_GETFOLDERRESPONSE']._serialized_start=1008
-  _globals['_GETFOLDERRESPONSE']._serialized_end=1101
-  _globals['_SYNCSERVICE']._serialized_start=1104
-  _globals['_SYNCSERVICE']._serialized_end=1360
-  _globals['_FOLDERSERVICE']._serialized_start=1362
-  _globals['_FOLDERSERVICE']._serialized_end=1462
+  _globals['_CREATESYNCREQUEST']._serialized_end=669
+  _globals['_CREATESYNCRESPONSE']._serialized_start=671
+  _globals['_CREATESYNCRESPONSE']._serialized_end=761
+  _globals['_DELETESYNCREQUEST']._serialized_start=763
+  _globals['_DELETESYNCREQUEST']._serialized_end=872
+  _globals['_DELETESYNCRESPONSE']._serialized_start=874
+  _globals['_DELETESYNCRESPONSE']._serialized_end=894
+  _globals['_GETFOLDERREQUEST']._serialized_start=896
+  _globals['_GETFOLDERREQUEST']._serialized_end=984
+  _globals['_GETFOLDERRESPONSE']._serialized_start=986
+  _globals['_GETFOLDERRESPONSE']._serialized_end=1079
+  _globals['_SYNCSERVICE']._serialized_start=1082
+  _globals['_SYNCSERVICE']._serialized_end=1338
+  _globals['_FOLDERSERVICE']._serialized_start=1340
+  _globals['_FOLDERSERVICE']._serialized_end=1440
 # @@protoc_insertion_point(module_scope)
