@@ -253,6 +253,44 @@ def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
     assert c.post(f"{NEXT}/secrets/-bad:ask", headers=scene, json=ask).status_code == 422
 
 
+def test_the_answer_says_only_what_was_typed_in_its_own_form(env):  # noqa: F811
+    """MB-935 (cairn, thread 649 [76910]): the stored reply is the person's post, so it says the "When to use" typed in
+    the form that answered: never a note the item kept from an agent's failed store, or from a try that wasn't sealed."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    machines(env)
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Keys", "body": "@scene add the keys"}, headers=james).json()["id"]
+    app = app_token(env["data"], "james", "iphone")
+    ask = {"why": "to deploy", "thread": {"id": f"thr_{root}"}}
+    sql = db.connect(env["data"] / "board.db")
+
+    def stored(name: str, tries: list[dict]) -> str:
+        """The answer's reply, once the last of `tries` (each a store's note, if any) is sealed."""
+        assert c.post(f"{NEXT}/secrets/{name}:ask", headers=scene, json=ask).status_code == 200
+        card = newest(c, james, f"thr_{root}")["id"]
+        for body in tries:
+            made = c.post(f"{NEXT}/secrets/{name}/versions", headers=app,
+                          json={"request": {"id": card}, **body}).json()["secretVersion"]
+        r = c.post(f"{NEXT}/secrets/{name}/versions/{made['id']}:seal", headers=app,
+                   json={"seals": [{"machine": {"name": "studio"}, "sealed": "S"},
+                                   {"machine": {"name": "nixos"}, "sealed": "N"}]})
+        assert r.status_code == 200, r.text
+        return sql.execute("SELECT body FROM messages WHERE reply_to = ? ORDER BY id DESC LIMIT 1",
+                           (int(card.split("_")[1]),)).fetchone()[0]
+
+    said = "@scene **{}** is in the vault for you: save_secret or use_secret it by name."
+    assert stored("KEY_A", [{"note": "deploys only"}]) == said.format("KEY_A") + "\n\nWhen to use it: deploys only"
+    # a first try that wasn't sealed, then its note cleared
+    assert stored("KEY_B", [{"note": "never mind"}, {}]) == said.format("KEY_B")
+    # an agent's store that failed left the item, its note and james on its list
+    from messageboard.server import board, vault
+    with db.transaction(sql):
+        ids = {h: board.member_by_handle(sql, h)["id"] for h in ("scene", "james")}
+        vault.store(sql, name="KEY_C", member_id=ids["scene"], machine="studio", grant=[ids["james"]], hours=None,
+                    note="ask @editor first", channel_id=None, thread_id=None, title=None, text="")
+    assert stored("KEY_C", [{}]) == said.format("KEY_C")
+
+
 def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
     """MB-926 (James, thread 40337 [56910]): an agent that needs a login names its values in `fields`. They're kept on
     the card (`secret_request.fields`, and the Ask's), the form's first rows; names are a form's, each once, at most

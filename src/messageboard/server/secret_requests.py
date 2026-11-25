@@ -183,7 +183,7 @@ def answered(conn, secret, by: int) -> int | None:
             "login). It isn't shared with you; ask_secret it again if you need the values yourself."
             if for_extension else
             f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it by name.")
-    if note := (vault.item(conn, secret["item"])["note"] or "").strip():     # the form's "When to use" (MB-935)
+    if note := (secret["text"] or "").strip():     # this form's "When to use" (MB-935), not one the item had before
         text += f"\n\nWhen to use it: {note}"
     return board.post(conn, m["channel_id"], by, text, thread_id=m["thread_id"] or m["id"], **under)
 
