@@ -98,7 +98,7 @@ message Task {
   its pattern (`post_1803`) wherever it's read.
 - **Every object type has its own Ref** (James, 5918 [19398]): `TaskRef`, `EpicRef`, `ProjectRef`, `InitiativeRef`
   (today one `items` table and one item id; a level is fixed when an item is made, so the split is safe), `PostRef`,
-  `ThreadRef`, `ChannelRef`, `MemberRef`, `FileRef` and the rest. On the wire the id says what it is (`task_412`,
+  `ChannelRef`, `MemberRef`, `FileRef` and the rest. On the wire the id says what it is (`task_412`,
   `project_3`), so its path comes from the id alone (pointman://task/412). A pill's words and state ("MB-12 · Voice
   picker", In review) come once, beside the message, as the linked object's summary, so the app draws it with no
   second request. A link to any object (a reference in text, "waiting on") is an `ObjectRef`: one of every kind's
