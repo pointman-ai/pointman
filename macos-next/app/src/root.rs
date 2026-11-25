@@ -259,7 +259,10 @@ pub struct Root {
     pub search: search::Search,
     /// whether the bar is at the top of the list column this frame (several panels up in the header, no band over them)
     bar_in_list: bool,
-    /// whether the bar is folded to its button this frame: a screen's band with no list column too narrow for it
+    /// the bar is folded to its button in the sidebar's part of the toolbar: several panels are up in the header on a
+    /// channel, which has neither a band nor a list column for it (VEL-193)
+    bar_in_side: bool,
+    /// whether the bar is folded to its button this frame: no list column, and a band too narrow for it or none at all
     bar_folded: bool,
     /// the room the bar leaves at each end of the band this frame, in px (search::bar_room)
     band_room: f32,
@@ -537,6 +540,7 @@ impl Root {
             session_waiting: None,
             side_wanted: None,
             bar_in_list: false,
+            bar_in_side: false,
             bar_folded: false,
             band_room: 0.,
             search_wanted: false,
@@ -2420,7 +2424,9 @@ impl Root {
         .gap(pt(1.))
         .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
         .into_any_element();
-        let trailing = vec![new];
+        // the ⌘K bar's button before it, while the bar has no band and no list column (VEL-193)
+        let fold = self.bar_in_side.then(|| self.search_fold_button(true, &p, cx).into_any_element());
+        let trailing = fold.into_iter().chain([new]).collect();
         let (inset, radius) = (Shell::SIDEBAR_INSET, Shell::SIDEBAR_RADIUS);
         // the card's place: in from the window's top, left and bottom, to the column's right edge
         let card = || div().absolute().top(pt(inset)).left(pt(inset)).bottom(pt(inset)).right_0().rounded(pt(radius));
@@ -3030,21 +3036,23 @@ impl Render for Root {
         // the ⌘K bar with the keys: no column's keys edge, its focus ring in a key window (search.rs)
         self.bar_has_keys = self.search.field.focus_handle(cx).is_focused(window);
         self.bar_keys = self.bar_has_keys && key;
+        // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
+        // panels are up in the header with no band, or while the band is too narrow for it (and the column is drawn:
+        // beside a screen or on a channel only while searching; with none, it folds to its button, at the band's end or,
+        // with no band either, in the sidebar's toolbar); and whether it has words (its ✕ shows then, search.rs)
+        let reach_top = self.panels_reach_top(window);
+        let no_band = reach_top && view.is_none();
+        let band_fits = !no_band && band_width.is_none_or(|w| search::bar_fits(w, rem, title_end));
+        let list_drawn = self.list_shown();
+        self.bar_in_list = list_drawn && !band_fits;
+        self.bar_folded = !list_drawn && !band_fits;
+        self.bar_in_side = self.bar_folded && no_band;
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key, self.call_bar_sig()).as_bytes(),
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key, self.call_bar_sig(), self.bar_in_side).as_bytes(),
             )
         });
-        // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
-        // panels are up in the header with no band, or while the band is too narrow for it (and the column is drawn:
-        // beside a screen only while searching; with none, it folds to its button); and whether it has words (its ✕
-        // shows then, search.rs)
-        let reach_top = self.panels_reach_top(window);
-        let band_fits = band_width.is_none_or(|w| search::bar_fits(w, rem, title_end));
-        let list_drawn = self.list_shown();
-        self.bar_in_list = list_drawn && ((reach_top && view.is_none()) || !band_fits);
-        self.bar_folded = !list_drawn && !band_fits;
         self.band_room = search::bar_room(rem, title_end);
         // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar
         self.search_follow_keys(window, cx);
@@ -3111,14 +3119,17 @@ impl Render for Root {
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
         // the call's clock and Leave are there too while neither the sidebar nor a list is (calls.rs)
-        let trailing = self.call_band_element(band_pill, cx).into_iter().chain(self.thread_more_button(&p, cx)).collect();
+        // and the ⌘K bar's button, beside the More, while the band is too narrow for the bar (VEL-193)
+        let more = self.thread_more_button(&p, cx);
+        let fold = self.bar_folded.then(|| self.search_fold_element(more.is_none(), &p, cx));
+        let trailing = self.call_band_element(band_pill, cx).into_iter().chain(fold).chain(more).collect();
         let band = div()
             .relative()
             .flex_none()
             .w_full()
             .child(crate::columns::toolbar("thread-toolbar", &p, None, None, trailing, !self.sidebar_shown && !self.list_shown()))
             .child(self.band_meter(band_fits, self.band_room, band_pill, cx))
-            .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
+            .when(!self.bar_in_list && !self.bar_folded, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
         // VEL-147: the focused file panel's keys for its Mac view, for the status line (it needs the window's focus)
         self.panels.view_hints = match self.panels.focused_panel() {
             Some(panels::Panel::Card(panels::task_panels::Card::File(v, _))) => v.read(cx).hints(window),
@@ -3219,7 +3230,7 @@ impl Render for Root {
                                     &p,
                                     Some(self.place_title().into()),
                                     None,
-                                    self.bar_folded.then(|| self.search_fold_element(&p, cx)).into_iter().collect(),
+                                    self.bar_folded.then(|| self.search_fold_element(true, &p, cx)).into_iter().collect(),
                                     !self.sidebar_shown && !self.search_shown(),
                                     Some((&self.rects, A_BAND_TITLE)),
                                 ))
@@ -3806,7 +3817,7 @@ impl Screen for Root {
             nodes.push((NodeId(A_SIDE), sidebar));
         }
         // the ⌘K bar: in the band over the thread, a screen's toolbar or the list column's top (search.rs)
-        // folded to its button (a narrow screen's band): a button that gives it the keys
+        // folded to its button (a narrow band's, or the sidebar's): a button that gives it the keys
         let mut field = Node::new(if self.bar_folded { Role::Button } else { Role::SearchInput });
         field.set_label(search::PROMPT);
         if self.bar_folded {

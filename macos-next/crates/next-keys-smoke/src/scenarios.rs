@@ -5164,6 +5164,136 @@ fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
     folded(&mut s, "Esc: folded again");
 }
 
+/// VEL-193: a channel has no list column, so with several panels up in the header and no band over them the ⌘K bar had
+/// nowhere to be. It folds to its button in the sidebar's toolbar then: on screen, clear of the traffic lights and of
+/// New, the panels still up in the header. ⌘K, a click or VoiceOver's press gives the bar the keys at the top of the list
+/// column that comes then; Esc folds it again and the panel's keys are back. One panel: the bar's in the band. In full
+/// screen, or with the sidebar hidden, the band's over the panels, with the bar in it.
+#[gpui::test]
+fn g_search_bar_on_a_channel_with_panels(cx: &mut TestAppContext) {
+    use next_theme::tokens::Shell;
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    use pointman_next::root::search::A_SEARCH_FIELD;
+    use pointman_next::root::{A_BAND, A_SIDE, A_THREADS};
+    let mut s = harness::open(cx);
+    s.cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
+    s.update(|r, _| r.open_place(Place::Channel("ch_28818".into())));
+    s.draw();
+    s.press("opt+cmd+up");
+    assert_eq!(s.area(), Area::Thread, "the channel's posts have the keys");
+    let at = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let role = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(i, _)| *i == A_SEARCH_FIELD).map(|(_, n)| n.role()).expect("the bar's node");
+    // drawn now, not where it was last drawn
+    let drawn = |s: &mut harness::Smoke| {
+        s.read(|r| r.rects.borrow_mut().remove(&A_SEARCH_FIELD));
+        s.cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear();
+        });
+        s.draw();
+        at(s, A_SEARCH_FIELD)
+    };
+    let in_band = |s: &mut harness::Smoke, why: &str| {
+        s.draw();
+        let (bar, band) = (drawn(s).unwrap_or_else(|| panic!("{why}: no bar drawn")), at(s, A_BAND).expect("the band"));
+        assert_eq!(role(s), Role::SearchInput, "{why}: the bar, not its button");
+        assert!(bar.left() > band.left() && bar.right() < band.right() && bar.bottom() <= band.bottom(), "{why}: in the band: {bar:?}, band {band:?}");
+    };
+    let folded = |s: &mut harness::Smoke, why: &str| {
+        s.draw();
+        let (button, side) = (drawn(s).unwrap_or_else(|| panic!("{why}: no button drawn")), at(s, A_SIDE).expect("the sidebar"));
+        assert_eq!(role(s), Role::Button, "{why}: folded to its button");
+        assert!(button.left() >= gpui::px(Shell::LIGHTS_ROOM) && button.right() < side.right(), "{why}: in the sidebar, clear of the traffic lights: {button:?}, sidebar {side:?}");
+        assert!(button.bottom() <= side.top() + gpui::px(Shell::TOOLBAR), "{why}: in its toolbar: {button:?}");
+        let first = s.panels()[0];
+        let panel = at(s, panels::panel_node(first, panels::P_PANEL)).expect("the panel");
+        assert!(panel.top() < gpui::px(Shell::TOOLBAR), "{why}: the panels are still up in the header: {panel:?}");
+        button
+    };
+    let in_list = |s: &mut harness::Smoke, why: &str| {
+        s.draw();
+        let (bar, list) = (drawn(s).unwrap_or_else(|| panic!("{why}: no bar drawn")), at(s, A_THREADS).expect("the list column"));
+        assert_eq!(s.focused().0, A_SEARCH_FIELD, "{why}: the bar has the keys");
+        assert_eq!(role(s), Role::SearchInput, "{why}: the bar again");
+        assert!(bar.left() >= list.left() && bar.right() <= list.right() && bar.top() >= list.top(), "{why}: at the list column's top: {bar:?}, list {list:?}");
+    };
+    in_band(&mut s, "one panel");
+    s.press("ctrl+w>v");
+    s.press("ctrl+w>h");
+    let two = s.panels();
+    assert_eq!(two.len(), 2, "⌃W v: two panels");
+    folded(&mut s, "two panels");
+    s.press("cmd+k");
+    in_list(&mut s, "⌘K");
+    s.press("escape");
+    let button = folded(&mut s, "Esc");
+    assert_eq!((s.focused_panel(), s.area()), (two[0], Area::Thread), "Esc: the panel's keys are back");
+    s.cx.simulate_click(button.center(), gpui::Modifiers::none());
+    in_list(&mut s, "a click on the button");
+    s.press("escape");
+    folded(&mut s, "Esc after the click");
+    let press = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(A_SEARCH_FIELD), data: None };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, press));
+    in_list(&mut s, "VoiceOver's press");
+    s.press("escape");
+    folded(&mut s, "Esc after VoiceOver's press");
+    // the sidebar hidden: the band's back over the panels, the bar in it
+    s.with_window(|r, window, cx| r.run("view.sidebar", window, cx));
+    in_band(&mut s, "two panels, the sidebar hidden");
+    s.with_window(|r, window, cx| r.run("view.sidebar", window, cx));
+    folded(&mut s, "the sidebar back");
+    s.press("ctrl+cmd+f");
+    in_band(&mut s, "two panels in full screen");
+    s.press("ctrl+cmd+f");
+    folded(&mut s, "out of full screen");
+    s.press("cmd+w");
+    assert_eq!(s.panels().len(), 1, "⌘W: one panel");
+    in_band(&mut s, "one panel again");
+}
+
+/// VEL-193's narrow half: a channel's band too narrow for the ⌘K bar (an 820 pt window at 200%) folds it to its button,
+/// beside ⋯ and not under it; ⌘K gives it the keys at the list column's top, Esc folds it again, and wide again it's in
+/// the band.
+#[gpui::test]
+fn g_search_bar_leaves_a_channels_narrow_band(cx: &mut TestAppContext) {
+    use pointman_next::root::search::A_SEARCH_FIELD;
+    use pointman_next::root::{A_BAND, A_THREAD_MORE, A_THREADS};
+    let mut s = harness::open(cx);
+    s.update(|r, _| r.open_place(Place::Channel("ch_28818".into())));
+    let at = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let resize = |s: &mut harness::Smoke, w: f32, h: f32| {
+        s.cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+        s.draw();
+        s.draw();
+    };
+    let role = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(i, _)| *i == A_SEARCH_FIELD).map(|(_, n)| n.role()).expect("the bar's node");
+    let folded = |s: &mut harness::Smoke, why: &str| {
+        let (button, band, more) = (at(s, A_SEARCH_FIELD).expect("the button"), at(s, A_BAND).expect("the band"), at(s, A_THREAD_MORE).expect("⋯"));
+        assert_eq!(role(s), Role::Button, "{why}: folded to its button");
+        assert!(button.left() >= band.left() && button.right() <= more.left(), "{why}: in the band, beside ⋯ and not under it: {button:?}, ⋯ {more:?}, band {band:?}");
+        assert!(more.right() <= band.right(), "{why}: ⋯ is still in the band: {more:?}, band {band:?}");
+        assert!((button.size.width - button.size.height).abs() < gpui::px(1.), "{why}: the whole button, not cut: {button:?}");
+    };
+    s.settings("zoom = 2.0\n");
+    resize(&mut s, 820., 900.);
+    folded(&mut s, "820 pt at 200%");
+    s.press("cmd+k");
+    s.draw();
+    s.draw();
+    let (bar, list) = (at(&mut s, A_SEARCH_FIELD).expect("the bar"), at(&mut s, A_THREADS).expect("the list column"));
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the bar has the keys");
+    assert!(bar.left() >= list.left() && bar.right() <= list.right(), "at the list column's top: {bar:?}, list {list:?}");
+    s.press("escape");
+    s.draw();
+    s.draw();
+    folded(&mut s, "Esc");
+    s.settings("zoom = 1.0\n");
+    resize(&mut s, 1600., 900.);
+    assert_eq!(role(&mut s), Role::SearchInput, "wide at 100%: the bar again");
+    let (bar, more) = (at(&mut s, A_SEARCH_FIELD).expect("the bar"), at(&mut s, A_THREAD_MORE).expect("⋯"));
+    assert!(bar.right() <= more.left(), "clear of ⋯: {bar:?}, ⋯ {more:?}");
+}
+
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
 /// its first row; 1 opens the board's first terminal there, and the panel's name in the tree says which
 #[gpui::test]
