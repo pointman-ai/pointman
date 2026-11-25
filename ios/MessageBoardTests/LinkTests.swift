@@ -226,24 +226,26 @@ enum JumpBoard {
                           text: thread == nil ? "Post \(id) of the long channel." : "Reply \(id) in the thread.", at: at(id), extra: extra)
     }
 
-    /// what the channel's answers link: the two people, and channel 5000 in #3
-    nonisolated static var linked: [String: Any] { Typed.linked(channels: [Typed.channelSummary(5000, title: "Jumps")]) }
+    /// what the channel's answers link: the two people, and channel 5000
+    nonisolated static var linked: [String: Any] { Typed.linked(channels: [Typed.channelSummary(5000, name: "Jumps")]) }
 
     static func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://jumps-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let head: [String: Any] = [
-            "channel": Typed.channel(5000, title: "Jumps", replies: 299, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
+            "channel": Typed.channel(5000, name: "Jumps", posts: 300, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
             "posts": (5250...5299).map(post), "earlier": "c5250", "linked": linked,
             "activity": [["post": Typed.id("post", 5290),
-                          "side": ["count": 1, "lastAt": at(5400), "last": Typed.id("post", 5400), "people": [Typed.id("mem", 1)]]]]]
+                          "thread": Typed.thread(of: 5290, channel: 5000, replies: 1, last: 5400, people: [1], at: at(5400))]]]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             let query = Dictionary((URLComponents(string: "https://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                                    uniquingKeysWith: { a, _ in a })
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/posts?"), query["in_thread"] == "post_5290" {
+                return (200, Typed.json(["posts": [post(5290), post(5400)], "linked": linked]))
+            }
             if method == "GET", path.contains("/posts?"), query["channel"] == "ch_5000" {
-                if query["side_of"] == "post_5290" { return (200, Typed.json(["posts": [post(5290), post(5400)], "linked": linked])) }
                 guard let cursor = query["after"], cursor.hasPrefix("c"), let before = Int(cursor.dropFirst()) else {
                     return (200, Data("{}".utf8))
                 }
@@ -267,8 +269,7 @@ enum JumpBoard {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
+        model.channels = [Channel(id: 5000, kind: "channel", title: "Jumps", createdAt: 1, lastPostAt: 1, joined: true)]
         return model
     }
 }
@@ -281,7 +282,7 @@ final class TaskLinkTests: XCTestCase {
     private func typed(_ p: [String: Any], tasks: [[String: Any]] = []) throws -> Message? {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p))
         let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(
-            Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")], tasks: tasks)))
+            Typed.linked(channels: [Typed.channelSummary(700, name: "Relay work")], tasks: tasks)))
         return V1Models.message(post, activity: nil, linked: Linked(l))
     }
 
@@ -297,14 +298,13 @@ final class TaskLinkTests: XCTestCase {
         let linked = try XCTUnwrap(try typed(Typed.post(701, channel: 700, extra: about), tasks: [taskSummary]))
         XCTAssertEqual(linked.task, PostTask(id: "item_12", ref: "PFE-12", title: "Ship the relay", state: "In progress", category: "active"))
         XCTAssertNil(try typed(Typed.post(702, channel: 700))?.task)
-        let channel = try BoardV1.decode(Components.Schemas.Thread.self, from: Typed.json(Typed.channel(700, title: "PFE-12 · Ship the relay",
-                                                                                                      replies: 2, extra: ["item": ["task": Typed.id("task", 12)]])))
+        let channel = try BoardV1.decode(Components.Schemas.Channel.self, from: Typed.json(Typed.channel(
+            700, name: "PFE-12 · Ship the relay", extra: ["item": ["task": Typed.id("task", 12)]])))
         let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(tasks: [taskSummary])))
         XCTAssertEqual(V1Models.channel(channel, linked: Linked(l))?.task?.ref, "PFE-12")
         // drawn from an event too (LivePosts), with the rest of what a post answers
-        let e = try Typed.boardEvent(Typed.event("evt_1", "post.created", ["post": Typed.post(703, channel: 700, extra: about)],
-                                                 oldChannel: 3, channel: 700),
-                                     linked: Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")], tasks: [taskSummary]))
+        let e = try Typed.boardEvent(Typed.event("evt_1", "post.created", ["post": Typed.post(703, channel: 700, extra: about)], channel: 700),
+                                     linked: Typed.linked(channels: [Typed.channelSummary(700, name: "Relay work")], tasks: [taskSummary]))
         XCTAssertEqual(LivePosts.message(e)?.message.task?.id, "item_12")
     }
 
@@ -328,8 +328,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(item.channelKey, "ch_5")
         XCTAssertEqual(item.doneWhen, ["pr.merged"])
         // its posts elsewhere: one, in Relays
-        let relays = Typed.linked(members: [james], channels: [Typed.channelSummary(1, oldChannel: 2, title: "Relays")],
-                                  oldChannels: [Typed.oldChannelSummary(2, name: "relays")], tasks: tasks)
+        let relays = Typed.linked(members: [james], channels: [Typed.channelSummary(1, name: "Relays")], tasks: tasks)
         let about = { (n: Int) -> [String: Any] in ["item": ["task": Typed.id("task", n)], "tasks": [Typed.id("task", n)]] }
         let page = try BoardV1.decode(Components.Schemas.ListPostsResponse.self, from: Typed.json([
             "posts": [Typed.post(2, channel: 1, author: 1, text: "The Singapore relay is up.", at: "2026-10-19T15:26:11.034Z", extra: about(2))],
@@ -341,8 +340,8 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(entries.first?.jump, PostJump(channel: 1, post: 2))
         XCTAssertNil(page.page?.next)
         // its own channel says what it's about
-        let own = try BoardV1.decode(Components.Schemas.Thread.self, from: Typed.json(
-            Typed.channel(5, oldChannel: 3, title: "PFE-1 \u{00b7} Ship the Singapore relay", replies: 1, extra: ["item": ["task": Typed.id("task", 2)]])))
+        let own = try BoardV1.decode(Components.Schemas.Channel.self, from: Typed.json(
+            Typed.channel(5, name: "PFE-1 \u{00b7} Ship the Singapore relay", extra: ["item": ["task": Typed.id("task", 2)]])))
         let ownLinked = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(linked))
         XCTAssertEqual(V1Models.channel(own, linked: Linked(ownLinked))?.task,
                        PostTask(id: "item_2", ref: "PFE-1", title: "Ship the Singapore relay", state: "Backlog", category: "backlog"))
@@ -363,19 +362,17 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(V1Models.messages(posts, activity: nil, linked: Linked(channelLinked)).map { $0.task?.ref }, [nil, "PFE-2", "PFE-1", nil])
     }
 
-    /// The chip: on any post about a task, and on a channel's first post, but not on a reply about the task the channel is
-    /// about (its own channel's posts all carry it).
-    func testTheChipLeavesRepliesAboutTheChannelsTaskAlone() throws {
+    /// The chip: on any post about a task, but not on one about the task its channel is for, which the channel itself says.
+    func testTheChipLeavesPostsAboutTheChannelsTaskAlone() throws {
         let other = summary(13, "PFE-13", "Docs", "Todo", "todo")
-        let root = try XCTUnwrap(try typed(Typed.post(700, channel: 700, extra: about), tasks: [taskSummary]))
-        let reply = try XCTUnwrap(try typed(Typed.post(705, channel: 700, extra: about), tasks: [taskSummary]))
+        let first = try XCTUnwrap(try typed(Typed.post(700, channel: 700, extra: about), tasks: [taskSummary]))
+        let post = try XCTUnwrap(try typed(Typed.post(705, channel: 700, extra: about), tasks: [taskSummary]))
         let elsewhere = try XCTUnwrap(try typed(Typed.post(706, channel: 700, extra: ["item": ["task": Typed.id("task", 13)], "tasks": [Typed.id("task", 13)]]), tasks: [other]))
         let none = try XCTUnwrap(try typed(Typed.post(707, channel: 700)))
-        XCTAssertNil(root.channelId)
-        XCTAssertEqual(PostTask.chip(on: root, channelTask: "item_12")?.ref, "PFE-12", "a channel's first post says what it's about")
-        XCTAssertNil(PostTask.chip(on: reply, channelTask: "item_12"), "a reply about the channel's own task")
-        XCTAssertEqual(PostTask.chip(on: elsewhere, channelTask: "item_12")?.ref, "PFE-13", "a reply about another task")
-        XCTAssertEqual(PostTask.chip(on: reply, channelTask: nil)?.ref, "PFE-12", "a channel about no task")
+        XCTAssertNil(PostTask.chip(on: first, channelTask: "item_12"), "a channel's first post is a post like any: its number is the channel's here")
+        XCTAssertNil(PostTask.chip(on: post, channelTask: "item_12"), "a post about the channel's own task")
+        XCTAssertEqual(PostTask.chip(on: elsewhere, channelTask: "item_12")?.ref, "PFE-13", "a post about another task")
+        XCTAssertEqual(PostTask.chip(on: post, channelTask: nil)?.ref, "PFE-12", "a channel about no task")
         XCTAssertNil(PostTask.chip(on: none, channelTask: "item_12"))
     }
 
@@ -424,7 +421,7 @@ final class TaskLinkTests: XCTestCase {
                     Typed.post(id, channel: 700, author: 2, text: "On it", at: "2026-10-19T14:\(String(format: "%02d", id % 60)):00Z",
                                extra: id == 815 ? ["inThread": Typed.id("post", 814)] : [:])
                 },
-                "linked": Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")])]
+                "linked": Typed.linked(channels: [Typed.channelSummary(700, name: "Relay work")])]
             if query["after"] != "post_811" { answer["page"] = ["next": "post_\(top - 9)"] }
             return (200, Typed.json(answer))
         })
@@ -492,7 +489,7 @@ final class TaskLinkTests: XCTestCase {
         let card = Typed.string(["task": Typed.task(12, "Ship the relay", "In progress", "active", ref: "PFE-12", revision: 3,
                                                     work: ["postCount": 1])])
         let page = Typed.string(["posts": [Typed.post(705, channel: 700, author: 2, text: "On it", extra: about)],
-                                 "linked": Typed.linked(channels: [Typed.channelSummary(700, title: "Relay work")], tasks: [taskSummary])])
+                                 "linked": Typed.linked(channels: [Typed.channelSummary(700, name: "Relay work")], tasks: [taskSummary])])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.hasPrefix(Typed.path("/posts") + "?") { return (200, Data(page.utf8)) }
@@ -662,16 +659,15 @@ final class TaskLinkTests: XCTestCase {
 /// ref does.
 @MainActor
 final class SearchTaskTests: XCTestCase {
-    /// SearchPosts' answers as core gives them for two searches of the same board (two channels in ch_1, posts naming
+    /// SearchPosts' answers as core gives them for two searches of the same board (two channels, posts naming
     /// AGC-16 and AGC-8): "AGC-16", a ref typed whole, is that task alone; "clientspec" is two, best first.
     private func found(posts: [Int], items: [(Int, String, String)]) -> [String: Any] {
         let texts = [1: "AGC-8 waits on AGC-16's ClientSpec", 2: "AGC-16 is in release 18, with AGC-21"]
         let titles = [1: "AGC-8 \u{00B7} talk", 2: "Release 18"]
         return ["posts": posts.map { Typed.post($0, channel: $0, author: 1, text: texts[$0]) },
-                "channels": posts.map { Typed.channel($0, oldChannel: 1, title: titles[$0] ?? "") },
+                "channels": posts.map { Typed.channel($0, name: titles[$0] ?? "") },
                 "items": items.map { Typed.id("task", $0.0) },
-                "linked": Typed.linked(channels: posts.map { Typed.channelSummary($0, oldChannel: 1, title: titles[$0] ?? "") },
-                                       oldChannels: [Typed.oldChannelSummary(1, name: "agc")],
+                "linked": Typed.linked(channels: posts.map { Typed.channelSummary($0, name: titles[$0] ?? "") },
                                        tasks: items.map { summary($0.0, $0.1, $0.2, "Backlog", "backlog") })]
     }
     private func summary(_ n: Int, _ ref: String, _ title: String, _ state: String, _ category: String) -> [String: Any] {

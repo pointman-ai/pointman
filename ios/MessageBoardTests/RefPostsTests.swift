@@ -7,44 +7,7 @@ import XCTest
 /// the first you haven't seen and then each next one ([18716]), and each new link goes where its object is.
 @MainActor
 final class RefPostsTests: XCTestCase {
-    private func channel(_ id: Int, mentions: Int, readThrough: Int?, oldChannel: Int = 3) -> Channel {
-        Channel(id: id, oldChannelId: oldChannel, title: "Channel \(id)", author: nil, createdAt: 1, kind: "message", lastPostId: nil,
-                    lastPostAt: 1, replyCount: 0, unread: mentions, mentions: mentions, preview: "", lastPost: nil, attachments: [],
-                    attachmentCount: 0, sync: nil, readThrough: readThrough)
-    }
-
-    private func mention(_ id: Int, channel: Int, oldChannel: Int = 3, of who: [String] = ["james"]) -> InboxItem {
-        let m = Message(id: id, channelId: channel == id ? nil : channel, author: nil, body: "@james look",
-                        kind: "message", meta: [:], createdAt: 1, editedAt: nil, deleted: false,  attachments: [], attachmentCount: 0, reactions: [], mentions: who)
-        return InboxItem(why: "mention", message: m, unread: false, channelId: channel)
-    }
-
     // MARK: the posts behind a channel's @N
-
-    /// core counts the posts that mention you past where you've read their channel to: those, oldest first, from the
-    /// inbox; not the ones you'd read, nor another channel's, nor ones that mention someone else
-    func testUnseenAreTheMentionsPastWhereYouveRead() {
-        let channels = [channel(100, mentions: 2, readThrough: 120), channel(200, mentions: 1, readThrough: nil),
-                       channel(300, mentions: 0, readThrough: 310), channel(400, mentions: 1, readThrough: 1, oldChannel: 4)]
-        let inbox = [mention(130, channel: 100), mention(110, channel: 100), mention(125, channel: 100),     // 110 read
-                     mention(200, channel: 200),                                                           // its first post
-                     mention(305, channel: 300), mention(410, channel: 400, oldChannel: 4),
-                     mention(140, channel: 100, of: ["loupe"])]
-        let stops = MentionWalk.unseen(in: 3, channels: channels, inbox: inbox, me: "James")
-        XCTAssertEqual(stops.map(\.post), [125, 130, 200])
-        XCTAssertEqual(stops.first?.url.absoluteString, "pointman://channel/100?post=125")
-        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://channel/200?post=200")
-    }
-
-    /// as many as core counts, the newest of them; a channel whose mentions aren't in the inbox's page opens itself, at
-    /// the first post you haven't read, in its place
-    func testAChannelWithoutItsPostsOpensAtWhereYouStopped() {
-        let channels = [channel(100, mentions: 1, readThrough: 99), channel(150, mentions: 2, readThrough: 160)]
-        let stops = MentionWalk.unseen(in: 3, channels: channels, inbox: [mention(101, channel: 100), mention(120, channel: 100)],
-                                       me: "james")
-        XCTAssertEqual(stops.map(\.post), [120, nil])
-        XCTAssertEqual(stops.last?.url.absoluteString, "pointman://channel/150")
-    }
 
     /// the first click opens the oldest; each one after the next, the walk keeping those its open marked read; all
     /// opened, it starts over from what's unseen then; none, nothing
@@ -74,95 +37,36 @@ final class RefPostsTests: XCTestCase {
         XCTAssertEqual(walk.next(fresh: [a, b], now: t0 + MentionWalk.lasts + 1), a)
     }
 
-    /// from a core without the list (before MB-611), the badge and the Mac's @ key ask core for the channel's threads and
-    /// your inbox, and open the first mention you haven't seen, then the next; with none left, they say so
-    func testTheBadgeOpensTheFirstMentionThenTheNext() async throws {
-        let api = API(baseURL: URL(string: "https://mentions-\(UUID().uuidString).example")!, token: "mb_test")
-        let model = AppModel(api: api)
-        let asked = Locked<[String]>([])
-        let read = Locked(false)
-        BoardV1.answer(api, with: StubTransport { method, path, _ in
-            asked.withLock { $0.append("\(method) \(path.split(separator: "?").first ?? "")") }
-            if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
-            }
-            if path.contains("/threads?"), path.contains("channel=ch_4") { return (200, Data("{}".utf8)) }
-            if path.contains("/threads?"), path.contains("channel=ch_3") {
-                let first: [String: Any] = read.withLock { $0 } ? ["mentions": 0, "readThrough": Typed.id("post", 131)]
-                                                                : ["mentions": 2, "readThrough": Typed.id("post", 120)]
-                return (200, Typed.json(["channels": [Typed.channel(100, title: "Relay", replies: 40, extra: first),
-                                                     Typed.channel(200, title: "Ship", extra: ["mentions": 1])],
-                                         "linked": Typed.linked()]))
-            }
-            if path.contains("/inbox") {
-                let posts = [(200, 200), (130, 100), (125, 100), (110, 100)]
-                let items: [[String: Any]] = posts.map { id, channel in
-                    ["why": "WHY_MENTION", "post": Typed.post(id, channel: channel, text: "@james look", at: "2026-10-23T03:00:00Z")]
-                }
-                // who each mentions: the refs core found in its words, beside it
-                let activity: [[String: Any]] = posts.map { id, _ in
-                    ["post": Typed.id("post", id), "refs": [["start": 0, "end": 6, "object": ["member": Typed.id("mem", 1)]]]]
-                }
-                return (200, Typed.json(["items": items, "activity": activity, "linked": Typed.linked(
-                    channels: [Typed.channelSummary(100, title: "Relay"), Typed.channelSummary(200, title: "Ship")])]))
-            }
-            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
-        })
-        model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
-        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 2, "last_read": 0, "mentions": 3, "title": "board-eng"]))]
-
-        let first = await model.nextMention(in: 3)
-        XCTAssertEqual(first?.absoluteString, "pointman://channel/100?post=125")
-        XCTAssertTrue(Set(asked.withLock { $0 }).isSuperset(of: ["GET \(Typed.path("/threads"))", "GET \(Typed.path("/inbox"))"]),
-                      "\(asked.withLock { $0 })")
-        read.withLock { $0 = true }               // opening it read channel 100 to its end: core counts only 200 now
-        let second = await model.nextMention(in: 3)
-        XCTAssertEqual(second?.absoluteString, "pointman://channel/100?post=130", "the next, though core no longer counts it")
-        let third = await model.nextMention(in: 3)
-        XCTAssertEqual(third?.absoluteString, "pointman://channel/200?post=200")
-        XCTAssertEqual(AppModel.route(for: try XCTUnwrap(second)), .channel(100, focus: 130))
-        XCTAssertNil(model.notice)
-        // a channel row's @N: the channel's own, from its own walk
-        let inChannel = await model.nextMention(in: 3, channel: 200)
-        XCTAssertEqual(inChannel?.absoluteString, "pointman://channel/200?post=200")
-
-        model.oldChannels = [try API.decoder.decode(oldChannel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 4, "name": "pm-cli", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pm-cli"]))]
-        let none = await model.nextMention(in: 4)
-        XCTAssertNil(none)
-        XCTAssertEqual(model.notice, "No mentions of you left in #pm-cli")
-    }
-
-    /// with core's list of them (MB-611), the badge opens those, in core's order, and asks for nothing else
+    /// a channel's @N opens core's list of its mentions (MB-611), in core's order, asking for nothing else; a reply's opens
+    /// in its thread; a channel with none left says so, by its title
     func testTheBadgeOpensCoresMentions() async throws {
         let api = API(baseURL: URL(string: "https://mentions-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let asked = Locked<[String]>([])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path)") }
-            if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": "mem_1", "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
-            }
-            if path.contains("/channels/ch_3/mentions") {           // core's list, one channel's with channel= as core does
+            if path.hasSuffix("/me") { return (200, Typed.json(Typed.me(1))) }
+            if path.contains("/channels/ch_160/mentions") {
                 let items: [[String: Any]] = [["post": Typed.id("post", 1601), "channel": Typed.id("ch", 160)],
-                                              ["post": Typed.id("post", 1700), "channel": Typed.id("ch", 170), "inThread": Typed.id("post", 1650)]]
-                return (200, Typed.json(["unreadMentions": items.filter {
-                    !path.contains("channel=ch_170") || ($0["channel"] as? [String: Any])?["id"] as? String == "ch_170"
-                }]))
+                                              ["post": Typed.id("post", 1700), "channel": Typed.id("ch", 160), "inThread": Typed.id("post", 1650)]]
+                return (200, Typed.json(["unreadMentions": items]))
             }
+            if path.contains("/channels/ch_170/mentions") { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         model.me = try API.decoder.decode(Member.self, from: Data(#"{"id": 1, "handle": "james", "name": "James", "kind": "person"}"#.utf8))
-        let first = await model.nextMention(in: 3), second = await model.nextMention(in: 3)
+        model.channels = [Channel(id: 160, kind: "channel", title: "Relay", createdAt: 1, lastPostAt: 1, unread: 2, mentions: 2, joined: true),
+                          Channel(id: 170, kind: "channel", title: "Ship", createdAt: 1, lastPostAt: 1, joined: true)]
+        let first = await model.nextMention(in: 160), second = await model.nextMention(in: 160)
         XCTAssertEqual(first?.absoluteString, "pointman://channel/160?post=1601")
-        XCTAssertEqual(second?.absoluteString, "pointman://channel/170?post=1700", "a thread's post, which its link finds there")
+        XCTAssertEqual(second?.absoluteString, "pointman://channel/160?thread=1650&post=1700", "a reply's, at it in its thread")
+        XCTAssertEqual(AppModel.route(for: try XCTUnwrap(first)), .channel(160, focus: 1601))
         let calls = asked.withLock { $0 }.filter { !$0.hasSuffix("/me") }
-        XCTAssertTrue(calls.allSatisfy { $0.contains("/channels/ch_3/mentions") }, "\(calls)")
-        let inChannel = await model.nextMention(in: 3, channel: 170)
-        XCTAssertEqual(inChannel?.absoluteString, "pointman://channel/170?post=1700")
-        XCTAssertTrue(asked.withLock { $0 }.contains { $0.contains("/channels/ch_3/mentions") && $0.contains("channel=ch_170") })
+        XCTAssertTrue(calls.allSatisfy { $0.contains("/channels/ch_160/mentions") }, "\(calls)")
         XCTAssertNil(model.notice)
+        let none = await model.nextMention(in: 170)
+        XCTAssertNil(none)
+        XCTAssertEqual(model.notice, "No mentions of you left in Ship")
     }
 
     // MARK: each new link's URL
@@ -247,7 +151,7 @@ final class RefPostsTests: XCTestCase {
     /// an agent at work opens the channel it's in at the post that started it; one in no channel, its profile
     func testAnAgentAtWorkOpensWhereItIs() {
         func run(channel: Int?, trigger: Int?) -> AgentRun {
-            AgentRun(id: 1, handle: "Shipwright", name: "Shipwright", oldChannelId: 3, channelId: channel, triggerMessageId: trigger,
+            AgentRun(id: 1, handle: "Shipwright", name: "Shipwright", channelId: channel, triggerMessageId: trigger,
                      status: "running", sessionId: nil, startedAt: 1, finishedAt: nil, costUsd: nil, error: nil, summary: nil,
                      activity: "Running the tests", steps: 3)
         }
@@ -256,7 +160,7 @@ final class RefPostsTests: XCTestCase {
     }
 
     /// a search hit in a thread opens beside its channel at the post, not its channel's main stream
-    func testASearchHitInASideChannelOpensThere() {
+    func testASearchHitInAThreadOpensThere() {
         func post(_ id: Int, thread: Int?) -> Message {
             var m = Message(id: id, channelId: 649, author: nil, body: "relay", kind: "message", meta: [:], createdAt: 1,
                             editedAt: nil, deleted: false, attachments: [], attachmentCount: 0,
@@ -264,11 +168,11 @@ final class RefPostsTests: XCTestCase {
             m.inThread = thread
             return m
         }
-        let thread = SearchHit(channel: 649, title: "UI/UX", oldChannelId: 3, post: post(18731, thread: 18722), matches: 1)
+        let thread = SearchHit(channel: 649, title: "UI/UX", post: post(18731, thread: 18722), matches: 1)
         XCTAssertEqual(thread.jump, PostJump(channel: 649, post: 18731, root: 18722))
-        XCTAssertEqual(SearchHit(channel: 649, title: "UI/UX", oldChannelId: 3, post: post(18715, thread: nil), matches: 1).jump,
+        XCTAssertEqual(SearchHit(channel: 649, title: "UI/UX", post: post(18715, thread: nil), matches: 1).jump,
                        PostJump(channel: 649, post: 18715))
-        XCTAssertNil(SearchHit(channel: 649, title: "UI/UX", oldChannelId: 3, post: nil, matches: 1).jump)
+        XCTAssertNil(SearchHit(channel: 649, title: "UI/UX", post: nil, matches: 1).jump)
     }
 
     // MARK: a post's tasks (MB-618)
@@ -284,7 +188,7 @@ final class RefPostsTests: XCTestCase {
         var extra: [String: Any] = ["tasks": about.map { Typed.id("task", $0) }]
         if let item { extra["item"] = ["task": Typed.id("task", item)] }     // its own, first in `tasks` too
         let p = Typed.post(19164, channel: 2141, author: 2, text: "MB-611 and MB-612", extra: extra)
-        let l = Typed.linked(channels: [Typed.channelSummary(2141, title: "Projects UI design")], tasks: summaries)
+        let l = Typed.linked(channels: [Typed.channelSummary(2141, name: "Projects UI design")], tasks: summaries)
         return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
                                               linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(l)))))
     }
@@ -355,8 +259,7 @@ final class RefPostsTests: XCTestCase {
                     reactions: [], mentions: [])
         }
         let ask = message(18722, by: loupe, "@james the sidebar's @N now opens your mentions: can you look before I ship it?", ago: 900)
-        let needs = [NeedsYouItem(kind: "question", message: ask, channel: ChannelRef(id: 2141, title: "Projects UI design"),
-                                  oldChannel: oldChannelBrief(id: 3, name: "mb-projects", kind: "channel"))]
+        let needs = [NeedsYouItem(kind: "question", message: ask, channel: ChannelBrief(id: 2141, title: "Projects UI design", kind: "channel"))]
         let record = NeedRecord(id: "mac-m4/sessions/refposts/1", state: "blocked", kind: "permission", app: "claude-code",
                                 title: "Run xcodebuild", msg: "refposts asks to run the iOS tests under the heavy lock.",
                                 version: 1, updatedAt: now - 300)
@@ -447,7 +350,7 @@ final class PostLinkChipsTests: XCTestCase {
             "tasks": [Typed.id("task", 83), Typed.id("task", 618)],
             "links": [page, "http://example.com/plain"]])
         let l = Typed.linked(members: [Typed.james, Typed.member(7, "spacesheep", name: "Spacesheep", kind: "robot")],
-                             channels: [Typed.channelSummary(6914, title: "spacesheep ext")], tasks: tasks)
+                             channels: [Typed.channelSummary(6914, name: "spacesheep ext")], tasks: tasks)
         return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
                                               linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(l)))))
     }
@@ -501,7 +404,7 @@ final class PostLinkChipsTests: XCTestCase {
     func testThePickerListsRobotsApart() {
         func c(_ n: Int, _ kind: String) -> MentionCandidate {
             MentionCandidate(id: n, handle: "m\(n)", name: "M\(n)", kind: kind, description: nil, lastSeen: nil, wake: nil,
-                             status: nil, active: false, lastInChannel: nil, oldLastInChannel: nil, lastActive: nil)
+                             status: nil, active: false, lastInChannel: nil, lastActive: nil)
         }
         let list = [c(1, "robot"), c(2, "agent"), c(3, "person"), c(4, "robot")] + (5...14).map { c($0, "agent") }
             + [c(15, "robot"), c(16, "robot")]
