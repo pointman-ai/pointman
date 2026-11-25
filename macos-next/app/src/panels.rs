@@ -895,7 +895,13 @@ impl Root {
                     };
                 }
                 if !self.panels.tiles.move_focus(Dir::Left) {
-                    self.area = Area::List;
+                    if self.list_shown() {
+                        self.area = Area::List;
+                    } else {
+                        // a channel has no list: the sidebar
+                        self.sidebar_shown = true;
+                        self.area = Area::Sidebar;
+                    }
                     window.focus(&self.focus);
                     return true;
                 }
@@ -905,7 +911,7 @@ impl Root {
                 if !in_panels {
                     return match self.area {
                         Area::Sidebar => {
-                            self.area = Area::List;
+                            self.area = self.beside_sidebar();
                             true
                         }
                         _ => {
@@ -3125,6 +3131,10 @@ impl Root {
     /// screen (Traces, Files…) the window first goes back to its panels, where it was.
     pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
         use super::sidebar::SidePanel;
+        if which == SidePanel::Browse {
+            self.open_sheet(super::sheets::Kind::Browse, window, cx);
+            return;
+        }
         self.back_to_panels();
         let shows = |p: Option<&Panel>| match which {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
@@ -3134,6 +3144,7 @@ impl Root {
             SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
             // dd-tasks (VEL-104): a Project panel on the Roadmap
             SidePanel::Roadmap => matches!(p, Some(Panel::Project(v)) if v.read(cx).on_roadmap()),
+            SidePanel::Browse => false,
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -3149,6 +3160,7 @@ impl Root {
                     SidePanel::Inbox => Kind::Inbox,
                     SidePanel::NeedsYou => Kind::NeedsYou,
                     SidePanel::Roadmap => Kind::Project,
+                    SidePanel::Browse => return,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
                 if let (SidePanel::Roadmap, Panel::Project(v)) = (which, &panel) {

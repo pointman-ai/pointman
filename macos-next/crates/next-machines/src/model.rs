@@ -283,7 +283,7 @@ pub fn problems(nodes: &[Node], runs: &[pb::Run], keys: &[Machine], now: i64) ->
                 ago(Some(end(last)), now)
             ),
             at: Some(end(last)),
-            route: last.thread.as_option().map(|t| Route::Thread(t.id.clone())),
+            route: last.channel.as_option().map(|t| Route::Thread(t.id.clone())),
             // its run (failed), then its agent (RefMenuItems: "Open …")
             refs: vec![
                 (format!("Open {who}'s run · failed"), format!("pointman://run/{}", last.id)),
@@ -641,7 +641,7 @@ pub fn rule_lists(r: &pb::ListPermissionRulesResponse) -> Vec<(&'static str, Vec
 /// a machine's rules' footer, or why there are none; None while they're read
 pub fn rules_words(machine: &str, r: Option<&Rules>) -> Option<String> {
     Some(match r? {
-        Rules::Lists(l) => format!("From {} on {machine}. Agents ask for more with a card in their thread.", l.file),
+        Rules::Lists(l) => format!("From {} on {machine}. Agents ask for more with a card in their channel.", l.file),
         Rules::NotShared => format!("{machine}'s node doesn't share its permission rules yet."),
         Rules::TimedOut => format!("{machine} didn't answer in time: try again in a moment."),
         Rules::Failed(e) => format!("Couldn't read {machine}'s rules: {e}"),

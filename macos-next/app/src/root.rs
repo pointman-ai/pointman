@@ -612,24 +612,6 @@ impl Root {
         });
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
         drop(b);
-        self.say_in_view();
-    }
-
-    /// Tells the board what's in view, the first first: the open channel, then the sidebar's channels from the top. A
-    /// live board's first load lists their threads before the rest's (VEL-66).
-    fn say_in_view(&self) {
-        let mut first: Vec<String> = vec![];
-        if let Place::Channel(id) = &self.place {
-            first.push(id.clone());
-        }
-        for r in &self.rows {
-            if let Some(Place::Channel(id)) = r.place() {
-                if !first.contains(id) {
-                    first.push(id.clone());
-                }
-            }
-        }
-        self.board.borrow().load_first(&first);
     }
 
     /// The middle column's rows for a place: its threads (a project's: its tasks).
@@ -641,7 +623,8 @@ impl Root {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(of).collect(),
             Place::Inbox => b.inbox().iter().map(of).collect(),
             Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals => vec![],
-            Place::Channel(id) => b.threads(id).iter().map(of).collect(),
+            // the channel itself, as the one thread its place has (MB-821): no list beside it
+            Place::Channel(id) => b.channel(id).iter().map(of).collect(),
             Place::Project(key) => b
                 .tasks(key)
                 .iter()
@@ -675,9 +658,16 @@ impl Root {
         }
         self.items = self.place_items(&place);
         self.place = place;
-        self.say_in_view();
         self.items_list.reset(self.items.len());
-        if let Some(open) = open.filter(|_| matches!(self.place, Place::Today | Place::Channel(_))) {
+        // the open channel picked again (⌘R): its posts stay where they are
+        if let (Place::Channel(id), Some(o)) = (&self.place, &open)
+            && o.thread.as_deref() == Some(id.as_str())
+        {
+            self.item_ix = self.items.iter().position(|i| i.thread == o.thread);
+            self.kept = self.item_ix.is_none().then(|| o.clone());
+            return;
+        }
+        if let Some(open) = open.filter(|_| self.place == Place::Today) {
             self.item_ix = self.items.iter().position(|i| i.thread == open.thread);
             self.kept = self.item_ix.is_none().then_some(open);
             return;
@@ -689,7 +679,10 @@ impl Root {
         self.post_list.reset(0);
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
             self.set_item(ix);
-            self.open_unasked();
+            // (a channel is what was asked for; another place's first thread isn't)
+            if !matches!(self.place, Place::Channel(_)) {
+                self.open_unasked();
+            }
         }
     }
 
@@ -821,6 +814,10 @@ impl Root {
             // (VEL-95; in the Inbox, VEL-183)
             self.kept = open_item;
         }
+        // a channel opened before core had said what it is (a link's): it's here now
+        if open.is_none() && matches!(self.place, Place::Channel(_)) && !self.items.is_empty() {
+            self.open_item(0);
+        }
         if let Some(id) = open {
             let before = self.posts.len();
             let n = self.board.borrow().post_count(&id);
@@ -874,15 +871,21 @@ impl Root {
         }
     }
 
+    /// The keys moved to a sidebar row: a place opens as they pass, but a channel is only pointed at (as a panel's row is):
+    /// opening one reads it, and passing it isn't opening it. ↩ or l opens it.
+    fn point_at_row(&mut self) {
+        if matches!(self.rows.get(self.cursor), Some(Row::Item { place: Place::Channel(_), .. })) {
+            return;
+        }
+        self.open_row_if_item();
+    }
+
     pub fn open_row(&mut self, ix: usize) {
         match self.rows.get(ix).cloned() {
             Some(Row::Heading { id, .. }) => {
-                // dd-tasks (VEL-104): a group's fold is kept in your settings, on every device of yours (sidebar_menu.rs)
-                if let Some(group) = id.strip_prefix("group:")
-                    && self.fold_group(group)
-                {
-                    self.folded.remove(&id);
-                    self.refresh_rows();
+                // a group's fold is core's, on every device of yours (sidebar_menu.rs)
+                if let Some(group) = id.strip_prefix("group:") {
+                    self.fold_group(group);
                     return;
                 }
                 if !self.folded.remove(&id) {
@@ -983,21 +986,14 @@ impl Root {
         cx.notify();
     }
 
-    /// `open_thread_by_id`, saying whether it did: false, no channel here has it.
+    /// `open_thread_by_id`, saying whether it did: false, the board hasn't it (yet).
     fn open_thread_found(&mut self, thread: &str) -> bool {
-        let channel = {
-            let b = self.board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone())
-        };
-        let Some(channel) = channel else { return false };
-        self.open_channel_by_id(&channel);
-        match self.items.iter().position(|i| i.thread.as_deref() == Some(thread)) {
-            Some(ix) => {
-                self.open_item(ix);
-                true
-            }
-            None => false,
+        // (a live board asks core for one it hasn't: GetChannel)
+        if self.board.borrow().channel(thread).is_none() {
+            return false;
         }
+        self.open_channel_by_id(thread);
+        self.item_ix.is_some()
     }
 
     // ---- links in posts
@@ -1720,7 +1716,7 @@ impl Root {
             "view.sidebar" => {
                 self.sidebar_shown = !self.sidebar_shown;
                 if !self.sidebar_shown && self.area == Area::Sidebar {
-                    self.area = Area::List;
+                    self.area = self.beside_sidebar();
                 }
                 true
             }
@@ -1795,7 +1791,7 @@ impl Root {
                 true
             }
             "focus.threads" => {
-                self.area = Area::List;
+                self.area = self.beside_sidebar();
                 true
             }
             "thread.reply" | "list.reply" => {
@@ -1849,12 +1845,12 @@ impl Root {
             }
             "sidebar.next" | "sidebar.previous" => {
                 self.cursor = sidebar::step(&self.rows, self.cursor, if id == "sidebar.next" { 1 } else { -1 });
-                self.open_row_if_item();
+                self.point_at_row();
                 true
             }
             "sidebar.first" | "sidebar.last" => {
                 self.cursor = if id == "sidebar.first" { sidebar::first(&self.rows) } else { sidebar::last(&self.rows) };
-                self.open_row_if_item();
+                self.point_at_row();
                 true
             }
             "sidebar.open" if matches!(self.rows.get(self.cursor), Some(Row::Panel { .. })) => {
@@ -1863,7 +1859,7 @@ impl Root {
             }
             "sidebar.open" => {
                 self.open_row(self.cursor);
-                self.area = Area::List;
+                self.area = self.beside_sidebar();
                 // opening a trace or telemetry row hands it the keyboard on the next draw
                 self.focus_view = self.shows_view();
                 true
@@ -2737,7 +2733,6 @@ impl Root {
                 // rows, then the rows, or why there are none (list.rs)
                 d.children(stale)
                     .child(self.list_top())
-                    .children(self.list_header(&p))
                     .when_some(empty, |d, e| d.child(div().flex_1().min_h_0().w_full().child(e)))
                     .when(!self.items.is_empty(), |d| {
                         d.child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
@@ -2968,7 +2963,7 @@ impl Render for Root {
         // shows then, search.rs)
         let reach_top = self.panels_reach_top(window);
         let band_fits = band_width.is_none_or(|w| search::bar_fits(w, rem, title_end));
-        let list_drawn = view.is_none() || self.search_shown();
+        let list_drawn = self.list_shown();
         self.bar_in_list = list_drawn && ((reach_top && view.is_none()) || !band_fits);
         self.bar_folded = !list_drawn && !band_fits;
         self.band_room = search::bar_room(rem, title_end);
@@ -3039,7 +3034,7 @@ impl Render for Root {
             .relative()
             .flex_none()
             .w_full()
-            .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false))
+            .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), !self.sidebar_shown && !self.list_shown()))
             .child(self.band_meter(band_fits, self.band_room, cx))
             .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
         // VEL-147: the focused file panel's keys for its Mac view, for the status line (it needs the window's focus)
@@ -3121,7 +3116,7 @@ impl Render for Root {
             .line_height(relative(next_theme::tokens::natural(&p)))
             .when(self.sidebar_shown, |d| d.child(sidebar))
             // the list column: beside a screen of its own too while the ⌘K bar has words, with what it found
-            .when(view.is_none() || self.search_shown(), |d| d.child(middle))
+            .when(self.list_shown(), |d| d.child(middle))
             // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
             // app's window title, and the ⌘K bar in the middle of it
             .when_some(view.clone(), |d, v| {
@@ -3194,7 +3189,17 @@ impl Root {
 
     /// Whether the list column is there: beside the thread, or beside a screen of its own while the ⌘K bar has words.
     fn list_shown(&self) -> bool {
-        !self.shows_view() || self.search_shown()
+        self.list_column() || self.search_shown()
+    }
+
+    /// Whether the place has a list of its own: a channel hasn't (MB-821), its posts are beside the sidebar.
+    fn list_column(&self) -> bool {
+        !self.shows_view() && !matches!(self.place, Place::Channel(_))
+    }
+
+    /// Where the keys go from the sidebar, rightwards: the list, or with none a channel's posts.
+    pub(crate) fn beside_sidebar(&self) -> Area {
+        if self.list_shown() || self.shows_view() { Area::List } else { Area::Thread }
     }
 
     /// Whether Today's screen is in the middle column: on Today, unless search's results are there in its place.
@@ -3609,14 +3614,7 @@ impl Root {
             Place::Workflows => "Workflows".into(),
             Place::Terminals => "Terminals".into(),
             Place::Project(k) => format!("{k} tasks"),
-            Place::Channel(id) => self
-                .board
-                .borrow()
-                .channels()
-                .iter()
-                .find(|c| &c.id == id)
-                .map(next_board::title)
-                .unwrap_or_default(),
+            Place::Channel(id) => self.board.borrow().channel(id).as_ref().map(next_board::title).unwrap_or_default(),
         }
     }
 }

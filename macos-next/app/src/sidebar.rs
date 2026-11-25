@@ -1,11 +1,12 @@
 //! The sidebar's rows, as today's Mac app has them (macos/MessageBoardMac/Views/MainWindow.swift, Sidebar): your
 //! sidebar's items in your order (`app.sidebar.items`): Today, Needs you, Inbox, Extensions, Pinned, Workflows,
-//! Machines, Telemetry, Projects (each project, folding) and Board (your groups, folding, with their channels, the
-//! channels in none, and Direct messages). A pure model: the view draws it, the keys and the accessibility tree read it.
+//! Machines, Telemetry, Projects (each project, folding) and Board (MB-821: your groups, folding, with their channels,
+//! Channels for those in none, Direct messages, and Browse channels). A pure model: the view draws it, the keys and the accessibility tree read it.
 
 use std::collections::HashSet;
 
-use next_board::{Board, ListLoad, is_dm, title};
+use next_board::sidebar_groups as sg;
+use next_board::{Board, Channel, ListLoad, is_dm, title};
 
 /// Where the sidebar can take the middle column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -44,6 +45,8 @@ pub enum SidePanel {
     Inbox,
     /// Needs you's list, in a panel (`.list(.needsYou)`), red while something waits on you
     NeedsYou,
+    /// the channels you're not in, to join (MB-821): a sheet, not a panel (sheets.rs)
+    Browse,
     /// dd-tasks (VEL-104): every open project's plan, in a Project panel (the Mac app's `panelRow(.roadmap)`)
     Roadmap,
 }
@@ -104,6 +107,11 @@ impl Row {
 /// sidebar doesn't open on the defaults and change a few seconds in. Projects and Board are headings with what's under
 /// them. `machines` is Machines' count (next_machines::badge_of: what's wrong now, failed runs since you last looked),
 /// red as the Mac app's.
+pub const CHANNEL_ICON: &str = "text.bubble";
+/// A group's (or Channels') list longer than this shows only its unread channels and those active in the last 7 days,
+/// with "Show all" for the rest (the spec's Questions 1); a shorter one shows whole.
+pub const SHORT: usize = 8;
+
 pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>, machines: u32) -> Vec<Row> {
     let counts = board.counts();
     let badge = |n: u32| (n > 0).then_some(n);
@@ -180,55 +188,79 @@ fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>
     }
 }
 
-/// Board: your groups (folding) with their channels, the channels in none, and Direct messages, all folding with it.
+/// A list's channels as shown: all of a short one, or once "Show all" is on (`all:<id>` in `folded`); else its unread and
+/// active ones. Then the row that shows the rest, or puts them away.
+fn listed<'a>(id: &str, channels: Vec<&'a Channel>, folded: &HashSet<String>, now: i64) -> (Vec<&'a Channel>, Option<Row>) {
+    let key = format!("all:{id}");
+    let quiet = channels.iter().filter(|c| !sg::shows(c, now)).count();
+    if channels.len() <= SHORT || quiet == 0 {
+        return (channels, None);
+    }
+    let open = folded.contains(&key);
+    let words = if open { "Show fewer".to_string() } else { format!("Show all {}", channels.len()) };
+    let more = Row::Heading { id: key, title: words, folded: !open, count: None, unread: 0, mentions: 0 };
+    let shown = if open { channels } else { channels.into_iter().filter(|c| sg::shows(c, now)).collect() };
+    (shown, Some(more))
+}
+
+/// Board: your groups (folding) with their channels, Channels (those in none), Direct messages and Browse channels, all
+/// folding with it. A DM in a group is listed there.
 fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     let badge = |n: u32| (n > 0).then_some(n);
     let f = folded.contains("board");
     out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None, unread: 0, mentions: 0 });
-    if !f {
-        let channels = board.channels();
-        let (me, people) = (board.me(), board.members());
-        let item = |c: &next_board::Channel, indent: u8| Row::Item {
-            place: Place::Channel(c.id.clone()),
-            title: if is_dm(c) { dm_title(c, &me, &people) } else { title(c) },
-            badge: badge(c.unread.max(0) as u32),
-            tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
-            // an SF Symbol's name (Swift's), or "@" for a DM: the other member's avatar
-            icon: if is_dm(c) { "@".into() } else { "number".into() },
-            indent,
-            new: Some(c.unread > 0),
-            mentions: c.mentions.max(0) as u32,
-        };
-        let mut grouped: HashSet<&str> = HashSet::new();
-        // dd-tasks (VEL-104): each group's fold is kept in your settings (`app.sidebar.groups`), or here
-        for g in board.kept_groups() {
-            let members: Vec<&next_board::Channel> =
-                g.channels.iter().filter_map(|id| channels.iter().find(|c| &c.id == id)).collect();
-            for m in &members {
-                grouped.insert(&m.id);
-            }
-            let gid = format!("group:{}", g.name);
-            let gf = g.folded || folded.contains(&gid);
-            let unread = members.iter().map(|c| c.unread.max(0) as u32).sum();
-            let mentions = members.iter().map(|c| c.mentions.max(0) as u32).sum();
-            out.push(Row::Heading { id: gid, title: g.name.clone(), folded: gf, count: Some(members.len()), unread, mentions });
-            if !gf {
-                out.extend(members.iter().map(|c| item(c, 1)));
-            }
-        }
-        out.extend(channels.iter().filter(|c| !is_dm(c) && !grouped.contains(c.id.as_str())).map(|c| item(c, 0)));
-        let dms: Vec<&next_board::Channel> = channels.iter().filter(|c| is_dm(c)).collect();
-        if !dms.is_empty() {
-            out.push(Row::Label("Direct messages".into()));
-            out.extend(dms.into_iter().map(|c| item(c, 0)));
+    if f {
+        return;
+    }
+    let now = next_board::unix_now();
+    let channels = board.channels();
+    let (me, people) = (board.me(), board.members());
+    let item = |c: &Channel, indent: u8| Row::Item {
+        place: Place::Channel(c.id.clone()),
+        title: if is_dm(c) { dm_title(c, &me, &people) } else { title(c) },
+        badge: badge(c.unread.max(0) as u32),
+        tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
+        // an SF Symbol's name, or "@" for a DM: the other member's avatar. A channel's has no #: names repeat
+        icon: if is_dm(c) { "@".into() } else { CHANNEL_ICON.into() },
+        indent,
+        new: Some(c.unread > 0),
+        mentions: c.mentions.max(0) as u32,
+    };
+    let groups = board.groups();
+    for g in &groups {
+        let members: Vec<&Channel> =
+            sg::ids(g).filter_map(|id| channels.iter().find(|c| c.id == id && c.archived_at.as_option().is_none())).collect();
+        let unread = members.iter().map(|c| c.unread.max(0) as u32).sum();
+        let mentions = members.iter().map(|c| c.mentions.max(0) as u32).sum();
+        out.push(Row::Heading { id: format!("group:{}", g.id), title: g.name.clone(), folded: g.folded, count: Some(members.len()), unread, mentions });
+        if !g.folded {
+            let (shown, more) = listed(&g.id, members, folded, now);
+            out.extend(shown.into_iter().map(|c| item(c, 1)));
+            out.extend(more);
         }
     }
+    let loose = sg::loose(&channels, &groups);
+    if !loose.is_empty() {
+        let lf = folded.contains("loose");
+        out.push(Row::Heading { id: "loose".into(), title: "Channels".into(), folded: lf, count: Some(loose.len()), unread: 0, mentions: 0 });
+        if !lf {
+            let (shown, more) = listed("loose", loose, folded, now);
+            out.extend(shown.into_iter().map(|c| item(c, 0)));
+            out.extend(more);
+        }
+    }
+    let dms: Vec<&Channel> = channels.iter().filter(|c| is_dm(c) && sg::group_of(&groups, &c.id).is_none()).collect();
+    if !dms.is_empty() {
+        out.push(Row::Label("Direct messages".into()));
+        out.extend(dms.into_iter().map(|c| item(c, 0)));
+    }
+    out.push(Row::Panel { panel: SidePanel::Browse, title: "Browse channels".into(), badge: None, tone: Tone::Plain, icon: "magnifyingglass".into() });
 }
 
 /// A DM by who it's with, as the Mac app's SidebarChannelRow names it and draws their face (MainWindow.swift:978-984):
 /// the other member by the board's name for them ("James Briggs", so the face reads JB), found by handle, else by id;
 /// the channel's own title while the board doesn't know them.
-fn dm_title(c: &next_board::Channel, me: &str, people: &[next_board::Member]) -> String {
+fn dm_title(c: &Channel, me: &str, people: &[next_board::Member]) -> String {
     let other = c.members.iter().find(|m| m.name != me && m.id != me).or(c.members.first());
     let known = other.and_then(|r| {
         people.iter().find(|m| !r.name.is_empty() && m.handle == r.name).or_else(|| people.iter().find(|m| !r.id.is_empty() && m.id == r.id))

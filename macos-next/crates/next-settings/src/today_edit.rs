@@ -25,7 +25,7 @@ pub fn section(id: &str) -> Section {
         "needs_you" => ("Waiting on you".into(), "Decisions, and runs that are stuck".into()),
         "todos" => ("Todos".into(), "Yours, ticked off through the day".into()),
         "done" => ("Done today".into(), "Results and tasks closed".into()),
-        "pinned" => ("Pinned".into(), "Your pinned posts and side threads".into()),
+        "pinned" => ("Pinned".into(), "Your pinned posts and threads".into()),
         _ => {
             let (ext, name) = match id.strip_prefix("ext:").and_then(|r| r.split_once('/')) {
                 Some((e, n)) => (Some(e), n),

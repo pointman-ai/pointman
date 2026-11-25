@@ -1635,7 +1635,7 @@ impl Render for TraceView {
             );
         let Some(tree) = self.tree.clone() else {
             let words = match &self.thread {
-                Some(t) => format!("No agent work in thread {} yet.", t.trim_start_matches("ch_")),
+                Some(t) => format!("No agent work in channel {} yet.", t.trim_start_matches("ch_")),
                 None if self.opening => "Loading…".into(),
                 None => "Pick a trace.".into(),
             };

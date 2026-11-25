@@ -277,33 +277,6 @@ impl crate::FixtureBoard {
         self.group_change(act, MOVE_REFUSED, |groups| place(groups, channel, &spot))
     }
 
-    pub(crate) fn fixture_rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {
-        let name = checked(name, "channel")?;
-        let c = self.channels.iter_mut().find(|c| c.id == channel).ok_or("That channel isn't on this board")?;
-        c.name = Some(name.clone());
-        self.changes += 1;
-        self.answer(format!("UpdateChannel {channel} name={name}"), None, RENAME_REFUSED);
-        Ok(())
-    }
-
-    pub(crate) fn fixture_archive_channel(&mut self, channel: &str) -> Result<(), String> {
-        let at = self.channels.iter().position(|c| c.id == channel).ok_or("That channel isn't on this board")?;
-        let gone = self.channels.remove(at);
-        self.sidebar.archived.push((at, gone));
-        self.changes += 1;
-        self.answer(format!("ArchiveChannel {channel}"), None, ARCHIVE_REFUSED);
-        Ok(())
-    }
-
-    pub(crate) fn fixture_restore_channel(&mut self, channel: &str) -> Result<(), String> {
-        let i = self.sidebar.archived.iter().position(|(_, c)| c.id == channel).ok_or("It isn't archived")?;
-        let (at, c) = self.sidebar.archived.remove(i);
-        self.channels.insert(at.min(self.channels.len()), c);
-        self.changes += 1;
-        self.answer(format!("RestoreChannel {channel}"), None, RESTORE_REFUSED);
-        Ok(())
-    }
-
     pub(crate) fn fixture_leave_channel(&mut self, channel: &str) -> Result<(), String> {
         let at = self.channels.iter().position(|c| c.id == channel).ok_or("You aren't in it")?;
         let mut c = self.channels.remove(at);

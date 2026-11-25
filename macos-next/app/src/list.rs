@@ -46,34 +46,16 @@ pub(crate) fn buttons_width(u: f32) -> f32 {
 
 impl Root {
     /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
-    /// place's title, its count ("9 threads", Inbox's "3 new", Needs you's "2 waiting"), and in a channel New Thread.
-    /// Today's is its title alone.
+    /// place's title and its count (Inbox's "3 new", Needs you's "2 waiting"). Today's is its title alone.
     pub(super) fn list_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut trailing = vec![];
-        let channel = matches!(self.place, Place::Channel(_));
         // dd-calls (VEL-109): the call you're in, as a pill, while ⌘B hides the sidebar and its bar, as much of it as
         // there's room for (calls.rs pill_fit); and what that's measured by, unseen
-        let sizes = if self.sidebar_shown { None } else { self.call_pill_sizes(channel, cx) };
+        let sizes = if self.sidebar_shown { None } else { self.call_pill_sizes(false, cx) };
         if sizes.is_some()
             && let Some(pill) = self.call_bar_element(true, cx)
         {
             trailing.push(pill);
-        }
-        // they give way to the pill's clock and Leave, but only to them
-        if channel && !(sizes.is_some() && self.pill_fit.hide_buttons) {
-            // ThreadListView.swift:95-104: New Thread, then Mark All Read, grouped on the toolbar's glass
-            trailing.push(
-                crate::columns::glass(
-                    p,
-                    vec![
-                        tool_button("list-new-thread", "square.and.pencil", "new.thread", p, cx),
-                        tool_button("list-mark-all-read", "checkmark.circle", "list.mark_all_read", p, cx),
-                    ],
-                )
-                .relative()
-                .child(track(&self.rects, A_LIST_BUTTONS))
-                .into_any_element(),
-            );
         }
         trailing.extend(sizes);
         crate::columns::toolbar_measured(
@@ -87,29 +69,15 @@ impl Root {
         )
     }
 
-    /// The toolbar's title (ThreadListView.swift:92 `channel?.title`), as core's channel title has it (server/app.py
-    /// `channel_out`): a channel's "#pm-velocity", a direct message's people by name ("James Briggs, Loupe"); the
-    /// other places by theirs.
+    /// The toolbar's title: the place's. (A channel has no list: MB-821.)
     fn list_title(&self) -> String {
-        let title = self.place_title();
-        let Place::Channel(id) = &self.place else { return title };
-        let b = self.board.borrow();
-        match b.channels().iter().find(|c| &c.id == id) {
-            Some(c) if next_board::is_dm(c) && !c.members.is_empty() => people(c, &b.members()).join(", "),
-            Some(c) if !next_board::is_dm(c) && !title.is_empty() => format!("#{title}"),
-            _ => title,
-        }
+        self.place_title()
     }
 
-    /// The toolbar's subtitle: a channel's "9 threads" (ThreadListView.swift:141), the Inbox's "3 new" (:572), Needs
-    /// you's "2 waiting" (:1028); none with nothing to count.
+    /// The toolbar's subtitle: the Inbox's "3 new", Needs you's "2 waiting"; none with nothing to count.
     fn list_subtitle(&self) -> Option<String> {
         let b = self.board.borrow();
         match &self.place {
-            Place::Channel(id) => {
-                let n = b.channels().iter().find(|c| &c.id == id).map(|c| c.thread_count as usize).filter(|n| *n > 0).unwrap_or(self.items.len());
-                Some(format!("{n} thread{}", if n == 1 { "" } else { "s" }))
-            }
             Place::Inbox => Some(b.counts().inbox_unread).filter(|n| *n > 0).map(|n| format!("{n} new")),
             Place::NeedsYou => Some(b.counts().needs_you).filter(|n| *n > 0).map(|n| format!("{n} waiting")),
             _ => None,
@@ -130,51 +98,18 @@ impl Root {
         })
     }
 
-    /// What's over a channel's rows (ThreadListView.swift:318, ChannelHeader): its topic, or a direct message's people,
-    /// in the callout, dim. None for a channel with neither, and for the other places.
-    pub(super) fn list_header(&self, p: &Palette) -> Option<AnyElement> {
-        let words = self.header_words()?;
-        Some(
-            div()
-                .px(pt(Shell::ROW_INSET + Space::S))
-                .py(pt(Space::XS))
-                .typed(TypeStyle::Callout, p)
-                .text_color(p.dim)
-                .child(words)
-                .into_any_element(),
-        )
-    }
-
-    /// The header's words: a channel's topic as one plain line, or a direct message's "Just James and Loupe.".
-    fn header_words(&self) -> Option<String> {
-        let Place::Channel(id) = &self.place else { return None };
-        let b = self.board.borrow();
-        let channels = b.channels();
-        let c = channels.iter().find(|c| &c.id == id)?;
-        match c.topic.as_deref().map(str::trim) {
-            Some(topic) if !topic.is_empty() => Some(flatten(topic)),
-            _ if next_board::is_dm(c) && !c.members.is_empty() => Some(just(&people(c, &b.members()))),
-            _ => None,
-        }
-    }
-
-    /// How far the open channel's threads have got (core's ListThreads, the board's `threads_load`); the other places'
-    /// lists have no load of their own here.
+    /// How far what the list shows has got: the places with a list have no load of their own here.
     pub(super) fn list_load(&self) -> ListLoad {
-        match &self.place {
-            Place::Channel(id) => self.board.borrow().threads_load(id),
-            _ => ListLoad::Loaded,
-        }
+        ListLoad::Loaded
     }
 
-    /// What the list shows besides its rows, for the column's signature: the header's words, the toolbar's count, its
+    /// What the list shows besides its rows, for the column's signature: the toolbar's count, its
     /// load, the row under the pointer (its details show), the sidebar shown or not (the traffic lights' room), and the
     /// minute, so "4 min. ago" moves on as the column is drawn again. The column is a cached view (columns.rs): what's
     /// missing here isn't drawn until something else changes.
     pub(super) fn list_sig(&self) -> String {
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{}|{}",
-            self.header_words(),
+            "{:?}|{:?}|{:?}|{}|{}",
             self.list_subtitle(),
             self.list_load(),
             self.hovered_item,
@@ -216,28 +151,20 @@ impl Root {
             return None;
         }
         let p = palette(cx).clone();
-        let (symbol, title, words, start) = match &self.place {
-            Place::Channel(_) => match self.list_load() {
-                ListLoad::Loading => return Some(loading(&p)),
-                ListLoad::Failed { why, offline } => return Some(self.load_failed(&p, &LoadFailure::of(&why, offline), cx)),
-                ListLoad::Loaded => ("text.bubble", "No threads yet", "Start one: give it a title, say what it's about, drop in files.", true),
-            },
+        let (symbol, title, words) = match &self.place {
             Place::Inbox => (
                 "tray",
                 "Nothing for you yet",
                 "What's asked of you, mentions, direct messages, replies to you and threads you follow show up here.",
-                false,
             ),
             Place::NeedsYou => (
                 "checkmark.circle",
                 "Nothing needs you",
                 "Decisions for you, agents' questions you haven't answered, and what's blocked or failed on your machines show up here.",
-                false,
             ),
             _ => return None,
         };
-        let button = start.then(|| ink_button("list-start-thread", "Start a Thread", "new.thread", &p, cx));
-        Some(unavailable(&p, symbol, title, words).children(button).into_any_element())
+        Some(unavailable(&p, symbol, title, words).into_any_element())
     }
 
     /// LoadFailedView (LoadStates.swift:173): "You're offline" or "Can't load", why ("… It tries again by itself when
@@ -525,19 +452,6 @@ pub(super) fn loading(p: &Palette) -> AnyElement {
 }
 
 /// "Just James and Loupe." (ThreadListView.swift:335, ChannelHeader.just)
-/// A direct message's people by their names ("James Briggs"), as the board's members have them; a handle for one it
-/// doesn't know.
-fn people(c: &next_board::Channel, members: &[next_board::Member]) -> Vec<String> {
-    c.members
-        .iter()
-        .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
-        .collect()
-}
-
-fn just(names: &[String]) -> String {
-    format!("Just {}.", names.join(" and "))
-}
-
 /// Swift's Fmt.ago (ios/MessageBoard/Support/Format.swift:56): "4 min. ago", its words held together by no-break
 /// spaces, so a narrow list never breaks it over two lines.
 pub(super) fn ago(at: i64, now: i64) -> String {
@@ -636,7 +550,7 @@ fn second_line(t: &next_board::Thread, b: &dyn next_board::Board, me: &str) -> S
             let who = if !me.is_empty() && last.author == me { "You".to_string() } else { last.author_name };
             format!("{who}: {}", flatten(&last.preview))
         }
-        None => flatten(t.preview.as_deref().unwrap_or_default()),
+        None => flatten(t.topic.as_deref().unwrap_or_default()),
     }
 }
 
@@ -646,14 +560,15 @@ impl Item {
         let last = t.last_post_at.as_option().map(|at| at.seconds).unwrap_or(0);
         Item {
             thread: Some(t.id.clone()),
-            title: t.title.clone(),
+            title: next_board::title(t),
             sub: second_line(t, b, me),
             unread: t.unread,
             mentions: t.mentions,
             // when it last moved: its last post, else when it started
             at: if last > 0 { last } else { t.created_at.as_option().map(|at| at.seconds).unwrap_or(0) },
-            replies: t.replies,
-            files: t.file_count,
+            replies: t.post_count,
+            // (a channel's files aren't counted on it)
+            files: 0,
             sync: t.sync.as_option().map(|s| s.path.clone()).filter(|p| !p.is_empty()),
             archived: t.archived_at.as_option().is_some(),
         }
