@@ -2298,7 +2298,7 @@ impl Extensions {
     /// `board.post`: an extension's post, as its own robot (EXT-83): CreatePost with `as_extension`, which core takes
     /// from the node running that extension only, in the node's workspace (GetMe's first, as the CLI finds it), with
     /// the tasks it's about and the pages it links. Its words first, then its blocks (core checks them:
-    /// docs/dev/panes.md, "In posts"). The post's id.
+    /// docs/dev/panes.md, "In posts"). A reply's thread must be in the channel it names. The post's id.
     async fn post_as(&self, ext: &str, r: &BoardPostRequest) -> Result<i64, String> {
         let said = |status: u16, body: &Value| {
             let why = body["error"]["message"].as_str().or(body["detail"].as_str());
@@ -2309,7 +2309,18 @@ impl Extensions {
         blocks.extend(r.blocks.iter().map(|b| serde_json::to_value(b).expect("encodes")));
         let mut post = json!({"blocks": blocks, "asExtension": {"id": ext}});
         match r.in_thread.as_option() {
-            Some(first) => post["inThread"] = json!({"id": first.id}),
+            Some(first) => {
+                // core takes the thread alone, so that it's in the channel named is asked first (MB-974)
+                let path = format!("/v1/workspaces/{ws}/posts/{}", first.id);
+                let (status, got) = self.core("GET", &path, Map::new(), None).await?;
+                if status != 200 {
+                    return Err(format!("core didn't give the thread's post: {}", said(status, &got)));
+                }
+                if got["post"]["channel"]["id"].as_str() != Some(r.channel.id.as_str()) {
+                    return Err(format!("board.post: {} isn't in {}", first.id, r.channel.id));
+                }
+                post["inThread"] = json!({"id": first.id});
+            }
             None => post["channel"] = json!({"id": r.channel.id}),
         }
         if !r.tasks.is_empty() {
