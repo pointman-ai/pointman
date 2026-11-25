@@ -20,6 +20,8 @@ pub enum Place {
     Telemetry,
     /// the projects screens (next-projects): the list, a board, a task, the Gantt
     Projects,
+    /// the threads you follow (MB-972), newest reply first
+    Threads,
     /// the files screens (next-files): a thread's files, the Mac's folder, a file's page
     Files,
     /// the workflows screens (next-workflows)
@@ -212,6 +214,16 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     if f {
         return;
     }
+    out.push(Row::Item {
+        place: Place::Threads,
+        title: "Threads".into(),
+        badge: badge(next_board::followed::badge(&board.followed())),
+        tone: Tone::Plain,
+        icon: "bubble.left.and.bubble.right".into(),
+        indent: 0,
+        new: None,
+        mentions: 0,
+    });
     let now = next_board::unix_now();
     let channels = board.channels();
     let (me, people) = (board.me(), board.members());
@@ -370,7 +382,7 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Home",
+                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Home", "Threads",
                 "pm-velocity", "Planning", "Updates", "VEL-29 shell: window and sidebar", "Spike results", "pm-pointman", "Release 18", "Node settings", "Ideas",
                 "general", "Welcome", "Lunch", "random", "Every block", "Links", "Channels", "Release 17", "Release 16", "Direct messages",
                 "James Briggs", "Airlane", "Browse channels"

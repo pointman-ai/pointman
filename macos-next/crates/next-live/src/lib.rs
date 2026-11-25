@@ -35,6 +35,7 @@ mod panes;
 mod pins;
 pub mod places;
 mod posts;
+mod project_channels;
 mod post_tasks;
 mod search;
 // dd-chips (VEL-102): a secret's value revealed to this device
@@ -125,6 +126,8 @@ enum Want {
     Groups,
     /// the channels you're not in, with these words (BrowseChannels; sidebar_writes.rs)
     Browse(String),
+    /// a project's channels, by its id or key (ListChannels' `item`; project_channels.rs)
+    ProjectChannels(String),
     Posts(String),
     Tasks(String),
     /// dd-tasks (VEL-164): one task by its id or ref that no held list has, for a link or a search result (GetTask)
@@ -211,6 +214,8 @@ struct State {
     channels_load: Option<ListLoad>,
     /// your groups and Browse channels (sidebar_writes.rs)
     sidebar: sidebar_writes::Kept,
+    /// projects' channels, by the project as asked (project_channels.rs)
+    project_channels: project_channels::Kept,
     /// channel id -> its newest post as its row says it, from ListChannels' `linked` (`thread_last_post`)
     last_posts: HashMap<String, LastPost>,
     /// how the last ListProjects went (`projects_load`); None: core hasn't answered yet (Loading)
@@ -301,6 +306,8 @@ struct State {
     pins: Option<Vec<next_board::Pin>>,
     /// the roots whose side threads you follow (ListFollows); None until core has said
     follows: Option<Vec<String>>,
+    /// the same, as the Threads list shows them (next_board::followed)
+    followed: Option<Vec<next_board::followed::Followed>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
     /// MB-944: post id -> why core turned down your answer to its ask, said on its card (posts.rs `turned_down`)
@@ -439,7 +446,7 @@ impl Shared {
         match w {
             // where a post is (GetPost, for a link) too: a link waits for it, and on the loader it waited behind the
             // first load's other channels, past the link's wait (VEL-95)
-            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Channel(_) | Want::Browse(_) | Want::Search(_) | Want::PostThread(_) => {
+            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Channel(_) | Want::Browse(_) | Want::ProjectChannels(_) | Want::Search(_) | Want::PostThread(_) => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {
@@ -1077,6 +1084,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             if shared.state.lock().unwrap().today.is_some() {
                 shared.want(Want::Today);
             }
+            // projects' channels again when next shown (what changed meanwhile came with no event)
+            project_channels::stale(shared);
             shared.state.lock().unwrap().loaded = true;
             shared.changed();
             Ok(())
@@ -1096,6 +1105,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Channel(c) => channel_of(shared, client, c),
         Want::Groups => sidebar_writes::list(shared, client),
         Want::Browse(q) => sidebar_writes::browse_now(shared, client, q),
+        Want::ProjectChannels(p) => project_channels::load(shared, client, p),
         Want::Posts(t) => posts_of(shared, client, t),
         Want::AtWork(t) => at_work::load(shared, client, t),
         Want::Side(t, root) => sides::in_thread(shared, client, t, root),
@@ -1557,6 +1567,10 @@ fn apply(shared: &Shared, event: pb::Event) {
                     let line = Some(line).filter(|l| l.replies > 0);
                     sides::side_updated(shared, &thread, &root, line);
                     shared.changed();
+                    // one you follow: its row in Threads
+                    if shared.state.lock().unwrap().follows.as_ref().is_some_and(|l| l.iter().any(|r| *r == root)) {
+                        shared.want(Want::Follows);
+                    }
                 }
             }
         }
@@ -1581,12 +1595,16 @@ fn apply(shared: &Shared, event: pb::Event) {
             shared.want(Want::Lists);
             shared.want(Want::Attention);
         }
-        Some(P::ChannelCreated(_) | P::ChannelRead(_) | P::ThreadRead(_)) => {
+        Some(p @ (P::ChannelCreated(_) | P::ChannelRead(_) | P::ThreadRead(_))) => {
+            if matches!(p, P::ChannelCreated(_)) {
+                project_channels::stale(shared);
+            }
             shared.want(Want::Lists);
             shared.want(Want::Attention);
         }
         // one that isn't in your list is read again when it's held
         Some(P::ChannelUpdated(_) | P::ChannelArchived(_) | P::ChannelRestored(_)) => {
+            project_channels::stale(shared);
             if shared.state.lock().unwrap().extra.contains_key(&thread) {
                 shared.want(Want::Channel(thread));
             }
@@ -2353,6 +2371,14 @@ impl Board for LiveBoard {
 
     fn following(&self, root: &str) -> Option<bool> {
         self.shared.state.lock().unwrap().follows.as_ref().map(|l| l.iter().any(|r| r == root))
+    }
+
+    fn followed(&self) -> Vec<next_board::followed::Followed> {
+        self.shared.state.lock().unwrap().followed.clone().unwrap_or_default()
+    }
+
+    fn followed_load(&self) -> ListLoad {
+        if self.shared.state.lock().unwrap().followed.is_some() { ListLoad::Loaded } else { ListLoad::Loading }
     }
 
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
@@ -3163,6 +3189,14 @@ impl Board for LiveBoard {
 
     fn browse_load(&self, query: &str) -> ListLoad {
         sidebar_writes::browse_load(&self.shared, query)
+    }
+
+    fn project_channels(&self, project: &str) -> Option<Vec<Channel>> {
+        project_channels::get(&self.shared, project)
+    }
+
+    fn project_channels_load(&self, project: &str) -> ListLoad {
+        project_channels::load_of(&self.shared, project)
     }
 
     fn rename_channel(&mut self, channel: &str, name: &str) -> Result<(), String> {

@@ -9,6 +9,8 @@
 //! Sizes are rems, colours come from `palette(cx)`.
 
 pub mod card;
+/// a project's channels (MB-825)
+pub mod channels;
 pub mod comments;
 pub mod gantt;
 pub mod model;
@@ -136,16 +138,19 @@ pub enum Tab {
     Board,
     Timeline,
     Schedule,
+    /// the channels linked to it (channels.rs)
+    Channels,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::Board, Tab::Timeline, Tab::Schedule];
+    const ALL: [Tab; 4] = [Tab::Board, Tab::Timeline, Tab::Schedule, Tab::Channels];
 
     fn title(self) -> &'static str {
         match self {
             Tab::Board => "Board",
             Tab::Timeline => "Timeline",
             Tab::Schedule => "Schedule",
+            Tab::Channels => "Channels",
         }
     }
 }
@@ -260,6 +265,9 @@ pub struct ProjectsView {
     /// the picked project (list) or card (board)
     picked: usize,
     card: Option<String>,
+    /// the channel the keys are on in Channels, by its id (channels.rs)
+    channel: Option<String>,
+    channels_scroll: gpui::UniformListScrollHandle,
     unscheduled: bool,
     /// the Gantt's window: its first day and how many days fit across
     origin: Day,
@@ -318,6 +326,8 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             sprints: vec![],
             picked: 0,
             card: None,
+            channel: None,
+            channels_scroll: Default::default(),
             unscheduled: false,
             origin: Day(0),
             days: 35.0,
@@ -401,6 +411,7 @@ impl ProjectsView {
         self.page = Page::Project;
         self.tab = Tab::Board;
         self.card = None;
+        self.channel = None;
         self.moved = None;
         self.notice = None;
         self.unscheduled = false;
@@ -1755,6 +1766,9 @@ impl ProjectsView {
                     self.open_task(&id, cx);
                 }
             }
+            ("enter", _, Page::Project) if self.tab == Tab::Channels => self.open_picked_channel(cx),
+            ("down", false, Page::Project) if self.tab == Tab::Channels => self.step_channel(1, cx),
+            ("up", false, Page::Project) if self.tab == Tab::Channels => self.step_channel(-1, cx),
             ("down", false, Page::Project) | ("up", false, Page::Project) if self.tab == Tab::Board => {
                 let ids: Vec<String> = Cat::COLUMNS
                     .iter()
@@ -1918,6 +1932,7 @@ impl Render for ProjectsView {
             (Page::Project, Tab::Board) => self.board(&p, cx),
             (Page::Project, Tab::Timeline) => self.timeline(&p, cx),
             (Page::Project, Tab::Schedule) => self.schedule(&p, cx),
+            (Page::Project, Tab::Channels) => self.channels_el(&p, self.focus.is_focused(window), cx),
             // dd-tasks (roadmap.rs)
             (Page::Roadmap, _) => self.roadmap_el(&p, cx),
         };
@@ -2027,7 +2042,7 @@ impl Screen for ProjectsView {
                 self.unscheduled = !self.unscheduled;
                 cx.notify();
             }
-            i if (A_TAB0..A_TAB0 + 3).contains(&i) => self.set_tab(Tab::ALL[(i - A_TAB0) as usize], cx),
+            i if (A_TAB0..A_TAB0 + 4).contains(&i) => self.set_tab(Tab::ALL[(i - A_TAB0) as usize], cx),
             i if (A_STOP0..A_STOP0 + 3).contains(&i) => self.set_stop([Stop::Week, Stop::Month, Stop::Quarter][(i - A_STOP0) as usize], cx),
             // only while it asks: a panel waiting for its kept project has no rows to pick
             i if (A_PICK0..A_PICK0 + 1000).contains(&i) && self.choosing() => self.choose((i - A_PICK0) as usize, cx),
@@ -2061,6 +2076,7 @@ impl Screen for ProjectsView {
             i if task_pick::clicks(i) => return self.pick_click(i, cx),
             i if project_settings::clicks(i) => return self.settings_click(i, cx),
             i if roadmap::clicks(i) => return self.road_click(i, cx),
+            i if channels::clicks(i) => return self.channel_click(i, cx),
             i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
                 let rows = self.plan().timeline(self.today, self.unscheduled);
                 if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {
