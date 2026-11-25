@@ -84,6 +84,7 @@ pub fn provisional(post: &Post, thread: &str, thread_title: &str, channel: Optio
         post: post.id.clone(),
         thread: thread.to_string(),
         channel: channel.map(|(id, _)| id.to_string()),
+        in_thread: post.in_thread.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty()),
         side,
         pinned_at: now,
         author_name: author_name.or_else(|| author.as_ref().map(|h| format!("@{h}"))).unwrap_or_else(|| "someone who's gone".into()),

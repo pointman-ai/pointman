@@ -23,9 +23,9 @@ pub(crate) struct Kept {
     pub runs: Vec<pb::Run>,
 }
 
-/// GetThread {include_runs}: the three lists as core has them now.
+/// GetChannel {include_runs}: the three lists as core has them now.
 pub(crate) fn load(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
-    let got: pb::GetThreadResponse = call(client, "GetThread", json!({"thread": ws(thread), "includeRuns": true}))?;
+    let got: pb::GetChannelResponse = call(client, "GetChannel", json!({"channel": ws(thread), "includeRuns": true}))?;
     let runs = at_work::merged(&[], &got.runs);
     shared.state.lock().unwrap().at_work.insert(thread.to_string(), Kept { present: got.present, status: got.status, runs });
     Ok(())

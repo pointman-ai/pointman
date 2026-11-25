@@ -16,7 +16,7 @@ const A_MENU_END: u64 = 229_010;
 
 /// Its items for a pin: their words and whether a line goes over it.
 pub fn items(side: bool) -> [(&'static str, bool); 2] {
-    [(if side { "Open Side Thread" } else { "Open Post" }, false), ("Unpin", true)]
+    [(if side { "Open Thread" } else { "Open Post" }, false), ("Unpin", true)]
 }
 
 /// Whether `id` is the menu's or one of its items.

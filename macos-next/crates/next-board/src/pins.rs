@@ -1,7 +1,8 @@
-//! Your pinned posts and side threads (docs/dev/pins.md, MB-624; next-pinned): core's list (`ListPostPins`, the
+//! Your pinned posts and threads (docs/dev/pins.md, MB-624; next-pinned): core's list (`ListPostPins`, the
 //! newest pin first) with what each names from its answer's `linked`, as the Swift app's `PostPin` reads it
-//! (ios/MessageBoard/Support/PostPins.swift). Yours alone, like bookmarks: a post, or a side thread's root with its side
-//! thread. A pin whose post was deleted since stays, `missing`, its excerpt empty; one by someone who's gone has no
+//! (ios/MessageBoard/Support/PostPins.swift). Yours alone, like bookmarks: a post, or a thread's first post with its
+//! thread. Next's own names are the old ones until VEL-186: a pin's `thread` is its channel's id, its `side` is core's
+//! `with_thread`, and its `thread_title` is the channel's name. A pin whose post was deleted since stays, `missing`, its excerpt empty; one by someone who's gone has no
 //! author. Pinning and unpinning are writes: `Board::pin_post` and `unpin_post` (writes.rs).
 
 use crate::pb;
@@ -13,9 +14,13 @@ pub use pb::{ListPostPinsResponse, PostPin};
 pub struct Pin {
     /// the post pinned (`post_412`)
     pub post: String,
+    /// its channel (`ch_28818`)
     pub thread: String,
+    /// nothing is above a channel: always None (the field goes with VEL-186)
     pub channel: Option<String>,
-    /// pinned with its side thread: it opens there
+    /// a reply's: the thread it's in, by its first post
+    pub in_thread: Option<String>,
+    /// pinned with its thread (core's `with_thread`): it opens there
     pub side: bool,
     /// when you pinned it (unix seconds)
     pub pinned_at: i64,
@@ -25,8 +30,9 @@ pub struct Pin {
     pub author_name: String,
     /// its words on one line, at most 200 characters; empty once it's deleted
     pub excerpt: String,
-    /// its thread's title and its channel ("#pm-velocity", "a DM"), as core's `linked` names them; "" when it doesn't
+    /// its channel's name ("pm-velocity"), as core's `linked` names it; "" when it doesn't, and for a DM
     pub thread_title: String,
+    /// "a DM" for one in a direct message, else ""
     pub channel_name: String,
     /// deleted since (or its thread or channel is): its row says so
     pub missing: bool,
@@ -49,6 +55,8 @@ impl Pin {
     pub fn from_core(p: &PostPin, linked: &pb::Linked) -> Option<Pin> {
         let post = p.post.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty())?;
         let thread = p.channel.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty())?;
+        let held = linked.channels.iter().find(|c| c.id == thread);
+        let dm = held.is_some_and(|c| c.kind.as_known() == Some(pb::channel::Kind::KIND_DM));
         let member = p.author.as_option().and_then(|a| linked.members.iter().find(|m| !a.id.is_empty() && m.id == a.id));
         let author = member.map(|m| m.handle.clone()).filter(|h| !h.is_empty());
         let author_name = match (member, &author) {
@@ -56,22 +64,13 @@ impl Pin {
             (_, Some(h)) => format!("@{h}"),
             _ => "someone who's gone".into(),
         };
-        let thread_title = linked
-            .channels
-            .iter()
-            .find(|c| c.id == thread)
-            .map(|c| match c.name.as_deref() {
-                Some(n) if !n.is_empty() => n.to_string(),
-                _ if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "a DM".into(),
-                _ => String::new(),
-            })
-            .unwrap_or_default();
-        // the old board's channel: none now (VEL-186 takes the fields with the names)
-        let (channel, channel_name) = (None, String::new());
+        let thread_title = held.filter(|_| !dm).and_then(|c| c.name.clone()).unwrap_or_default();
+        let channel_name = if dm { "a DM".to_string() } else { String::new() };
         Some(Pin {
             post,
             thread,
-            channel,
+            channel: None,
+            in_thread: p.in_thread.as_option().map(|r| r.id.clone()).filter(|id| !id.is_empty()),
             side: p.with_thread,
             pinned_at: p.pinned_at.as_option().map(|t| t.seconds).unwrap_or(0),
             author,
@@ -85,20 +84,21 @@ impl Pin {
         })
     }
 
-    /// Under its words: its thread and channel, and that it's pinned with its side thread
-    /// ("Planning · #pm-velocity · with its side thread").
+    /// Under its words: its channel, and that it's pinned with its thread ("Planning · with its thread").
     pub fn place(&self) -> String {
         let at: Vec<&str> = [self.thread_title.as_str(), self.channel_name.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
         at.join(" · ") + if self.side { " · with its thread" } else { "" }
     }
 
-    /// Where it opens: a side pin's side thread beside its thread; a deleted post's thread at its start, if core still
-    /// names the thread (else nowhere); any other its post where it is.
+    /// Where it opens: a pin with its thread, that thread beside its channel; a deleted post's channel at its start, if
+    /// core still names the channel (else nowhere); any other its post where it is.
     pub fn opens(&self) -> Option<Place> {
         if self.missing {
-            if self.thread_title.is_empty() {
+            if self.thread_title.is_empty() && self.channel_name.is_empty() {
                 return None;
             }
+            // its own post, which the channel no longer holds: the channel opens where it opens (a channel's id says
+            // nothing of its first post's)
             return Some(Place { thread: self.thread.clone(), post: self.post.clone(), side: false });
         }
         Some(Place { thread: self.thread.clone(), post: self.post.clone(), side: self.side })
@@ -113,7 +113,7 @@ pub fn pins_of(r: &ListPostPinsResponse) -> Vec<Pin> {
     out
 }
 
-/// The fixture's pins (fixtures/pins.json, in ListPostPins' shape): posts and side threads of its threads, one deleted
+/// The fixture's pins (fixtures/pins.json, in ListPostPins' shape): posts and threads of its channels, one deleted
 /// since, one in a DM and one whose author has gone.
 pub fn fixture() -> Vec<Pin> {
     pins_of(&serde_json::from_str(PINS).expect("a ListPostPins answer the API's types read"))
@@ -142,18 +142,18 @@ mod tests {
     }
 
     #[test]
-    fn a_side_pin_opens_its_side_thread_and_says_so() {
+    fn a_pin_with_its_thread_opens_it_and_says_so() {
         let pins = fixture();
         let side = &pins[0];
         assert!(side.side && !side.missing);
         assert_eq!((side.author.as_deref(), side.author_name.as_str()), (Some("james"), "James"));
         assert_eq!(side.excerpt, "@velocity please share as a spacesheep space");
-        assert_eq!(side.place(), "Planning · #pm-velocity · with its side thread");
+        assert_eq!(side.place(), "Planning · with its thread");
         assert_eq!(side.opens(), Some(Place { thread: "ch_28818".into(), post: "post_37436".into(), side: true }));
         assert_eq!((side.active_at, side.unread), (Some(1_793_876_414), 3));
         // a post alone opens where it is; one in a DM says so
         let dm = &pins[2];
-        assert_eq!(dm.place(), "Direct · a DM");
+        assert_eq!(dm.place(), "a DM");
         assert_eq!(dm.opens(), Some(Place { thread: "ch_35001".into(), post: "post_50000".into(), side: false }));
         assert_eq!(pins[1].excerpt.chars().count(), 200, "core's excerpt, as it is");
     }
@@ -165,12 +165,12 @@ mod tests {
         assert!(gone.missing);
         assert_eq!(gone.excerpt, "");
         assert_eq!(gone.author_name, "Corequery");
-        assert_eq!(gone.opens(), Some(Place { thread: "ch_28818".into(), post: "post_28818".into(), side: false }), "its thread, at its start");
-        // its thread gone too: nowhere to open
+        assert_eq!(gone.opens(), Some(Place { thread: "ch_28818".into(), post: "post_29600".into(), side: false }), "its channel");
+        // its channel gone too: nowhere to open
         let r: ListPostPinsResponse = from(json!({"postPins": [{"post": {"id": "post_7"}, "channel": {"id": "ch_6"}, "missing": true,
             "pinnedAt": "2026-11-01T00:00:00Z"}]}));
         let p = &pins_of(&r)[0];
-        assert_eq!((p.opens(), p.place(), p.channel.clone()), (None, String::new(), None));
+        assert_eq!((p.opens(), p.place(), p.in_thread.clone()), (None, String::new(), None));
         // someone who's gone: not in linked
         assert_eq!((pins[5].author.clone(), pins[5].author_name.as_str()), (None, "someone who's gone"));
         // no post or no thread: not a pin anyone can open, so not listed

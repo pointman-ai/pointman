@@ -109,12 +109,12 @@ pub(crate) fn posts_about(shared: &Shared, client: &Client, task: &str) -> Resul
     let req = json!({"task": {"id": id}, "elsewhere": true, "page": {"limit": next_board::tasks::POSTS_PAGE}});
     let got: pb::ListPostsResponse = futures::executor::block_on(client.call::<serde_json::Value, _>("ListPosts", &req)).map_err(words)?;
     let titles: std::collections::HashMap<String, String> =
-        got.linked.as_option().map(|l| l.threads.iter().map(|t| (t.id.clone(), t.title.clone())).collect()).unwrap_or_default();
+        got.linked.as_option().map(|l| l.channels.iter().filter_map(|c| Some((c.id.clone(), c.name.clone()?))).collect()).unwrap_or_default();
     let posts: Vec<(next_board::Post, String)> = got
         .posts
         .into_iter()
         .map(|p| {
-            let th = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            let th = p.channel.as_option().map(|t| t.id.clone()).unwrap_or_default();
             let title = titles.get(&th).cloned().filter(|t| !t.is_empty()).unwrap_or_else(|| th.clone());
             (p, title)
         })

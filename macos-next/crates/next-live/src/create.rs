@@ -1,10 +1,9 @@
-//! Making things on a live board, as the Mac app's sheets do (Sheets.swift): CreateThread (New Thread), CreateChannel
-//! (New Channel), OpenDm (New Direct Message), with the fields Swift sends (API.swift's `startThread`, `createChannel`,
-//! `openDM`). Each waits for core's answer: what it made goes in the cache at once, so the app can open it, and
-//! ListChannels is asked for again (a new thread asks for its channel's threads too). A refusal comes back in core's
+//! Making things on a live board: CreateChannel (New Channel, with its first post when there's one) and OpenDm (New
+//! Direct Message). Each waits for core's answer: what it made goes in the cache at once, so the app can open it, and
+//! ListChannels is asked for again. A refusal comes back in core's
 //! words, as Swift's `LoadFailure` shows it.
 
-use next_board::{Channel, Thread, pb};
+use next_board::{Channel, pb};
 use pointman_client::{Client, Error};
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
@@ -30,45 +29,17 @@ pub(crate) fn request_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// CreateThreadRequest as Swift's `newThread` sends it: the channel, the title, the first post's words as a text block
-/// (none when there are none: a title alone starts a thread), a request id.
-pub(crate) fn thread_request(channel: &str, title: &str, text: &str) -> Value {
-    let blocks = if text.is_empty() { json!([]) } else { json!([{"text": {"markdown": text}}]) };
-    blocks_request(channel, title, blocks)
-}
-
-/// CreateThreadRequest with its first post's blocks as given (its words and its files: uploads.rs's `blocks`).
-pub(crate) fn blocks_request(channel: &str, title: &str, blocks: Value) -> Value {
-    json!({"channel": ws(channel), "title": title, "blocks": blocks, "requestId": request_id()})
-}
-
-/// CreateChannelRequest: the name as typed (core makes it lower case with dashes), the topic only when there is one.
-pub(crate) fn channel_request(name: &str, topic: Option<&str>) -> Value {
-    let mut req = json!({"name": name});
-    if let Some(t) = topic {
+/// CreateChannelRequest: the name as typed (names are kept as written and may repeat), the topic only when there is
+/// one, its first post's blocks (none: an empty list), a request id.
+pub(crate) fn channel_request(name: &str, topic: Option<&str>, blocks: Value) -> Value {
+    let mut req = json!({"name": name.trim(), "requestId": request_id()});
+    if let Some(t) = topic.map(str::trim).filter(|t| !t.is_empty()) {
         req["topic"] = json!(t);
     }
-    req
-}
-
-pub(crate) fn start_thread(shared: &Shared, client: &Client, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
-    made_thread(shared, client, channel, thread_request(channel, title, text))
-}
-
-/// CreateThread as `req` asks, the thread kept and the lists asked for again.
-pub(crate) fn made_thread(shared: &Shared, client: &Client, channel: &str, req: Value) -> Result<Thread, String> {
-    let got: pb::CreateThreadResponse = call(client, "CreateThread", req)?;
-    let thread = got.thread.into_option().ok_or("Core's answer had no thread.")?;
-    {
-        let mut st = shared.state.lock().unwrap();
-        let list = st.threads.entry(channel.to_string()).or_default();
-        list.retain(|t| t.id != thread.id);
-        list.insert(0, thread.clone());
+    if blocks.as_array().is_some_and(|b| !b.is_empty()) {
+        req["blocks"] = blocks;
     }
-    shared.changed();
-    shared.want(Want::Lists);
-    shared.want(Want::Threads(channel.to_string()));
-    Ok(thread)
+    req
 }
 
 /// The channel core answered, kept with the others (once) until ListChannels brings them all again.
@@ -78,7 +49,7 @@ fn keep(shared: &Shared, got: Option<Channel>) -> Result<Channel, String> {
         let mut st = shared.state.lock().unwrap();
         match st.channels.iter_mut().find(|c| c.id == channel.id) {
             Some(c) => *c = channel.clone(),
-            None => st.channels.push(channel.clone()),
+            None => st.channels.insert(0, channel.clone()),
         }
     }
     shared.changed();
@@ -86,8 +57,8 @@ fn keep(shared: &Shared, got: Option<Channel>) -> Result<Channel, String> {
     Ok(channel)
 }
 
-pub(crate) fn create_channel(shared: &Shared, client: &Client, name: &str, topic: Option<&str>) -> Result<Channel, String> {
-    let got: pb::CreateChannelResponse = call(client, "CreateChannel", channel_request(name, topic))?;
+pub(crate) fn create_channel(shared: &Shared, client: &Client, name: &str, topic: Option<&str>, blocks: Value) -> Result<Channel, String> {
+    let got: pb::CreateChannelResponse = call(client, "CreateChannel", channel_request(name, topic, blocks))?;
     keep(shared, got.channel.into_option())
 }
 

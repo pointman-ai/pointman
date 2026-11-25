@@ -31,9 +31,10 @@ pub(crate) fn request(spec: &Map<String, Value>) -> Result<Value, String> {
     if let Some(m) = word("machine") {
         req["machine"] = if m.starts_with("machine_") { json!({"id": m}) } else { json!({"name": m}) };
     }
-    if let Some(t) = word("thread") {
+    // (a panel kept on this Mac names its channel `thread`: VEL-186)
+    if let Some(t) = word("channel").or_else(|| word("thread")) {
         let id = if t.starts_with("ch_") { t.to_string() } else { format!("ch_{t}") };
-        req["context"] = json!({"thread": {"id": id}});
+        req["context"] = json!({"channel": {"id": id}});
     }
     Ok(req)
 }
