@@ -1418,7 +1418,7 @@
               "id": "trace"
             },
             "name": "Trace",
-            "command": "trace.thread",
+            "command": "trace.channel",
             "machine": {
               "id": "machine_1",
               "name": "mac-m4"
@@ -1471,7 +1471,7 @@
               "id": "trace"
             },
             "name": "Trace",
-            "command": "trace.thread",
+            "command": "trace.channel",
             "machine": {
               "id": "machine_1",
               "name": "mac-m4"
@@ -5003,10 +5003,10 @@
     "jobs": [
       {
         "id": "job_11961",
-        "kind": "trace.thread",
+        "kind": "trace.channel",
         "state": "STATE_DONE",
         "progress": 100.0,
-        "message": "trace.thread",
+        "message": "trace.channel",
         "machine": {
           "id": "machine_1",
           "name": "mac-m4"
@@ -5015,10 +5015,10 @@
       },
       {
         "id": "job_11966",
-        "kind": "trace.thread",
+        "kind": "trace.channel",
         "state": "STATE_DONE",
         "progress": 100.0,
-        "message": "trace.thread",
+        "message": "trace.channel",
         "machine": {
           "id": "machine_1",
           "name": "mac-m4"

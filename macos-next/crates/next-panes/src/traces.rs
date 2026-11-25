@@ -139,9 +139,9 @@ fn unix_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.).unwrap_or(0.)
 }
 
-/// A compact trace's thread as a number (`ch_17979` or `17979`): ↩ or a click on it runs `/trace thread <n>` there.
+/// A compact trace's thread as a number (`ch_17979` or `17979`): ↩ or a click on it runs `/trace channel <n>` there.
 pub fn thread_number(w: &pb::WaterfallView) -> Option<i64> {
-    let t = w.thread.as_option()?.id.as_str();
+    let t = w.channel.as_option()?.id.as_str();
     t.strip_prefix("ch_").unwrap_or(t).parse().ok()
 }
 
@@ -466,11 +466,11 @@ impl PanesView {
         self.held_handle(&tiles::pane_key(p), &name, cx)
     }
 
-    /// A compact trace's ↩ or click (the Live pane): `/trace thread <n>`, run in that thread, whose answer opens the
+    /// A compact trace's ↩ or click (the Live pane): `/trace channel <n>`, run in that channel, whose answer opens the
     /// whole trace (PaneTraceView.openWhole).
     pub(crate) fn open_whole(&mut self, w: &pb::WaterfallView) {
         let Some(n) = thread_number(w) else { return };
-        let _ = self.board.borrow_mut().run_command("trace", &format!("thread {n}"), Some(&format!("ch_{n}")));
+        let _ = self.board.borrow_mut().run_command("trace", &format!("channel {n}"), Some(&format!("ch_{n}")));
     }
 }
 
