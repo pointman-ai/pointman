@@ -103,8 +103,8 @@ fn reads_the_board(c: &mut Ctx) -> Outcome {
     };
     let Some(ch) = picked else { return Outcome::Fail(format!("no channel {:?}", c.channel)) };
     c.channel = Some(ch.clone());
-    until(10, || !c.b.threads(&ch).is_empty());
-    Outcome::Pass(format!("signed in as {}, {} channels, {} threads in {ch}", c.b.me(), channels.len(), c.b.threads(&ch).len()))
+    until(10, || !c.b.posts(&ch).is_empty());
+    Outcome::Pass(format!("signed in as {}, {} channels, {} posts read in {ch}", c.b.me(), channels.len(), c.b.posts(&ch).len()))
 }
 
 fn settings_read_only_rows(c: &mut Ctx) -> Outcome {
@@ -136,14 +136,14 @@ fn pins(c: &mut Ctx) -> Outcome {
 
 fn link_to_a_post(c: &mut Ctx) -> Outcome {
     let ch = try_skip!(need(&c.channel, "a channel"));
-    let Some(t) = c.b.threads(&ch).first().map(|t| t.id.clone()) else { return Outcome::Skip("a thread in the channel".into()) };
+    let t = ch.clone();
     until(10, || !c.b.posts(&t).is_empty());
-    let Some(p) = c.b.posts(&t).first().map(|p| p.id.clone()) else { return Outcome::Skip("a post in its first thread".into()) };
-    let _ = c.b.post_thread(&p);
-    if !until(10, || c.b.post_thread(&p).is_some()) {
+    let Some(p) = c.b.posts(&t).first().map(|p| p.id.clone()) else { return Outcome::Skip("a post in the channel".into()) };
+    let _ = c.b.post_channel(&p);
+    if !until(10, || c.b.post_channel(&p).is_some()) {
         return Outcome::Fail(format!("GetPost {p} didn't come in 10 s"));
     }
-    match c.b.post_thread(&p) {
+    match c.b.post_channel(&p) {
         Some(found) if found == t => Outcome::Pass(format!("{p} is in {t}")),
         other => Outcome::Fail(format!("GetPost {p} says {other:?}, not {t}")),
     }
@@ -198,20 +198,35 @@ fn workflows(c: &mut Ctx) -> Outcome {
 
 // ---- writes
 
+/// A post in the channel, then a reply in its thread (CreatePost with `channel`, then with `in_thread`): the check's
+/// post is what the later rows pin, follow and share into. (The name is the old one: VEL-186.)
 fn starts_a_thread(c: &mut Ctx) -> Outcome {
     let ch = try_skip!(need(&c.channel, "a channel"));
-    let title = format!("Pointman Next core check {}", c.stamp);
-    match c.b.start_thread(&ch, &title, "A check of Pointman Next's live board (VEL-44). It can be archived.") {
-        Ok(t) => {
-            c.thread = Some(t.id.clone());
-            if !until(10, || !c.b.posts(&t.id).is_empty()) {
-                return Outcome::Fail(format!("{} has no post after 10 s", t.id));
-            }
-            c.post = c.b.posts(&t.id).first().map(|p| p.id.clone());
-            Outcome::Pass(format!("{} in {ch}, its first post {}", t.id, c.post.clone().unwrap_or_default()))
-        }
-        Err(e) => Outcome::Fail(e),
+    let words = format!("Pointman Next core check {}: a check of Next's live board (VEL-44).", c.stamp);
+    let post = match c.b.send(&ch, next_board::Outgoing { text: words, ..Default::default() }) {
+        Ok(p) => p,
+        Err(e) => return Outcome::Fail(format!("the post: {}", e.0)),
+    };
+    if let Some(why) = refused_within(&mut c.b, 5) {
+        return Outcome::Fail(why);
     }
+    // core's own post, in place of the one shown before its answer
+    let stamp = c.stamp.to_string();
+    let core_post = |b: &LiveBoard| b.posts(&ch).iter().rev().find(|p| p.id.starts_with("post_") && !p.id.contains("pending") && next_board::post_text(p).contains(&stamp)).map(|p| p.id.clone());
+    if !until(10, || core_post(&c.b).is_some()) {
+        return Outcome::Fail(format!("{ch} doesn't show core's post after 10 s (shown before its answer: {})", post.id));
+    }
+    let root = core_post(&c.b).unwrap_or_default();
+    c.thread = Some(ch.clone());
+    c.post = Some(root.clone());
+    let reply = next_board::Outgoing { text: "A reply in its thread.".into(), in_thread: Some(root.clone()), ..Default::default() };
+    if let Err(e) = c.b.send(&ch, reply) {
+        return Outcome::Fail(format!("the reply in {root}'s thread: {}", e.0));
+    }
+    if let Some(why) = refused_within(&mut c.b, 5) {
+        return Outcome::Fail(why);
+    }
+    Outcome::Pass(format!("{root} in {ch}, and a reply in its thread"))
 }
 
 fn pins_and_unpins(c: &mut Ctx) -> Outcome {
@@ -396,7 +411,7 @@ fn moves_a_task(c: &mut Ctx) -> Outcome {
 fn shares_a_file(c: &mut Ctx) -> Outcome {
     let file = try_skip!(need(&c.file, "--file ID: a file on the test board to share into the check's thread"));
     let t = try_skip!(need(&c.thread, "the check's thread"));
-    if let Err(e) = c.b.share_file(&file, None, next_board::ShareTo::Thread(t.clone()), "Shared by the core check") {
+    if let Err(e) = c.b.share_file(&file, None, &t, "Shared by the core check") {
         return Outcome::Fail(e);
     }
     if let Some(why) = refused_within(&mut c.b, 5) {
@@ -423,7 +438,7 @@ const CHECKS: &[Check] = &[
     Check { row: "Lists terminals and machines", write: false, run: terminals_and_machines },
     Check { row: "Says whether this Mac shares its panes", write: false, run: shares_panes },
     Check { row: "Edits a workflow (reads: ListWorkflows, GetWorkflow, GetWorkflowSchema, ListWorkflowEvents)", write: false, run: workflows },
-    Check { row: "Starts a thread (the check's own, where its writes go)", write: true, run: starts_a_thread },
+    Check { row: "Posts in the channel and replies in its thread (the check's own, where its writes go)", write: true, run: starts_a_thread },
     Check { row: "Pins and unpins (⇧P, ⌥⇧P, ⌫ in Pinned, Undo)", write: true, run: pins_and_unpins },
     Check { row: "Follows a side thread (F, the header's Follow)", write: true, run: follows },
     Check { row: "Changes your settings kept in core (Open web links in, Today's sections, terminal panes, Updates' checks)", write: true, run: changes_settings },
