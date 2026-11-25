@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(pin.post, post, "the newest first");
         assert_eq!(pin.thread, "ch_30003");
         assert!(!pin.excerpt.is_empty() && !pin.excerpt.contains('\n'), "its words on one line: {:?}", pin.excerpt);
-        assert!(pin.place().starts_with("Every block · #"), "{}", pin.place());
+        assert_eq!(pin.place(), "Every block", "its channel, by name");
         assert_eq!(b.acts(), [format!("PinPost {post} side=false")]);
         // with its side thread: the same pin, its side changed
         b.pin_post(&post, true).unwrap();
