@@ -4829,7 +4829,7 @@ mod tests {
             "tree": {"split": {"axis": "h", "ratio": 0.5,
                 "first": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread"}}}},
                 "second": {"leaf": {"_0": {"id": "B2222222-2222-4222-8222-222222222222", "content": {"kind": "thread", "thread": 28818,
-                    "pane": {"kind": "thread", "thread": "ch_28818", "opened_by": "board", "state": {"post": 3},
+                    "pane": {"kind": "channel", "channel": "ch_28818", "opened_by": "board", "state": {"post": 3},
                              "instructions": "Ship what's green."}}}}}}},
             "focused": "B2222222-2222-4222-8222-222222222222",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
@@ -4859,7 +4859,7 @@ mod tests {
         });
         assert_eq!(
             pane(&root, cx),
-            Some(serde_json::json!({"kind": "thread", "thread": "ch_28818", "opened_by": "board", "state": {"post": 3}})),
+            Some(serde_json::json!({"kind": "channel", "channel": "ch_28818", "opened_by": "board", "state": {"post": 3}})),
             "Done drops only the instructions"
         );
         // on another thread, the panel's spec is the old thread's: it's left out
@@ -4881,7 +4881,7 @@ mod tests {
     fn one_thread_panel_with_instructions_has_the_card_in_the_tree(cx: &mut TestAppContext) {
         let kept = serde_json::json!({
             "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": 28818,
-                "pane": {"kind": "thread", "thread": "ch_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
+                "pane": {"kind": "channel", "channel": "ch_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
             "focused": "A1111111-1111-4111-8111-111111111111",
             "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
                          "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
@@ -5364,7 +5364,7 @@ mod tests {
         let saves = fx.borrow().layout_saves.clone();
         assert!(!saves.is_empty(), "another panel's change goes to core");
         for s in &saves {
-            assert!(s.to_string().contains(r#""thread":"ch_28818""#), "no save has that panel empty: {s}");
+            assert!(s.to_string().contains(r#""channel":"ch_28818""#), "no save has that panel empty: {s}");
         }
         let here = std::fs::read_to_string(&f).expect("kept on this Mac");
         assert!(here.contains(r#""thread":28818"#), "kept on this Mac with its thread: {here}");

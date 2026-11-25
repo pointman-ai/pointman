@@ -307,9 +307,9 @@ impl TodayFixture {
                     .filter_map(|t| {
                         let CardPost { id: post, author, text, context, at } = last_post(&t.id)?;
                         let num = |s: &str| s.rsplit('_').next().unwrap_or(s).to_string();
-                        let mut item = json!({"id": post, "title": t.title, "subtitle": text, "who": {"name": author},
+                        let mut item = json!({"id": post, "title": crate::title(t), "subtitle": text, "who": {"name": author},
                             "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision", "context": context,
-                            "link": format!("messageboard://thread/{}?post={}", num(&t.id), num(&post)),
+                            "link": format!("pointman://channel/{}?post={}", num(&t.id), num(&post)),
                             "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]});
                         if let Some(at) = at {
                             item["at"] = json!(at);

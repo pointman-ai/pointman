@@ -288,7 +288,7 @@ mod tests {
     }
 
     fn page(url: &str, by: &str) -> Value {
-        json!({"kind": "page", "url": url, "thread": "ch_28818", "opened_by": by})
+        json!({"kind": "page", "url": url, "channel": "ch_28818", "opened_by": by})
     }
 
     /// this Mac's layout at `version`, saved by `by` (a member's id), its panes `panes` side by side
@@ -388,18 +388,18 @@ mod tests {
     #[test]
     fn an_agents_page_and_its_close_reach_the_app_once_each() {
         let pr = page("https://github.com/pointman-ai/pointman/pull/42", "velocity");
-        let (core, url, _) = core(layout(3, "mem_2", &[json!({"kind": "thread", "thread": "ch_28818"})]));
+        let (core, url, _) = core(layout(3, "mem_2", &[json!({"kind": "channel", "channel": "ch_28818"})]));
         let mut b = board(&url, Writes::All);
         until("the layout read", || core.read.load(Ordering::SeqCst) && held(&b) == Some(3));
         assert_eq!(b.take_arranged(), vec![], "what was there at launch isn't new");
-        hear(&b, event(&layout(4, "mem_20805", &[json!({"kind": "thread", "thread": "ch_28818"}), pr.clone()])));
+        hear(&b, event(&layout(4, "mem_20805", &[json!({"kind": "channel", "channel": "ch_28818"}), pr.clone()])));
         let got = b.take_arranged();
         assert_eq!(got, vec![Arranged::Open { spec: pr.as_object().cloned().unwrap(), by: "velocity".into() }]);
         assert_eq!(b.take_arranged(), vec![], "taken once");
         // an older layout coming late changes nothing
         hear(&b, event(&layout(2, "mem_20805", &[])));
         assert_eq!(b.take_arranged(), vec![]);
-        hear(&b, event(&layout(5, "mem_20805", &[json!({"kind": "thread", "thread": "ch_28818"})])));
+        hear(&b, event(&layout(5, "mem_20805", &[json!({"kind": "channel", "channel": "ch_28818"})])));
         assert_eq!(b.take_arranged(), vec![Arranged::Close { spec: pr.as_object().cloned().unwrap() }]);
     }
 
@@ -511,7 +511,7 @@ mod tests {
     /// one the CLI and nodes use), nothing is sent and the app is told it wasn't taken, so it asks again later.
     #[test]
     fn your_panels_are_saved_only_over_a_layout_core_read_as_this_devices() {
-        let thread = json!({"kind": "thread", "thread": "ch_28818"});
+        let thread = json!({"kind": "channel", "channel": "ch_28818"});
         let root = json!({"split": {"axis": "AXIS_H", "ratio": 0.6, "children": [{"pane": thread.clone()}, {"pane": {"kind": "inbox"}}]}});
         let (core, url, _) = core(layout(3, "mem_2", &[thread.clone()]));
         let mut b = board(&url, Writes::All);

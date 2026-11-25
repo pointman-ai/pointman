@@ -93,7 +93,7 @@ pub fn run_member_id(r: &Run) -> String {
 }
 
 pub fn run_thread(r: &Run) -> Option<String> {
-    r.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())
+    r.channel.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty())
 }
 
 fn started(r: &Run) -> i64 {
