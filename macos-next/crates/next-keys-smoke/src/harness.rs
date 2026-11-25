@@ -255,16 +255,23 @@ impl Smoke<'_> {
         });
     }
 
-    /// Opens the first channel with at least `n` threads, the keys in its thread list.
-    pub fn channel_with_threads(&mut self, n: usize) -> String {
+    /// Opens the Inbox, with at least `n` channels in its list, the keys in it: the first one's id (a channel has no list
+    /// of its own, MB-821).
+    pub fn inbox_with(&mut self, n: usize) -> String {
         self.update(|r, _| {
-            let ids: Vec<String> = crate::sidebar::channel_order(&r.rows);
-            let id = ids
-                .into_iter()
-                .find(|id| r.board.borrow().threads(id).len() >= n)
-                .unwrap_or_else(|| panic!("no channel with {n} threads in the fixtures"));
-            r.open_place(Place::Channel(id.clone()));
+            r.open_place(Place::Inbox);
+            assert!(r.items.len() >= n, "the fixture's Inbox has {} of {n}", r.items.len());
             r.area = Area::List;
+            r.items[0].thread.clone().expect("a channel")
+        })
+    }
+
+    /// Opens the sidebar's first channel, the keys in its posts: its id.
+    pub fn a_channel(&mut self) -> String {
+        self.update(|r, _| {
+            let id = crate::sidebar::channel_order(&r.rows).into_iter().next().expect("a channel");
+            r.open_place(Place::Channel(id.clone()));
+            r.area = Area::Thread;
             id
         })
     }

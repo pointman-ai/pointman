@@ -203,12 +203,12 @@ fn listed<'a>(id: &str, channels: Vec<&'a Channel>, folded: &HashSet<String>, no
     (shown, Some(more))
 }
 
-/// Board: your groups (folding) with their channels, Channels (those in none), Direct messages and Browse channels, all
+/// Home (James: what was Board; `board` in your settings): your groups (folding) with their channels, Channels (those in none), Direct messages and Browse channels, all
 /// folding with it. A DM in a group is listed there.
 fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     let badge = |n: u32| (n > 0).then_some(n);
     let f = folded.contains("board");
-    out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None, unread: 0, mentions: 0 });
+    out.push(Row::Heading { id: "board".into(), title: "Home".into(), folded: f, count: None, unread: 0, mentions: 0 });
     if f {
         return;
     }
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Roadmap", "Velocity", "Message Board", "Agent clients", "Go to market", "Home",
                 "pm-velocity", "Planning", "Updates", "VEL-29 shell: window and sidebar", "Spike results", "pm-pointman", "Release 18", "Node settings", "Ideas",
                 "general", "Welcome", "Lunch", "random", "Every block", "Links", "Channels", "Release 17", "Release 16", "Direct messages",
                 "James Briggs", "Airlane", "Browse channels"
@@ -387,7 +387,7 @@ mod tests {
         let mut b = FixtureBoard::new();
         let top = |b: &FixtureBoard| {
             let r = rows(b, None, &HashSet::new(), 0);
-            let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
+            let board = r.iter().position(|x| x.title() == "Home").unwrap_or(r.len());
             titles(&r[..board]).into_iter().filter(|t| !["Velocity", "Message Board", "Agent clients", "Go to market"].contains(&t.as_str())).collect::<Vec<_>>()
         };
         b.sidebar_items = next_board::sidebar_from_config(None);
@@ -409,7 +409,7 @@ mod tests {
         let kept = ["today", "needs_you", "inbox", "pinned", "machines", "board"].map(String::from);
         let top = |b: &FixtureBoard, kept: Option<&[String]>| {
             let r = rows(b, kept, &HashSet::new(), 0);
-            let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
+            let board = r.iter().position(|x| x.title() == "Home").unwrap_or(r.len());
             titles(&r[..board])
         };
         assert_eq!(top(&b, Some(&kept)), ["Today", "Needs you", "Inbox", "Pinned", "Machines"], "the kept list, not the defaults");
@@ -481,7 +481,7 @@ mod tests {
         assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"Release 17".to_string()) && !t.contains(&"Ideas".to_string()));
         assert!(t.contains(&"pm-pointman".to_string()) && t.contains(&"Planning".to_string()) && t.contains(&"Channels".to_string()));
         folded.insert("board".into());
-        assert_eq!(titles(&rows(&b, None, &folded, 0)).last().unwrap(), "Board");
+        assert_eq!(titles(&rows(&b, None, &folded, 0)).last().unwrap(), "Home");
     }
 
     /// A long group shows its unread and active channels, then "Show all N", which shows the rest and then "Show fewer";

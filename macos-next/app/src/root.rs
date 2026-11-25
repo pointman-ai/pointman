@@ -128,7 +128,7 @@ const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 const OPENING_SHOWN: std::time::Duration = std::time::Duration::from_millis(400);
 /// VEL-142: what the status line says while a thread link waits, and when its thread never comes
 const OPENING: &str = "Opening\u{2026}";
-const NOT_OPENED: &str = "Couldn't open the thread";
+const NOT_OPENED: &str = "Couldn't open the channel";
 /// how long a link from outside the app waits for the board's first load (offline, or signed out: it never comes)
 const UNLOADED_LINK: std::time::Duration = std::time::Duration::from_secs(60);
 pub const A_SIDE: u64 = 100;
@@ -1182,7 +1182,7 @@ impl Root {
                     self.side_wanted = Some((thread.to_string(), root, Some(post.to_string())));
                     self.status.clear();
                 }
-                None => self.status = format!("Post {} is in a thread Next can't find", number(post)),
+                None => self.status = format!("Post {} is in a channel Next can't find", number(post)),
             },
             _ => {
                 self.pending_link = Some((link.to_string(), Instant::now()));
@@ -2123,7 +2123,7 @@ impl Root {
                 .child(initials)
                 .into_any_element();
         }
-        let color = if icon == "number" { p.dim } else { p.text };
+        let color = if icon == sidebar::CHANNEL_ICON { p.dim } else { p.text };
         next_theme::icon(icon.to_string()).size(TypeStyle::Body.size()).color(color).into_any_element()
     }
 
@@ -2186,6 +2186,27 @@ impl Root {
                 r.open_row_in(i, window, cx);
                 cx.notify();
             }));
+        // a channel dragged onto a group, or onto a channel in it (after that one), goes there; onto Channels or Direct
+        // messages, out of its group (sidebar_menu.rs)
+        let drop = self.side_drop(i);
+        let over = alpha(p.accent, Fill::CHIP);
+        let base = match row {
+            Row::Item { place: Place::Channel(id), title, .. } => {
+                let (id, title) = (id.clone(), title.clone());
+                base.on_drag(sidebar_menu::ChannelDrag { id, title }, |d, _, _, cx| {
+                    let d = d.clone();
+                    cx.new(|_| d)
+                })
+            }
+            _ => base,
+        };
+        let base = base.when_some(drop, |d, spot| {
+            d.drag_over::<sidebar_menu::ChannelDrag>(move |style, _, _, _| style.bg(over))
+                .on_drop(cx.listener(move |r, d: &sidebar_menu::ChannelDrag, _, cx| {
+                    r.side_dropped(&d.id, &spot);
+                    cx.notify();
+                }))
+        });
         // a heading's chevron at its end, quietest (SidebarHeadingRow): pointing down while open
         let chevron = |folded: bool| {
             next_theme::icon(if folded { "chevron.right" } else { "chevron.down" }).size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.faint)
@@ -2427,7 +2448,9 @@ impl Root {
     /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
     /// toolbar keeps its room.
     pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
-        self.panels.count() > 1 && !window.is_fullscreen()
+        // (with the sidebar hidden beside a channel, which has no list, the panels are the window's left edge: the band
+        // keeps its buttons clear of their strips)
+        self.panels.count() > 1 && !window.is_fullscreen() && (self.sidebar_shown || self.list_shown())
     }
 
     /// Measures the band over the thread or a screen as it's laid out (`A_BAND`). Where the ⌘K bar goes and the room it
@@ -2901,6 +2924,10 @@ impl Render for Root {
             self.today_keys = has;
         } else if std::mem::take(&mut self.today_keys) && self.today.read(cx).has_keys(window, cx) {
             window.focus(&self.focus); // Today's gone from the column: its keys come back to the window
+        }
+        // a channel has no list (MB-821): keys sent to one (a link, ⌘K, an Esc) are its posts'
+        if self.area == Area::List && !self.list_shown() && !self.shows_view() {
+            self.area = Area::Thread;
         }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(window, cx);
@@ -3884,7 +3911,7 @@ impl Screen for Root {
                 bounds(A_THREAD_ROW + *i as u64, &mut n);
                 nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
             }
-            threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
+            threads.set_label(format!("{}: {} channels", self.place_title(), self.items.len()));
             threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
         }
         bounds(A_THREADS, &mut threads);
@@ -3895,7 +3922,7 @@ impl Screen for Root {
         let divider = columns && rects.contains_key(&A_DIVIDER);
         if divider {
             let mut n = Node::new(Role::Splitter);
-            n.set_label("Divider between the thread and the terminal");
+            n.set_label("Divider between the channel and the terminal");
             n.set_numeric_value((self.pane_share() as f64 * 100.).round());
             n.set_min_numeric_value(0.);
             n.set_max_numeric_value(100.);
@@ -4341,7 +4368,7 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel("ch_32002".into())));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), None, "not here yet");
         fixture.borrow_mut().threads_later.clear();
-        fixture.borrow_mut().changes += 1;
+        next_board::Board::create_channel(&mut *fixture.borrow_mut(), "another", None).unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("ch_32002"));
     }
@@ -6112,13 +6139,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_thread_link_in_a_post_opens_that_thread_in_next(cx: &mut TestAppContext) {
+    fn a_channel_link_in_a_post_opens_that_channel_in_next(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
-        // core's reference (pm:thread:…)
-        tap(&root, vcx, "pm:thread:ch_17421");
+        // core's reference (pm:channel:…)
+        tap(&root, vcx, "pm:channel:ch_17421");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_17421"));
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
-        let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.thread.id.clone()));
+        let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.channel.id.clone()));
         assert_eq!(shown.as_deref(), Some("ch_17421"), "its posts are drawn");
         // the board's own URL, as written in a post
         tap(&root, vcx, "pointman://channel/28818");

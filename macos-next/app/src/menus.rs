@@ -21,7 +21,7 @@ pub type Item = Option<(String, String)>;
 pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)> {
     let it = |name: &str, id: &str| Some((name.to_string(), id.to_string()));
     let file = vec![
-        it("New Channel", "new.thread"),
+        it("New Channel with a Post", "new.thread"),
         it("New Channel…", "new.channel"),
         it("New Direct Message…", "new.dm"),
         None,
@@ -68,18 +68,18 @@ pub fn layout(channels: &[String], call: &str) -> Vec<(&'static str, Vec<Item>)>
         None,
         it("Next Unread Channel", "go.next_unread"),
         it("Previous Unread Channel", "go.previous_unread"),
-        it("Next Channel", "go.next_thread"),
-        it("Previous Channel", "go.previous_thread"),
+        it("Next in the Open List", "go.next_thread"),
+        it("Previous in the Open List", "go.previous_thread"),
         it("Next Channel", "go.next_channel"),
         it("Previous Channel", "go.previous_channel"),
         None,
         it("Focus the Sidebar", "focus.sidebar"),
-        it("Focus the Thread List", "focus.threads"),
+        it("Focus the List", "focus.threads"),
         None,
         it("Search", "go.search"),
     ]);
     let today = vec![it("New Todo", "today.add_todo"), it("Todo History", "today.history")];
-    vec![("File", file), ("Thread", thread), ("View", view), ("Go", go), ("Today", today)]
+    vec![("File", file), ("Channel", thread), ("View", view), ("Go", go), ("Today", today)]
 }
 
 /// Sets the menu bar and the keys the menus show. Call again when your keys change, and when the call item's words do.
@@ -153,7 +153,7 @@ mod tests {
     /// dd-calls (VEL-109): the Thread menu's call item says what ⇧⌘H would do (CallToggle.title)
     #[test]
     fn the_thread_menus_call_item_says_what_the_key_would_do() {
-        let thread = layout(&[], "Leave the Call").into_iter().find(|m| m.0 == "Thread").unwrap().1;
+        let thread = layout(&[], "Leave the Call").into_iter().find(|m| m.0 == "Channel").unwrap().1;
         assert!(thread.iter().flatten().any(|(title, id)| title == "Leave the Call" && id == "thread.start_call"));
     }
 }

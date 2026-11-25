@@ -277,7 +277,7 @@ pub fn title(c: &Map<String, Value>) -> String {
         ("inbox", Some("usage")) => "Telemetry".into(),
         ("inbox", Some("pinned")) => "Pinned".into(),
         (k, _) => match k {
-            "thread" => "Thread",
+            "thread" | "channel" => "Channel",
             "accounts" => "Rota",
             "terminal" => "Terminal",
             "file" => "File",

@@ -160,16 +160,14 @@ mod tests {
     use gpui::TestAppContext;
 
     #[gpui::test]
-    fn the_view_lists_the_first_channels_threads(cx: &mut TestAppContext) {
+    fn the_view_lists_your_channels(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
+        let names: Vec<String> = board.borrow().channels().iter().map(next_board::title).collect();
         let v = cx.update(|cx| view(board, cx));
-        v.read_with(cx, |v, _| {
-            assert_eq!(v.threads.len(), 4);
-            assert_eq!(v.selected().unwrap().title, "Planning");
-        });
+        v.read_with(cx, |v, _| assert_eq!(v.selected().map(next_board::title), names.first().cloned()));
         v.update(cx, |v, cx| v.select(2, cx));
-        v.read_with(cx, |v, _| assert_eq!(v.selected().unwrap().title, "VEL-29 shell: window and sidebar"));
+        v.read_with(cx, |v, _| assert_eq!(v.selected().map(next_board::title), names.get(2).cloned()));
     }
 
     #[test]

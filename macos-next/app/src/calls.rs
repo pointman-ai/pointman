@@ -81,7 +81,7 @@ pub fn pill_fit(sizes: Option<[f32; 4]>, rem: f32, buttons: bool) -> PillFit {
 }
 
 /// ⇧⌘H in an archived thread with no call (StartCall refuses one, MB-638)
-pub const UNARCHIVE: &str = "Unarchive the thread to start a call in it";
+pub const UNARCHIVE: &str = "Unarchive the channel to start a call in it";
 /// core's line for a start it turned down (the board's `take_refused`): it goes in the picker's note
 pub const START_REFUSED: &str = "Couldn't start the call";
 /// what a join that fails says

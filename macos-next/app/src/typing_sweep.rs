@@ -185,13 +185,7 @@ fn act(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
 /// The window on `thread`, the keys in its panel.
 fn open_thread(root: &Entity<Root>, cx: &mut VisualTestContext, thread: &str) {
     root.update(cx, |r, _| {
-        let channel = {
-            let b = r.board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("its channel")
-        };
-        r.open_place(Place::Channel(channel));
-        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("the thread");
-        r.open_item(ix);
+        r.open_place(Place::Channel(thread.into()));
         r.area = Area::Thread;
     });
     draw(cx);

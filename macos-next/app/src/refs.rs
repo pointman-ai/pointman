@@ -42,7 +42,7 @@ pub enum Target {
 fn symbol_of(t: &Target) -> &'static str {
     match t {
         Target::Thread(_) => "text.bubble",
-        Target::Channel(_) => "number",
+        Target::Channel(_) => crate::sidebar::CHANNEL_ICON,
         Target::Machine(_) => "desktopcomputer",
         Target::Member(_) => "person",
         Target::Task(_) => "checklist",
@@ -59,7 +59,7 @@ pub struct Ref {
 impl Ref {
     pub fn kind(&self) -> &'static str {
         match self.target {
-            Target::Thread(_) => "Thread",
+            Target::Thread(_) => "Channel",
             Target::Channel(_) => "Channel",
             Target::Machine(_) => "Machine",
             Target::Member(_) => "Profile",
@@ -118,7 +118,7 @@ impl Root {
     /// The references of what has the keys now. Err: why there are none Next can open.
     pub fn references(&self, window: &Window, cx: &gpui::App) -> Result<Refs, String> {
         let typing = self.reply.focus_handle(cx).is_focused(window);
-        let none = || "Nothing with the keys names a thread or a channel".to_string();
+        let none = || "Nothing with the keys names a channel".to_string();
         if self.shows_view() {
             return Err(none());
         }
@@ -180,11 +180,10 @@ impl Root {
         (!targets.is_empty()).then_some((title, targets))
     }
 
-    /// The channel open here (Next's `thread`: VEL-186), as a reference: #name, or a DM's people.
+    /// The channel open here (Next's `thread`: VEL-186), as a reference: its name, or a DM's people.
     fn channel_ref(&self, thread: &str) -> Option<Ref> {
         let c = self.board.borrow().channel(thread)?;
-        let title = if next_board::is_dm(&c) { next_board::title(&c) } else { format!("#{}", next_board::title(&c)) };
-        Some(Ref { title, target: Target::Channel(c.id.clone()) })
+        Some(Ref { title: next_board::title(&c), target: Target::Channel(c.id.clone()) })
     }
 
     /// ⌥⌘L: the picker for what has the keys, its field with them; else the status says why not.
@@ -264,11 +263,7 @@ impl Root {
             }
             Target::Channel(id) => {
                 self.open_channel_by_id(id);
-                self.item_ix = None;
-                self.posts.clear();
-                self.post_ix = None;
-                self.post_list.reset(0);
-                self.area = Area::List;
+                self.area = Area::Thread;
             }
         }
         window.focus(&self.focus);
@@ -487,7 +482,7 @@ mod tests {
             level: Level::Row,
             targets: vec![
                 Ref { title: "Relay".into(), target: Target::Thread("ch_160".into()) },
-                Ref { title: "#planning".into(), target: Target::Channel("grp_3".into()) },
+                Ref { title: "planning".into(), target: Target::Channel("ch_31002".into()) },
             ],
             query: query.into(),
             at: 0,

@@ -36,8 +36,8 @@ pub const POST: &str = "Open the Post";
 pub const LINK: &str = "Copy Link";
 const BUTTONS: [(u64, &str, &str, &str); 3] = [
     (A_CHART_CSV, CSV, "tablecells", "Copy the chart's data as CSV"),
-    (A_CHART_POST, POST, "text.bubble", "Open the chart's post in its thread"),
-    (A_CHART_LINK, LINK, "link", "Copy a link to the chart's thread"),
+    (A_CHART_POST, POST, "text.bubble", "Open the chart's post"),
+    (A_CHART_LINK, LINK, "link", "Copy a link to the chart's channel"),
 ];
 
 /// the chart's height in its window (ChartWindowView's ChartCard), and the most rows under it (ChartTable's limit)

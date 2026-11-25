@@ -108,8 +108,7 @@ fn serve(mut conn: TcpStream, takes: &str, streams: Arc<Mutex<Vec<Sender<String>
     let (status, body) = match (taken, path.as_str()) {
         (false, _) => (401, json!({"error": {"code": "unauthenticated", "message": "unknown token"}})),
         (true, "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-        (true, "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-        (true, "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "ch_8", "title": "Planning", "channel": {"id": "grp_2"}}]})),
+        (true, "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_8", "kind": "KIND_CHANNEL", "name": "Planning", "joined": true}]})),
         (true, "/v1/workspaces/ws_1/posts") => (
             200,
             json!({"posts": [{"id": "post_1", "channel": {"id": "ch_8"}, "author": {"id": "mem_1"}, "blocks": [{"text": {"markdown": "before"}}]}]}),

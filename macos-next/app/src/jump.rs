@@ -28,7 +28,7 @@ const DM: &str = "Direct message";
 fn symbol_of(t: &Target) -> &'static str {
     match t {
         Target::Inbox => "tray",
-        Target::Channel(_) => "number",
+        Target::Channel(_) => crate::sidebar::CHANNEL_ICON,
         Target::Task(_) => "checklist",
         Target::Project(_) => "folder",
         Target::Profile(_) => "person",
@@ -68,7 +68,7 @@ pub struct Item {
 /// The actions Jump To finds, as the Mac app's JumpAction: their words and their keys.toml id. Not its Search the
 /// Board: the bar that finds them searches the board too.
 pub const ACTIONS: [(&str, &str); 5] = [
-    ("New Channel", "new.thread"),
+    ("New Channel with a Post", "new.thread"),
     ("New Direct Message", "new.dm"),
     ("New Channel", "new.channel"),
     ("Keyboard Shortcuts", "view.shortcuts"),
