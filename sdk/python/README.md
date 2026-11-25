@@ -7,6 +7,27 @@ stand-in node to test an extension against (`pointman_extension_testing`). Stand
 A node already puts `pointman_extension` on an extension's path, so an extension needs this package only
 for its own tests and editor. See docs/dev/extensions.md, "An extension in its own repo".
 
+## Moving to 0.6.0: channels, and threads in them
+
+0.6.0 speaks the protocol of a node from 0.5.0 on, and only that one: a board is channels, and a thread is the replies
+to one post in a channel. `ThreadRef` is gone. A thread is named by its first post, so it's a `PostRef`. What the SDK
+does for you is unchanged. Code that builds or reads protocol messages itself moves like this:
+
+| Where | Before | 0.6.0 |
+|---|---|---|
+| extension.toml's `node` | `node = ">=0.4.0"`, or any range that takes a node before 0.5.0 | `node = ">=0.5.0"`. Without it, an older node still installs the extension, and it can neither post to a channel there nor read one |
+| board.post | `thread=types.ThreadRef(id="thr_7")`; `side_of=types.PostRef(id="post_12")` | `channel=types.ChannelRef(id="ch_7")`, always; `in_thread=types.PostRef(id="post_12")` for a reply in that post's thread, in the same channel |
+| agents.sessions' `AgentSessionOnMachine` | `thread.id` | `channel.id` |
+| `PaneContext` | `thread.id` | `channel.id` |
+| Inside blocks: a `WaterfallView`, and a row of a `TracesView` | `thread=types.ThreadRef(id="thr_7")` | `channel=types.ChannelRef(id="ch_7")` |
+
+A dict or JSON of one of these takes the new names too (`"channel": {"id": "ch_7"}`, `"inThread": {"id": "post_12"}`).
+This finds what's left:
+
+```sh
+grep -rnE 'ThreadRef|thr_|side_of|sideOf|thread=|\.thread\b' .
+```
+
 ## Moving to 0.5.0: references are `{id, name}`
 
 0.5.0 speaks the protocol of a node from 0.4.0 on, and only that one: every reference to another object is its kind's
