@@ -28,7 +28,6 @@ pub const A_REFS_ROW0: u64 = 60_010;
 /// What a reference opens.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    Thread(String),
     Channel(String),
     /// a machine, by its name: the Machines panel, at it
     Machine(String),
@@ -41,7 +40,6 @@ pub enum Target {
 /// The SF Symbol a reference's kind shows (RefTarget's symbols)
 fn symbol_of(t: &Target) -> &'static str {
     match t {
-        Target::Thread(_) => "text.bubble",
         Target::Channel(_) => crate::sidebar::CHANNEL_ICON,
         Target::Machine(_) => "desktopcomputer",
         Target::Member(_) => "person",
@@ -59,7 +57,6 @@ pub struct Ref {
 impl Ref {
     pub fn kind(&self) -> &'static str {
         match self.target {
-            Target::Thread(_) => "Channel",
             Target::Channel(_) => "Channel",
             Target::Machine(_) => "Machine",
             Target::Member(_) => "Profile",
@@ -127,8 +124,10 @@ impl Root {
             Area::List => {
                 let thread = self.current_thread().ok_or_else(none)?;
                 let title = self.thread_title(&thread).unwrap_or_else(|| thread.clone());
-                let mut targets = vec![Ref { title: title.clone(), target: Target::Thread(thread.clone()) }];
-                targets.extend(self.channel_ref(&thread));
+                let targets: Vec<Ref> = self.channel_ref(&thread).into_iter().collect();
+                if targets.is_empty() {
+                    return Err(none());
+                }
                 Ok(Refs { title, level: Level::Row, targets, query: String::new(), at: 0, typing })
             }
             Area::Thread => {
@@ -253,13 +252,6 @@ impl Root {
                 }
                 cx.notify();
                 return;
-            }
-            Target::Thread(id) => {
-                match self.items.iter().position(|i| i.thread.as_deref() == Some(id.as_str())) {
-                    Some(ix) => self.open_item(ix),
-                    None => self.open_thread_by_id(id),
-                }
-                self.area = Area::Thread;
             }
             Target::Channel(id) => {
                 self.open_channel_by_id(id);
@@ -481,7 +473,7 @@ mod tests {
             title: "Relay".into(),
             level: Level::Row,
             targets: vec![
-                Ref { title: "Relay".into(), target: Target::Thread("ch_160".into()) },
+                Ref { title: "Relay".into(), target: Target::Member("mem_160".into()) },
                 Ref { title: "planning".into(), target: Target::Channel("ch_31002".into()) },
             ],
             query: query.into(),
@@ -493,9 +485,9 @@ mod tests {
     #[test]
     fn the_rows_find_by_what_is_typed_and_keep_their_numbers() {
         let titles = |q: &str| refs(q).rows().into_iter().map(|(n, r)| (n, r.title.clone())).collect::<Vec<_>>();
-        assert_eq!(titles(""), [(1, "Relay".to_string()), (2, "#planning".to_string())]);
-        assert_eq!(titles("plan"), [(2, "#planning".to_string())], "its number stays 2");
-        assert_eq!(titles("channel"), [(2, "#planning".to_string())], "its kind is found too");
+        assert_eq!(titles(""), [(1, "Relay".to_string()), (2, "planning".to_string())]);
+        assert_eq!(titles("plan"), [(2, "planning".to_string())], "its number stays 2");
+        assert_eq!(titles("channel"), [(2, "planning".to_string())], "its kind is found too");
         assert!(titles("nothing").is_empty());
     }
 }

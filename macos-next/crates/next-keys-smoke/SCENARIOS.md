@@ -108,7 +108,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_navkeys_panels` | pass |
 | | | | | | `g_navkeys_post_items_and_quote` | pass: l rings the Every block thread's first post's 7 items, saying each ("Velocity's profile, 1 of 7", its VEL-29 and VEL-2 chips, its page's, then https://spacesheep.dev, @james and link in its words), round to the face, h back; the ringed one drawn with a ring and in the tree (`post-item-ring`, named as said); ↩ opens it as a click does (@james: "Profiles: not in Pointman Next yet"; VEL-29: its card asked for); Esc lets it go ("Back to the post"), then Esc is the post's again; j leaves the ring behind; ⇧↩ and q answer the selected post, its quote over the reply box |
 | | | | | | `g_navkeys_side_threads` | pass: ↩ opens a post's side thread to read (its newest picked), ↩ on a reply answers in its box, Esc up to its posts and k the newest; ↩ on a post with none starts one; after Esc lets a ring go ↩ is the post's side thread; in a side thread l rings a reply's face and the mention in its words, ↩ opens it |
-| refs | Refs.swift:13 | `opt+cmd+l`, `enter` | list, sidebar, post | ⌥⌘L lists references; ↩ opens one | `g_refs_row_names_its_thread_first` | pass |
+| refs | Refs.swift:13 | `opt+cmd+l`, `enter` | list, sidebar, post | ⌥⌘L lists references; ↩ opens one | `g_refs_row_names_its_channel_once` | pass |
 | | | | | | `g_refs_header_names_its_channel_first` | pass |
 | | | | | | `g_refs_typed_words_and_numbers` | pass |
 | | | | | | `g_refs_says_why_where_it_has_none` | pass |
