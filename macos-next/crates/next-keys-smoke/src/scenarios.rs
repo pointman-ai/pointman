@@ -660,7 +660,7 @@ fn g_sidebar_panel_rows(cx: &mut TestAppContext) {
 
 /// A thread's posts have the keys, in a channel with `n` threads, the first open.
 fn in_the_posts(s: &mut harness::Smoke, n: usize) {
-    s.channel_with_threads(n);
+    s.inbox_with(n);
     s.update(|r, _| r.open_item(0));
     s.press("opt+cmd+up");
     assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
