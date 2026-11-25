@@ -259,7 +259,7 @@ def test_an_agent_asks_for_a_login_by_the_values_it_needs(env):  # noqa: F811
     12, `plain` and `optional` only when said. The person's store answers it as any other's."""
     c, james, scene = env["client"], env["james"], env["scene"]
     machines(env)
-    ch = f"ch_{channel_id(c, james, 'general')}"
+    ch = f"ch_{channel(env['data'], 'Spark', 'james', '@scene test the sign-in')}"
     fields = [{"name": "URL", "title": "Sign-in page", "plain": True}, {"name": "EMAIL", "plain": True},
               {"name": "PASSWORD"}, {"name": "OTP_SEED", "optional": True}]
     ask = {"why": "to sign in to the demo", "channel": {"id": ch}, "fields": fields}

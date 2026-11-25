@@ -225,8 +225,8 @@ message CreateChannelRequest {
   repeated Block blocks = 5;
   // The same id on a retry answers with the channel it made the first time, never a second one.
   optional string request_id = 6 [(buf.validate.field).string.max_len = 200];
-  // People who must do something, by handle or id: it stays in their Needs you until they post in the channel,
-  // replies in its threads included.
+  // People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they post in
+  // the channel, replies in its threads included.
   repeated MemberRef needs = 7;
   // Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board
   // @mentions you once to ask where it stands.
@@ -345,11 +345,8 @@ message ListGroupsResponse {
 }
 message CreateGroupRequest {
   WorkspaceRef workspace = 1;
-  // The same id on a retry answers with the channel it made the first time, never a second one.
-  optional string request_id = 6 [(buf.validate.field).string.max_len = 200];
-  // People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they post in
-  // the channel, replies in its threads included.
-  repeated MemberRef needs = 7;
+  // Its name.
+  string name = 2 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
 }
 message CreateGroupResponse {
   Group group = 1;

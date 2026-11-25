@@ -763,11 +763,10 @@ def test_a_resident_session_grown_too_long_starts_fresh(core):
     from messageboard.server import db, wake_prompts
 
     c, mac, james = core["c"], core["mac"], core["james"]
-    ch = general(c, james)
     conn = db.connect(core["data"] / "board.db")
     try:
         with node(c, mac) as ws:
-            thread(c, james, ch, "One", "@scene one")
+            thread(c, james, "One", "@scene one")
             wake = command(ws)
             sid = wake["params"]["session"]["id"]
             c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
@@ -775,7 +774,7 @@ def test_a_resident_session_grown_too_long_starts_fresh(core):
             c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac,
                     json={"status": "done", "context_tokens": waking.ROTATE_AT})
             assert waking.put_away(conn, {"scene": dict(AGENT)}) == []      # at it, idle a moment: still open
-            thread(c, james, ch, "Two", "@scene two")
+            thread(c, james, "Two", "@scene two")
             cmd = command(ws)
             assert cmd["kind"] == "agent.prompt", queue(core, cmd)
             c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac,
@@ -784,7 +783,7 @@ def test_a_resident_session_grown_too_long_starts_fresh(core):
             cmd = command(ws)
             assert (cmd["kind"], cmd["params"]["handle"]) == ("agent.stop", "scene"), queue(core, cmd)
             c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})     # it's gone
-            thread(c, james, ch, "Three", "@scene three")
+            thread(c, james, "Three", "@scene three")
             cmd = command(ws)
             fresh = cmd["params"]["session"]
             assert cmd["kind"] == "agent.wake" and fresh["how"] == "new" and fresh["id"] != sid, queue(core, cmd)

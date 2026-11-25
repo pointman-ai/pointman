@@ -109,21 +109,21 @@ def test_a_refused_wake_has_none_a_failed_run_says_why_and_a_limit_says_so(core)
 
 def test_a_hung_run_gives_back_what_it_didnt_answer_once(core):
     """MB-941: a run its node ended as hung (`give_back`: its session went quiet mid-turn, so never read what it was
-    given, and its node put it away). What it didn't answer loses its 👀, its thread is told it wakes the agent again,
+    given, and its node put it away). What it didn't answer loses its 👀, its channel is told it wakes the agent again,
     and it does, at once, in a new run that starts its session again: core doesn't still take the session as open and
     prompt it. What it answered stays its own. A run that hangs on the same post again doesn't give it back twice: its
-    thread is asked to mention it, as for any failed run, and nothing wakes it a third time."""
+    channel is asked to mention it, as for any failed run, and nothing wakes it a third time."""
     c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
     ch = general(c, james)
     with node(c, mac) as ws:
         warm(c, james, ch)
-        loft = thread(c, james, ch, "Loft", "@scene relight the loft")["id"]
+        loft = thread(c, james, "Loft", "@scene relight the loft")["id"]
         wake = woken(core, ws)
         took(c, mac, wake)
         report = {"machine": "studio", "sessions": [{"handle": "scene", "state": "working",
                                                      "session_id": wake["params"]["session"]["id"]}]}
         assert c.post("/api/agent/resident", headers=mac, json=report).status_code == 200
-        barn = thread(c, james, ch, "Barn", "@scene and the barn")["id"]
+        barn = thread(c, james, "Barn", "@scene and the barn")["id"]
         prompt = woken(core, ws)
         assert prompt["kind"] == "agent.prompt"
         took(c, mac, prompt)

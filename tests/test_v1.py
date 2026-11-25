@@ -789,9 +789,9 @@ def test_events_carry_your_badges(env):
     listed = channels_of(c, james)[cid]
     # scene asked him: a question is asked of him, not a badge (MB-849), so needsYou is 0 (left out)
     waiting = len(ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", []))
-    asked = len(ok(c.get("/v1/workspaces/ws_1/asked", headers=james)).get("items", []))
+    asks = len(ok(c.get("/v1/workspaces/ws_1/asked", headers=james)).get("items", []))
     assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1} \
-        and (waiting, asked) == (0, 1)
+        and (waiting, asks) == (0, 1)
     assert made["counts"]["unread"] == 1 and made["counts"]["mentions"] == 1
     # scene's own view of the same event: nothing new for scene
     theirs = ok(c.get(events, params={"after": start}, headers=scene))["events"]
