@@ -4254,10 +4254,8 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear());
             cx.run_until_parked();
         };
-        root.update(cx, |r, _| {
-            let channel = sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
-            r.open_place(Place::Channel(channel));
-        });
+        root.update(cx, |r, _| r.open_place(Place::Inbox));
+        assert!(root.read_with(cx, |r, _| r.items.len() >= 3), "the Inbox's rows");
         draw(cx);
         let row = |cx: &mut gpui::VisualTestContext, ix: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix)).copied()).expect("the row");
         assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None);
@@ -4660,10 +4658,8 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear());
             cx.run_until_parked();
         };
-        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
         draw(cx);
-        let ix = |t: &str| root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(t)).unwrap());
-        let (big, small) = (ix("ch_28818"), ix("ch_30001"));
+        let (big, small) = ("ch_28818", "ch_30001");
         // the thread the posts view is on, and the posts it built in its last draw
         let drawn = |cx: &mut gpui::VisualTestContext| {
             root.read_with(cx, |r, cx| {
@@ -4674,7 +4670,7 @@ mod tests {
         for (to, newest) in [(small, None), (big, Some("post_b999")), (small, None), (big, Some("post_b999"))] {
             // the click: its update ends with the frame GPUI's test platform draws for it
             root.update(cx, |r, cx| {
-                r.open_item(to);
+                r.open_place(Place::Channel(to.into()));
                 cx.notify();
             });
             let (thread, posts) = drawn(cx);
@@ -4695,7 +4691,7 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         // the fixture's unread before anything opens: Planning 2, Updates 1
-        let unread = |t: &str| board.borrow().threads("grp_2").iter().find(|x| x.id == t).map(|x| x.unread);
+        let unread = |t: &str| board.borrow().channel(t).map(|x| x.unread);
         assert_eq!((unread("ch_28818"), unread("ch_17421")), (Some(2), Some(1)));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
@@ -4725,13 +4721,8 @@ mod tests {
         assert_eq!(n, 2, "it says the unread count from before opening");
         let (ix, len) = over("ch_28818", &post);
         assert!(ix + 2 <= len && ix + 5 > len, "near the newest: post {ix} of {len}");
-        // a click on another thread with something new, in its channel
-        root.update(cx, |r, cx| {
-            r.open_place(Place::Channel("grp_2".into()));
-            cx.notify();
-        });
-        cx.run_until_parked();
-        assert_eq!(unread("ch_17421"), Some(1), "the channel opened on another thread");
+        // another channel with something new
+        assert_eq!(unread("ch_17421"), Some(1), "nothing else is read");
         open(cx, "ch_17421");
         let (post, n) = line(cx).expect("the new line on Updates");
         assert_eq!(n, 1);
@@ -4775,10 +4766,10 @@ mod tests {
         let (landed, new, keys, _) = state(cx);
         assert!(new.is_some() && landed == new && keys == new, "Planning lands on its first unread post: landed {landed:?}, line {new:?}, keys {keys:?}");
         let launched = state(cx);
-        // its channel picked: its first thread, Planning again, opened for you with nothing new now: its line and mark
-        // stay as they were, not moved to its newest
+        // picked in the sidebar, open already, with nothing new now: its line and mark stay as they were, not moved to its
+        // newest
         root.update(cx, |r, cx| {
-            r.open_place(Place::Channel("grp_2".into()));
+            r.open_place(Place::Channel("ch_28818".into()));
             cx.notify();
         });
         cx.run_until_parked();
@@ -5074,13 +5065,7 @@ mod tests {
     fn a_view_that_is_not_shown_has_no_nodes_in_the_tree(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let channel = board
-            .borrow()
-            .channels()
-            .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
-            .map(|c| c.id.clone())
-            .expect("the planning thread's channel");
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
@@ -5308,10 +5293,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let board = next_board::fixture();
-        let channel = {
-            let b = board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "ch_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
-        };
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
@@ -5376,10 +5358,8 @@ mod tests {
         let window = cx.update(|window, _| window.window_handle().window_id());
         let open = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext, thread: &str| {
             root.update(cx, |r, _| {
-                r.open_place(Place::Channel("grp_2".into()));
-                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("the thread");
-                r.open_item(ix);
-                r.area = Area::List;
+                r.open_place(Place::Channel(thread.into()));
+                r.area = Area::Thread;
             });
             cx.update(|window, cx| window.draw(cx).clear());
             cx.update(|window, cx| window.draw(cx).clear());
@@ -5489,13 +5469,7 @@ mod tests {
     fn the_terminal_beside_a_thread_takes_the_keys_and_gives_them_back(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let channel = board
-            .borrow()
-            .channels()
-            .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
-            .map(|c| c.id.clone())
-            .expect("the planning thread's channel");
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
@@ -5559,13 +5533,7 @@ mod tests {
     fn let_an_agent_in_is_for_a_shell_this_mac_opened_and_says_why_not(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let channel = board
-            .borrow()
-            .channels()
-            .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
-            .map(|c| c.id.clone())
-            .expect("the planning thread's channel");
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
         root.update(cx, |r, _| {
             r.open_place(Place::Channel(channel.clone()));
@@ -5592,13 +5560,7 @@ mod tests {
     fn a_terminals_link_opens_its_panel(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
-        let channel = board
-            .borrow()
-            .channels()
-            .iter()
-            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "ch_28818"))
-            .map(|c| c.id.clone())
-            .expect("the planning thread's channel");
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board, Settings::default(), window, cx));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
@@ -5738,10 +5700,7 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let board = next_board::fixture();
-        let channel = {
-            let b = board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "ch_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
-        };
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
@@ -6029,10 +5988,7 @@ mod tests {
     /// A window on `board` with the Planning thread open and drawn, its posts view made.
     fn planning(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
-        let channel = {
-            let b = board.borrow();
-            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "ch_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
-        };
+        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
