@@ -171,9 +171,9 @@ mod tests {
                     *made.lock().unwrap() = true;
                     (200, json!({"task": task("task_40", "VEL-40", Some("ch_900"))}))
                 }
-                ("POST", "/v1/workspaces/ws_1/posts") | ("POST", "/v1/workspaces/ws_1/threads/ch_900/posts") | ("POST", "/v1/workspaces/ws_1/threads/ch_43983/posts") => {
-                    let thread = body.pointer("/thread/id").cloned().unwrap_or(Value::Null);
-                    (200, json!({"post": {"id": "post_5", "thread": {"id": thread}, "author": {"id": "mem_1", "name": "james"},
+                ("POST", "/v1/workspaces/ws_1/posts") => {
+                    let thread = body.pointer("/channel/id").cloned().unwrap_or(Value::Null);
+                    (200, json!({"post": {"id": "post_5", "channel": {"id": thread}, "author": {"id": "mem_1", "name": "james"},
                         "blocks": body["blocks"].clone()}}))
                 }
                 _ => (404, json!({"error": {"code": "not_found", "message": format!("no {method} {route} here")}})),
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(at, "task:task_40");
         assert!(writes(&seen).is_empty(), "opening the card sends nothing");
         let post = b.send(&at, Outgoing { text: "On it".into(), ..Default::default() }).expect("sent");
-        assert_eq!(post.thread.as_option().map(|t| t.id.clone()).as_deref(), Some("ch_900"));
+        assert_eq!(post.channel.as_option().map(|t| t.id.clone()).as_deref(), Some("ch_900"));
         let w = writes(&seen);
         assert_eq!(w[0].0, "/v1/workspaces/ws_1/tasks/task_40:discuss", "{w:?}");
         assert_eq!(w[0].1["task"], json!({"id": "task_40"}));
@@ -258,7 +258,7 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 (_, r) if r.ends_with("/posts") && (body.get("task").is_some() || path.contains("task")) => (200, json!({
                     "posts": [{"id": "post_7", "channel": {"id": "ch_3"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "VEL-40 is next."}}]}],
-                    "linked": {"threads": [{"id": "ch_3", "title": "Standup"}]}})),
+                    "linked": {"channels": [{"id": "ch_3", "title": "Standup"}]}})),
                 _ => (200, json!({})),
             }
         });

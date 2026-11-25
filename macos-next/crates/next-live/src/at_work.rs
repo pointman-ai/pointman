@@ -156,7 +156,7 @@ mod tests {
             let path = path.split('?').next().unwrap().to_string();
             match (method, path.as_str()) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", r) if r.ends_with("/threads/ch_3") => (200, json!({"channel": {"id": "ch_3"},
+                ("GET", r) if r.ends_with("/channels/ch_3") => (200, json!({"channel": {"id": "ch_3"},
                     "present": [{"member": {"id": "mem_7", "name": "loupe"}, "state": "STATE_ACTIVE", "doing": "reading", "working": true}],
                     "status": [{"member": {"id": "mem_7", "name": "loupe"}, "state": "STATE_WORKING", "run": {"id": "run_9"}}],
                     "runs": [{"id": "run_9", "agent": {"id": "mem_7", "name": "loupe"}, "state": "STATE_RUNNING", "channel": {"id": "ch_3"},
@@ -190,7 +190,7 @@ mod tests {
         let (url, _) = core();
         let b = LiveBoard::open(&url, "tok");
         // the stream speaking of a thread not read yet leaves it alone: its first read brings all three
-        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "threadStatus": {"status": []}})));
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "channelStatus": {"status": []}})));
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": run("run_10", "STATE_RUNNING")}})));
         assert!(b.present("ch_3").is_empty(), "nothing until core answers");
         wait_for("the thread's read", || !b.thread_runs("ch_3").is_empty());
@@ -199,12 +199,12 @@ mod tests {
         assert_eq!(b.thread_runs("ch_3").iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["run_9"], "only the run going on, as core says");
 
         let v = b.version();
-        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "threadPresent": {"present": [
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "channelPresent": {"present": [
             {"member": {"id": "mem_7", "name": "loupe"}, "state": "STATE_ACTIVE"}, {"member": {"id": "mem_8", "name": "cairn"}, "state": "STATE_WATCHING"}]}})));
         assert!(b.version() > v, "the view draws again");
         assert_eq!(b.present("ch_3").len(), 2, "who's here now");
 
-        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "threadStatus": {"status": []}})));
+        crate::apply(&b.shared, event(json!({"channel": {"id": "ch_3"}, "channelStatus": {"status": []}})));
         assert!(b.status("ch_3").is_empty(), "nothing going on, as core says now");
 
         crate::apply(&b.shared, event(json!({"runUpdated": {"run": run("run_10", "STATE_RUNNING")}})));

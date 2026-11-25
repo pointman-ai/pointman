@@ -370,9 +370,8 @@ mod tests {
             let refused = || (422, json!({"error": {"code": "invalid_request", "message": "not today"}}));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/v1/workspaces/ws_1/threads") => {
-                    (200, json!({"threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]}))
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    (200, json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]}))
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [
                     {"id": "post_1", "channel": {"id": "ch_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first\nwords"}}]},
@@ -434,8 +433,7 @@ mod tests {
         let (url, seen) = core(refuse.clone());
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
-        b.threads("grp_2");
-        until("the channel's threads", || b.threads("grp_2").len() == 1);
+        until("your channels", || b.channels().len() == 1);
         b.posts("ch_9");
         until("the thread's posts", || b.posts("ch_9").len() == 2);
         (b, seen, refuse)

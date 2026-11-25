@@ -267,8 +267,8 @@ mod tests {
             match (method, route.strip_prefix(ws).unwrap_or(route)) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/threads") => (200, json!({"threads": [{"id": "ch_43983", "title": "Scratch", "channel": {"id": "grp_2"}},
-                    {"id": "ch_28818", "title": "Planning", "channel": {"id": "grp_2"}}]})),
+                ("GET", "/threads") => (200, json!({"channels": [{"id": "ch_43983", "kind": "KIND_CHANNEL", "name": "Scratch"},
+                    {"id": "ch_28818", "kind": "KIND_CHANNEL", "name": "Planning"}]})),
                 ("POST", "/uploads") => (201, json!({"upload": {"id": format!("upl_{}", req["sha256"].as_str().unwrap_or("")[..32].to_string()), "via": "VIA_CORE"}})),
                 ("PUT", r) if r.starts_with("/uploads/") => {
                     while c.hold.load(Ordering::SeqCst) {
@@ -283,7 +283,7 @@ mod tests {
                     let n = c.files.fetch_add(1, Ordering::SeqCst) + 1;
                     (201, json!({"file": {"id": format!("file_{n}"), "name": req["name"], "latest": {"id": format!("ver_{n}0")}}}))
                 }
-                ("POST", "/posts") => (201, json!({"post": {"id": "post_5", "thread": req["thread"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}})),
+                ("POST", "/posts") => (201, json!({"post": {"id": "post_5", "channel": req["channel"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}})),
                 _ => (200, json!({})),
             }
         })

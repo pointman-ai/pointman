@@ -70,7 +70,7 @@ pub fn open_board(url: &str, token: &str, writes: &Writes) -> LiveBoard {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use next_board::{Board, Outgoing, ShareTo};
+    use next_board::{Board, Outgoing};
     use serde_json::{Value, json};
 
     use super::*;
@@ -90,13 +90,10 @@ mod tests {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/v1/workspaces/ws_1/channels") => {
-                    (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]}))
-                }
-                ("GET", "/v1/workspaces/ws_1/threads") => (
+                ("GET", "/v1/workspaces/ws_1/channels") => (
                     200,
-                    json!({"threads": [{"id": "ch_9", "title": "Scratch", "channel": {"id": "grp_2"}, "unread": 2},
-                                       {"id": "ch_8", "title": "Planning", "channel": {"id": "grp_2"}, "unread": 1}]}),
+                    json!({"channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Scratch", "unread": 2},
+                                       {"id": "ch_8", "kind": "KIND_CHANNEL", "name": "Planning", "unread": 1}]}),
                 ),
                 ("GET", "/v1/workspaces/ws_1/posts") => (
                     200,
@@ -105,7 +102,7 @@ mod tests {
                 ),
                 ("POST", "/v1/workspaces/ws_1/posts") => (
                     201,
-                    json!({"post": {"id": "post_3", "thread": req["thread"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
+                    json!({"post": {"id": "post_3", "channel": req["channel"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
                 ),
                 _ => (200, json!({})),
             }
@@ -120,8 +117,7 @@ mod tests {
         let (url, seen) = core();
         let b = open_board(&url, "tok", writes_);
         until("the first load", || b.loaded());
-        b.threads("grp_2");
-        until("the channel's threads", || b.threads("grp_2").len() == 2);
+        until("your channels", || b.channels().len() == 2);
         b.posts("ch_9");
         until("the thread's posts", || b.posts("ch_9").len() == 1);
         (b, seen)
@@ -142,11 +138,11 @@ mod tests {
         assert!(b.move_task("VEL-44", "Done").is_none(), "an edit");
         assert!(b.set_config(vec![("app.theme".into(), json!("night"))]).unwrap_err().contains("read-only"), "an edit");
         assert!(b.delete_file("file_7").unwrap_err().contains("read-only"), "a delete");
-        assert!(b.share_file("file_7", None, ShareTo::Thread("ch_9".into()), "look").is_err());
-        assert!(b.start_thread("grp_2", "New", "words").is_err());
+        assert!(b.share_file("file_7", None, "ch_9", "look").is_err());
+        assert!(b.create_channel_with("New", None, &Outgoing { text: "words".into(), ..Default::default() }, &[]).is_err());
         assert!(b.run_command("spawn", "x claude", Some("ch_9")).is_err());
         b.read("ch_9");
-        assert_eq!(b.threads("grp_2").iter().find(|t| t.id == "ch_9").unwrap().unread, 0, "read here");
+        assert_eq!(b.channel("ch_9").unwrap().unread, 0, "read here");
         let said = b.take_refused();
         assert_eq!(said.len(), 8, "{said:?}");
         assert!(said.iter().all(|l| l.starts_with("Not sent: Next is read-only (")), "{said:?}");
@@ -168,8 +164,7 @@ mod tests {
                 _ => LiveBoard::with_client(pointman_client::Client::new(&url, "tok").with_writes(Writes::None)),
             };
             until("the first load", || b.loaded());
-            b.threads("grp_2");
-            until("the channel's threads", || b.threads("grp_2").len() == 2);
+            until("your channels", || b.channels().len() == 2);
             let _ = b.send("ch_9", Outgoing { text: "hi".into(), ..Default::default() });
             let _ = b.move_task("VEL-44", "Done");
             let _ = b.set_config(vec![("app.theme".into(), json!("night"))]);

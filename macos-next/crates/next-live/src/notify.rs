@@ -138,11 +138,11 @@ mod tests {
         let paths: Arc<Mutex<Vec<String>>> = Arc::default();
         let seen = paths.clone();
         let post = |id: &str, thread: &str, author: &str, words: &str| {
-            json!({"id": id, "thread": {"id": thread}, "author": {"id": author}, "createdAt": "2026-11-10T15:00:00Z",
+            json!({"id": id, "channel": {"id": thread}, "author": {"id": author}, "createdAt": "2026-11-10T15:00:00Z",
                    "blocks": [{"id": "block_1", "text": {"markdown": words}}]})
         };
         let linked = json!({"members": [{"id": "mem_7", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity"}],
-                            "threads": [{"id": "ch_3", "title": "Planning", "channel": {"id": "grp_2"}}],
+                            "threads": [{"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning"}],
                             "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]});
         let (url, _) = next_device::stand_in::core(move |method, path, _| {
             let path = path.split('?').next().unwrap().to_string();
