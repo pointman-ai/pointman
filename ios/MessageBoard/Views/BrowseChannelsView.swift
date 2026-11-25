@@ -54,6 +54,7 @@ struct BrowseChannelsView: View {
             .navigationTitle("Browse Channels")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or topic")
+            .searchPresentationToolbarBehavior(.avoidHidingContent)      // Done stays while you search
             .refreshable { await browse.load(query, model.api) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
