@@ -224,6 +224,8 @@ pub struct Root {
     /// the place the window last showed its panels in, before a screen took the columns (a trace popped out of the
     /// Traces screen goes back to it)
     panels_place: Option<Place>,
+    /// the thread it had open there, while a screen has the columns: its panels come back on it (VEL-185)
+    panels_thread: Option<Item>,
     /// the thread the Files view is on
     files_thread: Option<String>,
     /// a view to give the keyboard to on the next draw
@@ -465,6 +467,7 @@ impl Root {
             divider_room: Cell::new(None),
             last_thread: None,
             panels_place: None,
+            panels_thread: None,
             files_thread: None,
             focus_view: false,
             posts_view: None,
@@ -638,41 +641,58 @@ impl Root {
         }
     }
 
-    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and a channel
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and Threads
     /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
     /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
-    /// kept beside it until a thread is picked from the list. With none open, the first one opens. With no panel showing
-    /// the window's thread, its thread gets one (VEL-144, `show_parked`).
+    /// kept beside it until a thread is picked from the list. So does any place opened again, or come back to from a
+    /// screen (VEL-185), but a channel opens itself. With none open, the first one opens. With no panel showing the
+    /// window's thread, its thread gets one (VEL-144, `show_parked`).
     pub fn open_place(&mut self, place: Place) {
-        self.set_place(place);
+        self.set_place(place, true);
         self.show_parked();
     }
 
-    /// `open_place` with no panel made: the window's panels coming back as they were (`back_to_panels`).
-    fn set_place(&mut self, place: Place) {
-        let open = self.open_thread_item().cloned();
+    /// `open_place` with no panel made: the window's panels coming back as they were (`back_to_panels`). `first`: with no
+    /// thread to keep, the place's first one opens (and is read); not where nobody asked for the place (⌘R, coming back).
+    fn set_place(&mut self, place: Place, first: bool) {
+        // from a screen, the thread its panels had open
+        let screen = self.shows_view();
+        let open = if screen { self.panels_thread.take() } else { self.open_thread_item().cloned() };
         if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
             self.last_thread = Some(t);
         }
-        if !Self::is_view(&self.place) {
+        if !screen {
             self.panels_place = Some(self.place.clone());
         }
+        let again = self.panels_place.as_ref() == Some(&place);
         self.items = self.place_items(&place);
         self.place = place;
         self.items_list.reset(self.items.len());
-        // the open channel picked again (⌘R): its posts stay where they are
-        if let (Place::Channel(id), Some(o)) = (&self.place, &open)
-            && o.thread.as_deref() == Some(id.as_str())
-        {
-            self.item_ix = self.items.iter().position(|i| i.thread == o.thread);
-            self.kept = self.item_ix.is_none().then(|| o.clone());
-            return;
-        }
-        if let Some(open) = open.filter(|_| matches!(self.place, Place::Today | Place::Threads)) {
+        self.panels_thread = open.clone().filter(|_| self.shows_view());
+        let keeps = |o: &Item| match &self.place {
+            Place::Today | Place::Threads => true,
+            // a channel opens itself; its own posts stay where they are
+            Place::Channel(id) => o.thread.as_deref() == Some(id.as_str()) || (again && !first),
+            _ => again,
+        };
+        if let Some(open) = open.filter(keeps) {
             // Threads: by the thread (its channel open isn't it open)
             let threads = self.place == Place::Threads;
             self.item_ix = self.items.iter().position(|i| if threads { i.root.is_some() && i.root == open.root } else { i.thread == open.thread });
-            self.kept = self.item_ix.is_none().then_some(open);
+            match self.item_ix {
+                // its posts come back from under the screen: no mark unless something's new
+                Some(ix) if screen && !threads => {
+                    self.set_item(ix);
+                    self.open_unasked();
+                }
+                // (a followed thread is still beside its channel, as it was left)
+                at => {
+                    if let Some(id) = open.thread.as_deref().filter(|_| screen) {
+                        self.show_posts(id);
+                    }
+                    self.kept = at.is_none().then_some(open);
+                }
+            }
             return;
         }
         self.kept = None;
@@ -680,7 +700,7 @@ impl Root {
         self.posts.clear();
         self.post_ix = None;
         self.post_list.reset(0);
-        if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
+        if let Some(ix) = self.items.iter().position(|i| first && i.thread.is_some()) {
             self.set_item(ix);
             // (a channel is what was asked for; another place's first thread isn't)
             if !matches!(self.place, Place::Channel(_)) {
@@ -855,13 +875,7 @@ impl Root {
         self.item_ix = Some(ix);
         self.kept = None;
         let Some(id) = item.thread else { return };
-        // Root keeps the count only: the posts view reads and draws the posts
-        let n = self.board.borrow().post_count(&id);
-        self.posts = (0..n).map(|_| thread::Row::blank()).collect();
-        self.post_ix = None;
-        self.posts_stale = true;
-        self.post_list.reset(self.posts.len());
-        self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+        self.show_posts(&id);
         // opened again before the view took it (a channel's first thread, then the same thread by id, as kept panels
         // come back): the count from before the first open marked it read
         // a thread you follow: its channel, with the thread beside it at its newest (as the frame draws); the channel's own
@@ -884,6 +898,16 @@ impl Root {
             }
             self.refresh_rows();
         }
+    }
+
+    /// The window's posts are a thread's, at its newest. Root keeps the count only: the posts view reads and draws them.
+    fn show_posts(&mut self, thread: &str) {
+        let n = self.board.borrow().post_count(thread);
+        self.posts = (0..n).map(|_| thread::Row::blank()).collect();
+        self.post_ix = None;
+        self.posts_stale = true;
+        self.post_list.reset(self.posts.len());
+        self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
     }
 
     /// The keys moved to a sidebar row: a place opens as they pass, but a channel is only pointed at (as a panel's row is):
@@ -1232,6 +1256,11 @@ impl Root {
 
     pub fn current_thread(&self) -> Option<String> {
         self.open_thread_item().and_then(|i| i.thread.clone())
+    }
+
+    /// The window's thread: the open one, or under a screen (Files…) the one its panels come back on.
+    pub(crate) fn window_thread(&self) -> Option<String> {
+        self.current_thread().or_else(|| self.panels_thread.as_ref().and_then(|i| i.thread.clone()))
     }
 
     /// The open thread's row: the list's picked one, else the one Today keeps beside its list (`kept`) while its posts
@@ -1584,7 +1613,8 @@ impl Root {
         }
         // the keys that only act with several panels (keys.toml's `several`)
         // (a side thread inside the one panel counts: ⌘W closes it while it has the keys, as keys.toml says)
-        let several = self.panels.count() > 1 || self.panels.focused_key().is_some_and(|k| self.panels.inside.contains_key(&k));
+        let several = self.panels.count() > 1
+            || (!self.shows_view() && self.panels.focused_key().is_some_and(|k| self.panels.inside.contains_key(&k)));
         // dd-tasks (VEL-104): an Inbox or Needs you panel with the keys takes the lists' keys (thread_writes.rs)
         if in_panel && !typing && let Some(done) = self.list_panel_key(&stroke, several, now, window, cx) {
             cx.notify();
@@ -1748,7 +1778,8 @@ impl Root {
                 self.today.update(cx, |t, cx| t.reload(cx));
                 self.refresh_rows();
                 let p = self.place.clone();
-                self.open_place(p);
+                self.set_place(p, false);
+                self.show_parked();
                 true
             }
             "go.inbox" => {
@@ -4407,6 +4438,14 @@ mod tests {
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.item_ix), Some(ix), "the pick stays, by its thread");
         list_draw(cx);
+        // to a screen and back (VEL-185): still picked, its channel's posts there, the thread beside it left as it was
+        root.update(cx, |r, _| r.open_place(Place::Files));
+        list_draw(cx);
+        root.update(cx, |r, _| r.open_place(Place::Threads));
+        root.read_with(cx, |r, _| {
+            assert_eq!((r.item_ix, r.current_thread(), r.side_wanted.clone()), (Some(ix), Some("ch_28818".into()), None));
+            assert_eq!(r.posts.len(), board.borrow().post_count("ch_28818"));
+        });
     }
 
     /// A channel the board hasn't yet (a link's): it opens when core says what it is.
@@ -4667,6 +4706,93 @@ mod tests {
         assert_eq!(picked(cx), Some(1), "k: up it");
         assert!(press(&root, cx, "j"));
         assert_eq!(picked(cx), Some(2), "j: down it");
+    }
+
+    /// VEL-185: the Inbox's first thread opened and read, with a side thread inside its panel, then `go` (⌘R, or to a
+    /// screen and back): it's still open, with its side thread, and no other thread was read. The Inbox's next unread one
+    /// opened in its place, read though nobody had picked it, and the side thread closed.
+    fn the_inbox_keeps_its_thread(cx: &mut TestAppContext, go: impl Fn(&mut Root, &mut Window, &mut Context<Root>)) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        use next_board::Board as _;
+        let mut posts = std::collections::HashMap::new();
+        let board = next_board::fixture_with(|b| {
+            for t in b.inbox() {
+                let post = b.posts(&t.id).last().expect("a post").id.clone();
+                b.add_side(&t.id, &post, 2, "james", |i| format!("reply {i}"));
+                posts.insert(t.id, post);
+            }
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let thread = read_in_the_inbox(&root, cx);
+        let post = posts[&thread].clone();
+        root.update_in(cx, |r, window, cx| r.open_side(&thread, &post, None, panels::SidePlace::Inside, false, window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let unread = |cx: &mut gpui::VisualTestContext| cx.update(|_, _| board.borrow().inbox().iter().map(|t| (t.id.clone(), t.unread)).collect::<Vec<_>>());
+        let before = unread(cx);
+        assert!(!before.is_empty(), "other threads unread in the Inbox");
+        // and drawn and polled each time, as the window is
+        let turn = |cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |r, cx| r.sync_board(cx));
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        root.update_in(cx, |r, window, cx| go(r, window, cx));
+        turn(cx);
+        if root.read_with(cx, |r, _| r.shows_view()) {
+            root.read_with(cx, |r, _| {
+                assert_eq!(r.window_thread().as_deref(), Some(thread.as_str()), "the thread its panels come back on");
+                assert!(r.keyed_side().is_none(), "a hidden side thread has no keys");
+            });
+            assert_eq!(unread(cx), before, "none read by going to the screen");
+            root.update_in(cx, |r, window, cx| go(r, window, cx));
+            turn(cx);
+        }
+        root.read_with(cx, |r, _| {
+            assert_eq!((r.place.clone(), r.current_thread(), r.item_ix), (Place::Inbox, Some(thread.clone()), None), "still open beside the Inbox");
+            assert_eq!(r.posts.len(), board.borrow().post_count(&thread), "its posts are there");
+            let inside: Vec<&str> = r.panels.inside.values().map(|s| s.root.as_str()).collect();
+            assert_eq!(inside, [post.as_str()], "with its side thread");
+        });
+        assert_eq!(unread(cx), before, "no other thread read");
+    }
+
+    #[gpui::test]
+    fn reload_keeps_the_inboxs_open_thread(cx: &mut TestAppContext) {
+        the_inbox_keeps_its_thread(cx, |r, window, cx| assert!(r.run("view.refresh", window, cx)));
+    }
+
+    #[gpui::test]
+    fn back_from_files_by_a_panel_the_inboxs_thread_is_still_open(cx: &mut TestAppContext) {
+        the_inbox_keeps_its_thread(cx, |r, window, cx| match r.shows_view() {
+            false => r.open_place(Place::Files),
+            true => r.open_side_panel(sidebar::SidePanel::Pinned, window, cx),
+        });
+    }
+
+    #[gpui::test]
+    fn back_from_files_by_its_row_the_inboxs_thread_is_still_open(cx: &mut TestAppContext) {
+        the_inbox_keeps_its_thread(cx, |r, window, cx| match r.shows_view() {
+            false => r.open_place(Place::Files),
+            true => assert!(r.run("go.inbox", window, cx)),
+        });
+    }
+
+    /// Reloaded with no thread open, the Inbox opens none: its first one would be read though nobody had picked it.
+    #[gpui::test]
+    fn reload_opens_no_thread_in_the_inbox(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        let before: Vec<String> = board.borrow().inbox().iter().map(|t| t.id.clone()).collect();
+        assert!(!before.is_empty(), "threads unread in the Inbox");
+        root.update_in(cx, |r, window, cx| {
+            // the Inbox with no thread open, as when its last was read elsewhere and closed
+            (r.place, r.item_ix, r.kept) = (Place::Inbox, None, None);
+            assert!(r.run("view.refresh", window, cx));
+            assert_eq!(r.current_thread(), None);
+            assert_eq!(r.items.len(), before.len(), "its list's there");
+        });
+        assert_eq!(board.borrow().inbox().iter().map(|t| t.id.clone()).collect::<Vec<_>>(), before, "none read");
     }
 
     /// The Inbox's first thread opened from its list, and the board looked at once it's read: it has left the list and is

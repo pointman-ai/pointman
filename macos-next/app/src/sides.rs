@@ -141,7 +141,7 @@ impl Root {
     /// The thread a thread panel is on now (the window's, for the active one).
     fn panel_thread(&self, key: &str) -> Option<String> {
         match self.panels.held.get(key)? {
-            Panel::Thread(None) => self.current_thread(),
+            Panel::Thread(None) => self.window_thread(),
             Panel::Thread(Some(slot)) => slot.thread.clone(),
             _ => None,
         }
@@ -229,8 +229,12 @@ impl Root {
         })
     }
 
-    /// The side thread with the keys: the focused panel's own, or the one inside it while its half has them.
+    /// The side thread with the keys: the focused panel's own, or the one inside it while its half has them. None under
+    /// a screen (Files…), which the panels are hidden by.
     pub fn keyed_side(&self) -> Option<(String, &Side)> {
+        if self.shows_view() {
+            return None;
+        }
         let key = self.panels.focused_key()?;
         if let Some(Panel::Side(s)) = self.panels.held.get(&key) {
             return Some((key, s));
@@ -348,7 +352,7 @@ impl Root {
     pub(in super::super) fn side_run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let key = self.panels.focused_key()?;
         let tile = self.panels.tiles.focused;
-        if !self.panels.inside.contains_key(&key) {
+        if self.shows_view() || !self.panels.inside.contains_key(&key) {
             return None;
         }
         let on_side = self.panels.keyed.contains(&key);

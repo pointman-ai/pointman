@@ -3198,13 +3198,8 @@ impl Root {
     fn back_to_panels(&mut self) {
         if self.shows_view() {
             let back = self.panels_place.clone().unwrap_or(super::sidebar::Place::Inbox);
-            let was = self.last_thread.clone();
             // as they were: a window with no thread panel (VEL-144) gets none for coming back
-            self.set_place(back);
-            if let Some(ix) = was.and_then(|t| self.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str()))) {
-                self.set_item(ix);
-                self.open_unasked(); // its panels coming back: no mark unless something's new
-            }
+            self.set_place(back, false);
         }
     }
 
@@ -4011,7 +4006,7 @@ impl Root {
     fn panel_content(&self, t: &Tile, cx: &gpui::App) -> Option<Map<String, Value>> {
         let key = t.content.key()?;
         let what = match self.panels.held.get(&key)? {
-            Panel::Thread(None) => What::Thread(self.current_thread().or_else(|| self.reopening(&key))),
+            Panel::Thread(None) => What::Thread(self.window_thread().or_else(|| self.reopening(&key))),
             Panel::Thread(Some(slot)) => What::Thread(slot.thread.clone().or_else(|| self.reopening(&key))),
             // dd-tasks (VEL-104)
             Panel::Project(v) if v.read(cx).on_roadmap() => What::Roadmap,
