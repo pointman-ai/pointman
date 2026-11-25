@@ -157,8 +157,8 @@ enum VaultWrite {
     static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> Made {
         let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
         let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init($0) },
-                                                               request: draft.request.map { .init($0) }, secret: .init(draft.name),
-                                                               channel: draft.channel.map { .init($0) })
+                                                               channel: draft.channel.map { .init($0) },
+                                                               request: draft.request.map { .init($0) }, secret: .init(draft.name))
         let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
             switch try await v1.client.createSecretVersion(path: .init(workspace_id: ws, secret_id: draft.name), body: .json(ask)) {
             case .created(let made):
