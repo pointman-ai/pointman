@@ -60,10 +60,11 @@ fn sweep_keys(keys: &next_actions::Keys) -> Vec<String> {
 /// Space and Return flip a switch, start typing in a field, add a header, or ask first (Remove Server…); ⌫ on a header
 /// asks first; and out of the last field before a Cancel, ↓ and Return go to the form's main button, not Cancel.
 /// Space and Return on Cancel, Add or Store are two or more rows away; Esc is the form's Cancel, as on the Mac.
-const HANDS_ON: [(&str, &[&str], &str); 5] = [
+const HANDS_ON: [(&str, &[&str], &str); 6] = [
     ("app/src/search.rs:", &["down", "up"], "↓ ↑ in a field with a list under it go into the list (Spotlight, Finder's search)"),
     ("crates/next-trace/src/navigator.rs:", &["down", "up"], "the traces' search: ↓ ↑ go into the list under it"),
     ("crates/next-workflows/src/lib.rs:", &["down", "up"], "the workflows' search: ↓ ↑ go into the list under it"),
+    ("crates/next-extensions/src/lib.rs:", &["down"], "the extensions' search: ↓ goes into the cards under it (↑, nothing above it, stays)"),
     ("crates/next-settings/src/lib.rs:", &["down", "up"], "Settings' search: ↓ ↑ go into the rows under it"),
     ("crates/next-settings/src/mcp_form.rs:", &["down", "up"], "a Settings form's field: ↓ ↑ leave it for the next or previous row, its text kept (Swift's form)"),
 ];

@@ -238,7 +238,7 @@ impl ManagerView {
         keys.adopt(&board.borrow().your_keys());
         let field = cx.new(|cx| {
             let mut t = TextInput::new(cx, SEARCH).plain();
-            // ↑ ↓ ↩ and Esc are the grid's
+            // ↓ ↩ and Esc are the grid's; ↑ does nothing
             t.set_menu_open(true);
             t
         });
@@ -255,7 +255,15 @@ impl ManagerView {
                     v.at = None;
                     return cx.notify();
                 }
-                _ => {}
+                MenuKey::Cancel => {}
+                // into the cards, whatever had the keys before the field was clicked
+                MenuKey::Down => {
+                    v.leave_page();
+                    v.zone = Zone::Grid;
+                    v.reveal = true;
+                }
+                // nothing is above it
+                MenuKey::Up => return,
             }
             v.keys_back = true;
             cx.notify();
