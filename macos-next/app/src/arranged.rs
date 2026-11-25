@@ -620,7 +620,7 @@ mod tests {
     fn overlays_over_the_panels_mark_their_covers_while_theyre_up(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         root.update(cx, |r, _| {
-            let channel = crate::sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            let channel = crate::sidebar::channel_order(&r.rows).into_iter().next().expect("a channel");
             r.open_place(crate::sidebar::Place::Channel(channel));
             r.area = Area::Thread;
         });

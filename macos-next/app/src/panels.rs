@@ -4526,7 +4526,7 @@ mod tests {
         });
         cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
         root.update(cx, |r, _| {
-            let channel = sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            let channel = sidebar::channel_order(&r.rows).into_iter().next().expect("a channel");
             r.open_place(Place::Channel(channel));
             r.area = Area::Thread;
         });
@@ -4864,7 +4864,7 @@ mod tests {
         // on another thread, the panel's spec is the old thread's: it's left out
         root.update(cx, |r, cx| {
             let board = r.board.borrow();
-            let other = board.channels().iter().find_map(|c| board.threads(&c.id).iter().map(|t| t.id.clone()).find(|t| t != "ch_28818")).unwrap();
+            let other = board.channels().into_iter().map(|c| c.id).find(|c| c != "ch_28818").unwrap();
             drop(board);
             assert!(r.open_thread_found(&other), "another thread in the active panel");
             cx.notify();
@@ -5577,7 +5577,7 @@ mod tests {
         close(cx, shown);
         let other = root.update(cx, |r, _| {
             let here = r.place.clone();
-            let ix = r.rows.iter().position(|row| matches!(row.place(), Some(Place::Channel(c)) if Place::Channel(c.clone()) != here && !r.board.borrow().threads(c).is_empty()));
+            let ix = r.rows.iter().position(|row| matches!(row.place(), Some(Place::Channel(c)) if Place::Channel(c.clone()) != here));
             r.cursor = ix.expect("another channel with threads");
             r.area = Area::Sidebar;
             r.rows[r.cursor].place().cloned()
@@ -5797,17 +5797,11 @@ mod tests {
     fn thread_panels_side_by_side_have_one_bar_each_and_one_height(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
-        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
-        draw(cx);
-        let ix = |cx: &mut VisualTestContext, id: &str| {
-            root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
-        };
-        let planning = ix(cx, "ch_28818");
-        root.update(cx, |r, _| r.open_item(planning));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_28818".into())));
         draw(cx);
         act(&root, cx, "panels.split_right");
-        let shell = ix(cx, "ch_30001");
-        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
+        let shell = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel("ch_30001".into())))).expect("in the sidebar");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_SIDE_ROW + shell as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         // the long title's panel the narrow one
         root.update(cx, |r, _| r.panels.tiles.set_ratio(&[], 0.8));
@@ -5930,17 +5924,11 @@ mod tests {
     fn a_narrow_bar_keeps_its_menu_and_close_whole_and_its_name_findable(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
-        root.update(cx, |r, _| r.open_place(Place::Channel("grp_2".into())));
-        draw(cx);
-        let ix = |cx: &mut VisualTestContext, id: &str| {
-            root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
-        };
-        let planning = ix(cx, "ch_28818");
-        root.update(cx, |r, _| r.open_item(planning));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_28818".into())));
         draw(cx);
         act(&root, cx, "panels.split_right");
-        let shell = ix(cx, "ch_30001");
-        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
+        let shell = root.read_with(cx, |r, _| r.rows.iter().position(|row| row.place() == Some(&Place::Channel("ch_30001".into())))).expect("in the sidebar");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_SIDE_ROW + shell as u64)).copied()).expect("its row");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         draw(cx);
         let (one, two) = root.read_with(cx, |r, _| {
@@ -6280,7 +6268,7 @@ mod tests {
         let (root, cx) = open(cx);
         // somewhere other than the run's thread first
         root.update(cx, |r, _| {
-            let other = r.board.borrow().threads(&r.board.borrow().channels()[0].id).iter().map(|t| t.id.clone()).find(|t| t != "ch_28818");
+            let other = r.board.borrow().channels().into_iter().map(|c| c.id).find(|c| c != "ch_28818");
             if let Some(t) = other {
                 assert!(r.open_thread_found(&t));
             }
