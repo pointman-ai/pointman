@@ -64,12 +64,15 @@ struct PlaceRow: View {
 }
 
 struct PlaceLabel: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let symbol: String
 
     var body: some View {
         HStack(spacing: Space.m) {
-            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: HomeRow.icon).accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize {                // the largest sizes: the words get the width
+                Image(systemName: symbol).foregroundStyle(.secondary).frame(width: HomeRow.icon).accessibilityHidden(true)
+            }
             Text(title)
         }
         .frame(minHeight: 44)

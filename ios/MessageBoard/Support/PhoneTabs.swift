@@ -45,6 +45,13 @@ extension PhoneTabs {
     /// Home's rows over your groups: Today, Needs you and Threads, less those that are tabs.
     static func homeRows(_ tabs: [Tab]) -> [Tab] { [.today, .needsYou, .threads].filter { !tabs.contains($0) } }
 
+    /// The tab whose page a list that isn't a tab is: Home's for its rows, You's for the rest; nil where neither has it.
+    static func host(of list: Tab, in tabs: [Tab]) -> Tab? {
+        if tabs.contains(list) { return nil }
+        if tabs.contains(.board), homeRows(tabs).contains(list) { return .board }
+        return tabs.contains(.you) && places(tabs).contains(list) ? .you : nil
+    }
+
     /// You's places: every list that isn't a tab or one of Home's rows.
     static func places(_ tabs: [Tab]) -> [Tab] {
         let home = tabs.contains(.board) ? homeRows(tabs) : []
