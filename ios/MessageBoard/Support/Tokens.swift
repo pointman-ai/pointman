@@ -1,7 +1,7 @@
 import SwiftUI
 
 // One look per state, on both apps (Similarity, Common region, Von Restorff). Badges, dots, cards
-// and tints in lists and threads come from here, so each look means one thing everywhere. Brand v2
+// and tints in lists and channels come from here, so each look means one thing everywhere. Brand v2
 // (MB-800, route-a/system/tokens.md): the brand is black and white, and colour goes only on what asks
 // for you, always with a shape or a word beside it:
 //
@@ -15,7 +15,7 @@ import SwiftUI
 // Lit: the Needs you card and rows get a red tint and edge (Fill.needsCard, .needsEdge), count badges
 // are filled, and so is the status pill.
 //
-// Each is the theme's own shade (Looks.swift, Hues: James, thread 649 [2231], [2233]), read from the
+// Each is the theme's own shade (Looks.swift, Hues: James, channel 649 [2231], [2233]), read from the
 // theme in use, so they change with it and keep their meanings.
 // Add a colour, an opacity or a radius here before using a new one in a view (docs/design/ui-rules.md).
 // Shared with the Mac (SwiftUI only).
@@ -70,7 +70,7 @@ enum Fill {
     static let edge = 0.3
     /// a label's or a chip's background
     static let chip = 0.15
-    /// a post you pinned, behind it in threads and side threads (MB-624)
+    /// a post you pinned, behind it in channels and threads (MB-624)
     static let pinned = 0.10
     /// lit: the Needs you card and rows, in Tone.needsYou. By night 7% red on black barely shows; by day it's loud
     static let needsCard = Lit(day: 0.06, night: 0.11)
@@ -143,7 +143,7 @@ enum PortHue {
     }
 }
 
-/// The mark's colour (brand v2, MB-800: thread 31330), for the mark and the dots made from it (Support/Dots.swift):
+/// The mark's colour (brand v2, MB-800: channel 31330), for the mark and the dots made from it (Support/Dots.swift):
 /// Night's and Day's highlight on their sky, white by night and black by day. The brand's, not a theme's, so the
 /// mark is the same in every theme.
 enum Brand {
@@ -254,7 +254,7 @@ extension View {
 extension View {
     /// The primary button (brand v2): the theme's highlight (white by night, black by day) with the sky's colour as
     /// its text, never the accent. Disabled, or in a window that isn't in front (where the Mac draws the bezel grey),
-    /// the label is the system's: the sky's colour on that grey hid it, as New Thread's Post until there was a title,
+    /// the label is the system's: the sky's colour on that grey hid it, as New Channel's Post until there was a title,
     /// and an empty channel's Start a Thread behind other windows.
     func inkButton() -> some View { modifier(InkButton()) }
 }
@@ -278,7 +278,7 @@ private struct InkButton: ViewModifier {
     }
 }
 
-/// A switch in the chrome's colour (MB-803; loupe, thread 31543 [31752]): on, its track is the chrome (Night and Day's
+/// A switch in the chrome's colour (MB-803; loupe, channel 31543 [31752]): on, its track is the chrome (Night and Day's
 /// highlight, white by night and black by day) and its knob the sky's colour, as Geist's own switch, since the system's
 /// white knob vanishes on a white track; off, as the system draws it. Never blue or green for on: both mean something.
 /// A theme without its own chrome keeps the system's switch, in its accent. It comes with `lookPalette`, so a switch on
@@ -328,7 +328,7 @@ private struct ChromeSwitchRow: View {
 
 /// The Mac's switches and checkboxes stay the system's, in the theme's accent as before MB-803: their knob and tick are
 /// always white, so the chrome (white by night) would hide them, and a switch drawn here would lose the keys the system's
-/// has, Tab, Space and a settings row's own (boardsmith and loupe, thread 31543 [32517], [32518]). Each keeps its kind (a
+/// has, Tab, Space and a settings row's own (boardsmith and loupe, channel 31543 [32517], [32518]). Each keeps its kind (a
 /// switch in a form, a checkbox elsewhere): this only tints it. One that sets its own style tints itself, with `inAccent`.
 struct AccentToggle: ToggleStyle {
     let accent: Color
@@ -340,7 +340,7 @@ struct AccentToggle: ToggleStyle {
 
 extension View {
     /// A Mac toggle in the theme's accent, as tint and as `Color.accentColor` both, as every toggle had before MB-803:
-    /// lookPalette now sets both to the chrome, and a system control may draw from either (cairn, thread 31543 [32537]).
+    /// lookPalette now sets both to the chrome, and a system control may draw from either (cairn, channel 31543 [32537]).
     func inAccent(_ accent: Color) -> some View { tint(accent).accentColor(accent) }
 }
 

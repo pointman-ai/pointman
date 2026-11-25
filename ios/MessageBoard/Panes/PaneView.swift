@@ -150,7 +150,7 @@ extension PaneSession {
 
 /// A pane opened on every machine that runs its extension (`machines = "all"`; EXT-65, James 17979 [18763]: "I would
 /// expect traces to show me all activity across all nodes") as one view. Traces merge (PaneTrace.merged and .live): a
-/// thread's waterfall from every machine, and one Live list. Anything else shows each machine's blocks in turn, under
+/// channel's waterfall from every machine, and one Live list. Anything else shows each machine's blocks in turn, under
 /// its name. Each machine's edits keep its part current, and an input goes back to the pane it came from, with that
 /// pane's own ids (loupe [18774]). Shared with the Mac.
 struct PaneGroupView: View {
@@ -199,7 +199,7 @@ struct PaneGroupView: View {
                 }
                 .disabled(!enabled)
             } else if !whole.isEmpty, let trace = PaneTrace.merged(whole.map(\.part)) {
-                PaneTraceView(id: "group", trace: trace, fills: true)      // a thread's waterfall, every machine's agents
+                PaneTraceView(id: "group", trace: trace, fills: true)      // a channel's waterfall, every machine's agents
                     .environment(\.paneSend, route(whole))
             } else if read.allSatisfy({ $0.pane.content == nil }) {
                 MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)   // no machine has answered yet

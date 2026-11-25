@@ -4,7 +4,7 @@ import WebKit
 // A `page` pane (docs/dev/panes.md, "On the node" and "Safety"): HTML its node serves, for what
 // blocks can't do yet (a Spacesheep page, a Blender preview). The web view only ever loads
 // `pointman-pane://<pane>/…`, which this app answers with the pane's own frames: `pane_ctl get` out,
-// the node's `pane file` back (in parts for a big one; shipwright, thread 5179 [5267]/[5271]). So the
+// the node's `pane file` back (in parts for a big one; shipwright, channel 5179 [5267]/[5271]). So the
 // page never sees a token and has no network at all beyond its pane: every answer carries a CSP naming
 // that origin alone, and a navigation anywhere else is stopped (a link the person taps opens in the
 // browser instead). The only way out is `window.postMessage({kind, block, value})`, which becomes
@@ -222,7 +222,7 @@ struct PaneWebView: PaneWebRepresentable {
                 web.load(action.request)
                 return
             }
-            // a link the person tapped opens in their browser, or the board's own (a thread, a task, a machine) in the app,
+            // a link the person tapped opens in their browser, or the board's own (a channel, a task, a machine) in the app,
             // as a docs page's do (PageLinks, MB-660); nothing else leaves the pane
             if action.navigationType == .linkActivated, let url = action.request.url,
                ["http", "https"].contains(url.scheme) || AppModel.schemes.contains(url.scheme ?? "") {
@@ -251,7 +251,7 @@ extension WKWebViewConfiguration {
     /// A web view's settings with WebKit's single sign-on check off. WebKit asks the system's SSO
     /// (AppSSO, through AuthKit) about each page it opens, on the main thread; on 9 Oct, from 16:25 UTC,
     /// that ask never came back, and the Mac app froze at launch as its page panels loaded: three
-    /// launches in a row, an older build too (optimisation sprint, thread 6216). The board's pages
+    /// launches in a row, an older build too (optimisation sprint, channel 6216). The board's pages
     /// never sign in through an SSO extension. It's a private WebKit setting, so the Mac's only (not in an app
     /// for review), and skipped where it isn't there.
     static func board() -> WKWebViewConfiguration {
@@ -270,7 +270,7 @@ extension WKWebViewConfiguration {
 /// Where a page's link goes, decided before WebKit's own new-window path: that path runs the single sign-on
 /// check board() turns off, and stops the app when it finds it off (EXC_BREAKPOINT in trySOAuthorization).
 /// That was James's crash, opening his workspace from the console in a page panel: a `target=_blank` link
-/// (Mac build 202610150020; shipwright, thread 9793 [10687]). A link meant for a new tab or window opens in
+/// (Mac build 202610150020; shipwright, channel 9793 [10687]). A link meant for a new tab or window opens in
 /// the same view instead, and one for an app (pointman://, mailto:), tapped, goes to that app.
 @MainActor enum PageLinks {
     static func decide(_ action: WKNavigationAction, in web: WKWebView,

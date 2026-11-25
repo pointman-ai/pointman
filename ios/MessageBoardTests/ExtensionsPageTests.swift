@@ -8,7 +8,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// The extensions manager as VS Code's (EXT-89; James, thread 9921 [21896]: "without searching I think it should only
+/// The extensions manager as VS Code's (EXT-89; James, channel 9921 [21896]: "without searching I think it should only
 /// display what you currently have installed, then you search for more"): with nothing searched, only what's installed,
 /// each with its card's icon (its monogram where there's none), version, machines and update, and no marketplace list
 /// asked for; words, a filter or Browse give the marketplace's results in its place; clearing the search brings the
@@ -82,7 +82,7 @@ final class ExtensionsPageTests: XCTestCase {
         XCTAssertFalse(star.seen, "a logo that loads takes the star's place for good")
     }
 
-    /// A logo that can't be had shows the star, not an empty circle for good (loupe, thread 649 [28183]): a client the
+    /// A logo that can't be had shows the star, not an empty circle for good (loupe, channel 649 [28183]): a client the
     /// marketplace has no card for, and a card whose logo isn't there (404).
     func testAFaceWhoseLogoCantBeHadShowsTheStar() async throws {
         let model = try await workspaceModel()
@@ -104,11 +104,11 @@ final class ExtensionsPageTests: XCTestCase {
     }
 
     // MARK: renders (TEST_RUNNER_CLIENTLOGO_RENDER_DIR=<dir>, and TEST_RUNNER_CLIENTLOGO_ICONS_DIR=<dir> with the
-    // marketplace's own <client>.png for real logos): a thread's posts by agents on Claude, Codex and OpenCode, one on
+    // marketplace's own <client>.png for real logos): a channel's posts by agents on Claude, Codex and OpenCode, one on
     // no client, and a person, by day and by night
 
     #if os(iOS)
-    func testRenderAThreadOfAgentsOnTheirClients() async throws {
+    func testRenderAChannelOfAgentsOnTheirClients() async throws {
         guard let dir = ProcessInfo.processInfo.environment["CLIENTLOGO_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
             throw XCTSkip("CLIENTLOGO_RENDER_DIR not set")
         }
@@ -122,7 +122,7 @@ final class ExtensionsPageTests: XCTestCase {
             let tiles = TouchTiles(defaults: kept, key: "tiles")
             tiles.connect(model)
             model.tab = .board
-            model.paths[.board] = [.thread(649)]
+            model.paths[.board] = [.channel(649)]
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
             window.overrideUserInterfaceStyle = style
@@ -140,7 +140,7 @@ final class ExtensionsPageTests: XCTestCase {
         }
     }
 
-    /// Thread 649 with posts by James, @loupe (Claude), @patchgpt (Codex), @opencoder (OpenCode) and @scene (no client),
+    /// Channel 649 with posts by James, @loupe (Claude), @patchgpt (Codex), @opencoder (OpenCode) and @scene (no client),
     /// the workspace's three clients installed; no core.
     private static func renderModel() throws -> AppModel {
         let model = AppModel()
@@ -165,20 +165,15 @@ final class ExtensionsPageTests: XCTestCase {
           {"id": "codex", "name": "Codex CLI", "version": "0.2.1", "source": {"repo": "pointman-ai/pointman-codex"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]},
           {"id": "opencode", "name": "OpenCode", "version": "0.1.1", "source": {"repo": "pointman-ai/pointman-opencode"}, "kind": "KIND_CLIENT", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"id": "mac-m4"}, "machine": {"name": "mac-m4"}, "state": "installed"}]}]}
         """)
-        model.channels = [try decode(Channel.self, ["id": 3, "name": "board-eng", "kind": "channel", "created_at": now - 86400, "unread": 0,
-                                                    "last_read": 0, "mentions": 0, "title": "#board-eng"])]
+        model.channels = [Channel(id: 649, kind: "channel", title: "UI/UX", createdAt: 1, lastPostAt: 1, joined: true)]
         func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) throws -> Message {
-            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
-                                    "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+            let m: [String: Any] = ["id": id, "channel_id": 649, "author": who, "body": body, "kind": "message", "meta": [:],
+                                    "created_at": now - ago, "deleted": false, "attachments": [], "attachment_count": 0,
                                     "reactions": [], "mentions": []]
-            if id == 649 { m["thread_id"] = nil }
             return try decode(Message.self, m)
         }
-        let thread = try decode(ForumThread.self, ["id": 649, "channel_id": 3, "title": "UI/UX", "author": james, "created_at": now - 7200,
-                                                   "kind": "thread", "last_post_at": now - 60, "reply_count": 4, "unread": 0, "mentions": 0,
-                                                   "preview": "", "attachments": [], "attachment_count": 0])
-        model.threadCache[649] = ThreadDetail(thread: thread, posts: [
-            try post(649, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
+        model.channelCache[649] = ChannelDetail(channel: model.channels[0], posts: [
+            try post(28150, james, "i want the client logos appearing on agent profile images, in place of the current star icon", ago: 7200),
             try post(28157, loupe, "On it: each agent's client logo takes the star's place.", ago: 3600),
             try post(28160, patch, "Codex here: my face should show Codex's mark.", ago: 1800),
             try post(28161, open, "And OpenCode's on mine.", ago: 900),
@@ -546,7 +541,7 @@ final class ExtensionsPageIndex: URLProtocol {
         card("pointman-ai", "codex", "Codex CLI", "0.2.0", "official", "client", true, "OpenAI's coding agent, for agents to run on."),
         card("pointman-ai", "linear", "Linear", "0.5.0", "official", "process", true, "Linear's issues as boards, and their links as pills."),
         card("lumen-dev", "darksky", "Dark Sky", "1.2.0", "verified", "process", true, "Tonight's sky where your machines are."),
-        card("kat-codes", "kanji", "Kanji", "0.1.1", "community", "process", true, "A kanji a day, in a pane by your thread."),
+        card("kat-codes", "kanji", "Kanji", "0.1.1", "community", "process", true, "A kanji a day, in a pane by your channel."),
         card("jdoe", "pomodoro", "Pomodoro", "0.3.0", "community", "process", false, "Work in 25 minutes, then rest."),
     ]
 

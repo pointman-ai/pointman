@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MCP servers in Settings › Extensions (thread 10562; James, [10780]: MCP servers are extensions, on every node by
+// MCP servers in Settings › Extensions (channel 10562; James, [10780]: MCP servers are extensions, on every node by
 // default). Each is an extension of kind `mcp`: owners and admins add one by its URL (or the command that starts
 // it), signing in with a header whose value is a vault secret, or with OAuth, once for every node it's on; it
 // goes on every machine unless they pick some, and the agents picked get it by a grant. A change restarts each

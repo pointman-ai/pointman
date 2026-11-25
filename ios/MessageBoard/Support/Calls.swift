@@ -3,8 +3,8 @@ import SwiftUI
 
 // Calls, built in (docs/dev/calls.md; VOICE-16; James, #pm-voice 21260 [21414], [21443]): core keeps each call, its
 // members and its end, and the node that hosts it carries the sound on the direct paths as before (call.md). The apps
-// start one from any thread, join it from its card or the call bar, and keep it going as you browse. CallStore holds
-// what this app knows: the live call in each thread, the one this device is in, and each call's members as the Call
+// start one from any channel, join it from its card or the call bar, and keep it going as you browse. CallStore holds
+// what this app knows: the live call in each channel, the one this device is in, and each call's members as the Call
 // and the `call.*` events say. Shared with the Mac.
 //
 // Core's side is one small protocol (CallsAPI): BoardV1+Calls.swift is the typed client's, the tests a stand-in.
@@ -43,26 +43,24 @@ struct CallState: Equatable, Identifiable, Sendable {
     }
 
     /// An agent asked in that's finishing a run (calls.proto's CallWait; VOICE-39, VOICE-40): it joins the moment that
-    /// run ends, or now with Force Invite. Busy, the apps say, with the run's thread.
+    /// run ends, or now with Force Invite. Busy, the apps say, with the run's channel.
     struct Wait: Equatable, Identifiable, Sendable {
         /// `mem_N`
         let agent: String
-        /// the run it's finishing (`run_N`) and that run's thread; nil once the run has just ended and its join is on its way
+        /// the run it's finishing (`run_N`) and that run's channel; nil once the run has just ended and its join is on its way
         var run: String?
-        var thread: Int?
-        /// that thread's channel, as the call's Linked names it: what "in #pm-voice" says
         var channel: Int?
+        /// that channel's name, as the call's Linked has it: what "in pm-voice" says
         var channelName: String?
         var dm = false
         var since: Date?
 
         var id: String { agent }
 
-        init(agent: String, run: String? = nil, thread: Int? = nil, channel: Int? = nil, channelName: String? = nil,
+        init(agent: String, run: String? = nil, channel: Int? = nil, channelName: String? = nil,
              dm: Bool = false, since: Date? = nil) {
             self.agent = agent
             self.run = run
-            self.thread = thread
             self.channel = channel
             self.channelName = channelName
             self.dm = dm
@@ -72,7 +70,7 @@ struct CallState: Equatable, Identifiable, Sendable {
 
     /// `call_N`
     let id: String
-    let thread: Int
+    let channel: Int
     /// the node that hosts it
     var machine: String
     var state: Phase
@@ -88,7 +86,7 @@ struct CallState: Equatable, Identifiable, Sendable {
     var joined: [String]
     /// the agents asked in, joined yet or not (`mem_N`)
     var agents: [String]
-    /// its card in the thread: live while the call is, then with its transcript
+    /// its card in the channel: live while the call is, then with its transcript
     var post: Int?
     /// what's shared in it (call-video.md: live ones while it's live, every one once it has ended); nil while core's
     /// client doesn't carry them (StartShare's provisional one, VOICE-32)
@@ -96,11 +94,11 @@ struct CallState: Equatable, Identifiable, Sendable {
     /// the agents asked in that are finishing a run, while it's live (VOICE-40): each busy until it joins
     var waiting: [Wait]
 
-    init(id: String, thread: Int, machine: String, state: Phase = .live, startedBy: String? = nil, startedAt: Date? = nil,
+    init(id: String, channel: Int, machine: String, state: Phase = .live, startedBy: String? = nil, startedAt: Date? = nil,
          endedAt: Date? = nil, endReason: EndReason? = nil, endedBy: String? = nil, members: [Member] = [],
          joined: [String] = [], agents: [String] = [], post: Int? = nil, shares: [CallShare]? = nil, waiting: [Wait] = []) {
         self.id = id
-        self.thread = thread
+        self.channel = channel
         self.machine = machine
         self.state = state
         self.startedBy = startedBy
@@ -137,23 +135,23 @@ struct CallState: Equatable, Identifiable, Sendable {
 
 /// What CallStore asks of core's CallService: the typed client in the apps (BoardCalls), a stand-in in tests.
 protocol CallsAPI: Sendable {
-    /// StartCall: a call in `thread` with these agents (`mem_N`), on `machine` or core's pick. A thread with a live
+    /// StartCall: a call in `channel` with these agents (`mem_N`), on `machine` or core's pick. A channel with a live
     /// call already throws CallAlreadyLive with it.
-    func start(thread: Int, agents: [String], machine: String?) async throws -> CallState
+    func start(channel: Int, agents: [String], machine: String?) async throws -> CallState
     func join(_ call: String) async throws -> CallState
     func leave(_ call: String) async throws -> CallState
     /// UpdateCallMember: your own (`member`) mute and hand; nil leaves one as it is
     func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState
     /// InviteCall. A busy agent joins once its run ends; with `force` (VOICE-40) core stops that run as your Stop would,
-    /// says why in its thread, and brings it in then.
+    /// says why in its channel, and brings it in then.
     func invite(_ call: String, agents: [String], force: Bool) async throws -> CallState
     /// ShowCall: what's shown (a post's, a task's or a file's blocks, anything a post holds) and its words in the
-    /// thread, answered with the post it made there
+    /// channel, answered with the post it made there
     func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int
     /// EndCall: for everyone
     func end(_ call: String) async throws -> CallState
     func get(_ call: String) async throws -> CallState
-    func list(thread: Int?, live: Bool?) async throws -> [CallState]
+    func list(channel: Int?, live: Bool?) async throws -> [CallState]
     /// StartShare (call-video.md): your camera, a screen or a video pane you have open, shared in a call you're in.
     /// A second of a kind throws (409). Stand-ins that don't share get CallShares.swift's, which refuses.
     func startShare(_ call: String, kind: CallShare.Kind, title: String, pane: String?) async throws -> CallShare
@@ -161,7 +159,7 @@ protocol CallsAPI: Sendable {
     func stopShare(_ call: String, share: String) async throws -> CallState
 }
 
-/// StartCall's 409: the thread has a live call already, this one.
+/// StartCall's 409: the channel has a live call already, this one.
 struct CallAlreadyLive: Error, Equatable {
     let call: CallState
 }
@@ -176,11 +174,11 @@ struct CallProblem: LocalizedError, Equatable {
     static let notInCall = CallProblem("You're not in a call.")
 }
 
-/// The calls this app knows: each thread's live one, the one this device is in, and the ended ones it has seen this
+/// The calls this app knows: each channel's live one, the one this device is in, and the ended ones it has seen this
 /// run (for their cards). Kept as core says, from what each call answers and the `call.*` events (calls.md, "Events").
 @MainActor @Observable final class CallStore {
-    /// the live (or starting) call in each thread
-    private(set) var liveByThread: [Int: CallState] = [:]
+    /// the live (or starting) call in each channel
+    private(set) var liveByChannel: [Int: CallState] = [:]
     /// calls that ended while this app watched, by id: a card shows how long, who was in, the transcript
     private(set) var ended: [String: CallState] = [:]
     /// this device's call: started or joined here, not left, not ended. Its own member comes only once its pane has
@@ -208,7 +206,7 @@ struct CallProblem: LocalizedError, Equatable {
     /// the calls this device started or joined in this run: only these open a call pane here. A call panel a saved
     /// layout brings back joins nothing by itself, so no mic goes on unasked (loupe, 17032 [20398]); its Join does.
     @ObservationIgnored private(set) var joinedHere: Set<String> = []
-    /// the calls asked of core by id (load), so a thread's old cards ask once each
+    /// the calls asked of core by id (load), so a channel's old cards ask once each
     @ObservationIgnored private var asked: Set<String> = []
     /// the busy agents (`mem_N`) Force Invite was sent for from here, in this device's call: their faces say the run's
     /// stopping until they join (core lists them as waiting till then)
@@ -221,13 +219,13 @@ struct CallProblem: LocalizedError, Equatable {
 
     // MARK: what's known
 
-    /// The live (or starting) call in a thread, if there is one.
-    func live(thread: Int) -> CallState? { liveByThread[thread] }
+    /// The live (or starting) call in a channel, if there is one.
+    func live(channel: Int) -> CallState? { liveByChannel[channel] }
 
     /// A call by id, live or ended, as last heard.
     func call(_ id: String) -> CallState? {
         if mine?.id == id { return mine }
-        return liveByThread.values.first { $0.id == id } ?? ended[id]
+        return liveByChannel.values.first { $0.id == id } ?? ended[id]
     }
 
     /// A call by id for its card, live or ended: as last heard, else from core (GetCall) once a run. Nil when core
@@ -252,18 +250,18 @@ struct CallProblem: LocalizedError, Equatable {
     // MARK: acts
 
     /// StartCall, then the call is this device's: once its node takes it, it's joined (JoinCall: core opens a call's
-    /// pane only for someone who joined, shipwright [21504]) and its pane opens. A thread with a live call already
+    /// pane only for someone who joined, shipwright [21504]) and its pane opens. A channel with a live call already
     /// (409) joins that one instead; in a call elsewhere, that one's left once this one has started.
     @discardableResult
-    func start(thread: Int, agents: [String], machine: String? = nil) async throws -> CallState {
+    func start(channel: Int, agents: [String], machine: String? = nil) async throws -> CallState {
         let api = try needAPI()
-        if let mine, mine.thread == thread {
+        if let mine, mine.channel == channel {
             open()
             return mine
         }
         let started: CallState
         do {
-            started = try await api.start(thread: thread, agents: agents, machine: machine)
+            started = try await api.start(channel: channel, agents: agents, machine: machine)
         } catch let already as CallAlreadyLive {
             take(already.call)
             return try await join(already.call.id)
@@ -275,7 +273,7 @@ struct CallProblem: LocalizedError, Equatable {
         return try await joinStarted(started.id)
     }
 
-    /// JoinCall: core checks the call is live and that you can see its thread; then it's this device's call, and its
+    /// JoinCall: core checks the call is live and that you can see its channel; then it's this device's call, and its
     /// pane opens here. In another, that one's left once this one has said yes.
     @discardableResult
     func join(_ call: String) async throws -> CallState {
@@ -374,7 +372,7 @@ struct CallProblem: LocalizedError, Equatable {
         }
     }
 
-    /// ShowCall: blocks shown in this device's call, under your face, and posted in its thread with their words
+    /// ShowCall: blocks shown in this device's call, under your face, and posted in its channel with their words
     /// (core writes a line naming you when there are none); answered with that post.
     @discardableResult
     func show(_ blocks: [Components.Schemas.Block], text: String? = nil) async throws -> Int {
@@ -396,31 +394,31 @@ struct CallProblem: LocalizedError, Equatable {
         return got
     }
 
-    /// ListCalls: a thread's live call as core has it (a thread opened before any event about it came).
-    func refresh(thread: Int) async {
+    /// ListCalls: a channel's live call as core has it (a channel opened before any event about it came).
+    func refresh(channel: Int) async {
         guard let api else { return }
         do {
-            let calls = try await api.list(thread: thread, live: true)
-            if let call = calls.first(where: \.live) { take(call) } else if let gone = liveByThread[thread] {
-                liveByThread[thread] = nil                               // it ended while no event reached here
+            let calls = try await api.list(channel: channel, live: true)
+            if let call = calls.first(where: \.live) { take(call) } else if let gone = liveByChannel[channel] {
+                liveByChannel[channel] = nil                               // it ended while no event reached here
                 ended[gone.id] = gone
             }
         } catch {
-            failure = LoadFailure.line("Couldn't load the thread's call", error)
+            failure = LoadFailure.line("Couldn't load the channel's call", error)
         }
     }
 
     // MARK: what core says
 
     /// A Call as core has it now: an answer, or a `call.started`, `call.updated` or `call.ended` event's (each
-    /// carries the Call). Live, it's its thread's; ended, it moves to `ended`, and this device's goes. The call this
+    /// carries the Call). Live, it's its channel's; ended, it moves to `ended`, and this device's goes. The call this
     /// device started is joined once its node takes it.
     func take(_ call: CallState) {
         if call.live {
-            liveByThread[call.thread] = call
+            liveByChannel[call.channel] = call
             ended[call.id] = nil
         } else {
-            if liveByThread[call.thread]?.id == call.id { liveByThread[call.thread] = nil }
+            if liveByChannel[call.channel]?.id == call.id { liveByChannel[call.channel] = nil }
             ended[call.id] = call
         }
         guard let was = mine, was.id == call.id else { return }
@@ -452,7 +450,7 @@ struct CallProblem: LocalizedError, Equatable {
     func reset(api: CallsAPI?, me: String?) {
         self.api = api
         self.me = me
-        liveByThread = [:]
+        liveByChannel = [:]
         ended = [:]
         if let mine { stopSharing(mine.id) }
         mine = nil
@@ -476,10 +474,10 @@ struct CallProblem: LocalizedError, Equatable {
         joinedHere.remove(call)
     }
 
-    /// this device's call changed here: in `mine` and its thread's
+    /// this device's call changed here: in `mine` and its channel's
     private func put(_ call: CallState) {
         mine = call
-        if call.live { liveByThread[call.thread] = call }
+        if call.live { liveByChannel[call.channel] = call }
     }
 
     func needAPI() throws -> CallsAPI {
@@ -505,7 +503,7 @@ enum CallShow {
 }
 
 extension AppModel {
-    /// Show in Call: shown under your face in your call, and posted in its thread.
+    /// Show in Call: shown under your face in your call, and posted in its channel.
     func showInCall(_ blocks: [Components.Schemas.Block]) {
         guard calls.mine != nil else {
             notice = "You're not in a call"

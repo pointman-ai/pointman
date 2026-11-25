@@ -1,8 +1,8 @@
 import SwiftUI
 
-// The apps' themes, "looks" in the code (James, thread 649 [1987], [1988]; designed in Open Design,
+// The apps' themes, "looks" in the code (James, channel 649 [1987], [1988]; designed in Open Design,
 // [1971]-[1983], then through the board's Open Design integration). Each is one file since MB-380
-// (thread 5827 [6198]; docs/dev/themes.md, Themes.swift): the built-ins in the repo's themes/ folder,
+// (channel 5827 [6198]; docs/dev/themes.md, Themes.swift): the built-ins in the repo's themes/ folder,
 // which the apps bundle (Pointman's own Day and Night, brand v2; Dawn and Pulse; Dusk, Aurora and Loft that
 // you unlock; Hackerman; Catppuccin's four flavours), and yours from core.
 //
@@ -70,14 +70,14 @@ struct Look: Hashable, Identifiable, RawRepresentable {
 enum LookDefaults {
     static let dayKey = "lookDay"
     static let nightKey = "lookNight"
-    /// until you pick others: Pointman's own, black and white since brand v2 (thread 31330 [31542], MB-800)
+    /// until you pick others: Pointman's own, black and white since brand v2 (channel 31330 [31542], MB-800)
     static let day = "day"
     static let night = "night"
     /// set once the pin below has been moved, so a pair picked by hand later stays
     static let brandV2Key = "lookBrandV2"
 
     /// Brand v1 kept Dawn and Pulse on a device set up before it, written into Automatic's themes. Brand v2's
-    /// Night and Day are everyone's who hasn't picked (thread 31330 [31542]): a device holding exactly that pair
+    /// Night and Day are everyone's who hasn't picked (channel 31330 [31542]): a device holding exactly that pair
     /// under Automatic moves to them, once. The pin and a hand pick of that pair look the same; Settings › Theme
     /// picks it again. Any other pair, and a theme picked for good, stay.
     static func moveBrandV1Pin(_ defaults: UserDefaults) {
@@ -163,7 +163,7 @@ struct LookSurface: ShapeStyle {
 }
 
 /// The sky's own colour at its top or bottom: for a bar that has to hide what scrolls under it at
-/// that edge of a pane on the sky (the Mac's thread title and reply box, MB-178), with no seam. Behind a
+/// that edge of a pane on the sky (the Mac's channel title and reply box, MB-178), with no seam. Behind a
 /// bar, `.skyEdgeBackground(top:)` darkens it with the window's vignette too, as the sky beside it.
 struct SkyEdge: ShapeStyle {
     let top: Bool
@@ -229,7 +229,7 @@ struct SkyBackground: View {
     }
 }
 
-/// A pane's own sky, `opacity` of it (`app.panes.opacity`; James, thread 5827 [6494]): what's behind the
+/// A pane's own sky, `opacity` of it (`app.panes.opacity`; James, channel 5827 [6494]): what's behind the
 /// pane shows through. Put the pane's content in `.environment(\.paneSky, opacity)`, so its own skies
 /// step aside for this one. A panel floats on the window's vignette as it is: none of it here.
 struct PaneSky: View {
@@ -415,7 +415,7 @@ struct Hues {
         Self.terminal(id, in: ThemeRegistry.shared) { terminal(scheme) }
     }
 
-    /// A terminal's colours for `app.panes.terminal.theme` (James, thread 5827 [6494]): "auto" is the theme
+    /// A terminal's colours for `app.panes.terminal.theme` (James, channel 5827 [6494]): "auto" is the theme
     /// showing's (what `auto` gives), a theme's id that theme's own (nil: today's dark terminal, if it has
     /// no [terminal]), and an id the app doesn't know is "auto".
     static func terminal(_ id: String, in themes: ThemeRegistry, auto: () -> TerminalPalette?) -> TerminalPalette? {
@@ -546,7 +546,7 @@ enum ThemeEntry: Identifiable {
         }
     }
 
-    /// The grid's order (settingsux's Appearance, thread 649 [9171]): Automatic, each family, then the themes,
+    /// The grid's order (settingsux's Appearance, channel 649 [9171]): Automatic, each family, then the themes,
     /// each as the list has them, then yours that don't load.
     static func grid(_ registry: ThemeRegistry) -> [ThemeEntry] {
         list(registry).enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element)
@@ -701,7 +701,7 @@ enum ThemeKeyStop: Hashable {
     }
 }
 
-/// How the arrows go through Settings › Theme (settingsux's Appearance, thread 649 [9171], [9253]). In the grid,
+/// How the arrows go through Settings › Theme (settingsux's Appearance, channel 649 [9171], [9253]). In the grid,
 /// → goes to the next tile, on to the next row; ← to the one before in its row, and from its first back to the
 /// sidebar; ↑ and ↓ a row up or down, to the tile nearest above or below that you can pick, and off the grid's
 /// top or bottom to the pickers above it or the switches below it. Elsewhere ↑ and ↓ go along `order`. A
@@ -955,7 +955,7 @@ private struct ThemeMenu<P: View>: View {
     }
 }
 
-/// Settings › Appearance's two sections (settingsux's proposal, thread 649 [9171]–[9173]). Theme: the themes,
+/// Settings › Appearance's two sections (settingsux's proposal, channel 649 [9171]–[9173]). Theme: the themes,
 /// each a still swatch of its sky (the ones you unlock show how far you are, and open once you're there;
 /// yours that don't load say why), as a grid on the Mac or a strip on the iPhone and iPad. Scene: Background,
 /// Motion and Vignette. On the Mac it's all one run of keys with the page's other rows.
@@ -1036,8 +1036,8 @@ struct ThemeSettings: View {
 }
 
 /// The Mac's themes: the one picked, with Automatic's day and night pickers or a family's flavour, then every
-/// theme a tile, `columns` to a row (a plain grid of rows: a lazy grid in a list froze the iPhone's threads,
-/// thread 7376).
+/// theme a tile, `columns` to a row (a plain grid of rows: a lazy grid in a list froze the iPhone's channels,
+/// channel 7376).
 struct ThemeGrid: View {
     static let columns = 8
     let entries: [ThemeEntry]
@@ -1241,7 +1241,7 @@ struct ThemePick: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if held && !centred {             // the strip's are small: the ring says it
-                            // a selection's mark is the chrome, not a link's blue (MB-803; loupe, thread 31543 [32515])
+                            // a selection's mark is the chrome, not a link's blue (MB-803; loupe, channel 31543 [32515])
                             Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Tone.onChrome)
                                 .frame(width: 16, height: 16).background(.tint, in: Circle()).padding(Space.xs)
                         }
@@ -1313,7 +1313,7 @@ struct ThemeRow: View {
 
 /// A theme's swatch, still: its sky top to bottom, the brand's lattice of dots, and its lead dot in its accent.
 /// Never its scene: scenes move, and Settings drew one live under Background, which froze the iPhone's list
-/// (James, thread 7777 [7779]). Automatic: its day theme's sky and its night theme's, split corner to corner,
+/// (James, channel 7777 [7779]). Automatic: its day theme's sky and its night theme's, split corner to corner,
 /// with the brand's lead dot by day and by night; a family: the one of it picked, else its first.
 struct ThemeSwatch: View {
     let entry: ThemeEntry
@@ -1390,11 +1390,11 @@ struct ThemeSwatch: View {
     }
 }
 
-/// Text that glows like neon in its own colours: a theme's `[glow]` (Synthwave '84's, James, thread 5827 [6491]).
+/// Text that glows like neon in its own colours: a theme's `[glow]` (Synthwave '84's, James, channel 5827 [6491]).
 struct Glow: Equatable {
     /// code glows, each token in its own colour
     var code = false
-    /// thread titles glow
+    /// channel titles glow
     var titles = false
     /// how far, in points
     var radius = 4.0
@@ -1409,7 +1409,7 @@ enum GlowPart { case code, titles }
 /// With a `halo`, that's what glows instead: code passes its text with only the tokens that glow coloured
 /// (keywords, functions, types, keys), as Synthwave '84 did. Only when the theme showing glows that part, and
 /// `when` holds (a list's titles glow only while unread); never hit or read. The halo is made only then: a
-/// code block's is a second pass of Syntax, which every block paid on every draw (iothread, thread 7376).
+/// code block's is a second pass of Syntax, which every block paid on every draw (iothread, channel 7376).
 private struct NeonGlow<Halo: View>: ViewModifier {
     let part: GlowPart
     let when: Bool
@@ -1451,7 +1451,7 @@ extension View {
 extension SyntaxPalette {
     /// The colours of the tokens that glow, the rest clear: keywords, functions, types and keys, as
     /// Synthwave '84's glow; plain text, strings, numbers, comments and a diff's lines stay unlit (James,
-    /// thread 5827 [6507]).
+    /// channel 5827 [6507]).
     var glowing: SyntaxPalette {
         var p = self
         p.plain = .clear

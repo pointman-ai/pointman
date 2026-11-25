@@ -9,7 +9,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Video panes (Panes/PaneVideo.swift; docs/dev/video.md; #extensions "Cam", thread 11576): a frame on the
+/// Video panes (Panes/PaneVideo.swift; docs/dev/video.md; #extensions "Cam", channel 11576): a frame on the
 /// wire and the attach as the node has them (vidnode's known answers, node/src/video.rs on vidnode/video,
 /// from Python's cryptography), the key sealed as a terminal's with kind `video`, the signed open, and a
 /// feed against fake paths and a real WebSocket on 127.0.0.1: the newest frame wins, hints, no path, a
@@ -85,7 +85,7 @@ final class VideoPaneTests: XCTestCase {
         XCTAssertEqual(IrohPaths.alpn, Data("pointman/term/1".utf8))
     }
 
-    /// Sealed exactly as a terminal's key, kind `video` (thread 11576 [11655]): the node's
+    /// Sealed exactly as a terminal's key, kind `video` (channel 11576 [11655]): the node's
     /// `unseal_terminal_key(sealed, key, machine, "video")` opens it, and nothing else does.
     func testTheKeyIsSealedAsATerminalsWithKindVideo() throws {
         let sealed = try TermCipher(key: Self.key).sealed(to: TerminalTests.pub, machine: "mac-m4", kind: "video")
@@ -130,7 +130,7 @@ final class VideoPaneTests: XCTestCase {
 
     // MARK: - opening one
 
-    /// Screen as James's iPad had it (thread 11576 [12421]): kept here as not video, so it went plain and core
+    /// Screen as James's iPad had it (channel 11576 [12421]): kept here as not video, so it went plain and core
     /// refused it. The list learned again says video, so it opens as video, and from then on at once.
     func testAStaleFormatOpensAsVideoWhenThePlainOpenFails() async throws {
         let restore = Self.keepPanes()

@@ -1,6 +1,6 @@
 import Foundation
 
-// Settings › Extensions' MCP server form (thread 10562): a server as it's being added or changed, what's wrong
+// Settings › Extensions' MCP server form (channel 10562): a server as it's being added or changed, what's wrong
 // with it yet, and what goes to core: the whole server, an Add's and an Edit's alike (PUT …/extensions/{name}
 // replaces it, its grants kept), then a grant for each agent picked and a revoke for each unpicked. A header's or
 // a variable's value is always a vault secret, by name, never typed here.
@@ -277,7 +277,7 @@ enum McpText {
     }
 
     /// Where a machine's node doesn't give it to its agents, from node health's `mcp-server/<name>` parts (mcpnode,
-    /// thread 10562 [10612]): `stopped`, turned off there; `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
+    /// channel 10562 [10612]): `stopped`, turned off there; `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
     static func notRunning(_ s: McpServer, health: [BoardV1.NodeHealth]) -> [(text: String, failing: Bool, machine: String)] {
         health.compactMap { m in
             guard let p = m.parts.first(where: { $0.id == "mcp-server/\(s.name)" }), let state = p.state, state != "ok" else { return nil }

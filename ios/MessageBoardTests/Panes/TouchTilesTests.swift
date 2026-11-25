@@ -44,22 +44,22 @@ final class TouchTilesTests: XCTestCase {
     func testSplitFocusesTheNewPanelAndCloseGivesTheRoomBack() {
         let t = tiles()
         let first = t.focused
-        t.show(thread: 4815)
+        t.show(channel: 4815)
         t.split(.h)
         XCTAssertEqual(t.count, 2)
         XCTAssertNotEqual(t.focused, first, "the new panel takes the focus")
         XCTAssertNil(t.focusedPanel?.content, "a new panel asks what goes in it")
         t.split(.v, content: PanelContent(kind: .inbox))
-        XCTAssertEqual(t.tree.shape, "h50(thread,v50(·,inbox))")
+        XCTAssertEqual(t.tree.shape, "h50(channel,v50(·,inbox))")
         t.close()
-        XCTAssertEqual(t.tree.shape, "h50(thread,·)")
+        XCTAssertEqual(t.tree.shape, "h50(channel,·)")
         XCTAssertTrue(t.canReopen)
         t.reopen()
-        XCTAssertEqual(t.tree.shape, "h50(thread,v50(·,inbox))")
+        XCTAssertEqual(t.tree.shape, "h50(channel,v50(·,inbox))")
         XCTAssertEqual(t.focusedPanel?.content?.kind, .inbox, "the reopened panel has the focus")
     }
 
-    /// "+" › New pane (James, thread 7235 [7239]): into the empty focused pane, else beside it, in front; on
+    /// "+" › New pane (James, channel 7235 [7239]): into the empty focused pane, else beside it, in front; on
     /// the iPhone the stack comes up on it.
     func testNewPaneFillsAnEmptyOneOrGoesBeside() {
         let t = tiles()
@@ -78,26 +78,26 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertFalse(t.stackShown, "the iPad's tiles show it where it is")
     }
 
-    /// A terminal opened outside the tiles (an agent's session from its thread, a machine's row), as the Mac's panels
+    /// A terminal opened outside the tiles (an agent's session from its channel, a machine's row), as the Mac's panels
     /// place one (James, 5179 [10123]): where there's room (on the right while none is known), then into an empty
     /// terminal tile; it takes the focus, and what it opens is kept with it. One a tile holds already is that tile.
     func testATerminalOpenedOutsideGoesInATerminalTile() throws {
         let t = tiles()
-        t.show(thread: 649)
-        let thread = t.focused
+        t.show(channel: 649)
+        let channel = t.focused
         t.placeTerminal("S-1", target: .session("scene", on: "studio"))
-        XCTAssertEqual(t.tree.shape, "h50(thread,terminal)", "no room known yet: on the right")
-        XCTAssertNotEqual(t.focused, thread, "the new tile takes the focus")
+        XCTAssertEqual(t.tree.shape, "h50(channel,terminal)", "no room known yet: on the right")
+        XCTAssertNotEqual(t.focused, channel, "the new tile takes the focus")
         XCTAssertEqual(t.focusedPanel?.content?.session, "S-1")
         XCTAssertEqual(PanelLayoutBridge.terminalTarget(t.focusedPanel?.content?.pane), .session("scene", on: "studio"),
                        "what it opens is kept, so a closed one opens again")
         let first = t.focused
-        t.focus(thread)
+        t.focus(channel)
         t.split(.v, content: PanelContent(kind: .terminal))
         let empty = t.focused
-        t.focus(thread)
+        t.focus(channel)
         t.placeTerminal("S-2", target: .shell(on: "mac-m4", in: "~/x"))
-        XCTAssertEqual(t.tree.shape, "h50(v50(thread,terminal),terminal)", "the empty terminal tile takes it: no new tile")
+        XCTAssertEqual(t.tree.shape, "h50(v50(channel,terminal),terminal)", "the empty terminal tile takes it: no new tile")
         XCTAssertEqual(t.focused, empty)
         XCTAssertEqual(t.focusedPanel?.content?.session, "S-2")
         t.placeTerminal("S-1", target: .session("scene", on: "studio"))
@@ -105,10 +105,10 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.focused, first)
 
         let tall = TouchTiles(defaults: defaults, key: "tiles.tall")
-        tall.show(thread: 649)
+        tall.show(channel: 649)
         tall.room = CGSize(width: 800, height: 1100)              // the iPad upright, beside the list
         tall.placeTerminal("S-3", target: .session("scene", on: "studio"))
-        XCTAssertEqual(tall.tree.shape, "v50(thread,terminal)", "where there's room: below a tall tile")
+        XCTAssertEqual(tall.tree.shape, "v50(channel,terminal)", "where there's room: below a tall tile")
     }
 
     #if os(iOS)
@@ -118,7 +118,7 @@ final class TouchTilesTests: XCTestCase {
     func testTheColumnsShowATerminalInATileAndEachTileItsOwn() throws {
         let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
         let t = tiles()
-        t.show(thread: 649)
+        t.show(channel: 649)
         let a = TerminalSession(.session("scene", on: "studio"))
         let b = TerminalSession(.shell(on: "mac-m4", in: "~/x"))
         model.terminals = [a]
@@ -130,7 +130,7 @@ final class TouchTilesTests: XCTestCase {
         t.placeShownTerminal(model)
         XCTAssertFalse(model.terminalShown, "no sheet over the columns")
         XCTAssertEqual(model.detailPath, [], "the profile steps aside for the tile")
-        XCTAssertEqual(t.tree.shape, "h50(thread,terminal)")
+        XCTAssertEqual(t.tree.shape, "h50(channel,terminal)")
         let tileA = try XCTUnwrap(t.focusedPanel)
 
         model.terminals.append(b)
@@ -141,7 +141,7 @@ final class TouchTilesTests: XCTestCase {
         let tileB = try XCTUnwrap(t.focusedPanel)
         XCTAssertTrue(TerminalTile.session(tileA, in: model) === a, "the older terminal's tile keeps showing it")
         XCTAssertTrue(TerminalTile.session(tileB, in: model) === b)
-        XCTAssertNil(TerminalTile.session(Panel(content: .thread(649)), in: model))
+        XCTAssertNil(TerminalTile.session(Panel(content: .channel(649)), in: model))
         XCTAssertNil(TerminalTile.session(Panel(content: PanelContent(kind: .terminal, session: "gone")), in: model))
     }
     #endif
@@ -155,8 +155,8 @@ final class TouchTilesTests: XCTestCase {
 
     func testResizeSwapMoveAndEven() throws {
         let t = tiles()
-        t.show(thread: 1)
-        let thread = t.focused
+        t.show(channel: 1)
+        let channel = t.focused
         t.split(.h, content: PanelContent(kind: .inbox))
         let inbox = t.focused
         t.resize(.left)
@@ -166,18 +166,18 @@ final class TouchTilesTests: XCTestCase {
         guard case .split(_, let clamped, _, _) = t.tree else { return XCTFail("a split") }
         XCTAssertEqual(clamped, 1 - PanelNode.minRatio, accuracy: 0.001, "no panel goes thinner than the least")
         t.even()
-        XCTAssertEqual(t.tree.shape, "h50(thread,inbox)")
+        XCTAssertEqual(t.tree.shape, "h50(channel,inbox)")
         XCTAssertTrue(t.swap(.left))
-        XCTAssertEqual(t.order.map(\.id), [inbox, thread])
+        XCTAssertEqual(t.order.map(\.id), [inbox, channel])
         XCTAssertEqual(t.focused, inbox, "the swapped panel keeps the focus")
         XCTAssertFalse(t.swap(.left), "nothing that way")
-        // moved by its handle onto the thread's bottom edge: under it
-        t.move(inbox, onto: thread, .edge(.down))
-        XCTAssertEqual(t.tree.shape, "v50(thread,inbox)")
-        XCTAssertEqual(t.order.map(\.id), [thread, inbox], "both panels kept their ids")
+        // moved by its handle onto the channel's bottom edge: under it
+        t.move(inbox, onto: channel, .edge(.down))
+        XCTAssertEqual(t.tree.shape, "v50(channel,inbox)")
+        XCTAssertEqual(t.order.map(\.id), [channel, inbox], "both panels kept their ids")
         // onto the middle: the two change places
-        t.move(inbox, onto: thread, .middle)
-        XCTAssertEqual(t.order.map(\.id), [inbox, thread])
+        t.move(inbox, onto: channel, .middle)
+        XCTAssertEqual(t.order.map(\.id), [inbox, channel])
     }
 
     func testMoveFocusFollowsTheArrows() {
@@ -197,43 +197,43 @@ final class TouchTilesTests: XCTestCase {
         _ = c
     }
 
-    func testAThreadOpensWhereItIsOrInTheFocusedThreadPanel() {
+    func testAChannelOpensWhereItIsOrInTheFocusedChannelPanel() {
         let t = tiles()
-        t.show(thread: 1)
+        t.show(channel: 1)
         let one = t.focused
         t.split(.h, content: PanelContent(kind: .inbox))
-        t.show(thread: 2)
-        XCTAssertEqual(t.focused, one, "the inbox has the focus, so the thread panel takes it")
-        XCTAssertEqual(t.focusedPanel?.content, .thread(2))
-        t.split(.h, content: .thread(3))
-        t.show(thread: 2)
+        t.show(channel: 2)
+        XCTAssertEqual(t.focused, one, "the inbox has the focus, so the channel panel takes it")
+        XCTAssertEqual(t.focusedPanel?.content, .channel(2))
+        t.split(.h, content: .channel(3))
+        t.show(channel: 2)
         XCTAssertEqual(t.focused, one, "open already: that panel")
     }
 
-    /// A project picked in the iPad's Projects (James, thread 2141 [15646]) goes as a thread does: in the focused thread
-    /// tile's place, into the thread tile while another kind has the focus, and to the tile showing it if there's one.
-    func testAProjectOpensWhereItIsOrWhereAThreadWould() {
+    /// A project picked in the iPad's Projects (James, channel 2141 [15646]) goes as a channel does: in the focused channel
+    /// tile's place, into the channel tile while another kind has the focus, and to the tile showing it if there's one.
+    func testAProjectOpensWhereItIsOrWhereAChannelWould() {
         let t = tiles()
-        t.show(thread: 1)
+        t.show(channel: 1)
         let one = t.focused
         t.show(board: .project("PFE"))
         XCTAssertEqual(t.count, 1, "no new tile")
-        XCTAssertEqual(t.focusedPanel?.content, PanelContent(kind: .project, project: "PFE"), "in the thread's place")
+        XCTAssertEqual(t.focusedPanel?.content, PanelContent(kind: .project, project: "PFE"), "in the channel's place")
         t.show(board: .project("MB"))
         XCTAssertEqual(t.focusedPanel?.content?.project, "MB", "a project in the focused one takes its place too")
-        t.show(thread: 1)
-        XCTAssertEqual(t.focusedPanel?.content, .thread(1), "and a thread picked next takes it back")
+        t.show(channel: 1)
+        XCTAssertEqual(t.focusedPanel?.content, .channel(1), "and a channel picked next takes it back")
 
         t.split(.h, content: PanelContent(kind: .inbox))
         t.show(board: .project("PFE"))
-        XCTAssertEqual(t.focused, one, "the inbox has the focus: the thread tile takes it")
+        XCTAssertEqual(t.focused, one, "the inbox has the focus: the channel tile takes it")
         XCTAssertEqual(t.tree.shape, "h50(project,inbox)")
-        t.split(.v, content: .thread(2))
+        t.split(.v, content: .channel(2))
         t.show(board: .project("PFE"))
         XCTAssertEqual(t.focused, one, "open already: that tile, no other")
         XCTAssertEqual(t.count, 3)
-        // the Roadmap (2141 [16126]) goes the same way: in the focused thread tile's place, the project's tile beside it
-        guard let two = t.tree.leaves.first(where: { $0.content == .thread(2) })?.id else { return XCTFail("thread 2's tile") }
+        // the Roadmap (2141 [16126]) goes the same way: in the focused channel tile's place, the project's tile beside it
+        guard let two = t.tree.leaves.first(where: { $0.content == .channel(2) })?.id else { return XCTFail("channel 2's tile") }
         t.focus(two)
         t.show(board: .roadmap)
         XCTAssertEqual(t.focused, two)
@@ -254,7 +254,7 @@ final class TouchTilesTests: XCTestCase {
         model.columns = true
         let t = tiles()
         t.connect(model)
-        t.show(thread: 649)
+        t.show(channel: 649)
         model.detailPath = [.profile("scene")]
         model.show(.project("PFE"), replace: true)
         XCTAssertEqual(t.focusedPanel?.content, PanelContent(kind: .project, project: "PFE"))
@@ -286,125 +286,125 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(told, 2, "focus isn't part of core's layout")
     }
 
-    // MARK: side threads inside their thread's tile (James, thread 649 [18017]; MB-592)
+    // MARK: threads inside their channel's tile (James, channel 649 [18017]; MB-592)
 
-    private let side901 = SideRef(thread: 649, root: 901)
+    private let thread901 = ThreadRef(channel: 649, root: 901)
 
-    /// iPad tiles `wide` across, one showing thread 649 with its side thread on 901 open inside it.
+    /// iPad tiles `wide` across, one showing channel 649 with its thread on 901 open inside it.
     private func split(wide: CGFloat = 1100) -> (TouchTiles, UUID) {
         let t = tiles()
         t.room = CGSize(width: wide, height: 800)
-        t.show(thread: 649)
+        t.show(channel: 649)
         let tile = t.focused
-        t.openSide(side901)
+        t.openThread(thread901)
         return (t, tile)
     }
 
-    /// Opening a side thread splits its thread's tile, with no new tile; another takes its place there, and the keys go
+    /// Opening a thread splits its channel's tile, with no new tile; another takes its place there, and the keys go
     /// to it. ⌘W while it has them closes it, not the tile.
-    func testASideThreadOpensInsideItsThreadsTile() {
+    func testAThreadOpensInsideItsChannelsTile() {
         let (t, tile) = split()
         XCTAssertEqual(t.count, 1, "no new tile")
-        XCTAssertEqual(t.sides.side(in: tile), side901)
-        XCTAssertEqual(t.focusedSide, side901, "the side thread has the keys, its reply box ready")
-        XCTAssertEqual(t.sideAxis(tile), .h, "beside the thread in a wide tile")
-        t.openSide(SideRef(thread: 649, root: 905))
+        XCTAssertEqual(t.threads.thread(in: tile), thread901)
+        XCTAssertEqual(t.focusedThread, thread901, "the thread has the keys, its reply box ready")
+        XCTAssertEqual(t.sideAxis(tile), .h, "beside the channel in a wide tile")
+        t.openThread(ThreadRef(channel: 649, root: 905))
         XCTAssertEqual(t.count, 1)
-        XCTAssertEqual(t.sides.side(in: tile), SideRef(thread: 649, root: 905), "another side thread takes its place")
+        XCTAssertEqual(t.threads.thread(in: tile), ThreadRef(channel: 649, root: 905), "another thread takes its place")
         t.close()
-        XCTAssertEqual(t.count, 1, "⌘W with the side thread's keys closes the side thread")
-        XCTAssertNil(t.sides.side(in: tile))
-        XCTAssertEqual(t.focusedPanel?.content, .thread(649), "the thread has its tile again")
-        XCTAssertNil(t.focusedSide)
+        XCTAssertEqual(t.count, 1, "⌘W with the thread's keys closes the thread")
+        XCTAssertNil(t.threads.thread(in: tile))
+        XCTAssertEqual(t.focusedPanel?.content, .channel(649), "the channel has its tile again")
+        XCTAssertNil(t.focusedThread)
     }
 
     /// The panel keys go between the two halves first (left and right side by side, up and down stacked), then on to the
     /// tiles beside; a tile beside takes the keys at its near half.
     func testThePanelKeysGoBetweenTheHalves() {
         let (t, tile) = split()
-        XCTAssertFalse(t.moveFocus(.right), "nothing right of the side thread")
+        XCTAssertFalse(t.moveFocus(.right), "nothing right of the thread")
         XCTAssertTrue(t.moveFocus(.left))
         XCTAssertEqual(t.focused, tile)
-        XCTAssertNil(t.focusedSide, "the thread's half has the keys")
+        XCTAssertNil(t.focusedThread, "the channel's half has the keys")
         XCTAssertTrue(t.moveFocus(.right))
-        XCTAssertEqual(t.focusedSide, side901, "back to the side thread")
-        t.focus(tile, side: false)
+        XCTAssertEqual(t.focusedThread, thread901, "back to the thread")
+        t.focus(tile, thread: false)
         t.split(tile, .h, before: true, content: PanelContent(kind: .inbox))
         let inbox = t.focused
-        t.room = CGSize(width: 2000, height: 800)                 // room for the thread's tile to stay wide
+        t.room = CGSize(width: 2000, height: 800)                 // room for the channel's tile to stay wide
         XCTAssertTrue(t.moveFocus(.right))
         XCTAssertEqual(t.focused, tile)
-        XCTAssertNil(t.focusedSide, "from the left, the thread's half")
+        XCTAssertNil(t.focusedThread, "from the left, the channel's half")
         XCTAssertTrue(t.moveFocus(.right))
-        XCTAssertEqual(t.focusedSide, side901)
+        XCTAssertEqual(t.focusedThread, thread901)
         XCTAssertTrue(t.moveFocus(.left))
         XCTAssertTrue(t.moveFocus(.left))
         XCTAssertEqual(t.focused, inbox)
         XCTAssertTrue(t.moveFocus(.right))
-        XCTAssertNil(t.focusedSide, "into the split tile from the left: its thread")
+        XCTAssertNil(t.focusedThread, "into the split tile from the left: its channel")
     }
 
-    /// A narrow tile has the side thread under its thread (James: "a narrow panel stacks them"): up and down go between.
-    func testANarrowTileStacksTheSideThreadUnderItsThread() {
+    /// A narrow tile has the thread under its channel (James: "a narrow panel stacks them"): up and down go between.
+    func testANarrowTileStacksTheThreadUnderItsChannel() {
         let (t, tile) = split(wide: 500)
         XCTAssertEqual(t.sideAxis(tile), .v)
         XCTAssertFalse(t.moveFocus(.left), "left isn't across a stacked split")
         XCTAssertTrue(t.moveFocus(.up))
-        XCTAssertNil(t.focusedSide)
+        XCTAssertNil(t.focusedThread)
         XCTAssertTrue(t.moveFocus(.down))
-        XCTAssertEqual(t.focusedSide, side901)
-        let halves = SideSplit.halves(CGRect(x: 0, y: 0, width: 500, height: 800), share: 0.45)
+        XCTAssertEqual(t.focusedThread, thread901)
+        let halves = ThreadSplit.halves(CGRect(x: 0, y: 0, width: 500, height: 800), share: 0.45)
         XCTAssertEqual(halves.main, CGRect(x: 0, y: 0, width: 500, height: 360))
-        XCTAssertEqual(halves.side, CGRect(x: 0, y: 361, width: 500, height: 439), "under the thread, past a 1 pt line")
+        XCTAssertEqual(halves.thread, CGRect(x: 0, y: 361, width: 500, height: 439), "under the channel, past a 1 pt line")
     }
 
-    /// The tile switching to another thread closes the side thread in it; one moved to a tile of its own stays, and opening
+    /// The tile switching to another channel closes the thread in it; one moved to a tile of its own stays, and opening
     /// it again goes to that tile.
-    func testASideThreadInsideClosesWhenItsTileMovesOnButOneMovedOutStays() {
+    func testAThreadInsideClosesWhenItsTileMovesOnButOneMovedOutStays() {
         let (t, tile) = split()
-        t.show(thread: 650)
-        XCTAssertEqual(t.focusedPanel?.content, .thread(650))
-        XCTAssertNil(t.sides.side(in: tile), "switching the tile's thread closes the side thread in it")
+        t.show(channel: 650)
+        XCTAssertEqual(t.focusedPanel?.content, .channel(650))
+        XCTAssertNil(t.threads.thread(in: tile), "switching the tile's channel closes the thread in it")
 
-        t.show(thread: 649)
-        t.openSide(side901)
-        XCTAssertTrue(t.moveSideOut())
-        XCTAssertEqual(t.count, 2, "moved out: a tile of its own, as side threads opened before")
-        XCTAssertNil(t.sides.side(in: tile))
-        XCTAssertEqual(t.focusedPanel?.content, .side(649, root: 901), "and it has the focus")
-        XCTAssertFalse(t.moveSideOut(), "nothing left inside to move")
+        t.show(channel: 649)
+        t.openThread(thread901)
+        XCTAssertTrue(t.moveThreadOut())
+        XCTAssertEqual(t.count, 2, "moved out: a tile of its own, as threads opened before")
+        XCTAssertNil(t.threads.thread(in: tile))
+        XCTAssertEqual(t.focusedPanel?.content, .thread(649, root: 901), "and it has the focus")
+        XCTAssertFalse(t.moveThreadOut(), "nothing left inside to move")
         t.focus(tile)
-        t.show(thread: 650)
-        XCTAssertTrue(t.tree.leaves.contains { $0.content == .side(649, root: 901) }, "its own tile stays")
-        t.show(thread: 649)
-        t.openSide(side901)
+        t.show(channel: 650)
+        XCTAssertTrue(t.tree.leaves.contains { $0.content == .thread(649, root: 901) }, "its own tile stays")
+        t.show(channel: 649)
+        t.openThread(thread901)
         XCTAssertEqual(t.count, 2)
-        XCTAssertTrue(t.sides.isEmpty, "opened again: its own tile, not a split")
-        XCTAssertEqual(t.focusedPanel?.content, .side(649, root: 901))
+        XCTAssertTrue(t.threads.isEmpty, "opened again: its own tile, not a split")
+        XCTAssertEqual(t.focusedPanel?.content, .thread(649, root: 901))
     }
 
-    /// A tile's side thread is the app's, not core's layout's: an echo of the layout keeps it, a layout putting another
-    /// thread in its tile closes it; it's kept between launches.
-    func testASideThreadInsideIsKeptButNotInCoresLayout() {
+    /// A tile's thread is the app's, not core's layout's: an echo of the layout keeps it, a layout putting another
+    /// channel in its tile closes it; it's kept between launches.
+    func testAThreadInsideIsKeptButNotInCoresLayout() {
         let (t, tile) = split()
         let node = PanelLayoutBridge.node(t.tree)
-        XCTAssertEqual(node, .pane(.thread("thr_649")), "core's layout has the thread alone")
-        XCTAssertEqual(TouchTiles(defaults: defaults, key: "tiles").sides.side(in: tile), side901, "kept between launches")
+        XCTAssertEqual(node, .pane(.channel("ch_649")), "core's layout has the channel alone")
+        XCTAssertEqual(TouchTiles(defaults: defaults, key: "tiles").threads.thread(in: tile), thread901, "kept between launches")
         adopt(t, node)
-        XCTAssertEqual(t.sides.side(in: tile), side901, "core's echo of it keeps it")
-        adopt(t, .pane(.thread("thr_650")))
-        XCTAssertTrue(t.sides.isEmpty, "core's layout putting another thread there closes it")
+        XCTAssertEqual(t.threads.thread(in: tile), thread901, "core's echo of it keeps it")
+        adopt(t, .pane(.channel("ch_650")))
+        XCTAssertTrue(t.threads.isEmpty, "core's layout putting another channel there closes it")
     }
 
-    /// The iPhone, and an iPad window narrow enough to stack: a side thread opens as a pane of its own, as before.
-    func testAStackStillOpensASideThreadAsItsOwnPane() {
+    /// The iPhone, and an iPad window narrow enough to stack: a thread opens as a pane of its own, as before.
+    func testAStackStillOpensAThreadAsItsOwnPane() {
         let t = tiles()
         t.stacked = true
-        t.show(thread: 649)
-        t.openSide(side901)
+        t.show(channel: 649)
+        t.openThread(thread901)
         XCTAssertEqual(t.count, 2)
-        XCTAssertTrue(t.sides.isEmpty)
-        XCTAssertEqual(t.focusedPanel?.content, .side(649, root: 901))
+        XCTAssertTrue(t.threads.isEmpty)
+        XCTAssertEqual(t.focusedPanel?.content, .thread(649, root: 901))
         XCTAssertTrue(t.stackShown, "the stack comes up on it")
     }
 
@@ -467,9 +467,9 @@ final class TouchTilesTests: XCTestCase {
     /// The ring's kinds: the app's own, then the extensions' panes, at most eight.
     func testTheRingHasTheKindsThenTheExtensionsPanes() {
         let menu = (1...5).map { ExtensionPanes.MenuPane(ext: "ext\($0)", pane: "screen", title: "Screen \($0)") }
-        let items = TileRing.items(kinds: [.thread, .project, .inbox, .terminal, .accounts], menu: menu)
+        let items = TileRing.items(kinds: [.channel, .project, .inbox, .terminal, .accounts], menu: menu)
         XCTAssertEqual(items.count, TileRing.most)
-        XCTAssertEqual(items.map(\.title), ["Thread", "Project", "Inbox", "Terminal", "Rota", "Screen 1", "Screen 2", "Screen 3"])
+        XCTAssertEqual(items.map(\.title), ["Channel", "Project", "Inbox", "Terminal", "Rota", "Screen 1", "Screen 2", "Screen 3"])
         XCTAssertEqual(items[2].content, PanelContent(kind: .inbox))
         XCTAssertEqual(items[5].content.kind, .pane)
         XCTAssertEqual(items[5].content.pane, menu[0].spec)
@@ -480,11 +480,11 @@ final class TouchTilesTests: XCTestCase {
     func testTheRingOpensBesideTheHeldTile() throws {
         let t = tiles()
         t.room = CGSize(width: 1000, height: 700)
-        t.show(thread: 1)
-        t.split(.h, content: .thread(2))
+        t.show(channel: 1)
+        t.split(.h, content: .channel(2))
         let left = try XCTUnwrap(t.order.first?.id), right = t.focused
         t.open(PanelContent(kind: .inbox), beside: left)
-        XCTAssertEqual(t.tree.shape, "h50(v50(thread,inbox),thread)", "a tall tile: below it, not beside the focused one")
+        XCTAssertEqual(t.tree.shape, "h50(v50(channel,inbox),channel)", "a tall tile: below it, not beside the focused one")
         XCTAssertEqual(t.focusedPanel?.content?.kind, .inbox, "the new one takes the focus")
         XCTAssertNotEqual(t.focused, right)
 
@@ -506,8 +506,8 @@ final class TouchTilesTests: XCTestCase {
         let t = tiles()
         t.toggleZoom()
         XCTAssertNil(t.zoomed, "one tile has nothing to fill")
-        t.show(thread: 1)
-        t.split(.h, content: .thread(2))
+        t.show(channel: 1)
+        t.split(.h, content: .channel(2))
         let left = try XCTUnwrap(t.order.first?.id), right = t.focused
         t.toggleZoom(left)
         XCTAssertEqual(t.zoomed, left)
@@ -536,7 +536,7 @@ final class TouchTilesTests: XCTestCase {
 
     func testKeptBetweenLaunches() {
         let t = tiles()
-        t.show(thread: 4815)
+        t.show(channel: 4815)
         t.split(.v, content: PanelContent(kind: .terminal))
         t.setRatio(at: [], 0.7, done: true)
         let again = tiles()
@@ -544,52 +544,52 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(again.focused, t.focused)
     }
 
-    /// Tiles kept with a GitHub panel, the pane that's gone (James, Github thread 8446), load with it a page of
-    /// its link beside the same thread.
+    /// Tiles kept with a GitHub panel, the pane that's gone (James, Github channel 8446), load with it a page of
+    /// its link beside the same channel.
     func testAKeptGitHubPanelComesBackAsItsPage() throws {
         let link = "https://github.com/pointman-ai/pointman/pull/42"
         let t = tiles()
-        t.show(thread: 4815)
-        t.split(.h, content: PanelContent(kind: .page, thread: 4815, url: link))
+        t.show(channel: 4815)
+        t.split(.h, content: PanelContent(kind: .page, channel: 4815, url: link))
         let kept = String(decoding: try XCTUnwrap(defaults.data(forKey: "tiles")), as: UTF8.self)
         XCTAssertTrue(kept.contains(#""kind":"page""#))
         defaults.set(Data(kept.replacingOccurrences(of: #""kind":"page""#, with: #""kind":"github""#).utf8), forKey: "tiles")
         let again = tiles()
         XCTAssertEqual(again.tree, t.tree, "loaded, not fresh tiles")
         XCTAssertEqual(again.focused, t.focused)
-        XCTAssertEqual(again.tree.leaves.last?.content, PanelContent(kind: .page, thread: 4815, url: link))
+        XCTAssertEqual(again.tree.leaves.last?.content, PanelContent(kind: .page, channel: 4815, url: link))
     }
 
     // MARK: core's layout
 
     func testAdoptKeepsMatchedPanelsAndFocus() {
         let t = tiles()
-        t.show(thread: 4159)
-        let thread = t.focused
+        t.show(channel: 4159)
+        let channel = t.focused
         var told = 0
         t.changed = { told += 1 }
         adopt(t, .split(axis: .h, ratio: 0.6, children: [
-            .pane(.thread("thr_4159")),
+            .pane(.channel("ch_4159")),
             .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")]))),
             .pane(PaneLayout.Spec(["kind": .string("inbox")]))]))
         XCTAssertEqual(t.count, 3)
-        XCTAssertEqual(t.order.first?.id, thread, "the open thread kept its panel")
-        XCTAssertEqual(t.focused, thread)
-        XCTAssertEqual(t.order.map { $0.content?.kind }, [.thread, .pane, .inbox])
+        XCTAssertEqual(t.order.first?.id, channel, "the open channel kept its panel")
+        XCTAssertEqual(t.focused, channel)
+        XCTAssertEqual(t.order.map { $0.content?.kind }, [.channel, .pane, .inbox])
         XCTAssertEqual(told, 0, "core's own layout isn't saved back")
         XCTAssertTrue(t.waiting.isEmpty, "the tiles show every pane: nothing waits")
         let pane = t.order[1].id
         adopt(t, .split(axis: .v, ratio: nil, children: [
             .pane(.ext("linear", open: "board", target: .object(["team": .string("ALA")]))),
-            .pane(.thread("thr_4159"))]))
-        XCTAssertEqual(t.order.map(\.id), [pane, thread], "moved, not drawn anew")
+            .pane(.channel("ch_4159"))]))
+        XCTAssertEqual(t.order.map(\.id), [pane, channel], "moved, not drawn anew")
     }
 
-    // MARK: panes leaving the tiles (screenext, thread 11576 [12422]: a screen's video went on under a thread)
+    // MARK: panes leaving the tiles (screenext, channel 11576 [12422]: a screen's video went on under a channel)
 
     static let screen = PaneLayout.Spec.ext("screen", open: "live", target: .object(["display": .string("main")]))
 
-    /// A pane's slot given a thread, another pane or nothing, its tile closed, or core's layout without it: the
+    /// A pane's slot given a channel, another pane or nothing, its tile closed, or core's layout without it: the
     /// slot is told once, whatever changed the tree. One still in the tiles is never told, out of sight or moved.
     func testAPaneThatLeavesTheTilesIsToldAndOneStillThereIsnt() {
         let t = tiles()
@@ -597,16 +597,16 @@ final class TouchTilesTests: XCTestCase {
         t.panesLeft = { left += $0 }
         t.set(t.focused, content: PanelContent(kind: .pane, pane: Self.screen))
         let pane = t.focused
-        t.split(.h, content: .thread(1))
+        t.split(.h, content: .channel(1))
         t.setRatio(at: [], 0.3)
         t.swap(.left)
         t.even()
         t.stacked = true
-        t.focus(t.order.first { $0.id != pane }!.id)                     // the stack shows the thread: the pane's out of sight
+        t.focus(t.order.first { $0.id != pane }!.id)                     // the stack shows the channel: the pane's out of sight
         XCTAssertEqual(left, [], "still in the tiles, seen or not")
 
-        t.set(pane, content: .thread(10399))
-        XCTAssertEqual(left, [pane], "a thread in its slot")
+        t.set(pane, content: .channel(10399))
+        XCTAssertEqual(left, [pane], "a channel in its slot")
 
         left = []
         t.set(pane, content: PanelContent(kind: .pane, pane: Self.screen))
@@ -634,8 +634,8 @@ final class TouchTilesTests: XCTestCase {
         t.panesLeft = { left += $0 }
         t.set(t.focused, content: PanelContent(kind: .pane, pane: Self.screen))
         let pane = t.focused
-        t.split(.h, content: .thread(1))
-        let thread = t.focused
+        t.split(.h, content: .channel(1))
+        let channel = t.focused
         let hands = TileHands()
         let items = TileRing.items(kinds: [.inbox, .project], menu: [])
         func step(_ g: TileGesture, _ state: UIGestureRecognizer.State, scale: CGFloat = 1,
@@ -643,7 +643,7 @@ final class TouchTilesTests: XCTestCase {
             hands.handle(TileTouches.Event(state: state, gesture: g, at: at, moved: moved, scale: scale), panel: pane,
                          frame: CGRect(x: 0, y: 0, width: 400, height: 600), items: { items },
                          close: { t.close(pane) }, open: { t.open($0, beside: pane) },
-                         drop: { _ in t.move(pane, onto: thread, .edge(.right)) })
+                         drop: { _ in t.move(pane, onto: channel, .edge(.right)) })
         }
 
         step(.move, .began, moved: CGSize(width: 20, height: 0))
@@ -652,7 +652,7 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(hands.offset(pane), CGSize(width: 500, height: 0), "it follows the fingers")
         step(.move, .ended)
         XCTAssertNil(hands.lift)
-        XCTAssertEqual(t.order.last?.id, pane, "dropped on the thread's right")
+        XCTAssertEqual(t.order.last?.id, pane, "dropped on the channel's right")
         XCTAssertEqual(left, [], "moved: its stream goes on")
 
         step(.pinch, .began, scale: 0.92, at: CGPoint(x: 100, y: 450))
@@ -689,14 +689,14 @@ final class TouchTilesTests: XCTestCase {
     /// Core's layout followed: a pane it keeps (matched, or moved) stays; one it hasn't goes.
     func testCoresLayoutWithoutAPaneTellsItsSlot() {
         let t = tiles()
-        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.thread("thr_1")), .pane(Self.screen)]))
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("ch_1")), .pane(Self.screen)]))
         let pane = t.order[1].id
         var left: [UUID] = []
         t.panesLeft = { left += $0 }
-        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(Self.screen), .pane(.thread("thr_1"))]))
+        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(Self.screen), .pane(.channel("ch_1"))]))
         XCTAssertEqual(t.order.first?.id, pane)
         XCTAssertEqual(left, [], "moved, not gone")
-        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(.thread("thr_10399")), .pane(.thread("thr_1"))]))
+        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(.channel("ch_10399")), .pane(.channel("ch_1"))]))
         XCTAssertEqual(left, [pane])
     }
 
@@ -711,17 +711,17 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(old.panesLeft(for: .split(axis: .v, ratio: 0.2, first: .leaf(b), second: .leaf(Panel(id: a.id, content:
             PanelContent(kind: .pane, pane: moved))))), [])
         XCTAssertEqual(old.panesLeft(for: .leaf(b)), [a.id])
-        XCTAssertEqual(Set(old.panesLeft(for: .leaf(Panel(id: b.id, content: .thread(1))))), [a.id, b.id])
-        XCTAssertEqual(PanelNode.leaf(Panel(content: .thread(1))).panesLeft(for: old), [], "a pane coming in isn't one leaving")
+        XCTAssertEqual(Set(old.panesLeft(for: .leaf(Panel(id: b.id, content: .channel(1))))), [a.id, b.id])
+        XCTAssertEqual(PanelNode.leaf(Panel(content: .channel(1))).panesLeft(for: old), [], "a pane coming in isn't one leaving")
     }
 
-    func testFocusLeavesAClosedPanelForAThread() {
+    func testFocusLeavesAClosedPanelForAChannel() {
         let t = tiles()
         t.adopt(PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
-            .pane(.thread("thr_1")), .pane(PaneLayout.Spec(["kind": .string("inbox")]))])))
+            .pane(.channel("ch_1")), .pane(PaneLayout.Spec(["kind": .string("inbox")]))])))
         t.focus(t.order[1].id)
-        adopt(t, .pane(.thread("thr_1")))
-        XCTAssertEqual(t.focusedPanel?.content, .thread(1))
+        adopt(t, .pane(.channel("ch_1")))
+        XCTAssertEqual(t.focusedPanel?.content, .channel(1))
     }
 
     // MARK: the iPhone's stack
@@ -730,14 +730,14 @@ final class TouchTilesTests: XCTestCase {
         let t = tiles()
         t.stacked = true
         adopt(t, .split(axis: .h, ratio: 0.5, children: [
-            .pane(.thread("thr_1")),
+            .pane(.channel("ch_1")),
             .split(axis: .v, ratio: nil, children: [
                 .pane(PaneLayout.Spec(["kind": .string("inbox")])),
                 .pane(PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])),
             ]),
-            .pane(.thread("thr_2"))]))
-        XCTAssertEqual(t.order.map { $0.content?.kind }, [.thread, .inbox, .terminal, .thread])
-        XCTAssertEqual(t.order.last?.content?.thread, 2)
+            .pane(.channel("ch_2"))]))
+        XCTAssertEqual(t.order.map { $0.content?.kind }, [.channel, .inbox, .terminal, .channel])
+        XCTAssertEqual(t.order.last?.content?.channel, 2)
         t.focus(t.order[0].id)
         t.step(1)
         XCTAssertEqual(t.focusedIndex, 1)
@@ -754,27 +754,27 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.focusedIndex, t.order.count - 1, "the last closed: the one before it")
     }
 
-    func testAnAgentsPaneWaitsBehindABadgeUnlessYoureInItsThread() {
+    func testAnAgentsPaneWaitsBehindABadgeUnlessYoureInItsChannel() {
         let t = tiles()
         t.stacked = true
         t.me = { "james" }
         var viewing: Int? = 99
-        t.inThread = { agent, beside in TouchTiles.inAgentsThread(agent, beside: beside, viewing: viewing, present: []) }
-        adopt(t, .pane(.thread("thr_4815")))
-        let thread = t.focused
+        t.inChannel = { agent, beside in TouchTiles.inAgentsChannel(agent, beside: beside, viewing: viewing, present: []) }
+        adopt(t, .pane(.channel("ch_4815")))
+        let channel = t.focused
         // cairn opens a board beside 4815 while you're elsewhere: it waits
-        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.thread("thr_4815")), .pane(agentPane("linear", by: "cairn"))]))
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("ch_4815")), .pane(agentPane("linear", by: "cairn"))]))
         let board = t.order[1].id
         XCTAssertEqual(t.waiting, [board: "cairn"])
-        XCTAssertEqual(t.focused, thread, "it didn't jump in front")
+        XCTAssertEqual(t.focused, channel, "it didn't jump in front")
         XCTAssertNil(t.surfaced)
         // looking at it clears the badge
         t.focus(board)
         XCTAssertTrue(t.waiting.isEmpty)
-        // in the agent's thread: its next pane comes up at once
-        t.focus(thread)
+        // in the agent's channel: its next pane comes up at once
+        t.focus(channel)
         viewing = 4815
-        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.thread("thr_4815")), .pane(agentPane("linear", by: "cairn")),
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.channel("ch_4815")), .pane(agentPane("linear", by: "cairn")),
                                                        .pane(agentPane("github", by: "cairn"))]))
         let github = t.order[2].id
         XCTAssertEqual(t.focused, github)
@@ -785,7 +785,7 @@ final class TouchTilesTests: XCTestCase {
     func testYourOwnPanesAndTheTilesNeverWait() {
         let t = tiles()
         t.me = { "james" }
-        t.inThread = { _, _ in false }
+        t.inChannel = { _, _ in false }
         adopt(t, .pane(agentPane("linear", by: "cairn")))
         XCTAssertTrue(t.waiting.isEmpty, "tiles show it at once")
         t.stacked = true
@@ -798,26 +798,26 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertTrue(t.waiting.isEmpty, "a pane taken away takes its badge")
     }
 
-    func testArrivalsKnowTheThreadTheyWentBeside() {
-        let old = PanelLayoutBridge.tree(.pane(.thread("thr_1")))
+    func testArrivalsKnowTheChannelTheyWentBeside() {
+        let old = PanelLayoutBridge.tree(.pane(.channel("ch_1")))
         let new = PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
-            .pane(.thread("thr_1")), .pane(.thread("thr_2")), .pane(agentPane("linear", by: "cairn"))]), reusing: old)
+            .pane(.channel("ch_1")), .pane(.channel("ch_2")), .pane(agentPane("linear", by: "cairn"))]), reusing: old)
         let had = Set(old.leaves.map(\.id))
         let got = TouchTiles.arrivals(in: new, since: had, me: "james")
         XCTAssertEqual(got.count, 1)
         XCTAssertEqual(got.first?.1, "cairn")
-        XCTAssertEqual(got.first?.2, 2, "beside the thread before it")
+        XCTAssertEqual(got.first?.2, 2, "beside the channel before it")
     }
 
-    func testInAgentsThread() throws {
+    func testInAgentsChannel() throws {
         let now = 1_000.0
         let here = try JSONDecoder().decode(Presence.self, from: Data(#"""
             {"handle": "cairn", "name": "Cairn", "doing": null, "working": true, "seenAt": 990, "until": 1030}
             """#.utf8))
-        XCTAssertFalse(TouchTiles.inAgentsThread("cairn", beside: 5, viewing: nil, present: [here], now: now), "not in a thread")
-        XCTAssertTrue(TouchTiles.inAgentsThread("cairn", beside: 5, viewing: 5, present: [], now: now), "its pane went beside this one")
-        XCTAssertTrue(TouchTiles.inAgentsThread("cairn", beside: nil, viewing: 7, present: [here], now: now), "it's here now")
-        XCTAssertFalse(TouchTiles.inAgentsThread("cairn", beside: nil, viewing: 7, present: [here], now: 2_000), "it left")
-        XCTAssertFalse(TouchTiles.inAgentsThread("shipwright", beside: 5, viewing: 7, present: [here], now: now))
+        XCTAssertFalse(TouchTiles.inAgentsChannel("cairn", beside: 5, viewing: nil, present: [here], now: now), "not in a channel")
+        XCTAssertTrue(TouchTiles.inAgentsChannel("cairn", beside: 5, viewing: 5, present: [], now: now), "its pane went beside this one")
+        XCTAssertTrue(TouchTiles.inAgentsChannel("cairn", beside: nil, viewing: 7, present: [here], now: now), "it's here now")
+        XCTAssertFalse(TouchTiles.inAgentsChannel("cairn", beside: nil, viewing: 7, present: [here], now: 2_000), "it left")
+        XCTAssertFalse(TouchTiles.inAgentsChannel("shipwright", beside: 5, viewing: 7, present: [here], now: now))
     }
 }

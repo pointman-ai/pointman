@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-// Ghostty draws the apps' terminals (thread 4841 [6993]; ghostty's spike [6957]): libghostty-spm's surface and
+// Ghostty draws the apps' terminals (channel 4841 [6993]; ghostty's spike [6957]): libghostty-spm's surface and
 // views, with Ghostty's renderer, its fonts (JetBrains Mono, the Nerd symbols built in), selection, scrollback
 // and keys. No process runs here: the node's bytes go in through an InMemoryTerminalSession, and what the
 // terminal writes back (keys, pastes, its answers to the program's queries) goes to the session to seal and
@@ -107,7 +107,7 @@ extension ThemeColor {
 }
 
 /// One terminal's bytes through Ghostty: the node's in (the session's `output`), and what the terminal
-/// writes out, and its size, to the session, in order, on the main actor (Ghostty calls on its IO thread).
+/// writes out, and its size, to the session, in order, on the main actor (Ghostty calls on its IO channel).
 /// The size comes from there, once Ghostty has reflowed to it: told it sooner, a full-screen program
 /// repaints for a grid that isn't there yet (libghostty-spm, TerminalSurfaceCoordinator).
 @MainActor @Observable
@@ -117,7 +117,7 @@ final class TerminalBytes {
     private(set) var cellFont: Float = TerminalEngine.fontSize
     /// one cell at the terminal's own font (TerminalEngine.fontSize), as measured there: what a session's pane fits its
     /// font by (`fitCell`). Scaled from the cell at another font, the fit moved with the font it had picked, and two
-    /// sizes took turns for ever with the main thread busy (termfix, thread 1018 [10195])
+    /// sizes took turns for ever with the main thread busy (termfix, channel 1018 [10195])
     private(set) var ownCell: CGSize?
 
     @ObservationIgnored let memory: InMemoryTerminalSession
@@ -165,7 +165,7 @@ final class TerminalBytes {
         return CGSize(width: 0.6 * em, height: 1.32 * em)
     }
 
-    /// the session, for Ghostty's writing thread to reach on the main actor
+    /// the session, for Ghostty's writing channel to reach on the main actor
     private final class SessionRef: @unchecked Sendable {
         weak var session: TerminalSession?
         init(_ session: TerminalSession) { self.session = session }

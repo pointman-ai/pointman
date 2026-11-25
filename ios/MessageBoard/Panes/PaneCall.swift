@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import os
 
-// Call panes (docs/dev/call.md; VOICE-10; James, thread 17032 [17048]): sound both ways between this app and the
+// Call panes (docs/dev/call.md; VOICE-10; James, channel 17032 [17048]): sound both ways between this app and the
 // node that runs the call, on a direct path only, as a video pane's frames go. Core opens the pane as a video one,
 // with a fresh key sealed to the machine with kind `call` and the open signed by this device (Panes/PaneVideo.swift);
 // it never hears either way. After `call_attached` every message is a sealed frame, both ways: a binary WebSocket
@@ -1023,7 +1023,7 @@ final class CallFeed {
     }
 }
 
-/// The voices' jitter buffer behind a lock: the reader puts packets in from its thread, the sound card pulls from its
+/// The voices' jitter buffer behind a lock: the reader puts packets in from its channel, the sound card pulls from its
 /// own, and a flush comes from the reader too.
 final class CallJitterBox: Sendable {
     private let state: OSAllocatedUnfairLock<CallJitter>
@@ -1040,7 +1040,7 @@ final class CallJitterBox: Sendable {
 
     func flush(through: UInt64?) { state.withLock { $0.flush(through: through) } }
 
-    /// on the sound card's thread: no allocation, one short lock
+    /// on the sound card's channel: no allocation, one short lock
     func pull(into out: UnsafeMutablePointer<Float>, frames: Int) {
         state.withLockUnchecked { $0.pull(into: out, frames: frames) }
     }
@@ -1048,7 +1048,7 @@ final class CallJitterBox: Sendable {
     var snapshot: CallJitter { state.withLock { $0 } }
 }
 
-/// Where the reader hands the voices: decoded off the reader's thread, then into the jitter buffer by seq.
+/// Where the reader hands the voices: decoded off the reader's channel, then into the jitter buffer by seq.
 final class CallPlayerSink: @unchecked Sendable {
     private let lock = NSLock()
     private var box: CallJitterBox?
@@ -1186,5 +1186,5 @@ extension AppModel {
     }
 
     /// what an extension's call pane gets (the voice extension's, before VOICE-16): calls are the apps' own now
-    static let callsBuiltIn = "Calls are built into Pointman now: start one with the thread's Call button."
+    static let callsBuiltIn = "Calls are built into Pointman now: start one with the channel's Call button."
 }

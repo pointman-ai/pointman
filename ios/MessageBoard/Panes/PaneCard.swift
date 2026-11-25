@@ -336,7 +336,7 @@ struct PaneCardView: View {
 /// estimate or sprint. Return picks, Esc goes back to the card.
 extension PaneCardView {
     /// An item's estimate as its card shows it: a whole number without its ".0", else as it is (Int() of an
-    /// estimate of 1e19 an extension sent trapped; iobugs, thread 7376).
+    /// estimate of 1e19 an extension sent trapped; iobugs, channel 7376).
     static func estimate(_ e: Double) -> String { Int(exactly: e).map(String.init) ?? String(e) }
 }
 

@@ -355,7 +355,7 @@ private extension PaneBlock {
 }
 
 /// Tiles of one width in rows: as many to a row as fit at `narrowest` or wider, each stretched to fill it, and the rest
-/// on the rows under (three stats across a phone's post, two and one on a narrower one; James, thread 649 [16405]).
+/// on the rows under (three stats across a phone's post, two and one on a narrower one; James, channel 649 [16405]).
 struct EvenRows: Layout {
     let narrowest: CGFloat
     let spacing: CGFloat

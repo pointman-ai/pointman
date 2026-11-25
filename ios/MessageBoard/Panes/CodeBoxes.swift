@@ -118,7 +118,7 @@ enum UnifiedDiff {
 
     /// How many lines a diff draws, to fold a long one until it's asked for.
     static let long = 300
-    /// In a post, which a thread scrolls past, a file over this many lines starts folded to its header, as GitHub's
+    /// In a post, which a channel scrolls past, a file over this many lines starts folded to its header, as GitHub's
     /// review pages fold one (MB-685; James, 649 [23985]).
     static let longInPost = 20
 

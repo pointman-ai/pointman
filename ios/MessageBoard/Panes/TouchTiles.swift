@@ -6,7 +6,7 @@ import Observation
 // (Views/Tiles/TilesView.swift); the iPhone, and an iPad window too narrow for tiles, draws it as a
 // stack, one pane at a time in reading order, the focused one in front (Views/Tiles/PaneStackView.swift).
 // A pane an agent opens shows at once in the tiles; in a stack it waits behind a badge unless you're in
-// that agent's thread (docs/dev/panes.md, "Agents drive panes"). Plain values and rules, so the tests
+// that agent's channel (docs/dev/panes.md, "Agents drive panes"). Plain values and rules, so the tests
 // run it on its own (TouchTilesTests).
 
 @MainActor
@@ -16,17 +16,17 @@ final class TouchTiles: TileTree {
         didSet {
             let left = oldValue.panesLeft(for: tree)
             if !left.isEmpty { panesLeft?(left) }
-            sides.keep(in: tree)                  // a tile on another thread closes the side thread in it
+            threads.keep(in: tree)                  // a tile on another channel closes the thread in it
         }
     }
     private(set) var focused: UUID
-    /// side threads open inside their thread's tile, and which half has the keys (James, thread 649 [18017]); never on
-    /// the iPhone, whose side threads are pushed in
-    private(set) var sides = InPanelSides()
+    /// threads open inside their channel's tile, and which half has the keys (James, channel 649 [18017]); never on
+    /// the iPhone, whose threads are pushed in
+    private(set) var threads = InPanelThreads()
     private(set) var closed: [ClosedPanel] = []
     /// panes an agent opened that you haven't looked at yet (the stack's badge), with who opened each
     private(set) var waiting: [UUID: String] = [:]
-    /// an agent's pane to bring up now: you were in its thread when it opened (the stack shows it)
+    /// an agent's pane to bring up now: you were in its channel when it opened (the stack shows it)
     var surfaced: UUID?
     /// the stack is up (the iPhone): over the tabs, the focused pane in front
     var stackShown = false
@@ -38,7 +38,7 @@ final class TouchTiles: TileTree {
 
     /// told after each change made here, so the layout in core follows (LayoutSync)
     @ObservationIgnored var changed: (() -> Void)?
-    /// the slots whose pane a change took out (a tile closed, a thread put in its place, core's layout), so the
+    /// the slots whose pane a change took out (a tile closed, a channel put in its place, core's layout), so the
     /// pane closes (LayoutSync)
     @ObservationIgnored var panesLeft: (([UUID]) -> Void)?
     /// shown one at a time (the iPhone, a narrow iPad window), not as tiles
@@ -47,17 +47,18 @@ final class TouchTiles: TileTree {
     @ObservationIgnored var room: CGSize = .zero
     /// between two tiles
     static let gap: CGFloat = 8
-    /// who's signed in, and whether you're in this agent's thread now (`beside`: the thread its pane
+    /// who's signed in, and whether you're in this agent's channel now (`beside`: the channel its pane
     /// went next to, which core picks as the one the agent works in)
     @ObservationIgnored var me: () -> String? = { nil }
-    @ObservationIgnored var inThread: (_ agent: String, _ beside: Int?) -> Bool = { _, _ in false }
+    @ObservationIgnored var inChannel: (_ agent: String, _ beside: Int?) -> Bool = { _, _ in false }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let key: String
     @ObservationIgnored private var kept: LayoutSync?
 
-    /// The tests run inside the app, with its settings: they keep their panels under a key of their own
-    static let key = NSClassFromString("XCTestCase") == nil ? "panels.touch.v1" : "panels.touch.tests"
+    /// v2: its panels name channels (v1's, an app from before the flatter board's, stays as it was). The tests run inside the
+    /// app, with its settings: they keep their panels under a key of their own
+    static let key = NSClassFromString("XCTestCase") == nil ? "panels.touch.v2" : "panels.touch.tests"
 
     init(defaults: UserDefaults = .standard, key: String = TouchTiles.key) {
         self.defaults = defaults
@@ -66,8 +67,8 @@ final class TouchTiles: TileTree {
            saved.tree.panel(saved.focused) != nil {
             tree = saved.tree
             focused = saved.focused
-            sides = saved.sides ?? InPanelSides()
-            sides.keep(in: tree)
+            threads = saved.threads ?? InPanelThreads()
+            threads.keep(in: tree)
         } else {
             let first = Panel(content: nil)
             tree = .leaf(first)
@@ -86,22 +87,22 @@ final class TouchTiles: TileTree {
     var count: Int { tree.count }
     var isSingle: Bool { tree.count == 1 }
     var focusedPanel: Panel? { tree.panel(focused) }
-    /// The side thread with the keys: the focused tile's, a side thread's own or the side half of a thread's.
-    var focusedSide: SideRef? {
-        if let c = focusedPanel?.content, let thread = c.thread, let root = c.root { return SideRef(thread: thread, root: root) }
-        return sides.onSide(focused) ? sides.side(in: focused) : nil
+    /// The thread with the keys: the focused tile's, a thread's own or the side half of a channel's.
+    var focusedThread: ThreadRef? {
+        if let c = focusedPanel?.content, let channel = c.channel, let root = c.root { return ThreadRef(channel: channel, root: root) }
+        return threads.onThread(focused) ? threads.thread(in: focused) : nil
     }
     /// the panels in reading order: the stack's order
     var order: [Panel] { tree.leaves }
     var focusedIndex: Int { order.firstIndex { $0.id == focused } ?? 0 }
 
-    // MARK: focus and threads
+    // MARK: focus and channels
 
-    /// A tile focused by a touch in one half of a split one: the keys to its side thread (`side`) or its thread.
-    func focus(_ id: UUID, side: Bool) {
+    /// A tile focused by a touch in one half of a split one: the keys to its thread (`side`) or its channel.
+    func focus(_ id: UUID, thread: Bool) {
         guard tree.panel(id) != nil else { return }
-        if sides.side(in: id) != nil, sides.onSide(id) != side {
-            sides.setKeys(id, side: side)
+        if threads.thread(in: id) != nil, threads.onThread(id) != thread {
+            threads.setKeys(id, thread: thread)
             persist(quietly: true)
         }
         focus(id)
@@ -127,43 +128,43 @@ final class TouchTiles: TileTree {
         focus(o[i].id)
     }
 
-    /// A thread picked in a list, a link or a notification: where it's open already, that panel; else
-    /// the focused panel if it holds a thread (or nothing yet), else the first thread panel, else the
+    /// A channel picked in a list, a link or a notification: where it's open already, that panel; else
+    /// the focused panel if it holds a channel (or nothing yet), else the first channel panel, else the
     /// focused one.
-    /// A jump's thread (PostJump; James, thread 649 [14218]): as `show(thread:)`, every time, the same jump again too
-    /// (its tile may have closed since); from its own side thread's tile (its root's line, a link to a post in the
-    /// thread) the thread's tile, or a new one beside.
+    /// A jump's channel (PostJump; James, channel 649 [14218]): as `show(channel:)`, every time, the same jump again too
+    /// (its tile may have closed since); from its own thread's tile (its root's line, a link to a post in the
+    /// channel) the channel's tile, or a new one beside.
     func show(jump: PostJump) {
-        if let inPanel = focusedSide, focusedPanel?.content?.isThread(jump.thread) == true, jump.root != inPanel.root {
-            focus(focused, side: false)            // from the side half of its thread's tile: the thread's half
+        if let inPanel = focusedThread, focusedPanel?.content?.isChannel(jump.channel) == true, jump.root != inPanel.root {
+            focus(focused, thread: false)            // from the side half of its channel's tile: the channel's half
             return
         }
-        if let side = focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
-            if let main = tree.leaves.first(where: { $0.content?.isThread(jump.thread) == true }) { focus(main.id) }
-            else { open(.thread(jump.thread), from: focused) }
+        if let thread = focusedPanel?.content, thread.root != nil, thread.channel == jump.channel, jump.root != thread.root {
+            if let main = tree.leaves.first(where: { $0.content?.isChannel(jump.channel) == true }) { focus(main.id) }
+            else { open(.channel(jump.channel), from: focused) }
             return
         }
-        show(thread: jump.thread)
+        show(channel: jump.channel)
     }
 
-    func show(thread id: Int) {
-        if focusedPanel?.content?.root != nil, focusedPanel?.content?.thread == id { return }   // its side thread's tile
-        if let there = tree.leaves.first(where: { $0.content?.isThread(id) == true }) {
+    func show(channel id: Int) {
+        if focusedPanel?.content?.root != nil, focusedPanel?.content?.channel == id { return }   // its thread's tile
+        if let there = tree.leaves.first(where: { $0.content?.isChannel(id) == true }) {
             focus(there.id)
             return
         }
         let content = focusedPanel?.content
         let target = content == nil || content?.isMainThread == true ? focused
             : tree.leaves.first { $0.content?.isMainThread == true }?.id ?? focused
-        tree.set(target, content: .thread(id))
+        tree.set(target, content: .channel(id))
         paths[target] = nil
         if target != focused { take(target) }
         persist()
     }
 
-    /// A project's board or the Roadmap, picked in the iPad's Projects (James, thread 2141 [15646], [16126]), as a thread
-    /// picked in a list goes: the tile showing it, else in the focused tile while it holds a thread, a project or nothing
-    /// yet, else in the first thread tile, else the focused one.
+    /// A project's board or the Roadmap, picked in the iPad's Projects (James, channel 2141 [15646], [16126]), as a channel
+    /// picked in a list goes: the tile showing it, else in the focused tile while it holds a channel, a project or nothing
+    /// yet, else in the first channel tile, else the focused one.
     func show(board content: PanelContent) {
         if let there = tree.leaves.first(where: { $0.content == content }) {
             focus(there.id)
@@ -187,7 +188,7 @@ final class TouchTiles: TileTree {
         return true
     }
 
-    /// A terminal opened outside the tiles (a machine's row, an agent's session from its thread, a question's card),
+    /// A terminal opened outside the tiles (a machine's row, an agent's session from its channel, a question's card),
     /// placed as the Mac's panels place one (James, 5179 [10123]): an empty terminal tile takes it, else a new tile
     /// where there's room (PanelPlacement); it takes the focus. The tile holding it already is focused.
     func placeTerminal(_ session: String, target: TerminalTarget) {
@@ -201,27 +202,27 @@ final class TouchTiles: TileTree {
         open(PanelContent(kind: .terminal, session: session, pane: PanelLayoutBridge.terminalSpec(target)))
     }
 
-    /// A new pane from the "+" menu (James, thread 7235 [7239]): in the focused pane while it's empty, else
+    /// A new pane from the "+" menu (James, channel 7235 [7239]): in the focused pane while it's empty, else
     /// by it where there's room, and in front (on the iPhone the stack comes up on it).
     func newPane(_ content: PanelContent) {
         if focusedPanel?.content == nil { set(focused, content: content) } else { open(content) }
         if stacked { stackShown = true }
     }
 
-    /// A post's side thread (docs/dev/replies.md), beside its thread inside the thread's own tile, which splits, as on the
-    /// Mac (James, thread 649 [18017]): in place of the side thread there, with the keys. One moved to a tile of its own
-    /// stays there, focused; with no tile on the thread, a tile of its own. In a stack (the iPhone, a narrow window) a
+    /// A post's thread (docs/dev/replies.md), beside its channel inside the channel's own tile, which splits, as on the
+    /// Mac (James, channel 649 [18017]): in place of the thread there, with the keys. One moved to a tile of its own
+    /// stays there, focused; with no tile on the channel, a tile of its own. In a stack (the iPhone, a narrow window) a
     /// pane of its own as before, the stack up on it.
-    func openSide(_ ref: SideRef) {
-        let content = PanelContent.side(ref.thread, root: ref.root)
-        let main = focusedPanel?.content?.isThread(ref.thread) == true ? focusedPanel : tree.leaves.first { $0.content?.isThread(ref.thread) == true }
+    func openThread(_ ref: ThreadRef) {
+        let content = PanelContent.thread(ref.channel, root: ref.root)
+        let main = focusedPanel?.content?.isChannel(ref.channel) == true ? focusedPanel : tree.leaves.first { $0.content?.isChannel(ref.channel) == true }
         if stacked {
             openPanel(ref)
             stackShown = true
         } else if let there = tree.leaves.first(where: { $0.content == content }) {
             focus(there.id)
         } else if let main {
-            sides.show(ref, in: main.id)
+            threads.show(ref, in: main.id)
             if zoomed != nil { zoomed = main.id }
             take(main.id)
             persist()
@@ -230,41 +231,41 @@ final class TouchTiles: TileTree {
         }
     }
 
-    /// The focused tile's side thread (`panels.side_out`, its header's button) to a tile of its own, as side threads
-    /// opened before (James, thread 649 [18017]): it stays open when its thread's tile moves on. False with none.
-    @discardableResult func moveSideOut(_ id: UUID? = nil) -> Bool {
+    /// The focused tile's thread (`panels.side_out`, its header's button) to a tile of its own, as threads
+    /// opened before (James, channel 649 [18017]): it stays open when its channel's tile moves on. False with none.
+    @discardableResult func moveThreadOut(_ id: UUID? = nil) -> Bool {
         let id = id ?? focused
-        guard let ref = sides.side(in: id) else { return false }
-        sides.close(id)
+        guard let ref = threads.thread(in: id) else { return false }
+        threads.close(id)
         openPanel(ref, from: id)
         return true
     }
 
-    /// The side thread inside a tile closed (its ✕, ⌘W while it has the keys): the thread has the tile again.
-    @discardableResult func closeSide(_ id: UUID? = nil) -> Bool {
-        guard sides.close(id ?? focused) else { return false }
+    /// The thread inside a tile closed (its ✕, ⌘W while it has the keys): the channel has the tile again.
+    @discardableResult func closeThread(_ id: UUID? = nil) -> Bool {
+        guard threads.close(id ?? focused) else { return false }
         persist()
         return true
     }
 
-    /// A side thread in a tile of its own: the side tile its thread has open already (on this root now), else a new tile
-    /// by the thread (`from`) where there's room. It takes the focus.
-    private func openPanel(_ ref: SideRef, from id: UUID? = nil) {
-        let content = PanelContent.side(ref.thread, root: ref.root)
-        if let there = tree.leaves.first(where: { $0.content?.root != nil && $0.content?.thread == ref.thread }) {
+    /// A thread in a tile of its own: the side tile its channel has open already (on this root now), else a new tile
+    /// by the channel (`from`) where there's room. It takes the focus.
+    private func openPanel(_ ref: ThreadRef, from id: UUID? = nil) {
+        let content = PanelContent.thread(ref.channel, root: ref.root)
+        if let there = tree.leaves.first(where: { $0.content?.root != nil && $0.content?.channel == ref.channel }) {
             if there.content != content { set(there.id, content: content) }
             focus(there.id)
         } else {
-            open(content, from: id ?? tree.leaves.first { $0.content?.isThread(ref.thread) == true }?.id)
+            open(content, from: id ?? tree.leaves.first { $0.content?.isChannel(ref.channel) == true }?.id)
         }
     }
 
-    /// A web page from a link (James, thread 5404 [7152]), as on the Mac: in the page tile the focused thread
+    /// A web page from a link (James, channel 5404 [7152]), as on the Mac: in the page tile the focused channel
     /// opened before, else in a new one by it where there's room, which takes the focus.
     func openPage(_ url: URL) {
-        let thread = focusedPanel?.content?.thread
-        let content = PanelContent(kind: .page, thread: thread, url: url.absoluteString)
-        if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
+        let channel = focusedPanel?.content?.channel
+        let content = PanelContent(kind: .page, channel: channel, url: url.absoluteString)
+        if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.channel == channel }) {
             set(there.id, content: content)
             focus(there.id)
             return
@@ -272,7 +273,7 @@ final class TouchTiles: TileTree {
         open(content)
     }
 
-    /// The extensions manager (James, thread 9921 [12540]) on `listing`'s page (`publisher/id`: a
+    /// The extensions manager (James, channel 9921 [12540]) on `listing`'s page (`publisher/id`: a
     /// pointman://extensions link), else Browse: the Extensions tile there is takes it, else a new one, in front (on
     /// the iPhone the stack comes up on it).
     func openExtensions(_ listing: String?) {
@@ -286,7 +287,7 @@ final class TouchTiles: TileTree {
         if stacked { stackShown = true }
     }
 
-    /// Inbox, Needs you, Machines or Telemetry (James, thread 5179 [12954]): the Inbox tile showing it, brought forward,
+    /// Inbox, Needs you, Machines or Telemetry (James, channel 5179 [12954]): the Inbox tile showing it, brought forward,
     /// else a new one where there's room, in front (on the iPhone the stack comes up on it).
     func openList(_ list: PanelList) {
         if let there = tree.leaves.first(where: { $0.content?.shownList == list }) {
@@ -297,7 +298,7 @@ final class TouchTiles: TileTree {
         if stacked { stackShown = true }
     }
 
-    /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page tile showing that link
+    /// A sign-in's page, once its value is stored (James, Rota channel 8028): each page tile showing that link
     /// closes.
     func closePages(showing link: String) {
         for leaf in tree.leaves where leaf.content?.kind == .page && leaf.content?.url == link { close(leaf.id) }
@@ -308,13 +309,13 @@ final class TouchTiles: TileTree {
         persist()
     }
 
-    /// This device's call (VOICE-16): the tile showing it takes the focus, else a new one beside its thread's tile, or
+    /// This device's call (VOICE-16): the tile showing it takes the focus, else a new one beside its channel's tile, or
     /// where there's room; on the iPhone the stack comes up on it, full screen.
     func openCall(_ call: CallState) {
         if let there = tree.leaves.first(where: { $0.content?.pane?.raw["call"]?.string == call.id }) {
             focus(there.id)
         } else {
-            open(PanelContent(kind: .pane, pane: .call(call)), from: tree.leaves.first { $0.content?.isThread(call.thread) == true }?.id)
+            open(PanelContent(kind: .pane, pane: .call(call)), from: tree.leaves.first { $0.content?.isChannel(call.channel) == true }?.id)
         }
         if stacked { stackShown = true }
     }
@@ -364,11 +365,11 @@ final class TouchTiles: TileTree {
         persist()
     }
 
-    /// ⌘W: the panel goes, and the one beside it grows into its room. The last one stays. The side thread inside the
+    /// ⌘W: the panel goes, and the one beside it grows into its room. The last one stays. The thread inside the
     /// focused tile goes first while it has the keys.
     func close(_ id: UUID? = nil) {
-        if id == nil, sides.onSide(focused) {
-            closeSide()
+        if id == nil, threads.onThread(focused) {
+            closeThread()
             return
         }
         let id = id ?? focused
@@ -402,24 +403,24 @@ final class TouchTiles: TileTree {
     var canReopen: Bool { !closed.isEmpty }
 
     /// ⌥⌘ and an arrow. False when there's no panel that way. In a split tile, first to its other half that way (James,
-    /// thread 649 [18017]); from a half, a tile beside takes the keys at its near half.
+    /// channel 649 [18017]); from a half, a tile beside takes the keys at its near half.
     @discardableResult
     func moveFocus(_ d: PanelDirection) -> Bool {
-        if sides.side(in: focused) != nil, SideSplit.across(d, onSide: sides.onSide(focused), axis: sideAxis(focused)) {
-            focus(focused, side: !sides.onSide(focused))
+        if threads.thread(in: focused) != nil, ThreadSplit.across(d, onThread: threads.onThread(focused), axis: sideAxis(focused)) {
+            focus(focused, thread: !threads.onThread(focused))
             return true
         }
         guard let next = tree.neighbour(of: focused, d) else { return false }
-        if sides.side(in: next) != nil { sides.setKeys(next, side: d.axis == sideAxis(next) && !d.forward) }
+        if threads.thread(in: next) != nil { threads.setKeys(next, thread: d.axis == sideAxis(next) && !d.forward) }
         focus(next)
         return true
     }
 
-    /// How a tile's side thread sits in it now: beside its thread, or under it in a narrow tile (SideSplit).
+    /// How a tile's thread sits in it now: beside its channel, or under it in a narrow tile (SideSplit).
     func sideAxis(_ id: UUID) -> PanelAxis {
         let all = CGRect(origin: .zero, size: room)
         let frame = zoomed == id ? all : tree.frames(in: all, gap: Self.gap)[id] ?? all
-        return SideSplit.axis(frame.size)
+        return ThreadSplit.axis(frame.size)
     }
 
     /// ⌃⌘ and an arrow: the focused panel changes places with the one that way, and keeps the focus.
@@ -469,12 +470,12 @@ final class TouchTiles: TileTree {
 
     /// Core's layout moved on (another of your apps, an agent): its tree, the panels the bridge matched
     /// keeping their ids. Focus stays if its panel's still there. In a stack, a pane an agent just opened
-    /// comes to the front if you're in its thread, else it waits behind a badge.
+    /// comes to the front if you're in its channel, else it waits behind a badge.
     func adopt(_ new: PanelNode) {
         guard new != tree else { return }
         let had = Set(tree.leaves.map(\.id))
         tree = new
-        if tree.panel(focused) == nil { take(tree.leaves.first { $0.content?.kind == .thread }?.id ?? tree.leaves[0].id) }
+        if tree.panel(focused) == nil { take(tree.leaves.first { $0.content?.kind == .channel }?.id ?? tree.leaves[0].id) }
         if let z = zoomed, tree.panel(z) == nil || tree.count == 1 { zoomed = nil }
         let here = Set(tree.leaves.map(\.id))
         waiting = waiting.filter { here.contains($0.key) }
@@ -482,7 +483,7 @@ final class TouchTiles: TileTree {
         if let s = surfaced, !here.contains(s) { surfaced = nil }
         if stacked {
             for (panel, agent, beside) in Self.arrivals(in: tree, since: had, me: me()) {
-                if inThread(agent, beside) {
+                if inChannel(agent, beside) {
                     take(panel.id)
                     surfaced = panel.id
                     waiting[panel.id] = nil
@@ -495,14 +496,14 @@ final class TouchTiles: TileTree {
     }
 
     /// The panes in `tree` that weren't in it before (`had`), opened by an agent (not by you): each with
-    /// who opened it and the thread just before it in reading order, which is where core puts an agent's
-    /// pane (beside the thread it works in).
+    /// who opened it and the channel just before it in reading order, which is where core puts an agent's
+    /// pane (beside the channel it works in).
     static func arrivals(in tree: PanelNode, since had: Set<UUID>, me: String?) -> [(Panel, String, Int?)] {
         var out: [(Panel, String, Int?)] = []
-        var lastThread: Int?
+        var lastChannel: Int?
         for p in tree.leaves {
-            if !had.contains(p.id), let by = openedBy(p), by != me { out.append((p, by, lastThread)) }
-            if p.content?.kind == .thread, let t = p.content?.thread { lastThread = t }
+            if !had.contains(p.id), let by = openedBy(p), by != me { out.append((p, by, lastChannel)) }
+            if p.content?.kind == .channel, let t = p.content?.channel { lastChannel = t }
         }
         return out
     }
@@ -517,20 +518,20 @@ final class TouchTiles: TileTree {
     private struct Saved: Codable {
         let tree: PanelNode
         let focused: UUID
-        /// none in what was saved before side threads opened inside tiles
-        var sides: InPanelSides? = nil
+        /// none in what was saved before threads opened inside tiles
+        var threads: InPanelThreads? = nil
     }
 
     private func persist(quietly: Bool = false) {
         if !quietly { changed?() }
-        if let data = try? JSONEncoder().encode(Saved(tree: tree, focused: focused, sides: sides)) { defaults.set(data, forKey: key) }
+        if let data = try? JSONEncoder().encode(Saved(tree: tree, focused: focused, threads: threads)) { defaults.set(data, forKey: key) }
     }
 }
 
 extension TouchTiles {
-    /// Whether you're in an agent's thread: the thread you're looking at is the one its pane went beside,
-    /// or the agent is there now (its face on the thread).
-    static func inAgentsThread(_ agent: String, beside: Int?, viewing: Int?, present: [Presence],
+    /// Whether you're in an agent's channel: the channel you're looking at is the one its pane went beside,
+    /// or the agent is there now (its face on the channel).
+    static func inAgentsChannel(_ agent: String, beside: Int?, viewing: Int?, present: [Presence],
                                now: Double = Date().timeIntervalSince1970) -> Bool {
         guard let viewing else { return false }
         if viewing == beside { return true }
@@ -553,7 +554,7 @@ extension TouchTiles {
     func connect(_ model: AppModel) {
         me = { [weak model] in model?.me?.handle }
         #if os(iOS)
-        // the iPad's sidebar, Today's rings and ⌘1/⌘3: the lists as tiles (James, thread 5179 [12954])
+        // the iPad's sidebar, Today's rings and ⌘1/⌘3: the lists as tiles (James, channel 5179 [12954])
         model.openTile = { [weak self] tab in
             switch tab {
             case .needsYou: self?.openList(.needsYou)
@@ -562,30 +563,30 @@ extension TouchTiles {
             case .pinned: self?.openList(.pinned)
             case .workflows: self?.openList(.workflows)
             case .extensions: self?.openExtensions(nil)
-            case .today, .board, .projects: break
+            case .today, .board, .projects, .threads, .you: break
             }
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])
         model.openExtension = { [weak self] page in self?.openExtensions(page) }   // pointman://extension/ID (MB-660)
         #endif
-        inThread = { [weak self, weak model] agent, beside in
+        inChannel = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }
             let viewing: Int?
             if self.stackShown {
-                viewing = self.focusedPanel?.content?.kind == .thread ? self.focusedPanel?.content?.thread : nil
+                viewing = self.focusedPanel?.content?.kind == .channel ? self.focusedPanel?.content?.channel : nil
             } else {
                 #if os(iOS)
-                viewing = model.paths[model.listSheet ?? model.tab]?.last?.threadID      // a list's sheet is in front
+                viewing = model.paths[model.listSheet ?? model.tab]?.last?.channelID      // a list's sheet is in front
                 #else
-                viewing = model.paths[model.tab]?.last?.threadID
+                viewing = model.paths[model.tab]?.last?.channelID
                 #endif
             }
-            return Self.inAgentsThread(agent, beside: beside, viewing: viewing, present: viewing.flatMap { model.threadPresent[$0] } ?? [])
+            return Self.inAgentsChannel(agent, beside: beside, viewing: viewing, present: viewing.flatMap { model.channelPresent[$0] } ?? [])
         }
     }
 }
 
-/// What fingers on a tile mean (James, thread 12433 [12440]): two pinching in close it, two moving together move
+/// What fingers on a tile mean (James, channel 12433 [12440]): two pinching in close it, two moving together move
 /// it, one held a moment and then dragged opens the ring of kinds (TileRing), and one held still is left to the
 /// menu that's there (a post's, a terminal's selection, the tile's own). The recognizer
 /// (Views/Tiles/TileGestures.swift) asks these as the fingers move; a scroll is a move before the hold.
@@ -683,9 +684,9 @@ enum TileRing {
 }
 
 extension Route {
-    /// the thread it opens, if it's a thread
-    var threadID: Int? {
-        if case .thread(let id, _) = self { return id }
+    /// the channel it opens, if it's a channel
+    var channelID: Int? {
+        if case .channel(let id, _) = self { return id }
         return nil
     }
 }

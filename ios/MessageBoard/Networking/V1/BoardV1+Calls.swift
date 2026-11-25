@@ -4,13 +4,13 @@ import Foundation
 // answer's Call as a CallState. Shared with the Mac.
 
 extension CallState {
-    /// Core's Call; nil without its id or its thread. Its answer's or event's Linked names each busy agent's thread and
-    /// channel (VOICE-40).
+    /// Core's Call; nil without its id or its channel. Its answer's or event's Linked names each busy agent's channel
+    /// (VOICE-40).
     init?(_ c: Components.Schemas.Call, linked: Linked = .none) {
-        guard let id = c.id, let thread = c.thread?.number else { return nil }
+        guard let id = c.id, let channel = c.channel?.number else { return nil }
         let endReason = BoardV1.word(c.endReason, "END_REASON_").flatMap(EndReason.init(rawValue:))
         let state = BoardV1.word(c.state, "STATE_").flatMap(Phase.init(rawValue:))
-        self.init(id: id, thread: thread, machine: MachineNames.shared.key(c.machine) ?? "",
+        self.init(id: id, channel: channel, machine: MachineNames.shared.key(c.machine) ?? "",
                   state: state ?? (endReason != nil || c.endedAt != nil ? .ended : .live),
                   startedBy: c.startedBy?.id, startedAt: c.startedAt, endedAt: c.endedAt, endReason: endReason,
                   endedBy: c.endedBy?.id, members: (c.members ?? []).compactMap(Member.init),
@@ -22,10 +22,8 @@ extension CallState {
 extension CallState.Wait {
     init?(_ w: Components.Schemas.CallWait, linked: Linked) {
         guard let agent = w.agent?.id else { return nil }
-        let thread = w.thread?.number
-        let channel = linked.channel(linked.thread(w.thread)?.channel)
-        self.init(agent: agent, run: w.run?.id, thread: thread, channel: BoardV1.number(channel?.id) ?? linked.thread(w.thread)?.channel?.number,
-                  channelName: channel?.name, dm: BoardV1.word(channel?.kind, "KIND_") == "dm", since: w.since)
+        let channel = linked.channel(w.channel)
+        self.init(agent: agent, run: w.run?.id, channel: w.channel?.number, channelName: channel?.name, dm: BoardV1.word(channel?.kind, "KIND_") == "dm", since: w.since)
     }
 }
 
@@ -49,15 +47,15 @@ struct BoardCalls: CallsAPI {
         return call
     }
 
-    func start(thread: Int, agents: [String], machine: String?) async throws -> CallState {
+    func start(channel: Int, agents: [String], machine: String?) async throws -> CallState {
         let ws = try await ws()
-        let body = Components.Schemas.StartCallRequest(agents: agents.map { .init($0) }, machine: machine.map { .init($0) },
-                                                       thread: .init(thread))
+        let body = Components.Schemas.StartCallRequest(agents: agents.map { .init($0) }, channel: .init(channel),
+                                                       machine: machine.map { .init($0) })
         switch try await v1.client.startCall(path: .init(workspace_id: ws), body: .json(body)) {
         case .ok(let ok): return try read(try ok.body.json.call, try ok.body.json.linked)
         case .undocumented(409, let payload):
-            // one live call a thread: that one, as core has it now
-            if let live = try? await list(thread: thread, live: true).first { throw CallAlreadyLive(call: live) }
+            // one live call a channel: that one, as core has it now
+            if let live = try? await list(channel: channel, live: true).first { throw CallAlreadyLive(call: live) }
             throw await BoardV1.Failure(409, payload)
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
@@ -117,8 +115,8 @@ struct BoardCalls: CallsAPI {
         }
     }
 
-    func list(thread: Int?, live: Bool?) async throws -> [CallState] {
-        let query = Operations.ListCalls.Input.Query(thread: thread.map { "thr_\($0)" }, live: live)
+    func list(channel: Int?, live: Bool?) async throws -> [CallState] {
+        let query = Operations.ListCalls.Input.Query(live: live, channel: channel.map { "ch_\($0)" })
         switch try await v1.client.listCalls(path: .init(workspace_id: try await ws()), query: query) {
         case .ok(let ok):
             let linked = Linked(try ok.body.json.linked)

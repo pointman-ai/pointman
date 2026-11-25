@@ -3,7 +3,7 @@ import SwiftUI
 // A link an extension claims opens its pane (docs/dev/panes.md, "Opening a pane": "a link its manifest's
 // [[links]] matches"): the extensions list says which of its [[panes]] opens on a link (ExtensionOut
 // .panes, `opens` has "link"), and the pane opens with `{url}` as its target. On the Mac, in a panel
-// beside the thread (Navigator.handle); on the iPhone and iPad, in a sheet. Where no node runs it, the
+// beside the channel (Navigator.handle); on the iPhone and iPad, in a sheet. Where no node runs it, the
 // link opens as it did. Shared with the Mac.
 
 enum ExtensionPanes {
@@ -11,7 +11,7 @@ enum ExtensionPanes {
     nonisolated(unsafe) static var onLink: [String: String] = saved()
     private static let key = "extensionLinkPanes"
 
-    /// A pane that opens by hand, with no target (`opens` has "menu"; shipwright, thread 5179 [5339]):
+    /// A pane that opens by hand, with no target (`opens` has "menu"; shipwright, channel 5179 [5339]):
     /// listed in "What goes here?" beside the app's own kinds.
     struct MenuPane: Codable, Hashable, Identifiable {
         let ext: String

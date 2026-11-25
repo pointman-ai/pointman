@@ -376,7 +376,7 @@ struct VoicePicker: View {
 /// and played; pressing play again, or on another voice, stops it.
 @MainActor @Observable final class VoicePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var loading: String?
-    /// a sample on its way for a while: the first in a fresh environment takes about 90 s (loupe, thread 17032 [18883])
+    /// a sample on its way for a while: the first in a fresh environment takes about 90 s (loupe, channel 17032 [18883])
     private(set) var slow = false
     private(set) var playing: String?
     /// the last sample that didn't come, as the extension said why

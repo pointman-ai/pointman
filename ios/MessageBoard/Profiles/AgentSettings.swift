@@ -1,6 +1,6 @@
 import SwiftUI
 
-// How an agent runs, on its profile (core's agent registry on API v1, thread 1809 [1865]): the agent
+// How an agent runs, on its profile (core's agent registry on API v1, channel 1809 [1865]): the agent
 // profile it was spawned from (MB-403), the machine whose node runs it, its folder, client and model, its
 // tools, whether it's resident, its limits, and where those came from; then the workspace's notes for it
 // (MB-404), which its runs get after its persona, and its voice in calls (VOICE-8, Profiles/VoicePicker.swift). Owners
@@ -112,7 +112,7 @@ struct AgentSettingsSection: View {
         }
     }
 
-    /// The workspace's notes for it (AP6, MB-404; patchbay, thread 7431 [13456]): its runs get them after its persona,
+    /// The workspace's notes for it (AP6, MB-404; patchbay, channel 7431 [13456]): its runs get them after its persona,
     /// under "Notes from your workspace", and an upgrade of its profile leaves them alone. Owners and admins edit them.
     private func notes(_ agent: BoardV1.Agent) -> some View {
         Section {
@@ -276,7 +276,7 @@ struct AgentProfileRow: View {
     }
 }
 
-/// The extensions an agent has, on its profile (thread 10562 [10787]): each granted it, of any kind (an MCP
+/// The extensions an agent has, on its profile (channel 10562 [10787]): each granted it, of any kind (an MCP
 /// server, a behaviour, a packaged one), and its claude.ai connectors. Owners and admins add one from the
 /// workspace's (PUT …/extensions/{name}/agents/{handle}) or take one away (DELETE); its session restarts to
 /// pick that up once it's idle. `extension.updated` keeps it current. Shared with the Mac.

@@ -4,7 +4,7 @@ import Foundation
 // you could add. Your order is `app.today.sections`, kept in core and copied to ~/.config/pointman/app.toml by
 // your machines' nodes; an edit of that file (or another device's save) while Edit Today is open comes in
 // through `follow` (James, 7945 [8039]: Edit Today stays in step with the config files). Pure, so tests can
-// check it; EditTodayView draws it, from Settings › General › Today's sections (thread 649 [9176]). Shared
+// check it; EditTodayView draws it, from Settings › General › Today's sections (channel 649 [9176]). Shared
 // with the Mac.
 
 struct TodayOrder: Equatable {
@@ -164,7 +164,7 @@ struct TodayOrder: Equatable {
         case "needs_you": return Row(id: id, title: "Waiting on you", detail: "Decisions, and runs that are stuck", symbol: "hand.raised")
         case "todos": return Row(id: id, title: "Todos", detail: "Yours, ticked off through the day", symbol: "checklist")
         case "done": return Row(id: id, title: "Done today", detail: "Results and tasks closed", symbol: "checkmark.circle")
-        case "pinned": return Row(id: id, title: "Pinned", detail: "Your pinned posts and side threads", symbol: "pin")
+        case "pinned": return Row(id: id, title: "Pinned", detail: "Your pinned posts and threads", symbol: "pin")
         default:
             let (ext, name) = parts(id)
             let words = name.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")

@@ -49,48 +49,88 @@ struct Member: Codable, Hashable, Identifiable {
     }
 }
 
-struct LastMessage: Codable, Hashable {
-    let id: Int
-    let author: String
-    let authorName: String
-    let body: String
-    let createdAt: Double
-    let attachmentCount: Int
-}
-
+/// A channel (MB-822, docs/dev/flatter-board.md): a list of posts, each with its thread. Open to its workspace, or a DM,
+/// seen only by its members.
 struct Channel: Codable, Hashable, Identifiable {
     let id: Int
-    let name: String?
+    /// `channel` or `dm`
     let kind: String
-    let topic: String?
-    let projectSlug: String?
+    /// its name; a DM's is who it's with, besides you
+    var title: String
+    var topic: String? = nil
+    /// a DM: who it's with
+    var members: [Member]? = nil
+    /// who made it
+    var author: Member? = nil
     let createdAt: Double
-    let lastMessageAt: Double?
-    var unread: Int
-    let lastRead: Int
-    var mentions: Int
-    let members: [Member]?
-    let title: String
-    let lastMessage: LastMessage?
-    var threadCount: Int? = nil
-    var latestThread: ThreadRef? = nil
+    /// its newest post or reply
+    var lastPostId: Int? = nil
+    var lastPostAt: Double
+    var lastPost: LastPost? = nil
+    /// posts in the channel itself: replies in threads aren't counted
+    var postCount = 0
+    /// posts from others you haven't read, and those of them that @mention you
+    var unread = 0
+    var mentions = 0
+    /// the last post you've read: its mentions of you past it are what you haven't seen
+    var readThrough: Int? = nil
+    /// you're in it: it's in your sidebar
+    var joined = false
+    /// your group it's in (ChannelGroup.id)
+    var group: Int? = nil
+    var sync: SyncRef? = nil
+    /// Links pinned to the channel's title bar (/pin); only on a single channel (ChannelDetail).
+    var pins: [ChannelPin]? = nil
+    /// the task, epic or project it's for
+    var item: ChannelItem? = nil
+    /// that item when it's a task (MB-526): posts about that task leave their chip off
+    var task: PostTask? = nil
+    /// archived (MB-638): readable, but nothing changes in it until a person unarchives it
+    var archived: ChannelArchive? = nil
 
     var isDM: Bool { kind == "dm" }
-    var activity: Double { lastMessageAt ?? createdAt }
+    var brief: ChannelBrief { ChannelBrief(id: id, title: title, kind: kind) }
 }
 
-struct ThreadRef: Codable, Hashable {
+/// What a channel is for: a task, an epic or a project.
+struct ChannelItem: Codable, Hashable {
+    /// `task`, `epic` or `project`
+    let level: String
+    /// MB-12; a project's key
+    let ref: String
+    let title: String
+
+    /// what its link opens: its card, or a project's board
+    var url: URL { level == "project" ? Ref.project(ref) : URL(string: "pointman://item/\(ref)")! }
+}
+
+/// A channel something only names: what it's called, and whether it's a DM. No title: one the app doesn't know.
+struct ChannelBrief: Codable, Hashable, Identifiable {
     let id: Int
     let title: String?
+    let kind: String
+
+    var isDM: Bool { kind == "dm" }
 }
 
-/// A folder or file on the Mac that's posted into a thread whenever it changes.
+/// One of your groups: a name and an order of channels, seen by nobody else.
+struct ChannelGroup: Codable, Hashable, Identifiable {
+    /// core's number (`grp_3`)
+    let id: Int
+    var name: String
+    /// its channels, in your order
+    var channels: [Int]
+    /// shown folded in your sidebar
+    var folded: Bool
+}
+
+/// A folder or file on the Mac that's posted into a channel whenever it changes.
 struct SyncRef: Codable, Hashable {
     let id: Int
     let path: String
     var paused: Bool? = nil
-    var threadId: Int? = nil
-    var threadTitle: String? = nil
+    var channelId: Int? = nil
+    var channelTitle: String? = nil
 }
 
 /// A machine that sent its key for secrets. Nothing is sealed to it until a person approves it.
@@ -156,8 +196,6 @@ struct Sync: Codable, Hashable, Identifiable {
     let path: String
     let channelId: Int
     let channelTitle: String
-    let threadId: Int
-    let threadTitle: String?
     let createdBy: String?
     let createdAt: Double
     let paused: Bool
@@ -171,36 +209,8 @@ struct LastPost: Codable, Hashable {
     let createdAt: Double
 }
 
-/// A thread as a category lists it.
-struct ForumThread: Codable, Hashable, Identifiable {
-    let id: Int
-    let channelId: Int
-    let title: String
-    let author: Member?
-    let createdAt: Double
-    let kind: String
-    let lastPostId: Int?
-    let lastPostAt: Double
-    let replyCount: Int
-    var unread: Int
-    var mentions: Int
-    let preview: String
-    let lastPost: LastPost?
-    let attachments: [Attachment]
-    let attachmentCount: Int
-    let sync: SyncRef?
-    /// Links pinned to the thread's title bar (/pin); only on a single thread (ThreadDetail).
-    var pins: [ThreadPin]? = nil
-    /// its first post's task (MB-526): its replies about that task leave their chip off
-    var task: PostTask? = nil
-    /// the last post you've read it to (core's `read_through`): its mentions of you past it are what you haven't seen
-    var readThrough: Int? = nil
-    /// archived (MB-638): readable, but nothing changes in it until a person unarchives it
-    var archived: ThreadArchive? = nil
-}
-
-/// A link pinned to a thread (a post that's `/pin <link> [title]`; `/unpin` takes it off).
-struct ThreadPin: Codable, Hashable, Identifiable {
+/// A link pinned to a channel (a post that's `/pin <link> [title]`; `/unpin` takes it off).
+struct ChannelPin: Codable, Hashable, Identifiable {
     let url: String
     let title: String
     let pinnedBy: String
@@ -208,30 +218,30 @@ struct ThreadPin: Codable, Hashable, Identifiable {
     var id: String { url }
 }
 
-struct ThreadPage: Codable {
-    let threads: [ForumThread]
+struct ChannelPage: Codable {
+    let channels: [Channel]
     let hasMore: Bool
     /// where the next page starts (API v1's cursor)
     var next: String? = nil
 }
 
-struct ThreadDetail: Codable {
-    var thread: ForumThread
+struct ChannelDetail: Codable {
+    var channel: Channel
     let posts: [Message]
     var present: [Presence]? = nil
-    /// what's going on in it (Support/ThreadStatus.swift)
+    /// what's going on in it (Support/ChannelStatus.swift)
     var status: [StatusLine]? = nil
-    /// the cursor for the posts before these (Support/ThreadPages.swift); nil when they start at the
-    /// thread's first post
+    /// the cursor for the posts before these (Support/ChannelPages.swift); nil when they start at the
+    /// channel's first post
     var earlier: String? = nil
 }
 
-/// An agent in a thread now: reading it, posting, or a woken session working there. Its face
-/// stays at the top of the thread until `until`, a couple of minutes after it last did something.
+/// An agent in a channel now: reading it, posting, or a woken session working there. Its face
+/// stays at the top of the channel until `until`, a couple of minutes after it last did something.
 struct Presence: Codable, Hashable, Identifiable {
     let handle: String
     let name: String
-    var state: String? = nil         // active (reading, posting, working here) | watching (in the thread, idle)
+    var state: String? = nil         // active (reading, posting, working here) | watching (in the channel, idle)
     let doing: String?
     let working: Bool
     let seenAt: Double
@@ -254,28 +264,28 @@ struct Attachment: Codable, Hashable {
     var fileCard: FileRef? { shows == "other" && thumb == nil ? (version?.original ?? version?.files.first) : nil }
 
     /// Opens the version that was attached; a note's message also jumps to the note's moment.
-    /// Inside the thread, so swiping goes to the thread's other files.
+    /// Inside the channel, so swiping goes to the channel's other files.
     func route(in message: Message) -> Route {
         .asset(asset.id, seek: message.kind == "note" ? message.meta["timecode"]?.double : nil, version: version?.id,
-               thread: message.threadId ?? message.id)
+               channel: message.channelId)
     }
 }
 
-/// One file posted in a thread (GET /v1/workspaces/{ws}/threads/{thr}/files): what swiping pages over.
-struct ThreadMedia: Codable, Hashable, Identifiable {
+/// One file posted in a channel (GET /v1/workspaces/{ws}/channels/{ch}/files): what swiping pages over.
+struct ChannelMedia: Codable, Hashable, Identifiable {
     let messageId: Int
     let asset: Asset
     let version: Version?
     let timecode: Double?
 
-    var id: String { ThreadMedia.key(asset.id, version?.id) }
+    var id: String { ChannelMedia.key(asset.id, version?.id) }
     static func key(_ asset: Int, _ version: Int?) -> String { "\(asset)-\(version ?? 0)" }
 
-    /// what the thread's posts show, before the full list arrives (posts carry up to 12 files each)
-    static func from(_ posts: [Message]) -> [ThreadMedia] {
+    /// what the channel's posts show, before the full list arrives (posts carry up to 12 files each)
+    static func from(_ posts: [Message]) -> [ChannelMedia] {
         var seen = Set<String>()
         return posts.flatMap { m in
-            m.attachments.map { ThreadMedia(messageId: m.id, asset: $0.asset, version: $0.version,
+            m.attachments.map { ChannelMedia(messageId: m.id, asset: $0.asset, version: $0.version,
                                             timecode: m.kind == "note" ? m.meta["timecode"]?.double : nil) }
         }.filter { seen.insert($0.id).inserted }
     }
@@ -293,7 +303,7 @@ struct MemberSession: Codable, Hashable {
 }
 
 /// Someone to suggest after "@" (GET /v1/workspaces/{ws}/available): whether they'd answer now, and
-/// when they were last active in this thread, this board, or anywhere.
+/// when they were last active in this channel, or anywhere.
 struct MentionCandidate: Codable, Hashable, Identifiable {
     let id: Int
     let handle: String
@@ -304,7 +314,6 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     let wake: Bool?
     let status: String?          // "working", "live", "wakes", or nil (wouldn't answer now)
     let active: Bool
-    let lastInThread: Double?
     let lastInChannel: Double?
     let lastActive: Double?
     var session: MemberSession? = nil
@@ -317,8 +326,8 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
         Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,
                session: session)
     }
-    /// posted in this thread or this board
-    var isHere: Bool { lastInThread != nil || lastInChannel != nil }
+    /// posted in this channel
+    var isHere: Bool { lastInChannel != nil }
     var isRobot: Bool { kind == "robot" }
 
     /// The @ picker's list (EXT-83): the people and agents it suggests, at most `most`, then the robots, at most three,
@@ -330,16 +339,16 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     /// before the server's answer arrives: everyone, agents that wake counted as active
     init(_ m: Member) {
         self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, lastSeen: m.lastSeen,
-                  wake: m.wake, status: m.wakes ? "wakes" : nil, active: m.isAgent && m.wakes, lastInThread: nil,
+                  wake: m.wake, status: m.wakes ? "wakes" : nil, active: m.isAgent && m.wakes,
                   lastInChannel: nil, lastActive: m.lastSeen)
         session = m.session
     }
 
     init(id: Int, handle: String, name: String, kind: String, description: String?, lastSeen: Double?, wake: Bool?,
-         status: String?, active: Bool, lastInThread: Double?, lastInChannel: Double?, lastActive: Double?) {
+         status: String?, active: Bool, lastInChannel: Double?, lastActive: Double?) {
         self.id = id; self.handle = handle; self.name = name; self.kind = kind; self.description = description
         self.lastSeen = lastSeen; self.wake = wake; self.status = status; self.active = active
-        self.lastInThread = lastInThread; self.lastInChannel = lastInChannel; self.lastActive = lastActive
+        self.lastInChannel = lastInChannel; self.lastActive = lastActive
     }
 }
 
@@ -395,7 +404,6 @@ struct Reaction: Codable, Hashable {
 struct Message: Codable, Hashable, Identifiable {
     let id: Int
     let channelId: Int
-    let threadId: Int?
     let author: Member?
     let body: String
     let kind: String
@@ -403,14 +411,11 @@ struct Message: Codable, Hashable, Identifiable {
     let createdAt: Double
     let editedAt: Double?
     let deleted: Bool
-    let replyCount: Int
-    let lastReplyAt: Double?
     let attachments: [Attachment]
     let attachmentCount: Int
     var reactions: [Reaction]
     let mentions: [String]
-    var title: String? = nil          // a thread's first post: the thread's title
-    var channelTitle: String? = nil   // only on the posts a file is on (API.assetMessages)
+    var channelTitle: String? = nil   // its channel's: only on one read by itself, and the posts a file is on (API.assetMessages)
     var machine: String? = nil        // the computer an agent posted it from ("Mac", "PC")
     /// an agent's question with options, answered with a tap (Support/DecisionCard.swift)
     var decision: Decision? = nil
@@ -428,13 +433,13 @@ struct Message: Codable, Hashable, Identifiable {
     /// what it answers, and that post's start to draw as a quote above it (docs/dev/replies.md, Support/Replies.swift)
     var replyTo: Int? = nil
     var replyQuote: ReplyQuote? = nil
-    /// the main-stream post whose side thread it's in; nil: the thread's main stream
-    var sideOf: Int? = nil
-    /// a side-thread post shown in the main stream too
-    var alsoInThread: Bool? = nil
-    /// a side thread's root: its replies (none until it has one)
-    var side: SideInfo? = nil
-    /// the task it's about (its task_id, or the task whose own thread it's in; MB-526): its chip opens the task
+    /// a reply: the post whose thread it's in; nil: in the channel itself
+    var inThread: Int? = nil
+    /// a reply shown in the channel too
+    var alsoInChannel: Bool? = nil
+    /// its thread: its replies (none until it has one)
+    var thread: ThreadInfo? = nil
+    /// the task it's about (its task_id, or the task its channel is for; MB-526): its chip opens the task
     var task: PostTask? = nil
     /// every task it's about, `task` first, then those its text names (MB-618); nil from a core before that (`tasks`)
     var items: [PostTask]? = nil
@@ -442,7 +447,7 @@ struct Message: Codable, Hashable, Identifiable {
     var links: [String]? = nil
     /// the tasks its words name, in any of its text blocks, by ref (core's own references: Unlink isn't offered for them, MB-536)
     var named: [String]? = nil
-    /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
+    /// you pinned it, alone or with its thread (MB-624, Support/PostPins.swift); nil from a core before pins
     var pinned: PinKind? = nil
     /// the call it's about (VOICE-16, Support/CallCard.swift), `call_N`: the call's card, or something shown in the call
     var call: String? = nil
@@ -570,7 +575,6 @@ struct DecisionAnswer: Codable, Hashable {
 struct NeedsYouItem: Codable, Hashable, Identifiable {
     let kind: String                 // decision | stuck | offline; Asked of you's: question | request (asks you to act: MB-73)
     let message: Message
-    let thread: ThreadRef
     let channel: ChannelBrief
     var id: Int { message.id }
     var isDecision: Bool { kind == "decision" }
@@ -598,12 +602,6 @@ struct NeedsYouItem: Codable, Hashable, Identifiable {
         default: "questionmark.bubble.fill"
         }
     }
-}
-
-struct ChannelBrief: Codable, Hashable {
-    let id: Int
-    let name: String?
-    let kind: String
 }
 
 struct NeedsYouPage: Codable { let items: [NeedsYouItem] }
@@ -634,8 +632,8 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     /// neither, and they're read from its id
     var node: String? = nil
     var agentHandle: String? = nil
-    /// the thread its button opens (core's, MB-611): its row's menu there has its acts too (MB-623)
-    var thread: Int? = nil
+    /// the channel its button opens (core's, MB-611): its row's menu there has its acts too (MB-623)
+    var channel: Int? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]
@@ -761,7 +759,7 @@ enum NeedsEntry: Hashable, Identifiable {
     }
 }
 
-/// Answering a decision (POST …/posts/{post}/answer): your reply in the thread, and the decision as it is now.
+/// Answering a decision (POST …/posts/{post}/answer): your reply in the channel, and the decision as it is now.
 struct AnswerResult: Codable {
     let reply: Message
     let decision: Decision?
@@ -772,7 +770,6 @@ struct AgentRun: Codable, Hashable, Identifiable {
     let handle: String
     let name: String
     let channelId: Int?
-    let threadId: Int?
     let triggerMessageId: Int?
     let status: String
     let sessionId: String?
@@ -823,13 +820,14 @@ struct MemberProfile {
 
     struct Stats {
         let posts: Int
-        let threads: Int
+        let channelsMade: Int
         let firstPostAt: Double?
         let lastPostAt: Double?
         let channels: [ChannelCount]
     }
 
-    struct ChannelCount: Decodable {
+    struct ChannelCount {
+        let id: Int
         let name: String
         let posts: Int
     }
@@ -837,9 +835,7 @@ struct MemberProfile {
 
 struct ProfilePost: Identifiable {
     let message: Message
-    let threadId: Int
-    let threadTitle: String?
-    let channel: String?        // nil: a DM
+    let channel: ChannelBrief?
     var id: Int { message.id }
 }
 
@@ -865,30 +861,31 @@ struct PostTask: Codable, Hashable {
     /// where that link goes: its card (search's task rows open it so, noting they were found by search)
     var route: Route { .item(ref ?? id) }
 
-    /// Whether a post's chip shows: on any post about a task, but not on a reply about the task its thread is about (a
-    /// task's own thread, a thread started about one), which only its first post says.
-    static func chip(on m: Message, threadTask: String?) -> PostTask? {
-        guard let task = m.task else { return nil }
-        if m.threadId != nil, task.id == threadTask { return nil }
+    /// Whether a post's chip shows: on any post about a task, but not on one about the task its channel is for, which
+    /// the channel itself says.
+    static func chip(on m: Message, channelTask: String?) -> PostTask? {
+        guard let task = m.task, task.id != channelTask else { return nil }
         return task
     }
 }
 
-/// A side thread's replies, on its root: how many, the newest, who replied (at most 5 handles) and how
+/// A post's thread: how many replies, the newest, who replied (at most 5 handles) and how
 /// many you haven't read.
-struct SideInfo: Codable, Hashable {
+struct ThreadInfo: Codable, Hashable {
     let count: Int
     let lastAt: Double?
     let lastId: Int?
     let people: [String]
     var unread: Int
+    /// you follow it (you posted or were @mentioned in it, or followed it by hand)
+    var following = false
 }
 
-/// A side thread you follow (GET …/follows): its root, the thread it's in, its newest reply, what you
+/// A thread you follow (GET …/follows): its first post, the channel it's in, its newest reply, what you
 /// haven't read, whether you're done with it, and why you follow it (started, replied, mentioned, manual).
-struct SideFollow: Hashable, Identifiable {
+struct ThreadFollow: Codable, Hashable, Identifiable {
     let root: Message
-    let thread: ForumThread
+    let channel: ChannelBrief
     let latest: Message?
     var unread: Int
     var done: Bool
@@ -900,8 +897,7 @@ struct InboxItem: Codable, Hashable, Identifiable {
     let why: String
     let message: Message
     var unread: Bool
-    var threadId: Int? = nil
-    var threadTitle: String? = nil
+    var channelTitle: String? = nil
     /// core's: whether it notifies you (Banners)
     var alert: Bool? = nil
     var id: Int { message.id }
@@ -917,7 +913,7 @@ struct InboxPage: Codable {
 /// be for every agent message - just those that mention us, flag for attention etc - ie the notifications that end
 /// up in needs you"): only what core marks `alert` (alerts.py), so the Mac, the iPhone and the iPad never disagree.
 /// A post in your Needs you, an @mention of you or a DM; a record blocked on you (a sign-in, a permission, a
-/// question) or failed. A reply to your post, a side thread you follow or a job's end waits in the inbox unannounced.
+/// question) or failed. A reply to your post, a thread you follow or a job's end waits in the inbox unannounced.
 enum Banners {
     /// The unread inbox posts newer than `since` that notify you, in the page's order.
     static func posts(_ items: [InboxItem], since: Int) -> [InboxItem] {
@@ -952,20 +948,20 @@ struct ReactionResult: Codable {
     let message: Message
 }
 
-/// Search (GET /v1/workspaces/{ws}/search): the posts that match, best first, the threads they're in
+/// Search (GET /v1/workspaces/{ws}/search): the posts that match, best first, the channels they're in
 /// (in the same order, each with its matching posts' ids), files by name, and the tasks that match by words, in core's
 /// order: a ref typed whole (AGC-16) is that task, first (James, thread 9495 [16508]). An older core sends no tasks.
 struct SearchResults: Codable {
     let messages: [Message]
-    var threads: [SearchThread]? = nil
+    var channels: [SearchChannel]? = nil
     let assets: [Asset]
     var tasks: [PostTask]? = nil
 }
 
-struct SearchThread: Codable, Hashable {
+struct SearchChannel: Codable, Hashable {
     let id: Int
     let title: String?
-    let channelId: Int
+    let kind: String
     let postIds: [Int]
 }
 

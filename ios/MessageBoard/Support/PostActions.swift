@@ -4,12 +4,12 @@ import Foundation
 // them from the keyboard (PostKeys.swift), the iPhone from a long-press or a swipe.
 
 enum PostActions {
-    /// A post's own link: its thread, opened at it.
-    static func link(_ m: Message) -> String { thread(m.threadId ?? m.id, post: m.id) }
+    /// A post's own link: its channel, opened at it.
+    static func link(_ m: Message) -> String { channel(m.channelId, post: m.id) }
 
-    /// A thread's link (pointman://, James, thread 1018 [3161]; the apps still open messageboard://).
-    /// Posted, it reads as the thread's title (BoardLinks).
-    static func thread(_ id: Int, post: Int? = nil) -> String {
-        "pointman://thread/\(id)" + (post.map { "?post=\($0)" } ?? "")
+    /// A channel's link (pointman://, James, channel 1018 [3161]; the apps still open messageboard://).
+    /// Posted, it reads as the channel's title (BoardLinks).
+    static func channel(_ id: Int, post: Int? = nil) -> String {
+        "pointman://channel/\(id)" + (post.map { "?post=\($0)" } ?? "")
     }
 }

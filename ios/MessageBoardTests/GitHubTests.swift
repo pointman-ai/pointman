@@ -9,8 +9,8 @@ final class GitHubTests: XCTestCase {
         BoardV1.GitHubLink(checks: checks, kind: kind, number: 42, repo: "pointman-ai/message-board", state: state, title: "A PR")
     }
 
-    /// A link's news re-draws only the posts showing it (thread 1018: one shared store re-laid out
-    /// every pill post on screen for each answer, and the Mac froze opening a thread of commit links).
+    /// A link's news re-draws only the posts showing it (channel 1018: one shared store re-laid out
+    /// every pill post on screen for each answer, and the Mac froze opening a channel of commit links).
     @MainActor func testALinksNewsOnlyRedrawsItsOwnPosts() {
         let states = GitHubLinkStates()
         let commit = URL(string: "https://github.com/jamescalam/message-board/commit/abc1234")!
@@ -64,7 +64,7 @@ final class GitHubTests: XCTestCase {
         XCTAssertFalse(GitHub.settled(live("commit", nil, checks: "pending")), "its checks still may")
     }
 
-    /// What links are now is kept between launches, so pills show it at once (sprint, thread 6216).
+    /// What links are now is kept between launches, so pills show it at once (sprint, channel 6216).
     @MainActor
     func testLinksAreKeptBetweenLaunches() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "gh-\(UUID().uuidString)/github-links.json")
@@ -139,9 +139,9 @@ final class GitHubTests: XCTestCase {
                      BoardV1.GitHubRepo(account: "pointman-ai", followedIn: ["ch_2"], isPrivate: true, repo: "pointman-ai/loft"),
                      BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], isPrivate: false, repo: "jamescalam/Atlas")]
         XCTAssertEqual(GitHub.ordered(repos).map(\.repo), ["pointman-ai/loft", "jamescalam/Atlas", "jamescalam/youtube"])
-        let names = ["ch_2": "board-eng", "ch_3": "loft"]
+        let names = ["ch_2": "Planning", "ch_3": "Loft"]
         XCTAssertEqual(GitHub.channels([], names: names), "Not followed")
-        XCTAssertEqual(GitHub.channels(["ch_2", "ch_3", "ch_9"], names: names), "#board-eng, #loft and #ch_9")
+        XCTAssertEqual(GitHub.channels(["ch_2", "ch_3", "ch_9"], names: names), "Planning, Loft and ch_9")
     }
 
     func testTheExtensionsRowSaysWhatsConnected() throws {
