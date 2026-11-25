@@ -239,7 +239,7 @@ struct QRScanner: UIViewControllerRepresentable {
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             for item in items {
                 // any pairing link the app takes: it waited for dailies://, and every code since core's pointman://
-                // links (ffc27742, 6 Oct; Pair a device's QR and `pointman pair`) was passed over (macaudit, thread 9175)
+                // links (ffc27742, 6 Oct; Pair a device's QR and `pointman pair`) was passed over (macaudit, channel 9175)
                 if case .barcode(let code) = item, let payload = code.payloadStringValue,
                    AppModel.parsePairing(payload) != nil, !done {
                     done = true

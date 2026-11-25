@@ -7,7 +7,7 @@ import XCTest
 #endif
 
 // Today as it was drawn before it was made of sections (main 01a9c587), frozen here as the "before" of
-// James's rule (thread 7945 [7955]): Today keeps its look. TodayLookTests draws the same day with these and
+// James's rule (channel 7945 [7955]): Today keeps its look. TodayLookTests draws the same day with these and
 // with today's sections, and they must match. Copied as they were, each named …Before; nothing here is
 // the app's any more. TodayFake makes the sections core would send for a TodayStateBefore.
 // Brand v2 (MB-800) changed Today's look on purpose, so it's mirrored here: Geist (the rings' numbers in its large
@@ -109,7 +109,7 @@ struct TodayRingBefore: View {
         VStack(spacing: Space.xs) {
             RingSquareBefore(most: ringSize) {
                 ZStack {
-                    DotRing(fill: fill, tone: tone)           // its 24 dots since brand v1 (thread 7991 [8906])
+                    DotRing(fill: fill, tone: tone)           // its 24 dots since brand v1 (channel 7991 [8906])
                     (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.title3).foregroundStyle(.secondary))
                         .font(.largeTitle.weight(.regular).monospacedDigit())
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
@@ -240,7 +240,7 @@ struct TodayContentBefore: View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text("Waiting on you").typeStyle(.label)
             ForEach(state.needs.prefix(3)) { item in
-                Button { open(.thread(item.thread.id, focus: item.message.id)) } label: {
+                Button { open(.channel(item.channel.id, focus: item.message.id)) } label: {
                     NeedsYouRowBefore(item: item)
                         .padding(Space.m)
                         .background { LitCardBefore() }
@@ -270,7 +270,7 @@ struct TodayContentBefore: View {
                 switch entry {
                 case .result(let item):
                     Button {
-                        if let thread = item.threadId ?? item.message.threadId { open(.thread(thread, focus: item.message.id)) }
+                        open(.channel(item.message.channelId, focus: item.message.id))
                     } label: { TodayDoneRowBefore(item: item) }
                     .buttonStyle(.plain)
                 case .task(let task):
@@ -418,7 +418,7 @@ struct NeedsYouRowBefore: View {
                         Text(Fmt.ago(m.createdAt)).font(.mono(.caption)).foregroundStyle(.secondary)
                     }
                 }
-                Text(item.thread.title ?? "Thread \(item.thread.id)").fontWeight(.semibold)
+                Text(item.channel.title ?? "Channel \(item.channel.id)").fontWeight(.semibold)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium)
                  + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(m.body), me: model.me?.handle)).foregroundStyle(.secondary))   // @you red (brand v2)
@@ -442,8 +442,5 @@ struct NeedsYouRowBefore: View {
     private var icon: String { item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill" }
     private var tint: Color { Tone.needsYou }                  // a decision waits on you too (brand v2)
 
-    private var where_: String {
-        if item.channel.kind == "dm" { return "· DM" }
-        return item.channel.name.map { "· #\($0)" } ?? ""
-    }
+    private var where_: String { item.channel.isDM ? "· DM" : "" }
 }

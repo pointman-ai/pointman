@@ -11,7 +11,7 @@ import UIKit
 // again, since frames sent meanwhile are lost. A pane core closed for a reason that passes (`gone`
 // after a deploy or the app away, its node away, idle) opens again in its place, drawn at once from
 // core's snapshot, and so does one opened while its node was away, every 15 s until a node takes it
-// (shipwright's review, thread 5179 [5451]). What the person is looking at goes with every open and to
+// (shipwright's review, channel 5179 [5451]). What the person is looking at goes with every open and to
 // every pane. Shared with the Mac.
 //
 // One open pane per view (shipwright, 5179 [6157]: the rota and GitHub panes piled up on core, about 45
@@ -301,7 +301,7 @@ final class PaneHub: PaneLink {
         })
     }
 
-    /// What the person is looking at changed (the thread or item in front): every open pane hears it,
+    /// What the person is looking at changed (the channel or item in front): every open pane hears it,
     /// and the next open carries it.
     func context(_ c: PaneContext) {
         guard c != looking else { return }
@@ -486,10 +486,10 @@ extension PanelNode {
         return slots
     }
 
-    /// The slots whose pane isn't in `new` any more: the panel closed, given something else (a thread picked into
+    /// The slots whose pane isn't in `new` any more: the panel closed, given something else (a channel picked into
     /// it), or not in the layout put up instead. Their panes close then, by the tiles (Panels, TouchTiles), not when
     /// their views go: a slot given other content keeps its panel, so a view's check for the panel kept a screen's
-    /// video going for half an hour after a thread took its place (screenext, thread 11576 [12422]). One still in the
+    /// video going for half an hour after a channel took its place (screenext, channel 11576 [12422]). One still in the
     /// layout, seen or not, stays.
     func panesLeft(for new: PanelNode) -> [UUID] {
         let had = paneSlots

@@ -107,7 +107,7 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(DeviceNetwork(devices: [Self.mac, left]).waitingForMe, [left], "left: a card, for a person to let it back in")
     }
 
-    /// A device whose sign-in was paired as one is in with nothing to tap (James, thread 1018 [10387]: "once it's in
+    /// A device whose sign-in was paired as one is in with nothing to tap (James, channel 1018 [10387]: "once it's in
     /// it's in"): one that's in lets it in by itself. One signed in some other way waits for a person's Let in, and
     /// one that isn't in lets nobody in.
     func testAPairedDeviceIsInWithNothingToTap() {
@@ -127,7 +127,7 @@ final class TrustedDevicesTests: XCTestCase {
     }
 
     /// Remove says what happens to a device's sign-in to the board, and signs it out when it has its own
-    /// (loupe, thread 9175 [9208]): James's removed iPhone could still read the board, on the Mac's sign-in.
+    /// (loupe, channel 9175 [9208]): James's removed iPhone could still read the board, on the Mac's sign-in.
     func testRemoveSaysWhatHappensToItsSignIn() throws {
         var mac = Self.mac, ipad = Self.ipad, phone = Self.phone
         (mac.app, ipad.app, phone.app) = ("app_9", "app_12", "app_9")
@@ -311,7 +311,7 @@ final class TrustedDevicesTests: XCTestCase {
     }
 
     /// A machine-key check asked while another is still open (Open tapped again): the first is a no, not a
-    /// wait for ever, and the second is the one on screen (iobugs, thread 7376).
+    /// wait for ever, and the second is the one on screen (iobugs, channel 7376).
     @MainActor func testASecondKeyCheckAnswersTheFirst() async {
         let model = AppModel()
         let answered = expectation(description: "the first is answered")
@@ -416,7 +416,7 @@ final class CoreRoutes: URLProtocol, @unchecked Sendable {
 }
 
 #if os(iOS) && targetEnvironment(simulator)
-/// Let in, Remove and a key's replacement against a real core (devjoin/core, N2; thread 8284): run with
+/// Let in, Remove and a key's replacement against a real core (devjoin/core, N2; channel 8284): run with
 /// TEST_RUNNER_DEVCORE_URL, TEST_RUNNER_DEVCORE_TOKEN (an app's, paired) and TEST_RUNNER_DEVCORE_TOKEN2 (another
 /// of the same person's), on a throwaway local core whose first device a watcher makes a root on a machine, as
 /// a node's heartbeat would. Skipped otherwise. The keys are the simulator's stand-ins, in the tests' Keychain.

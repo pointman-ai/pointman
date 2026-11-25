@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// The iPhone's panes as pages (James, thread 7235 [7239], [7392]): the Board, which is the app's tabs, is
+// The iPhone's panes as pages (James, channel 7235 [7239], [7392]): the Board, which is the app's tabs, is
 // page 0, then each pane in reading order. Between the pill strip on top and the tab bar, which stay put,
 // the content pages edge to edge under the finger: a swipe in from the right edge brings the next pane, one
 // in from the left edge the one before. It goes on past 30% of the way or on a flick, else springs back, and

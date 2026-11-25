@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Project pane (MB-377; James, thread 5179 [5880]/[5881]; core MB-376, Linear MB-378): one kind of
+// The Project pane (MB-377; James, channel 5179 [5880]/[5881]; core MB-376, Linear MB-378): one kind of
 // panel for any project you've connected, drawn with the board we already have. A native project (MB)
 // is core's items, its board and timeline as in Projects; one an extension serves (a Linear team) is
 // that extension's board pane, opened by its target, and drawn by the same kanban, its moves going back
@@ -147,7 +147,7 @@ final class ConnectedProjects {
         list.append(p)
     }
 
-    // MARK: archived boards (MB-537; James, thread 2141 [16315], [16335])
+    // MARK: archived boards (MB-537; James, channel 2141 [16315], [16335])
 
     /// Whether the menus offer Archive and Restore: not for a while after core said it can't (ProjectArchive.retry).
     var canArchive: Bool { archiveMissing.map { Date().timeIntervalSince($0) > ProjectArchive.retry } ?? true }
@@ -410,7 +410,7 @@ enum ProjectKeys {
 }
 
 /// A Project panel: its project's board, the Roadmap, or (with neither yet) which project. The Mac's sidebar and the
-/// iPad's Projects open a project or the Roadmap in one (James, thread 2141 [15646], [16126]). Its loading and what it
+/// iPad's Projects open a project or the Roadmap in one (James, channel 2141 [15646], [16126]). Its loading and what it
 /// says draw on the panel's own sky.
 struct ProjectPane: View {
     @Environment(AppModel.self) private var model
@@ -560,7 +560,7 @@ struct PutsAwayDeleted: ViewModifier {
 
 #if os(iOS)
 /// A task's card in a sheet, Done to put it away. A post opened from its Posts puts the sheet away first, as a link
-/// followed from a link's pane does, so the post never opens behind it (loupe, thread 14876 [15015]).
+/// followed from a link's pane does, so the post never opens behind it (loupe, channel 14876 [15015]).
 struct CardSheet: ViewModifier {
     @Binding var card: String?
 

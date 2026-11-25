@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Every reference on a task opens its object (MB-610; James, thread 2141 [18715]): each kind's link is the one the app
+/// Every reference on a task opens its object (MB-610; James, channel 2141 [18715]): each kind's link is the one the app
 /// opens, a task's references come in its card's order with where each stands, a done or missing one still opens and
 /// says so, and the status chip names what it opens. Renders of the iPhone's card and a board's cards go to
 /// REFCARDS_RENDER_DIR (TEST_RUNNER_REFCARDS_RENDER_DIR); without it, skipped.
@@ -16,15 +16,15 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: Ref.item("item_40")), .item("item_40"))          // a parent, by its id
         XCTAssertEqual(Ref.member("@Shipwright").absoluteString, "pointman://member/shipwright")
         XCTAssertEqual(AppModel.route(for: Ref.member("shipwright")), .profile("shipwright"))
-        XCTAssertEqual(Ref.post(1170, thread: 40).absoluteString, "pointman://thread/40?post=1170")
-        XCTAssertEqual(AppModel.route(for: Ref.post(1170, thread: 40)), .thread(40, focus: 1170))
-        XCTAssertEqual(AppModel.route(for: Ref.thread(40)), .thread(40, focus: nil))
+        XCTAssertEqual(Ref.post(1170, channel: 40).absoluteString, "pointman://channel/40?post=1170")
+        XCTAssertEqual(AppModel.route(for: Ref.post(1170, channel: 40)), .channel(40, focus: 1170))
+        XCTAssertEqual(AppModel.route(for: Ref.channel(40)), .channel(40, focus: nil))
         XCTAssertEqual(AppModel.route(for: Ref.asset(12)), .asset(12, seek: nil, version: nil))
         // an id that isn't one path segment stays one, so it still opens what it names
         XCTAssertEqual(AppModel.route(for: Ref.item("A B/C")), .item("A B/C"))
     }
 
-    /// Every kind in the interface (thread 22629 [22754]) has its exact address, and each opens its own route (MB-660).
+    /// Every kind in the interface (channel 22629 [22754]) has its exact address, and each opens its own route (MB-660).
     func testEveryKindHasItsAddressAndRoute() {
         let cases: [(URL, String, Route)] = [
             (Ref.project("MB"), "pointman://project/MB", .project("MB")),
@@ -43,6 +43,9 @@ final class RefCardsTests: XCTestCase {
             (Ref.secret("github-token"), "pointman://secret/github-token", .secret("github-token")),
             (Ref.secret("2024"), "pointman://secret/2024", .secret("2024")),      // a numeric name stays a name
             (Ref.channel(3), "pointman://channel/3", .channel(3)),
+            (Ref.post(32233, channel: 2800), "pointman://channel/2800?post=32233", .channel(2800, focus: 32233)),
+            (Ref.thread(32206, channel: 2800), "pointman://channel/2800?thread=32206", .thread(2800, root: 32206)),
+            (Ref.thread(32206, channel: 2800, post: 32233), "pointman://channel/2800?thread=32206&post=32233", .thread(2800, root: 32206, focus: 32233)),
         ]
         for (url, address, route) in cases {
             XCTAssertEqual(url.absoluteString, address)
@@ -56,13 +59,15 @@ final class RefCardsTests: XCTestCase {
         // the old addresses went, with no alias
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://node/mac-m4")!))
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://machine/")!))
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://thread/2800")!), "core rewrote every thread link (MB-822)")
+        XCTAssertEqual(AppModel.route(for: URL(string: "pointman://message/32233")!), .post(32233), "a post by its number alone: core says where it is")
     }
 
     /// Each link's kind, glyph and name; anything else isn't one.
     func testEachLinkSaysItsKind() {
         XCTAssertEqual(RefKind(Ref.machine("mac-m4")), .machine)
-        XCTAssertEqual(RefKind(Ref.post(1170, thread: 40)), .post)
-        XCTAssertEqual(RefKind(Ref.thread(40)), .thread)
+        XCTAssertEqual(RefKind(Ref.post(1170, channel: 40)), .post)
+        XCTAssertEqual(RefKind(Ref.channel(40)), .channel)
         XCTAssertEqual(RefKind(Ref.workflow("flow_12", run: 3)), .workflowRun)
         XCTAssertEqual(RefKind(Ref.ext("youtube")), .ext)
         XCTAssertEqual(RefKind(URL(string: "messageboard://message/9")!), .post)
@@ -132,7 +137,7 @@ final class RefCardsTests: XCTestCase {
     }
 
     /// Core's references in a post's text become links before the apps' passes (MB-660): a machine, a run, a project and
-    /// a task each to its address, with core's state; people, threads, code and links already written stay the apps'.
+    /// a task each to its address, with core's state; people, channels, code and links already written stay the apps'.
     func testCoresReferencesLinkAPostsText() throws {
         func ref(_ start: Int, _ written: String, _ object: [String: Any], state: String = "STATE_OPEN") throws -> Components.Schemas.TextRef {
             try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
@@ -365,14 +370,14 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(ProjectsModel.original(of: item), "MB-3")
         XCTAssertEqual(item.linkStrings, ["https://github.com/pointman-ai/pointman/pull/42"])
         XCTAssertEqual(item.labelNames, ["voice", "node"])
-        XCTAssertEqual(item.threadKey, "thr_868")
-        XCTAssertEqual(ProjectItemView.number(item.threadKey), 868)
+        XCTAssertEqual(item.channelKey, "ch_868")
+        XCTAssertEqual(ProjectItemView.number(item.channelKey), 868)
         XCTAssertTrue(item.needRefs.allSatisfy(\.resolved))
         XCTAssertEqual(item.needRefs.map(\.state), [.done, .noAccess])
         XCTAssertTrue(item.waitingOnRefs.isEmpty, "typed /v1 has no waiting_on: its attention and needs say it")
         // a lead and a channel are a project's
         let project = try XCTUnwrap(BoardV1.Item(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
-            Typed.project(10, key: "VOICE", title: "Voice calls", extra: ["lead": Typed.id("mem", 1), "channel": Typed.id("ch", 3)]))),
+            Typed.project(10, key: "VOICE", title: "Voice calls", work: ["channel": Typed.id("ch", 3)], extra: ["lead": Typed.id("mem", 1)]))),
                                                  linked: Linked(BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Self.voiceLinked)))))
         XCTAssertEqual(project.leadHandle, "james")
         XCTAssertEqual(project.channelKey, "ch_3")
@@ -465,7 +470,7 @@ final class RefCardsTests: XCTestCase {
 
     // MARK: renders
 
-    /// The iPhone's task card as in James's screenshot (thread 2141 [18715]), by day and by night: its Needs pill, its
+    /// The iPhone's task card as in James's screenshot (channel 2141 [18715]), by day and by night: its Needs pill, its
     /// people, what it's under and each thing it needs as links, one done and one not found; its references' picker; and
     /// a board's cards with their faces and status chips.
     func testRenderTaskCard() async throws {
@@ -531,7 +536,7 @@ final class RefCardsTests: XCTestCase {
     /// workspace's), under VOICE-1, owned by boardsmith and reviewed by shipwright, moved to Todo by james; VOICE-7
     /// shipwright's at work on; VOICE-8 waits on loupe's review.
     private static func voiceBoard() async throws -> AppModel {
-        let card = Typed.task(6, "Node: live agent sessions for the voice extension, shown as runs (\"in a call in #thread\")",
+        let card = Typed.task(6, "Node: live agent sessions for the voice extension, shown as runs (\"in a call in #channel\")",
                               ref: "VOICE-6", project: 10, kind: "feature", work: [
                                 "needs": [Typed.id("task", 69), Typed.id("task", 12), Typed.id("task", 999)],
                                 "owner": Typed.id("mem", 4), "reviewers": [Typed.id("mem", 5)],
@@ -542,7 +547,7 @@ final class RefCardsTests: XCTestCase {
         let others = [
             Typed.task(7, "Calls show who's speaking", "In progress", "active", ref: "VOICE-7", project: 10, kind: "feature",
                        work: ["owner": Typed.id("mem", 4), "reviewers": [Typed.id("mem", 5)], "working": [Typed.id("mem", 5)]]),
-            Typed.task(8, "The huddle's transcript in its thread", "In review", "review", ref: "VOICE-8", project: 10,
+            Typed.task(8, "The huddle's transcript in its channel", "In review", "review", ref: "VOICE-8", project: 10,
                        work: ["owner": Typed.id("mem", 3), "reviewers": [Typed.id("mem", 3)], "attention": ["ATTENTION_WAITING"]]),
         ]
         let epic = Typed.epic(40, "Voice calls with agents: a huddle where you talk naturally with one or more of them", "In progress",
@@ -613,13 +618,13 @@ final class RefCardsTests: XCTestCase {
 
     /// VOICE-6 with every field that names something: its people, under VOICE-1, in VOICE, in Sprint 41 toward Beta,
     /// needing AGC-69 (done) and item_999 (another workspace's), its words naming SEC-4, relating to VOICE-7, a duplicate
-    /// of MB-3, with a link, labels and its thread.
+    /// of MB-3, with a link, labels and its channel.
     private static func full() throws -> BoardV1.Item {
         try task(Typed.task(6, "Live agent sessions", ref: "VOICE-6", project: 10, kind: "feature", work: [
             "owner": Typed.id("mem", 3), "doers": [Typed.id("mem", 4)], "reviewers": [Typed.id("mem", 5), Typed.id("mem", 3)],
             "working": [Typed.id("mem", 4)],
             "needs": [Typed.id("task", 69), Typed.id("task", 999)], "relates": [Typed.id("task", 7)],
-            "links": ["https://github.com/pointman-ai/pointman/pull/42"], "labels": ["voice", "node"], "thread": Typed.id("thr", 868),
+            "links": ["https://github.com/pointman-ai/pointman/pull/42"], "labels": ["voice", "node"], "channel": Typed.id("ch", 868),
             "body": "Waits on SEC-4's keys too.", "attention": ["ATTENTION_BLOCKED"],
         ], extra: ["epic": Typed.id("epic", 40), "sprint": Typed.id("sprint", 41), "milestone": Typed.id("ms", 3),
                    "duplicateOf": Typed.id("task", 3)]),

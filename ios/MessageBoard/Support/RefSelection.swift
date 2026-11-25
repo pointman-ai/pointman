@@ -1,11 +1,11 @@
 import SwiftUI
 
-// Open a Reference… (⌥⌘L) on whatever has the keys (MB-660; James, thread 22216 [22626]: "every place in the ui that
+// Open a Reference… (⌥⌘L) on whatever has the keys (MB-660; James, channel 22216 [22626]: "every place in the ui that
 // references an object, including in chat messages, should be clickable to go to that thing", and he drives the Mac by
 // keys alone). A chip or a name is a click; by keys, what the selection names is a picker, as a task's references are
-// (ReferencePicker, MB-610). Not a Tab stop on every chip: a thread would have hundreds, and one with the focus would
-// take j/k and Return from the posts (loupe, thread 22629 [22787], [22789]). Each surface that draws references says
-// which ones it names (`refTargets`): the selected post, row or card; the open thread's or panel's header around it; a
+// (ReferencePicker, MB-610). Not a Tab stop on every chip: a channel would have hundreds, and one with the focus would
+// take j/k and Return from the posts (loupe, channel 22629 [22787], [22789]). Each surface that draws references says
+// which ones it names (`refTargets`): the selected post, row or card; the open channel's or panel's header around it; a
 // page on top of them. The Mac's ⌥⌘L lists those of the place with the keys (MacActions.selectionRefs).
 
 /// How near the keys a surface's references are: a header around the selection, the selection, a page over both.
@@ -15,7 +15,7 @@ enum RefLevel: Int, Comparable, Sendable {
     static func < (a: RefLevel, b: RefLevel) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// Where in the Mac's window the keys can be: the sidebar, the thread list, or a panel (each its own: the focused one's
+/// Where in the Mac's window the keys can be: the sidebar, the channel list, or a panel (each its own: the focused one's
 /// count). Views say theirs through the environment; a panel's is the default.
 enum RefScope: Hashable, Sendable {
     case sidebar, list, panel
@@ -28,7 +28,7 @@ final class RefSelection {
     static let shared = RefSelection()
 
     struct Entry: Equatable, Identifiable {
-        /// what the picker says it's of: "#board-eng", "Loupe's post", "Thread 22629"
+        /// what the picker says it's of: "#board-eng", "Loupe's post", "Channel 22629"
         var title: String
         var targets: [RefTarget]
         var level: RefLevel
@@ -76,7 +76,7 @@ final class RefSelection {
 }
 
 extension EnvironmentValues {
-    /// where a surface's references count for ⌥⌘L: a panel's, unless the sidebar or the thread list says it's theirs
+    /// where a surface's references count for ⌥⌘L: a panel's, unless the sidebar or the channel list says it's theirs
     @Entry var refScope: RefScope = .panel
 }
 
@@ -154,13 +154,13 @@ struct SelectionRefPicker: View {
 
 extension RefTargets {
     /// What a post names, for ⌥⌘L on it (MB-660): who wrote it and the machine it came from, the post it answers, its
-    /// tasks, what its words link, its files, its side thread, and where it is (its thread and channel, when asked).
+    /// tasks, what its words link, its files, its thread, and where it is (its channel, when asked).
     @MainActor
-    static func post(_ m: Message, thread: (id: Int, title: String?)? = nil, channel: (id: Int, name: String)? = nil) -> [RefTarget] {
+    static func post(_ m: Message, channel: (id: Int, title: String?)? = nil) -> [RefTarget] {
         var out: [RefTarget] = []
         if let a = m.author, !a.handle.isEmpty { out.append(.member(a.handle, name: a.name)) }
         if let machine = m.machine, !machine.isEmpty { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
-        if let to = m.replyTo, let t = m.threadId { out.append(RefTarget("The post it answers", Ref.post(to, thread: t), symbol: "arrowshape.turn.up.left")) }
+        if let to = m.replyTo { out.append(RefTarget("The post it answers", Ref.post(to, channel: m.channelId), symbol: "arrowshape.turn.up.left")) }
         for t in m.tasks {
             if let url = t.link { out.append(RefTarget([t.ref, t.title].compactMap { $0 }.joined(separator: " "), url, symbol: "checklist")) }
         }
@@ -169,11 +169,10 @@ extension RefTargets {
         }
         out += links(inPost: m.body, limit: 12)
         for a in m.attachments { out.append(RefTarget(a.asset.title, Ref.asset(a.asset.id), symbol: "doc")) }
-        if m.replyCount > 0, let t = m.threadId ?? thread?.id {
-            out.append(RefTarget("Its side thread", URL(string: "pointman://thread/\(t)?post=\(m.id)&side=1")!, symbol: "bubble.left"))
+        if m.thread != nil {
+            out.append(RefTarget("Its thread", Ref.thread(m.id, channel: m.channelId), symbol: "bubble.left"))
         }
-        if let thread { out.append(.thread(thread.id, title: thread.title)) }
-        if let channel { out.append(.channel(channel.id, name: channel.name)) }
+        if let channel { out.append(.channel(channel.id, title: channel.title)) }
         var seen = Set<URL>()
         return out.filter { seen.insert($0.url).inserted }
     }

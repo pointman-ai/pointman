@@ -261,8 +261,8 @@ final class FileSaverTests: XCTestCase {
                                         "project": ["slug": "shared", "name": "shared"], "created_at": 0, "updated_at": 0,
                                         "version_count": 3, "open_notes": 0]
             let version: [String: Any] = ["id": id * 10, "asset_id": id, "number": 3, "created_at": 0, "meta": [:], "note_count": 0, "files": files]
-            let json: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 4159, "body": "", "kind": "message", "meta": [:],
-                                       "created_at": 0, "deleted": false, "reply_count": 0, "reactions": [], "mentions": [],
+            let json: [String: Any] = ["id": id, "channel_id": 4159, "body": "", "kind": "message", "meta": [:],
+                                       "created_at": 0, "deleted": false, "reactions": [], "mentions": [],
                                        "attachments": [["asset": asset, "version": version]], "attachment_count": 1]
             return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
         }

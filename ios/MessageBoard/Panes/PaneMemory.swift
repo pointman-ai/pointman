@@ -2,7 +2,7 @@ import Foundation
 
 // What each pane view last showed on this device (blocks and boards, as core keeps them), so a pane
 // draws at once while core answers its open: at launch the rota pane showed a spinner for ~2 s, and
-// any panel opened again for the open's round trip (0.3–0.6 s; optimisation sprint, thread 6216).
+// any panel opened again for the open's round trip (0.3–0.6 s; optimisation sprint, channel 6216).
 // It shows with its inputs off until the node's pane takes its place. Pages aren't kept (their files
 // are the node's alone), nor terminals. Shared with the Mac.
 

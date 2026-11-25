@@ -1,15 +1,15 @@
 import SwiftUI
 
 // Into a call with no command (VOICE-16; docs/dev/calls.md, "The apps"; huddle's brief, #pm-voice 21420 [21490]):
-// - the Call button in every thread's header (the iPhone's and iPad's toolbar, the Mac thread's title bar), labelled, as
-//   Slack's huddle button is (James didn't find the icon alone, 21260 [21397]). While the thread has a live call it says
-//   Join; while you're in the thread's call it shows how long, and a tap opens the call;
-// - Start a Call… on a thread row's menu (ThreadMenu), the iPhone's ⋯ menu and the Mac's Thread menu, with ⇧⌘H: one
-//   toggle, as Slack's ⌘⇧H, that leaves the call you're in, else joins the thread's, else asks who to bring in;
-// - who to bring in: the agents, the thread's own first, its newest ticked. On the Mac a popover under the button, by
+// - the Call button in every channel's header (the iPhone's and iPad's toolbar, the Mac channel's title bar), labelled, as
+//   Slack's huddle button is (James didn't find the icon alone, 21260 [21397]). While the channel has a live call it says
+//   Join; while you're in the channel's call it shows how long, and a tap opens the call;
+// - Start a Call… on a channel row's menu (ThreadMenu), the iPhone's ⋯ menu and the Mac's Channel menu, with ⇧⌘H: one
+//   toggle, as Slack's ⌘⇧H, that leaves the call you're in, else joins the channel's, else asks who to bring in;
+// - who to bring in: the agents, the channel's own first, its newest ticked. On the Mac a popover under the button, by
 //   keyboard (j k, space, ↩ starts, ⌥↩ starts it with just you, Esc); on the iPhone and iPad a sheet. Start goes
 //   through CallStore (Support/Calls.swift), which opens the call on this device.
-// The call's card in the thread and the call bar are CallCard.swift's. Shared with the Mac.
+// The call's card in the channel and the call bar are CallCard.swift's. Shared with the Mac.
 
 /// A call as the button, the card and the bar draw it: CallStore's CallState, in the apps' terms (handles, numbers).
 struct CallLook: Hashable, Identifiable {
@@ -25,7 +25,7 @@ struct CallLook: Hashable, Identifiable {
 
     /// `call_N`
     let id: String
-    let thread: Int
+    let channel: Int
     var phase: Phase
     var machine: String?
     var startedAt: Date?
@@ -40,7 +40,7 @@ struct CallLook: Hashable, Identifiable {
     var joined: [String] = []
     /// the agents asked in, whether or not they've joined yet (handles)
     var agents: [String] = []
-    /// its card, a post in its thread
+    /// its card, a post in its channel
     var post: Int?
     /// who started it (a handle), and whether that's an agent (VOICE-25): an agent's call waits up to 10 minutes for a
     /// person, on its card and Needs you
@@ -58,8 +58,8 @@ struct CallLook: Hashable, Identifiable {
         let handle: String
         /// `mem_N`: what Force Invite sends
         let member: String
-        /// the run's thread, and where it is: "#pm-voice", "a DM"; nil while the app doesn't know
-        var thread: Int?
+        /// the run's channel, and where it is: "#pm-voice", "a DM"; nil while the app doesn't know
+        var channel: Int?
         var place: String?
         /// its run has just ended: it's joining, with nothing left to stop
         var ending = false
@@ -112,22 +112,22 @@ struct CallLook: Hashable, Identifiable {
 /// or a stand-in in tests and renders (CallPlaces.standIn).
 @MainActor
 protocol CallPlace: AnyObject {
-    /// the thread's call while it's starting or live
-    func live(thread: Int) -> CallLook?
+    /// the channel's call while it's starting or live
+    func live(channel: Int) -> CallLook?
     /// the call this device is in
     var mine: CallLook? { get }
     /// any call this device knows, live or ended, by its id; `load` asks core for one it doesn't
     func call(_ id: String) -> CallLook?
     func load(_ id: String) async
-    /// asks core for the thread's live call, for a thread opened after it started
-    func refresh(thread: Int) async
+    /// asks core for the channel's live call, for a channel opened after it started
+    func refresh(channel: Int) async
     /// who's talking now in mine (handles)
     var speaking: Set<String> { get }
     /// your mute and hand in mine
     var muted: Bool { get }
     var handUp: Bool { get }
     /// StartCall with these agents (member numbers), then the call opens here
-    func start(thread: Int, agents: [Int]) async throws
+    func start(channel: Int, agents: [Int]) async throws
     /// JoinCall, then the call opens here
     func join(_ call: String) async throws
     /// the call view forward
@@ -152,21 +152,21 @@ extension AppModel {
         members.first { "mem_\($0.id)" == id }?.handle ?? id
     }
 
-    /// A call's busy agents (VOICE-40), as the faces and the bar say them: each run's thread where it is, by the call's
+    /// A call's busy agents (VOICE-40), as the faces and the bar say them: each run's channel where it is, by the call's
     /// Linked else the channels this app knows; `forced` the ones Force Invite went for from here.
     func busy(_ c: CallState, forced: Set<String> = []) -> [CallLook.Busy] {
         c.busy.map { w in
-            CallLook.Busy(handle: handle(ofMember: w.agent), member: w.agent, thread: w.thread, place: place(of: w),
+            CallLook.Busy(handle: handle(ofMember: w.agent), member: w.agent, channel: w.channel, place: place(of: w),
                           ending: w.run == nil, stopping: forced.contains(w.agent))
         }
     }
 
-    /// "#pm-voice", "a DM": where a busy agent's run is
+    /// "Planning", "a DM": where a busy agent's run is
     private func place(of w: CallState.Wait) -> String? {
-        guard let thread = w.thread else { return nil }
-        let channel = channels.first { $0.id == (w.channel ?? knownThread(thread)?.channel) }
-        if w.dm || channel?.isDM == true { return "a DM" }
-        return (w.channelName ?? channel?.name).flatMap { $0.isEmpty ? nil : "#" + $0 }
+        guard let channel = w.channel else { return nil }
+        let known = knownChannel(channel)
+        if w.dm || known?.isDM == true { return "a DM" }
+        return (w.channelName ?? known?.title).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -191,7 +191,7 @@ final class CallStoreLooks: CallPlace {
         }
         // a member the board doesn't know counts as a person: never say "nobody joined" of someone who did
         let agent = { (id: String) in self.model.members.first { "mem_\($0.id)" == id }?.isAgent ?? false }
-        return CallLook(id: c.id, thread: c.thread, phase: phase, machine: c.machine, startedAt: c.startedAt, endedAt: c.endedAt,
+        return CallLook(id: c.id, channel: c.channel, phase: phase, machine: c.machine, startedAt: c.startedAt, endedAt: c.endedAt,
                         endReason: c.endReason?.rawValue, endedBy: c.endedBy.map(model.handle(ofMember:)),
                         members: c.members.map { .init(handle: model.handle(ofMember: $0.member), agent: $0.agent, muted: $0.muted, hand: $0.hand) },
                         joined: c.joined.map(model.handle(ofMember:)), agents: c.agents.map(model.handle(ofMember:)), post: c.post,
@@ -202,15 +202,15 @@ final class CallStoreLooks: CallPlace {
                         } : [], busy: model.busy(c, forced: store.mine?.id == c.id ? store.forced : []))
     }
 
-    func live(thread: Int) -> CallLook? { look(store.live(thread: thread)) }
+    func live(channel: Int) -> CallLook? { look(store.live(channel: channel)) }
     var mine: CallLook? { look(store.mine) }
     func call(_ id: String) -> CallLook? { look(store.call(id)) }
     func load(_ id: String) async { _ = await store.load(id) }
-    func refresh(thread: Int) async { await store.refresh(thread: thread) }
+    func refresh(channel: Int) async { await store.refresh(channel: channel) }
     var speaking: Set<String> { store.speaking }
     var muted: Bool { store.myMember?.muted ?? false }
     var handUp: Bool { store.myMember?.hand ?? false }
-    func start(thread: Int, agents: [Int]) async throws { _ = try await store.start(thread: thread, agents: agents.map { "mem_\($0)" }) }
+    func start(channel: Int, agents: [Int]) async throws { _ = try await store.start(channel: channel, agents: agents.map { "mem_\($0)" }) }
     func join(_ call: String) async throws { _ = try await store.join(call) }
     func open() { store.open() }
     func leave() async { await store.leave() }
@@ -220,19 +220,19 @@ final class CallStoreLooks: CallPlace {
 
 // MARK: - who to bring in
 
-/// The agents a call can bring in: the thread's own first (who posted in it, newest first), then the others by name.
-/// Not the Mac's own (@mac), robots, or one agent's sessions apart from the thread's.
+/// The agents a call can bring in: the channel's own first (who posted in it, newest first), then the others by name.
+/// Not the Mac's own (@mac), robots, or one agent's sessions apart from the channel's.
 enum CallStartList {
     struct Row: Hashable, Identifiable {
         let member: Member
-        /// it posted in this thread: when, last
+        /// it posted in this channel: when, last
         var here: Date?
         var id: Int { member.id }
     }
 
     /// StartCall takes at most this many agents (calls_service.proto)
     static let most = 8
-    /// the thread's newest agents ticked as the picker opens: the old Call menu's "Call @a, @b, @c" (VOICE-10)
+    /// the channel's newest agents ticked as the picker opens: the old Call menu's "Call @a, @b, @c" (VOICE-10)
     static let ticked = 3
 
     static func rows(posts: [Message], members: [Member]) -> [Row] {
@@ -253,7 +253,7 @@ enum CallStartList {
         (["@" + m.handle] + [m.machine ?? m.session?.machine].compactMap { $0 }).joined(separator: " · ")
     }
 
-    /// The ones ticked as it opens: the thread's newest agents.
+    /// The ones ticked as it opens: the channel's newest agents.
     static func firstPicks(_ rows: [Row]) -> [Int] { rows.filter { $0.here != nil }.prefix(ticked).map(\.id) }
 
     /// One ticked or unticked: in the order they were ticked; refused past `most`.
@@ -267,8 +267,8 @@ enum CallStartList {
 /// iPhone and iPad.
 struct StartCallPicker: View {
     @Environment(AppModel.self) private var model
-    let thread: Int
-    /// the thread's posts, where the view asking has them; else what the app keeps of the thread
+    let channel: Int
+    /// the channel's posts, where the view asking has them; else what the app keeps of the channel
     var posts: [Message]? = nil
     let done: () -> Void
 
@@ -281,16 +281,16 @@ struct StartCallPicker: View {
     #endif
 
     private var rows: [CallStartList.Row] {
-        CallStartList.rows(posts: posts ?? model.threadCache[thread]?.posts ?? [], members: model.members)
+        CallStartList.rows(posts: posts ?? model.channelCache[channel]?.posts ?? [], members: model.members)
     }
     private var picked: [Int] { picks ?? CallStartList.firstPicks(rows) }
-    private var title: String { model.knownThread(thread).map { "Start a call in “\($0.title)”" } ?? "Start a call" }
+    private var title: String { model.knownChannel(channel).map { "Start a call in “\($0.title)”" } ?? "Start a call" }
 
     var body: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: Space.s) {
             Text(title).font(.headline).lineLimit(1)
-            Text("Anyone who can see this thread can join.").font(.caption).foregroundStyle(.secondary)
+            Text("Anyone who can see this channel can join.").font(.caption).foregroundStyle(.secondary)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 2) {
@@ -347,7 +347,7 @@ struct StartCallPicker: View {
                 let here = rows.filter { $0.here != nil }
                 let others = rows.filter { $0.here == nil }
                 if !here.isEmpty {
-                    Section("In this thread") { ForEach(here) { toggleRow($0) } }
+                    Section("In this channel") { ForEach(here) { toggleRow($0) } }
                 }
                 if !others.isEmpty {
                     Section(here.isEmpty ? "Agents" : "Other agents") { ForEach(others) { toggleRow($0) } }
@@ -376,7 +376,7 @@ struct StartCallPicker: View {
             if let note {
                 Text(note).font(.caption).foregroundStyle(Tone.needsYou).accessibilityIdentifier("call-start-note")
             }
-            Label("Transcribed into this thread. No sound is kept.", systemImage: "captions.bubble")
+            Label("Transcribed into this channel. No sound is kept.", systemImage: "captions.bubble")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -409,7 +409,7 @@ struct StartCallPicker: View {
         Task {
             defer { starting = false }
             do {
-                try await calls.start(thread: thread, agents: agents)
+                try await calls.start(channel: channel, agents: agents)
                 done()
             } catch {
                 note = LoadFailure.line("Couldn't start the call", error)
@@ -463,7 +463,7 @@ struct CallStartRow: View {
 
 // MARK: - the button
 
-/// What a thread's Call button does now, by what this device knows of its calls.
+/// What a channel's Call button does now, by what this device knows of its calls.
 enum CallButtonState: Equatable {
     /// no call here: pick who to bring in, then start
     case start
@@ -472,9 +472,9 @@ enum CallButtonState: Equatable {
     /// you're in the call here: open it
     case open(CallLook)
 
-    @MainActor init(thread: Int, calls: (any CallPlace)?) {
-        if let mine = calls?.mine, mine.thread == thread { self = .open(mine) }
-        else if let live = calls?.live(thread: thread) { self = .join(live.id) }
+    @MainActor init(channel: Int, calls: (any CallPlace)?) {
+        if let mine = calls?.mine, mine.channel == channel { self = .open(mine) }
+        else if let live = calls?.live(channel: channel) { self = .join(live.id) }
         else { self = .start }
     }
 
@@ -487,27 +487,27 @@ enum CallButtonState: Equatable {
     }
 }
 
-/// ⇧⌘H, the Thread menu's item, Start a Call… and the Call button: leave the call you're in (the key and the menu only);
-/// else join the thread's live one; else ask who to bring in (`pick`).
+/// ⇧⌘H, the Channel menu's item, Start a Call… and the Call button: leave the call you're in (the key and the menu only);
+/// else join the channel's live one; else ask who to bring in (`pick`).
 @MainActor
 enum CallToggle {
     /// The menu item's title, by what it would do.
-    static func title(thread: Int?, calls: (any CallPlace)?) -> String {
+    static func title(channel: Int?, calls: (any CallPlace)?) -> String {
         if calls?.mine != nil { return "Leave the Call" }
-        if let thread, calls?.live(thread: thread) != nil { return "Join the Call" }
+        if let channel, calls?.live(channel: channel) != nil { return "Join the Call" }
         return Keys.shared.action("thread.start_call")?.name ?? "Start a Call…"
     }
 
-    static func run(thread: Int?, model: AppModel, pick: () -> Void) {
+    static func run(channel: Int?, model: AppModel, pick: () -> Void) {
         guard let calls = model.callPlace else {
             model.notice = "Calls aren't on this board yet"
             return
         }
         if calls.mine != nil {
             Task { await calls.leave() }
-        } else if let thread, let live = calls.live(thread: thread) {
+        } else if let channel, let live = calls.live(channel: channel) {
             join(live.id, model: model)
-        } else if thread != nil {
+        } else if channel != nil {
             pick()
         }
     }
@@ -520,17 +520,17 @@ enum CallToggle {
     }
 }
 
-/// A thread's Call button: Call (then who to bring in), Join, or, while you're in it, the call's time (a tap opens it).
+/// A channel's Call button: Call (then who to bring in), Join, or, while you're in it, the call's time (a tap opens it).
 struct CallButton: View {
     @Environment(AppModel.self) private var model
-    let thread: Int
-    /// the thread's posts, for the picker's first rows
+    let channel: Int
+    /// the channel's posts, for the picker's first rows
     var posts: [Message] = []
-    /// the picker's shown: the Mac's popover under the button (its Thread menu and ⇧⌘H set it too); the iPhone's sheet
+    /// the picker's shown: the Mac's popover under the button (its Channel menu and ⇧⌘H set it too); the iPhone's sheet
     @Binding var picking: Bool
 
     var body: some View {
-        let state = CallButtonState(thread: thread, calls: model.callPlace)
+        let state = CallButtonState(channel: channel, calls: model.callPlace)
         Group {
             if case .open(let call) = state {
                 Button { model.callPlace?.open() } label: {
@@ -551,18 +551,18 @@ struct CallButton: View {
                 }
                 .tint(state == .start ? nil : Tone.done)                 // a live call's Join, green (loupe, 21420 [21512])
                     .help(state == .start ? help("Start a call here, with the agents you pick", "thread.start_call")
-                                          : help("Join this thread's call", "thread.start_call"))
+                                          : help("Join this channel's call", "thread.start_call"))
             }
         }
         .accessibilityIdentifier("thread-call")
-        .task(id: thread) { await model.callPlace?.refresh(thread: thread) }    // a call that started before it opened
+        .task(id: channel) { await model.callPlace?.refresh(channel: channel) }    // a call that started before it opened
         #if os(macOS)
         .popover(isPresented: $picking, arrowEdge: .bottom) {
-            StartCallPicker(thread: thread, posts: posts) { picking = false }
+            StartCallPicker(channel: channel, posts: posts) { picking = false }
         }
         #else
         .sheet(isPresented: $picking) {
-            StartCallPicker(thread: thread, posts: posts) { picking = false }
+            StartCallPicker(channel: channel, posts: posts) { picking = false }
                 .presentationDetents([.medium, .large])
         }
         #endif
@@ -576,7 +576,7 @@ struct CallButton: View {
         }
     }
 
-    /// "Join this thread's call (⇧⌘H)" on the Mac, with the key in force
+    /// "Join this channel's call (⇧⌘H)" on the Mac, with the key in force
     private func help(_ words: String, _ id: String) -> String {
         #if os(macOS)
         if let key = Keys.shared.keys(id).first?.symbol { return "\(words) (\(key))" }
@@ -587,11 +587,11 @@ struct CallButton: View {
 
 // MARK: - from a row's menu
 
-/// Start a Call… asked from a thread row's menu (ThreadMenu), where no Call button is: the picker in a sheet on the
+/// Start a Call… asked from a channel row's menu (ThreadMenu), where no Call button is: the picker in a sheet on the
 /// window's root, in both apps.
 struct CallStartAsk: Identifiable, Equatable {
     let id = UUID()
-    let thread: Int
+    let channel: Int
 }
 
 @MainActor @Observable
@@ -600,8 +600,8 @@ final class CallStartAsks {
     var asked: CallStartAsk?
 
     /// Start a Call… on a row: leave or join as the toggle does, else the picker
-    func ask(_ thread: Int, model: AppModel) {
-        CallToggle.run(thread: thread, model: model) { asked = CallStartAsk(thread: thread) }
+    func ask(_ channel: Int, model: AppModel) {
+        CallToggle.run(channel: channel, model: model) { asked = CallStartAsk(channel: channel) }
     }
 }
 
@@ -611,7 +611,7 @@ struct CallStartSheet: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $asks.asked) { ask in
-            StartCallPicker(thread: ask.thread) { asks.asked = nil }
+            StartCallPicker(channel: ask.channel) { asks.asked = nil }
                 #if !os(macOS)
                 .presentationDetents([.medium, .large])
                 #endif
@@ -619,22 +619,22 @@ struct CallStartSheet: ViewModifier {
     }
 }
 
-/// A thread row's menu item (ThreadMenuItems): Start a Call…, Join the Call, or Leave the Call. An archived thread
+/// A channel row's menu item (ThreadMenuItems): Start a Call…, Join the Call, or Leave the Call. An archived channel
 /// starts none (StartCall refuses it, MB-638).
 struct CallMenuItem: View {
     @Environment(AppModel.self) private var model
-    let thread: Int
+    let channel: Int
     var archived = false
 
     var body: some View {
         let calls = model.callPlace
-        if let mine = calls?.mine, mine.thread == thread, mine.phase == .live {     // the call you're in, forward (MB-660)
+        if let mine = calls?.mine, mine.channel == channel, mine.phase == .live {     // the call you're in, forward (MB-660)
             Button { calls?.open() } label: { Label("Open the Call", systemImage: "phone.fill") }
                 .accessibilityIdentifier("thread-menu-open-call")
         }
-        if !archived || calls?.mine != nil || calls?.live(thread: thread) != nil {
-            Button { CallStartAsks.shared.ask(thread, model: model) } label: {
-                Label(CallToggle.title(thread: thread, calls: calls), systemImage: "phone")
+        if !archived || calls?.mine != nil || calls?.live(channel: channel) != nil {
+            Button { CallStartAsks.shared.ask(channel, model: model) } label: {
+                Label(CallToggle.title(channel: channel, calls: calls), systemImage: "phone")
             }
         }
     }

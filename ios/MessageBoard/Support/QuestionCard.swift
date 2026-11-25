@@ -11,7 +11,7 @@ struct QuestionCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let question: SessionQuestion
-    /// the question as core answered the tap, before the event or the thread's reload has it
+    /// the question as core answered the tap, before the event or the channel's reload has it
     @State private var answered: SessionQuestion?
     @State private var sending: String?
     @State private var late: String?

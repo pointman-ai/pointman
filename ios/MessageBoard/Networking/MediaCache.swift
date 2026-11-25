@@ -167,7 +167,7 @@ actor MediaCache {
         return fm.fileExists(atPath: exact.path) ? exact : nil
     }
 
-    /// Fetch images ahead of being shown (the next pages, the rest of a thread), a few at a
+    /// Fetch images ahead of being shown (the next pages, the rest of a channel), a few at a
     /// time and after anything on screen.
     func prefetch(_ items: [(FileRef, URL, CGFloat?)]) {
         let wanted = items.filter { cached($0.0, maxPixel: $0.2) == nil && inflight[MediaCache.key($0.0, $0.2)] == nil }

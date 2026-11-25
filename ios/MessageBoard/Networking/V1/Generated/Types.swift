@@ -181,22 +181,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/approvals/{approval.id}:deny`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/approvals/{approval.id}:deny/post(denyApproval)`.
     func denyApproval(_ input: Operations.DenyApproval.Input) async throws -> Operations.DenyApproval.Output
-    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.
+    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their channel or cleared (ClearNeedsYou). Lower than Needs you.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/asked`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/asked/get(listAsked)`.
     func listAsked(_ input: Operations.ListAsked.Input) async throws -> Operations.ListAsked.Output
-    /// Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.
+    /// Everyone you could @mention, best first: who's in the channel you name, who you mention and answer, who posted lately, and agents that would answer now.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/available`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/available/get(listAvailable)`.
     func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output
-    /// Calls in threads you can see, the newest first: a thread's, or the live ones.
+    /// Calls in channels you can see, the newest first: a channel's, or the live ones.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/get(listCalls)`.
     func listCalls(_ input: Operations.ListCalls.Input) async throws -> Operations.ListCalls.Output
-    /// One call, live or ended, in a thread you can see.
+    /// One call, live or ended, in a channel you can see.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls/{call.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/get(getCall)`.
@@ -216,7 +216,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:invite`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:invite/post(inviteCall)`.
     func inviteCall(_ input: Operations.InviteCall.Input) async throws -> Operations.InviteCall.Output
-    /// Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
+    /// Join a live call in a channel you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:join`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:join/post(joinCall)`.
@@ -226,62 +226,97 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:leave`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:leave/post(leaveCall)`.
     func leaveCall(_ input: Operations.LeaveCall.Input) async throws -> Operations.LeaveCall.Output
-    /// Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.
+    /// Show something in a live call you're in, a person's or an agent's: posted in its channel with `call` set, and shown under your face on every device in it (call.show). Only its members.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:show`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:show/post(showCall)`.
     func showCall(_ input: Operations.ShowCall.Input) async throws -> Operations.ShowCall.Output
-    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
+    /// Start a call in a channel you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a channel: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls:start`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls:start/post(startCall)`.
     func startCall(_ input: Operations.StartCall.Input) async throws -> Operations.StartCall.Output
-    /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
+    /// Your channels and DMs (those you're in), the most recently active first, each with what's unread for you; or a group's, or the channels for a task, epic or project.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/get(listChannels)`.
     func listChannels(_ input: Operations.ListChannels.Input) async throws -> Operations.ListChannels.Output
-    /// A new channel, open to the workspace (not for guests).
+    /// A new channel, open to the workspace (not for guests): a name, and a first post when you give its blocks. You're in it.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/post(createChannel)`.
     func createChannel(_ input: Operations.CreateChannel.Input) async throws -> Operations.CreateChannel.Output
-    /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
+    /// One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts and pins too when asked, so a channel's screen is one request.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)`.
+    func getChannel(_ input: Operations.GetChannel.Input) async throws -> Operations.GetChannel.Output
+    /// Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/patch(updateChannel)`.
     func updateChannel(_ input: Operations.UpdateChannel.Input) async throws -> Operations.UpdateChannel.Output
-    /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
+    /// Every file posted in a channel and its threads, first to last, each version once: what swiping through its media pages over.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/channels/{channel.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/delete(deleteChannel)`.
-    func deleteChannel(_ input: Operations.DeleteChannel.Input) async throws -> Operations.DeleteChannel.Output
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/files/get(listChannelFiles)`.
+    func listChannelFiles(_ input: Operations.ListChannelFiles.Input) async throws -> Operations.ListChannelFiles.Output
+    /// Who's in a channel.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/members/get(listChannelMembers)`.
+    func listChannelMembers(_ input: Operations.ListChannelMembers.Input) async throws -> Operations.ListChannelMembers.Output
     /// Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/mentions`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/mentions/get(listUnreadMentions)`.
     func listUnreadMentions(_ input: Operations.ListUnreadMentions.Input) async throws -> Operations.ListUnreadMentions.Output
-    /// Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
+    /// Mark a channel read, up to a post or all of it.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}/readState`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/readState/patch(updateChannelReadState)`.
     func updateChannelReadState(_ input: Operations.UpdateChannelReadState.Input) async throws -> Operations.UpdateChannelReadState.Output
-    /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
+    /// Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:archive/post(archiveChannel)`.
+    func archiveChannel(_ input: Operations.ArchiveChannel.Input) async throws -> Operations.ArchiveChannel.Output
+    /// Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it. Joining it already is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:join/post(joinChannel)`.
+    func joinChannel(_ input: Operations.JoinChannel.Input) async throws -> Operations.JoinChannel.Output
+    /// Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:leave/post(leaveChannel)`.
+    func leaveChannel(_ input: Operations.LeaveChannel.Input) async throws -> Operations.LeaveChannel.Output
+    /// Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is in at most one of your groups, so it leaves any other. People only: groups are each person's own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:move/post(moveChannel)`.
+    func moveChannel(_ input: Operations.MoveChannel.Input) async throws -> Operations.MoveChannel.Output
+    /// Bring an archived channel back as it was, its sync too. Who may: as for archiving.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:restore/post(restoreChannel)`.
     func restoreChannel(_ input: Operations.RestoreChannel.Input) async throws -> Operations.RestoreChannel.Output
+    /// The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post there, to be in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels:browse`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:browse/post(browseChannels)`.
+    func browseChannels(_ input: Operations.BrowseChannels.Input) async throws -> Operations.BrowseChannels.Output
     /// What typing "/" offers: each command, its arguments, and the choices each has now (machines, folders, agents).
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/commands`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/get(listCommands)`.
     func listCommands(_ input: Operations.ListCommands.Input) async throws -> Operations.ListCommands.Output
-    /// Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
+    /// Run a slash command as you. One that acts in a channel (/pin, /github, /secrets allow, an extension's verb) needs `channel`, and posts there, in the thread when it's run in one; the rest answer only you. Each needs the role its own call does.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands/{command}:run`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/{command}:run/post(runCommand)`.
     func runCommand(_ input: Operations.RunCommand.Input) async throws -> Operations.RunCommand.Output
-    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
+    /// Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/decisions/{decision.id}:answer/post(answerDecision)`.
@@ -291,7 +326,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:settle`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/decisions/{decision.id}:settle/post(settleDecision)`.
     func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output
-    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
+    /// The DM with these people or agents (and you), made the first time: one per set of people. Everyone in it must be in the workspace.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/dms:open`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/dms:open/post(openDm)`.
@@ -301,7 +336,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/docs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/docs/get(listDocs)`.
     func listDocs(_ input: Operations.ListDocs.Input) async throws -> Operations.ListDocs.Output
-    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
+    /// You've opened a channel or a task: a visit starts now. Close it with its id when you leave. Only a person.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/engagements`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/engagements/post(createEngagement)`.
@@ -331,7 +366,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/epics/{epic.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}/delete(deleteEpic)`.
     func deleteEpic(_ input: Operations.DeleteEpic.Input) async throws -> Operations.DeleteEpic.Output
-    /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A epic's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:discuss/post(discussEpic)`.
@@ -391,7 +426,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/files/{file.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/delete(deleteFile)`.
     func deleteFile(_ input: Operations.DeleteFile.Input) async throws -> Operations.DeleteFile.Output
-    /// The posts a file is on that you can see, newest first, each with its thread.
+    /// The posts a file is on that you can see, newest first, each with its channel.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/files/{file.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/posts/get(listFilePosts)`.
@@ -401,17 +436,17 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/folder`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/folder/get(getFolder)`.
     func getFolder(_ input: Operations.GetFolder.Input) async throws -> Operations.GetFolder.Output
-    /// The side threads you follow: those with unread replies first, then the rest, the latest reply first.
+    /// The threads you follow (Slack's Threads view): those with unread replies first, then the rest, the latest reply first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/follows`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/get(listFollows)`.
     func listFollows(_ input: Operations.ListFollows.Input) async throws -> Operations.ListFollows.Output
-    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
+    /// Follow a post's thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/post(createFollow)`.
     func createFollow(_ input: Operations.CreateFollow.Input) async throws -> Operations.CreateFollow.Output
-    /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
+    /// Stop following a post's thread. Replying in it again, or an @mention there, follows it again.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/follows/{post.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/{post.id}/delete(deleteFollow)`.
@@ -461,6 +496,26 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/github/repos`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/github/repos/get(listGithubRepos)`.
     func listGithubRepos(_ input: Operations.ListGithubRepos.Input) async throws -> Operations.ListGithubRepos.Output
+    /// Your groups, in your order, each with its channels in order.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/get(listGroups)`.
+    func listGroups(_ input: Operations.ListGroups.Input) async throws -> Operations.ListGroups.Output
+    /// A new group of yours, empty: MoveChannel puts channels in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/post(createGroup)`.
+    func createGroup(_ input: Operations.CreateGroup.Input) async throws -> Operations.CreateGroup.Output
+    /// Rename one of your groups, fold or unfold it, or move it among your groups.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/patch(updateGroup)`.
+    func updateGroup(_ input: Operations.UpdateGroup.Input) async throws -> Operations.UpdateGroup.Output
+    /// Delete one of your groups. Its channels stay, ungrouped.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/delete(deleteGroup)`.
+    func deleteGroup(_ input: Operations.DeleteGroup.Input) async throws -> Operations.DeleteGroup.Output
     /// Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for every part. A node reads it too.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/health`.
@@ -476,7 +531,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/health:fix`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/health:fix/post(fixHealth)`.
     func fixHealth(_ input: Operations.FixHealth.Input) async throws -> Operations.FixHealth.Output
-    /// What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.
+    /// What's for you, newest first: @mentions, DMs, replies to your posts, replies in threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in channels you're in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/inbox`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/inbox/get(listInbox)`.
@@ -501,7 +556,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/initiatives/{initiative.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}/patch(updateInitiative)`.
     func updateInitiative(_ input: Operations.UpdateInitiative.Input) async throws -> Operations.UpdateInitiative.Output
-    /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// An initiative's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss/post(discussInitiative)`.
@@ -691,12 +746,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:close`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:close/post(closePane)`.
     func closePane(_ input: Operations.ClosePane.Input) async throws -> Operations.ClosePane.Output
-    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a channel, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the channel you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:open`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)`.
     func openPane(_ input: Operations.OpenPane.Input) async throws -> Operations.OpenPane.Output
-    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
+    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a channel is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:set`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)`.
@@ -711,7 +766,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions/{permission.id}:approve`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}:approve/post(approvePermission)`.
     func approvePermission(_ input: Operations.ApprovePermission.Input) async throws -> Operations.ApprovePermission.Output
-    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+    /// Not now: it's declined, and your reply in the channel tells whoever asked. Owners only, unsigned; audited.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions/{permission.id}:decline`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}:decline/post(declinePermission)`.
@@ -721,12 +776,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/pins`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/pins/get(listPostPins)`.
     func listPostPins(_ input: Operations.ListPostPins.Input) async throws -> Operations.ListPostPins.Output
-    /// A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.
+    /// A channel's posts, oldest first (or newest first), a post's thread, or the posts about a task; with what they link and what's around them.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/get(listPosts)`.
     func listPosts(_ input: Operations.ListPosts.Input) async throws -> Operations.ListPosts.Output
-    /// Post in a thread: the answer first, then the blocks.
+    /// Post in a channel, or reply in a post's thread: the answer first, then the blocks.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/post(createPost)`.
@@ -766,12 +821,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:link`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:link/post(linkPost)`.
     func linkPost(_ input: Operations.LinkPost.Input) async throws -> Operations.LinkPost.Output
-    /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+    /// Pin a post you can see, for you alone, with its thread if `with_thread`. Again: only `with_thread` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:pin/post(pinPost)`.
     func pinPost(_ input: Operations.PinPost.Input) async throws -> Operations.PinPost.Output
-    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in a channel for the task. A task its words name can't be taken off: edit the post instead.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
@@ -781,7 +836,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unpin`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unpin/post(unpinPost)`.
     func unpinPost(_ input: Operations.UnpinPost.Input) async throws -> Operations.UnpinPost.Output
-    /// Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// Search posts by words and (with the search service) by meaning, best first, with their channels, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD; one channel's: `channel`.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts:search`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts:search/post(searchPosts)`.
@@ -811,7 +866,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:archive`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:archive/post(archiveProject)`.
     func archiveProject(_ input: Operations.ArchiveProject.Input) async throws -> Operations.ArchiveProject.Output
-    /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A project's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:discuss/post(discussProject)`.
@@ -931,12 +986,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/status`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/status/get(getWorkspaceStatus)`.
     func getWorkspaceStatus(_ input: Operations.GetWorkspaceStatus.Input) async throws -> Operations.GetWorkspaceStatus.Output
-    /// What's synced, into threads you can see.
+    /// What's synced, into channels you can see.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/syncs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/get(listSyncs)`.
     func listSyncs(_ input: Operations.ListSyncs.Input) async throws -> Operations.ListSyncs.Output
-    /// Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
+    /// Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/syncs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/post(createSync)`.
@@ -971,7 +1026,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}/github-issues`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}/github-issues/post(createGithubIssue)`.
     func createGithubIssue(_ input: Operations.CreateGithubIssue.Input) async throws -> Operations.CreateGithubIssue.Output
-    /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A task's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:discuss/post(discussTask)`.
@@ -991,7 +1046,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:transition`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:transition/post(transitionTask)`.
     func transitionTask(_ input: Operations.TransitionTask.Input) async throws -> Operations.TransitionTask.Output
-    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its channel (the name, posts near it, the tasks posts there have, the channel's item) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
@@ -1016,47 +1071,17 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/terminals`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/terminals/post(createTerminal)`.
     func createTerminal(_ input: Operations.CreateTerminal.Input) async throws -> Operations.CreateTerminal.Output
-    /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
+    /// A post's thread: how many replies, who replied, and whether you follow it. Its replies are ListPosts' with `in_thread`; the threads you follow are ListFollows'.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/get(listThreads)`.
-    func listThreads(_ input: Operations.ListThreads.Input) async throws -> Operations.ListThreads.Output
-    /// Start a thread: a title, and the first post's blocks.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/post(createThread)`.
-    func createThread(_ input: Operations.CreateThread.Input) async throws -> Operations.CreateThread.Output
-    /// One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.
-    ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/get(getThread)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/get(getThread)`.
     func getThread(_ input: Operations.GetThread.Input) async throws -> Operations.GetThread.Output
-    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    /// Mark a thread read, up to a reply or all of it.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/patch(updateThread)`.
-    func updateThread(_ input: Operations.UpdateThread.Input) async throws -> Operations.UpdateThread.Output
-    /// Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
-    ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}/files`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/files/get(listThreadFiles)`.
-    func listThreadFiles(_ input: Operations.ListThreadFiles.Input) async throws -> Operations.ListThreadFiles.Output
-    /// Mark a thread read, up to a post or all of it.
-    ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}/readState`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/readState/patch(updateThreadReadState)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{post.id}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/readState/patch(updateThreadReadState)`.
     func updateThreadReadState(_ input: Operations.UpdateThreadReadState.Input) async throws -> Operations.UpdateThreadReadState.Output
-    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:archive`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:archive/post(archiveThread)`.
-    func archiveThread(_ input: Operations.ArchiveThread.Input) async throws -> Operations.ArchiveThread.Output
-    /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:restore/post(restoreThread)`.
-    func restoreThread(_ input: Operations.RestoreThread.Input) async throws -> Operations.RestoreThread.Output
-    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
+    /// What an app timed: how long you waited for a channel, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/timings:record`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/timings:record/post(recordTimings)`.
@@ -1576,7 +1601,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.
+    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their channel or cleared (ClearNeedsYou). Lower than Needs you.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/asked`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/asked/get(listAsked)`.
@@ -1589,7 +1614,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.
+    /// Everyone you could @mention, best first: who's in the channel you name, who you mention and answer, who posted lately, and agents that would answer now.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/available`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/available/get(listAvailable)`.
@@ -1604,7 +1629,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Calls in threads you can see, the newest first: a thread's, or the live ones.
+    /// Calls in channels you can see, the newest first: a channel's, or the live ones.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/get(listCalls)`.
@@ -1619,7 +1644,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// One call, live or ended, in a thread you can see.
+    /// One call, live or ended, in a channel you can see.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/calls/{call.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}/get(getCall)`.
@@ -1677,7 +1702,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
+    /// Join a live call in a channel you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:join`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:join/post(joinCall)`.
@@ -1707,7 +1732,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.
+    /// Show something in a live call you're in, a person's or an agent's: posted in its channel with `call` set, and shown under your face on every device in it (call.show). Only its members.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls/{call.id}:show`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls/{call.id}:show/post(showCall)`.
@@ -1722,7 +1747,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
+    /// Start a call in a channel you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a channel: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/calls:start`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/calls:start/post(startCall)`.
@@ -1737,7 +1762,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
+    /// Your channels and DMs (those you're in), the most recently active first, each with what's unread for you; or a group's, or the channels for a task, epic or project.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/get(listChannels)`.
@@ -1752,7 +1777,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// A new channel, open to the workspace (not for guests).
+    /// A new channel, open to the workspace (not for guests): a name, and a first post when you give its blocks. You're in it.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/post(createChannel)`.
@@ -1767,7 +1792,22 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Rename a channel: the workspace's owners and admins, or whoever made it. Its old name still finds it until another channel takes it.
+    /// One channel: what's unread for you and how far you've read, who's in it now and what's going on in it; its posts and pins too when asked, so a channel's screen is one request.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/get(getChannel)`.
+    internal func getChannel(
+        path: Operations.GetChannel.Input.Path,
+        query: Operations.GetChannel.Input.Query = .init(),
+        headers: Operations.GetChannel.Input.Headers = .init()
+    ) async throws -> Operations.GetChannel.Output {
+        try await getChannel(Operations.GetChannel.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Change a channel's name, topic or item: whoever made it, or the workspace's owners and admins. A DM can't be renamed.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/patch(updateChannel)`.
@@ -1782,16 +1822,31 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Delete a channel: the workspace's owners and admins, or whoever made it. It and its threads go from every list until an owner or admin restores it. A project's channel stays while the project names it.
+    /// Every file posted in a channel and its threads, first to last, each version once: what swiping through its media pages over.
     ///
-    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/channels/{channel.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/delete(deleteChannel)`.
-    internal func deleteChannel(
-        path: Operations.DeleteChannel.Input.Path,
-        headers: Operations.DeleteChannel.Input.Headers = .init()
-    ) async throws -> Operations.DeleteChannel.Output {
-        try await deleteChannel(Operations.DeleteChannel.Input(
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/files`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/files/get(listChannelFiles)`.
+    internal func listChannelFiles(
+        path: Operations.ListChannelFiles.Input.Path,
+        headers: Operations.ListChannelFiles.Input.Headers = .init()
+    ) async throws -> Operations.ListChannelFiles.Output {
+        try await listChannelFiles(Operations.ListChannelFiles.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// Who's in a channel.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/channels/{channel.id}/members`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/members/get(listChannelMembers)`.
+    internal func listChannelMembers(
+        path: Operations.ListChannelMembers.Input.Path,
+        query: Operations.ListChannelMembers.Input.Query = .init(),
+        headers: Operations.ListChannelMembers.Input.Headers = .init()
+    ) async throws -> Operations.ListChannelMembers.Output {
+        try await listChannelMembers(Operations.ListChannelMembers.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -1810,7 +1865,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
+    /// Mark a channel read, up to a post or all of it.
     ///
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/channels/{channel.id}/readState`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}/readState/patch(updateChannelReadState)`.
@@ -1825,7 +1880,67 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Bring a deleted channel back, with its threads (owners and admins). Refused while another channel has its name.
+    /// Archive a channel (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new name) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. Anyone in the workspace but guests. A DM can't be archived. Channels are archived, never deleted.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:archive/post(archiveChannel)`.
+    internal func archiveChannel(
+        path: Operations.ArchiveChannel.Input.Path,
+        headers: Operations.ArchiveChannel.Input.Headers = .init(),
+        body: Operations.ArchiveChannel.Input.Body
+    ) async throws -> Operations.ArchiveChannel.Output {
+        try await archiveChannel(Operations.ArchiveChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Join a channel: it's in your sidebar and its unread posts count, and for an agent a person's post there wakes it. Joining it already is the same as once.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:join/post(joinChannel)`.
+    internal func joinChannel(
+        path: Operations.JoinChannel.Input.Path,
+        headers: Operations.JoinChannel.Input.Headers = .init(),
+        body: Operations.JoinChannel.Input.Body
+    ) async throws -> Operations.JoinChannel.Output {
+        try await joinChannel(Operations.JoinChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Leave a channel: it's out of your sidebar until you join it again or post there. A DM's members can't leave it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:leave/post(leaveChannel)`.
+    internal func leaveChannel(
+        path: Operations.LeaveChannel.Input.Path,
+        headers: Operations.LeaveChannel.Input.Headers = .init(),
+        body: Operations.LeaveChannel.Input.Body
+    ) async throws -> Operations.LeaveChannel.Output {
+        try await leaveChannel(Operations.LeaveChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Put a channel (or a DM) in one of your groups, after another of its channels (or first), or in none. A channel is in at most one of your groups, so it leaves any other. People only: groups are each person's own.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:move/post(moveChannel)`.
+    internal func moveChannel(
+        path: Operations.MoveChannel.Input.Path,
+        headers: Operations.MoveChannel.Input.Headers = .init(),
+        body: Operations.MoveChannel.Input.Body
+    ) async throws -> Operations.MoveChannel.Output {
+        try await moveChannel(Operations.MoveChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Bring an archived channel back as it was, its sync too. Who may: as for archiving.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels/{channel.id}:restore`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels/{channel.id}:restore/post(restoreChannel)`.
@@ -1835,6 +1950,21 @@ extension APIProtocol {
         body: Operations.RestoreChannel.Input.Body
     ) async throws -> Operations.RestoreChannel.Output {
         try await restoreChannel(Operations.RestoreChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// The workspace's channels you're not in, by words in their names and topics, the newest first. Join one, or post there, to be in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/channels:browse`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/channels:browse/post(browseChannels)`.
+    internal func browseChannels(
+        path: Operations.BrowseChannels.Input.Path,
+        headers: Operations.BrowseChannels.Input.Headers = .init(),
+        body: Operations.BrowseChannels.Input.Body
+    ) async throws -> Operations.BrowseChannels.Output {
+        try await browseChannels(Operations.BrowseChannels.Input(
             path: path,
             headers: headers,
             body: body
@@ -1853,7 +1983,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Run a slash command as you. One that acts in a thread (/pin, /github, /secrets allow, an extension's verb) needs `thread`, and posts there; the rest answer only you. Each needs the role its own call does.
+    /// Run a slash command as you. One that acts in a channel (/pin, /github, /secrets allow, an extension's verb) needs `channel`, and posts there, in the thread when it's run in one; the rest answer only you. Each needs the role its own call does.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/commands/{command}:run`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/commands/{command}:run/post(runCommand)`.
@@ -1868,7 +1998,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
+    /// Answer a decision: an option's number, or your own words. Posted in its channel as your reply, mentioning only the agent that asked. Only someone it's for may answer, and only once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/decisions/{decision.id}:answer`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/decisions/{decision.id}:answer/post(answerDecision)`.
@@ -1898,7 +2028,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be in the workspace.
+    /// The DM with these people or agents (and you), made the first time: one per set of people. Everyone in it must be in the workspace.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/dms:open`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/dms:open/post(openDm)`.
@@ -1926,7 +2056,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
+    /// You've opened a channel or a task: a visit starts now. Close it with its id when you leave. Only a person.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/engagements`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/engagements/post(createEngagement)`.
@@ -2012,7 +2142,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// A epic's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A epic's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/epics/{epic.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/epics/{epic.id}:discuss/post(discussEpic)`.
@@ -2188,7 +2318,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// The posts a file is on that you can see, newest first, each with its thread.
+    /// The posts a file is on that you can see, newest first, each with its channel.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/files/{file.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/files/{file.id}/posts/get(listFilePosts)`.
@@ -2218,7 +2348,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// The side threads you follow: those with unread replies first, then the rest, the latest reply first.
+    /// The threads you follow (Slack's Threads view): those with unread replies first, then the rest, the latest reply first.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/follows`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/get(listFollows)`.
@@ -2233,7 +2363,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
+    /// Follow a post's thread (it needn't have one yet): its replies come to your inbox. Following it already is the same as once.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/follows`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/post(createFollow)`.
@@ -2248,7 +2378,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
+    /// Stop following a post's thread. Replying in it again, or an @mention there, follows it again.
     ///
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/follows/{post.id}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/follows/{post.id}/delete(deleteFollow)`.
@@ -2392,6 +2522,62 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Your groups, in your order, each with its channels in order.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/get(listGroups)`.
+    internal func listGroups(
+        path: Operations.ListGroups.Input.Path,
+        headers: Operations.ListGroups.Input.Headers = .init()
+    ) async throws -> Operations.ListGroups.Output {
+        try await listGroups(Operations.ListGroups.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// A new group of yours, empty: MoveChannel puts channels in it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/groups`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/post(createGroup)`.
+    internal func createGroup(
+        path: Operations.CreateGroup.Input.Path,
+        headers: Operations.CreateGroup.Input.Headers = .init(),
+        body: Operations.CreateGroup.Input.Body
+    ) async throws -> Operations.CreateGroup.Output {
+        try await createGroup(Operations.CreateGroup.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Rename one of your groups, fold or unfold it, or move it among your groups.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/patch(updateGroup)`.
+    internal func updateGroup(
+        path: Operations.UpdateGroup.Input.Path,
+        headers: Operations.UpdateGroup.Input.Headers = .init(),
+        body: Operations.UpdateGroup.Input.Body
+    ) async throws -> Operations.UpdateGroup.Output {
+        try await updateGroup(Operations.UpdateGroup.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete one of your groups. Its channels stay, ungrouped.
+    ///
+    /// - Remark: HTTP `DELETE /v1/workspaces/{workspace.id}/groups/{group.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/groups/{group.id}/delete(deleteGroup)`.
+    internal func deleteGroup(
+        path: Operations.DeleteGroup.Input.Path,
+        headers: Operations.DeleteGroup.Input.Headers = .init()
+    ) async throws -> Operations.DeleteGroup.Output {
+        try await deleteGroup(Operations.DeleteGroup.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Each node's health: by default only what needs something, is failing, or waits for an owner's OK; `all` for every part. A node reads it too.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/health`.
@@ -2437,7 +2623,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in threads you're in.
+    /// What's for you, newest first: @mentions, DMs, replies to your posts, replies in threads you follow, and posts that need you, each saying why; and how many are unread. Not every post in channels you're in.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/inbox`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/inbox/get(listInbox)`.
@@ -2510,7 +2696,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// An initiative's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// An initiative's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/initiatives/{initiative.id}:discuss/post(discussInitiative)`.
@@ -3062,7 +3248,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a thread, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the thread you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
+    /// Open a pane on a screen of the person you're working for, to show them what you're talking about: an extension's pane, a channel, a project's board, one of the app's lists, a terminal on an agent's session, a web page (anything on the web you'd show them, like a Spacesheep page you made, unless they open links in their browser), or a shell you type in to show them how to do something. It goes beside `at`, else beside the channel you're working in. They see it at once, marked as yours, with an Undo. A shell's first prompt: wait_terminal(address, '[$%#>] *$').
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:open`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:open/post(openPane)`.
@@ -3077,7 +3263,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a thread is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
+    /// Change where a pane on your person's screen is at: a project's view, filter and open card, or the post a channel is scrolled to. Their app follows at once, and writes the same back as they move around, so read_pane_layout says where they are: go through tasks with them, one card at a time.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/panes:set`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/panes:set/post(setPane)`.
@@ -3120,7 +3306,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+    /// Not now: it's declined, and your reply in the channel tells whoever asked. Owners only, unsigned; audited.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/permissions/{permission.id}:decline`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/permissions/{permission.id}:decline/post(declinePermission)`.
@@ -3150,7 +3336,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with what they link and what's around them.
+    /// A channel's posts, oldest first (or newest first), a post's thread, or the posts about a task; with what they link and what's around them.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/get(listPosts)`.
@@ -3165,7 +3351,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Post in a thread: the answer first, then the blocks.
+    /// Post in a channel, or reply in a post's thread: the answer first, then the blocks.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/post(createPost)`.
@@ -3279,7 +3465,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Pin a post you can see, for you alone, with its side thread if `side`. Again: only `side` changes.
+    /// Pin a post you can see, for you alone, with its thread if `with_thread`. Again: only `with_thread` changes.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:pin`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:pin/post(pinPost)`.
@@ -3294,7 +3480,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Take a task off a post you can see: its own or another it was given. It stays off, even in the task's own thread. A task its words name can't be taken off: edit the post instead.
+    /// Take a task off a post you can see: its own or another it was given. It stays off, even in a channel for the task. A task its words name can't be taken off: edit the post instead.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts/{post.id}:unlink`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts/{post.id}:unlink/post(unlinkPost)`.
@@ -3324,7 +3510,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Search posts by words and (with the search service) by meaning, best first, with their threads, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// Search posts by words and (with the search service) by meaning, best first, with their channels, the files whose name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the query: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD; one channel's: `channel`.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/posts:search`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/posts:search/post(searchPosts)`.
@@ -3412,7 +3598,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// A project's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A project's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/projects/{project.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/projects/{project.id}:discuss/post(discussProject)`.
@@ -3766,7 +3952,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// What's synced, into threads you can see.
+    /// What's synced, into channels you can see.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/syncs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/get(listSyncs)`.
@@ -3781,7 +3967,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Publish a folder or file into a thread whenever it changes: a thread, or a new one in a channel. Not for guests.
+    /// Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/syncs`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/syncs/post(createSync)`.
@@ -3880,7 +4066,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// A task's own thread, made the first time it's asked for: its talk, PRs and agents' runs.
+    /// A task's own channel, made the first time it's asked for: its talk, PRs and agents' runs.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks/{task.id}:discuss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks/{task.id}:discuss/post(discussTask)`.
@@ -3940,7 +4126,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its thread (the title, posts near it, the tasks posts there have, the thread's own task) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
+    /// The tasks a post you can see is likeliest about, best first, each with why: from its words, its channel (the name, posts near it, the tasks posts there have, the channel's item) and the task search. Open ones first; a closed one only on a strong match. The tasks it has already are left out.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/tasks:suggest`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/tasks:suggest/post(suggestTasks)`.
@@ -4015,83 +4201,23 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// A channel's threads, or a project's, the latest activity first, each with what's unread for you.
+    /// A post's thread: how many replies, who replied, and whether you follow it. Its replies are ListPosts' with `in_thread`; the threads you follow are ListFollows'.
     ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/get(listThreads)`.
-    internal func listThreads(
-        path: Operations.ListThreads.Input.Path,
-        query: Operations.ListThreads.Input.Query = .init(),
-        headers: Operations.ListThreads.Input.Headers = .init()
-    ) async throws -> Operations.ListThreads.Output {
-        try await listThreads(Operations.ListThreads.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Start a thread: a title, and the first post's blocks.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/post(createThread)`.
-    internal func createThread(
-        path: Operations.CreateThread.Input.Path,
-        headers: Operations.CreateThread.Input.Headers = .init(),
-        body: Operations.CreateThread.Input.Body
-    ) async throws -> Operations.CreateThread.Output {
-        try await createThread(Operations.CreateThread.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// One thread: what's unread for you, who's in it and what's going on in it; its posts and pins too when asked, so a thread's screen is one request.
-    ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/get(getThread)`.
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{post.id}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/get(getThread)`.
     internal func getThread(
         path: Operations.GetThread.Input.Path,
-        query: Operations.GetThread.Input.Query = .init(),
         headers: Operations.GetThread.Input.Headers = .init()
     ) async throws -> Operations.GetThread.Output {
         try await getThread(Operations.GetThread.Input(
             path: path,
-            query: query,
             headers: headers
         ))
     }
-    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    /// Mark a thread read, up to a reply or all of it.
     ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/patch(updateThread)`.
-    internal func updateThread(
-        path: Operations.UpdateThread.Input.Path,
-        headers: Operations.UpdateThread.Input.Headers = .init(),
-        body: Operations.UpdateThread.Input.Body
-    ) async throws -> Operations.UpdateThread.Output {
-        try await updateThread(Operations.UpdateThread.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Every file posted in a thread, first to last, each version once: what swiping through its media pages over.
-    ///
-    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/threads/{thread.id}/files`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/files/get(listThreadFiles)`.
-    internal func listThreadFiles(
-        path: Operations.ListThreadFiles.Input.Path,
-        headers: Operations.ListThreadFiles.Input.Headers = .init()
-    ) async throws -> Operations.ListThreadFiles.Output {
-        try await listThreadFiles(Operations.ListThreadFiles.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Mark a thread read, up to a post or all of it.
-    ///
-    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{thread.id}/readState`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}/readState/patch(updateThreadReadState)`.
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace.id}/threads/{post.id}/readState`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{post.id}/readState/patch(updateThreadReadState)`.
     internal func updateThreadReadState(
         path: Operations.UpdateThreadReadState.Input.Path,
         headers: Operations.UpdateThreadReadState.Input.Headers = .init(),
@@ -4103,37 +4229,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:archive`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:archive/post(archiveThread)`.
-    internal func archiveThread(
-        path: Operations.ArchiveThread.Input.Path,
-        headers: Operations.ArchiveThread.Input.Headers = .init(),
-        body: Operations.ArchiveThread.Input.Body
-    ) async throws -> Operations.ArchiveThread.Output {
-        try await archiveThread(Operations.ArchiveThread.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
-    ///
-    /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/threads/{thread.id}:restore`.
-    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/threads/{thread.id}:restore/post(restoreThread)`.
-    internal func restoreThread(
-        path: Operations.RestoreThread.Input.Path,
-        headers: Operations.RestoreThread.Input.Headers = .init(),
-        body: Operations.RestoreThread.Input.Body
-    ) async throws -> Operations.RestoreThread.Output {
-        try await restoreThread(Operations.RestoreThread.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
+    /// What an app timed: how long you waited for a channel, the first screen, a post to send. Any person's app in the workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/timings:record`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/timings:record/post(recordTimings)`.

@@ -341,7 +341,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: "backgroundOn.catppuccin-mocha"))
     }
 
-    /// Brand v2 (thread 31330 [31542], MB-800): Night and Day are everyone's who hasn't picked. Brand v1's pin, exactly
+    /// Brand v2 (channel 31330 [31542], MB-800): Night and Day are everyone's who hasn't picked. Brand v1's pin, exactly
     /// Dawn and Pulse under Automatic, moves to them once; any other pair, and a theme picked for good, stay.
     func testBrandV1PinMovesOnce() throws {
         func fresh(_ set: [String: Any]) throws -> (UserDefaults, () -> Void) {
@@ -477,7 +477,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(registry.version, 0, "a 404: core has none")
     }
 
-    /// A theme's Background is on until it's turned off (James, thread 5827 [6486]): an unset switch reads on,
+    /// A theme's Background is on until it's turned off (James, channel 5827 [6486]): an unset switch reads on,
     /// one set off stays off.
     func testBackgroundIsOnUntilTurnedOff() {
         XCTAssertTrue(Backdrop.defaultOn)
@@ -489,7 +489,7 @@ final class ThemeTests: XCTestCase {
         XCTAssertFalse(UserDefaults.standard.object(forKey: key) as? Bool ?? Backdrop.defaultOn)
     }
 
-    /// A theme's [glow]: Synthwave '84 glows its code and titles (James, thread 5827 [6491]); one without it, nothing.
+    /// A theme's [glow]: Synthwave '84 glows its code and titles (James, channel 5827 [6491]); one without it, nothing.
     func testGlowComesFromTheFile() throws {
         let registry = ThemeRegistry(cache: nil)
         let synth = try XCTUnwrap(registry.theme("synthwave84"))
@@ -678,7 +678,7 @@ private enum ThemeSchemaKinds {
     static var list: String { (try? ThemeSchema.bundled.get().layers.keys.sorted().joined(separator: ", ")) ?? "" }
 }
 
-/// The vignette (`app.vignette`; James, thread 649 [6942]): the background fading to black toward the window's
+/// The vignette (`app.vignette`; James, channel 649 [6942]): the background fading to black toward the window's
 /// edges, for VR and AR glasses. Its setting as core sends it, and how dark it is where. Compiled into the Mac's
 /// tests too.
 final class VignetteTests: XCTestCase {

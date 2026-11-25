@@ -17,7 +17,7 @@ final class WorkflowsTests: XCTestCase {
 
     [[step]]
     id = "say"
-    post = { channel = "#security", thread = "Canary", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
+    post = { channel = "ch_101", text = "Decoy {{ event.memo }} used from {{ event.src_ip }}" }
 
     [[step]]
     id = "check"
@@ -45,7 +45,7 @@ final class WorkflowsTests: XCTestCase {
                    "gives": ["event (the event)"]},
                   {"kind": "WORKFLOW_TRIGGER_KIND_TELEPATHY", "gives": ["event.thought"]}],
      "steps": [{"kind": "WORKFLOW_STEP_KIND_POST", "fields": [{"name": "text", "required": true, "help": "the post"},
-                                                             {"name": "channel", "help": "#name"}, {"name": "thread", "help": "a title"},
+                                                             {"name": "channel", "help": "ch_N"}, {"name": "thread", "help": "steps.<id>.post"},
                                                              {"name": "reply_to", "help": "steps.<id>.post"}], "gives": ["post"]},
                {"kind": "WORKFLOW_STEP_KIND_WAKE", "fields": [{"name": "agent", "required": true, "help": "a handle"},
                                                              {"name": "instructions", "required": true, "help": "what to do"},
@@ -177,7 +177,7 @@ final class WorkflowsTests: XCTestCase {
         XCTAssertEqual(f.trigger.kind, "canary")
         XCTAssertEqual(f.steps.map(\.id), ["say", "check", "ask", "step4"])
         XCTAssertEqual(f.steps.map(\.kind), ["post", "wake", "ask", "needs_you"])
-        XCTAssertEqual(f.steps[0].fields.order, ["channel", "thread", "text"])
+        XCTAssertEqual(f.steps[0].fields.order, ["channel", "text"])
         XCTAssertEqual(f.steps[2].fields["options"], .array([.string("Real"), .string("A test")]))
         XCTAssertEqual(f.steps[3].conditions, [Condition(field: "steps.ask.choice", test: .is, value: .int(1))])
     }
@@ -197,7 +197,7 @@ final class WorkflowsTests: XCTestCase {
     func testTextIsEscapedAndNumbersKeepTheirKind() throws {
         var f = WorkflowFile(name: "Say \"hi\"\\ now", on: false, trigger: .init(kind: "schedule"))
         f.trigger.fields["cron"] = .string("0 9 * * 1-5")
-        f.add("post", fields: .init([("channel", .string("#general")), ("text", .string("line one\nline two\t\u{1}end"))]))
+        f.add("post", fields: .init([("channel", .string("ch_7")), ("text", .string("line one\nline two\t\u{1}end"))]))
         f.add("wait", fields: .init([("for", .string("time")), ("minutes", .int(30))]))
         f.trigger.conditions = [Condition(field: "event.score", test: .above, value: .float(0.5))]
         let back = try WorkflowFile(toml: f.toml)
@@ -218,7 +218,7 @@ final class WorkflowsTests: XCTestCase {
         later = { a = 1 }
         [[step]]
         id = "p"
-        post = { channel = "#x", text = "y", colour = "green" }
+        post = { channel = "ch_7", text = "y", colour = "green" }
         """)
         let back = try WorkflowFile(toml: f.toml)
         XCTAssertEqual(back.trigger.fields["later"], f.trigger.fields["later"])

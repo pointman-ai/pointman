@@ -6,19 +6,19 @@ struct AssetDetailView: View {
     let assetId: Int
     var initialSeek: Double?
     var initialVersion: Int?
-    /// what the thread already knows about it: shown at once while the full asset loads
-    var preview: ThreadMedia?
+    /// what the channel already knows about it: shown at once while the full asset loads
+    var preview: ChannelMedia?
     /// the page on screen (in a pager, neighbours are built ahead but mustn't play)
     var isCurrent = true
-    /// the thread's files, for swiping in the full-screen view, and how to follow there
-    var gallery: [ThreadMedia] = []
+    /// the channel's files, for swiping in the full-screen view, and how to follow there
+    var gallery: [ChannelMedia] = []
     var onShow: (String) -> Void = { _ in }
 
     /// images are asked for at about the screen's width; the full-screen view gets sharper ones
     static let imagePixels: CGFloat = 1280
 
-    init(assetId: Int, initialSeek: Double? = nil, initialVersion: Int? = nil, preview: ThreadMedia? = nil,
-         isCurrent: Bool = true, gallery: [ThreadMedia] = [], onShow: @escaping (String) -> Void = { _ in }) {
+    init(assetId: Int, initialSeek: Double? = nil, initialVersion: Int? = nil, preview: ChannelMedia? = nil,
+         isCurrent: Bool = true, gallery: [ChannelMedia] = [], onShow: @escaping (String) -> Void = { _ in }) {
         self.assetId = assetId
         self.initialSeek = initialSeek
         self.initialVersion = initialVersion
@@ -111,7 +111,7 @@ struct AssetDetailView: View {
             CompareView(before: c.before, after: c.after, beforeLabel: c.beforeLabel, afterLabel: c.afterLabel)
         }
         .sheet(isPresented: $postingToChannel) {
-            if let asset { ShareToThreadSheet(item: .asset(asset, versionId: version?.id)) }
+            if let asset { ShareToChannelSheet(item: .asset(asset, versionId: version?.id)) }
         }
         .confirmationDialog("Delete this from the review server?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete all versions", role: .destructive) { Task { await deleteAsset() } }
@@ -321,7 +321,7 @@ struct AssetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On the board").font(.headline)
             ForEach(discussions) { m in
-                NavigationLink(value: Route.thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
+                NavigationLink(value: Route.channel(m.channelId, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
                         authorLink(m) { Avatar(member: m.author, size: 28) }     // who wrote it, its channel (MB-660)
                         VStack(alignment: .leading, spacing: 3) {
@@ -335,8 +335,8 @@ struct AssetDetailView: View {
                             }
                             Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
                                 .font(.callout).lineLimit(3).multilineTextAlignment(.leading)
-                            if m.replyCount > 0 {
-                                Text("\(m.replyCount) \(m.replyCount == 1 ? "reply" : "replies")")
+                            if let replies = m.thread?.count {
+                                Text("\(replies) \(replies == 1 ? "reply" : "replies")")
                                     .font(.caption.weight(.medium)).foregroundStyle(Tone.new)
                             }
                         }
@@ -360,7 +360,7 @@ struct AssetDetailView: View {
     static func refs(_ m: Message) -> [RefTarget] {
         var out: [RefTarget] = []
         if let a = m.author { out.append(.member(a.handle, name: a.name)) }
-        if let title = m.channelTitle { out.append(.channel(m.channelId, name: title)) }
+        if let title = m.channelTitle { out.append(.channel(m.channelId, title: title)) }
         return out + RefTargets.links(inPost: m.body)
     }
 
@@ -443,7 +443,7 @@ struct AssetDetailView: View {
                 }
             }
             if let asset {
-                Button { postingToChannel = true } label: { Label("Share to a thread…", systemImage: "bubble.left.and.bubble.right") }
+                Button { postingToChannel = true } label: { Label("Share to a channel…", systemImage: "bubble.left.and.bubble.right") }
                 if asset.kind == "timeline", let tl = version?.timeline {
                     Button { Task { await request("resolve_render", ["timeline": .string(tl.name)], "Render queued on the Mac") } } label: {
                         Label("Render a fresh preview", systemImage: "arrow.clockwise")
@@ -629,9 +629,9 @@ struct NoteRow: View {
                         Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
                     }
                     if let mid = note.messageId {
-                        // the note's post, in its thread: the post's id isn't its thread's (it opened "no such
-                        // thread", or another thread with that number; iobugs, thread 7376)
-                        Button { model.openLink(.thread(mid, focus: mid)) } label: {
+                        // the note's post, in its channel: the post's id isn't its channel's (it opened "no such
+                        // channel", or another channel with that number; iobugs, channel 7376)
+                        Button { model.openLink(.channel(mid, focus: mid)) } label: {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption2.weight(.medium))
                         }
                         .buttonStyle(.plain).foregroundStyle(Tone.new)

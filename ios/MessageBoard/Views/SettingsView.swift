@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings on the iPhone and iPad (James, thread 649 [9157]; the proposal, [9171]–[9173], and loupe's picks,
+// Settings on the iPhone and iPad (James, channel 649 [9157]; the proposal, [9171]–[9173], and loupe's picks,
 // [9176]): the account card, then the pages as the Mac's sidebar has them, most used first, each pushed with its
 // sections (SettingsPageContent); a search over every setting; the version at the foot.
 

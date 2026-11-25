@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Code blocks in colour (James, thread 649 [2994]; MB-208): a small highlighter for the languages
+// Code blocks in colour (James, channel 649 [2994]; MB-208): a small highlighter for the languages
 // posts carry most (shell, Python, Swift, Rust, TypeScript and JavaScript, Go, JSON, TOML, YAML, SQL,
 // diff), from the fence's language or a guess, coloured by the theme's syntax palette. Each theme has
 // one beside its Hues (its theme file's [syntax]); a few common ones come with it to take as they are. Shared with

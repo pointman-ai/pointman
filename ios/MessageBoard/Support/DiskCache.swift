@@ -3,15 +3,19 @@ import Foundation
 import os
 
 // MB-201 (experiment; latency epic MB-196): the screen cache survives a relaunch. ScreenCache keeps 30
-// threads in memory, so after a relaunch or a force quit every thread was cold again. Now the threads
-// (the newest 100 opened or fetched ahead), the inbox, Needs you and the channels' lists are also kept
-// on this device, one folder per board and token, so a thread opened before shows at once and the
+// channels in memory, so after a relaunch or a force quit every channel was cold again. Now the channels
+// (the newest 100 opened or fetched ahead), the inbox, Needs you and your channels are also kept
+// on this device, one folder per board and token, so a channel opened before shows at once and the
 // load underneath brings what's new. It's the app's Caches folder: the system may clear it, and
 // signing out does. Shared with the Mac.
 
+// What the flatter board's shape changed is kept under flat/, beside what an app from before it keeps (threads/, inbox.json
+// …), which is left as it is: going back to that app opens on its own (loupe, channel 2800 [77145]). Today's page, with its
+// inputs still to go, and your settings have the same shape in both and stay one file.
+
 struct DiskCache {
     let folder: URL
-    static let keepThreads = 100
+    static let keepChannels = 100
 
     /// This board's folder: its address and your token, hashed, so two boards (or two people on one
     /// device) never share a cache, and nothing secret is in the path.
@@ -22,52 +26,28 @@ struct DiskCache {
         folder = caches.appending(path: "\(PairedBoard.folder())/boards/\(key)", directoryHint: .isDirectory)
     }
 
-    func thread(_ id: Int) -> ThreadDetail? { read("threads/\(id).json") }
-    func save(_ detail: ThreadDetail) { write(detail, "threads/\(detail.thread.id).json", keep: Self.keepThreads) }
+    func channel(_ id: Int) -> ChannelDetail? { read("flat/channels/\(id).json") }
+    func save(_ detail: ChannelDetail) { write(detail, "flat/channels/\(detail.channel.id).json", keep: Self.keepChannels) }
 
-    func inbox() -> InboxPage? { read("inbox.json") }
-    func inbox(then done: @escaping @MainActor (InboxPage) -> Void) { later("inbox.json", done) }
-    func save(inbox: InboxPage) { write(inbox, "inbox.json") }
+    func inbox() -> InboxPage? { read("flat/inbox.json") }
+    func inbox(then done: @escaping @MainActor (InboxPage) -> Void) { later("flat/inbox.json", done) }
+    func save(inbox: InboxPage) { write(inbox, "flat/inbox.json") }
 
-    func needsYou() -> [NeedsYouItem]? { read("needs-you.json") }
-    func save(needsYou: [NeedsYouItem]) { write(needsYou, "needs-you.json") }
+    func needsYou() -> [NeedsYouItem]? { read("flat/needs-you.json") }
+    func save(needsYou: [NeedsYouItem]) { write(needsYou, "flat/needs-you.json") }
 
-    func needsRecords() -> [NeedRecord]? { read("needs-records.json") }
-    func save(needsRecords: [NeedRecord]) { write(needsRecords, "needs-records.json") }
+    func needsRecords() -> [NeedRecord]? { read("flat/needs-records.json") }
+    func save(needsRecords: [NeedRecord]) { write(needsRecords, "flat/needs-records.json") }
 
     /// Today's page and the inputs still to go (TodayStore)
     func today() -> KeptToday? { read("today-page.json") }
     func save(today: KeptToday) { write(today, "today-page.json") }
 
-    func board() -> KeptBoard? { read("board.json") }
-    func save(board: KeptBoard) { write(board, "board.json") }
+    func board() -> KeptBoard? { read("flat/board.json") }
+    func save(board: KeptBoard) { write(board, "flat/board.json") }
 
     func config() -> AppConfig? { read("config.json") }
     func save(config: AppConfig) { write(config, "config.json") }
-
-    /// Each channel's threads (JSON's keys are strings, so the ids go as text).
-    func channels() -> [Int: [ForumThread]]? {
-        guard let stored: [String: [ForumThread]] = read("channels.json") else { return nil }
-        var out: [Int: [ForumThread]] = [:]
-        for (k, v) in stored { if let id = Int(k) { out[id] = v } }
-        return out
-    }
-
-    /// The same, read off the main thread: every channel's list is the biggest thing kept, and the first
-    /// screen doesn't need it.
-    func channels(then done: @escaping @MainActor ([Int: [ForumThread]]) -> Void) {
-        later("channels.json") { (stored: [String: [ForumThread]]) in
-            var out: [Int: [ForumThread]] = [:]
-            for (k, v) in stored { if let id = Int(k) { out[id] = v } }
-            done(out)
-        }
-    }
-
-    func save(channels: [Int: [ForumThread]]) {
-        var stored: [String: [ForumThread]] = [:]
-        for (k, v) in channels { stored[String(k)] = v }
-        write(stored, "channels.json")
-    }
 
     /// Everything kept for this board (signing out), after any writes still on their way.
     func clear() {
@@ -81,7 +61,7 @@ struct DiskCache {
     }
 
     /// A file read and decoded off the main thread, after the writes already asked for, for what a launch's
-    /// first frame doesn't need (iolaunch, thread 7376): nothing if it isn't there.
+    /// first frame doesn't need (iolaunch, channel 7376): nothing if it isn't there.
     private func later<T: Decodable>(_ name: String, _ done: @escaping @MainActor (T) -> Void) {
         Self.writes.async(qos: .userInitiated, flags: .enforceQoS) {
             guard let kept: T = read(name) else { return }
@@ -89,9 +69,9 @@ struct DiskCache {
         }
     }
 
-    /// Encoded and written (atomically) off the main thread, one at a time in the order asked: every channel's
-    /// list, or a long thread, is tens of ms of JSON, and encoding it on the main thread was a hitch with
-    /// each change (iolaunch, thread 7376). A write overtaken by a newer one of the same file is skipped.
+    /// Encoded and written (atomically) off the main thread, one at a time in the order asked: your
+    /// channels, or a long one, are tens of ms of JSON, and encoding it on the main thread was a hitch with
+    /// each change (iolaunch, channel 7376). A write overtaken by a newer one of the same file is skipped.
     /// With `keep`, the folder keeps only the newest that many files.
     private func write<T: Encodable>(_ value: T, _ name: String, keep: Int? = nil) {
         let url = folder.appending(path: name)
@@ -125,10 +105,11 @@ struct DiskCache {
     }
 }
 
-/// The channels, who's on the board and you, as last loaded (iolaunch, thread 7376): the Board's list,
+/// Your channels and groups, who's on the board and you, as last loaded (iolaunch, thread 7376): the Board's list,
 /// the iPad's sidebar and the faces show at once after a relaunch, not "Loading…" until core answers.
 struct KeptBoard: Codable, Equatable {
     let channels: [Channel]
+    let groups: [ChannelGroup]
     let members: [Member]
     let me: Member?
 }
