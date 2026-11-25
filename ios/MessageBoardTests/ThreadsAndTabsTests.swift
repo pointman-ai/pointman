@@ -1,0 +1,57 @@
+import XCTest
+@testable import MessageBoard
+
+/// The threads you follow and the iPhone's tabs (MB-972): what the Threads list shows, what's kept on this device, and where
+/// each place is.
+final class ThreadsAndTabsTests: XCTestCase {
+    private func post(_ id: Int, at: Double) -> Message {
+        Message(id: id, channelId: 9, author: nil, body: "p\(id)", kind: "message", meta: [:], createdAt: at, editedAt: nil, deleted: false,
+                attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+    }
+
+    private func follow(_ root: Int, latest: Int?, unread: Int = 0, done: Bool = false) -> ThreadFollow {
+        ThreadFollow(root: post(root, at: Double(root)), channel: ChannelBrief(id: 9, title: "Planning", kind: "channel"),
+                     latest: latest.map { post($0, at: Double($0)) }, unread: unread, done: done, reason: "replied")
+    }
+
+    func testFollowedThreadsAreNewestReplyFirstLessTheDone() {
+        let follows = [follow(1, latest: 50, unread: 2), follow(2, latest: 90), follow(3, latest: 95, done: true), follow(4, latest: nil)]
+        XCTAssertEqual(FollowedThreads.shown(follows, lines: [:]).map(\.id), [2, 1, 4])
+        XCTAssertEqual(FollowedThreads.shown(follows, lines: [:], done: [2]).map(\.id), [1, 4], "done here, before core has it")
+        // a reply since the list: its line says so first
+        let line = ThreadInfo(count: 3, lastAt: 100, lastId: 100, people: [], unread: 1)
+        let shown = FollowedThreads.shown(follows, lines: [4: line])
+        XCTAssertEqual(shown.map(\.id), [4, 2, 1])
+        XCTAssertEqual(shown[0].unread, 1)
+        // an older line than the list's: the list's
+        let old = ThreadInfo(count: 1, lastAt: 40, lastId: 40, people: [], unread: 0)
+        XCTAssertEqual(FollowedThreads.shown(follows, lines: [1: old]).first { $0.id == 1 }?.unread, 2)
+    }
+
+    func testAFollowKeptOnThisDeviceReadsBack() throws {
+        let f = follow(1, latest: 50, unread: 2)
+        XCTAssertEqual(try JSONDecoder().decode([ThreadFollow].self, from: JSONEncoder().encode([f])), [f])
+    }
+
+    private func config(_ tabs: [String]) -> AppConfig { AppConfig(values: [PhoneTabs.key: .array(tabs.map(JSONValue.string))]) }
+
+    func testThePhonesTabs() {
+        XCTAssertEqual(PhoneTabs(nil).tabs, [.board, .threads, .inbox, .you], "the default")
+        XCTAssertEqual(PhoneTabs(config(["inbox", "board", "inbox", "nope", "usage", "machines"])).tabs, [.inbox, .board, .mac],
+                       "your order, each once; what isn't one, or the phone hasn't, left out")
+        XCTAssertEqual(PhoneTabs(config([])).tabs, [.board])
+        XCTAssertEqual(PhoneTabs(config(["usage"])).tabs, [.board])
+        // the sidebar's own arrangement isn't the phone's
+        XCTAssertEqual(PhoneTabs(AppConfig(values: [SidebarLayout.itemsKey: .array([.string("inbox")])])).tabs, [.board, .threads, .inbox, .you])
+    }
+
+    func testEveryPlaceIsATabOnHomeOrInYou() {
+        for tabs: [Tab] in [PhoneTabs(nil).tabs, [.you, .today], [.board, .you, .needsYou, .projects]] {
+            let rows = tabs.contains(.board) ? PhoneTabs.homeRows(tabs) : []
+            let all = tabs + rows + PhoneTabs.places(tabs)
+            XCTAssertEqual(Set(all).count, all.count, "once each: \(tabs)")
+            XCTAssertEqual(Set(all), [.board, .today, .needsYou, .threads, .inbox, .projects, .mac, .workflows, .extensions, .pinned, .you])
+        }
+        XCTAssertEqual(PhoneTabs.homeRows(PhoneTabs(nil).tabs), [.today, .needsYou])
+    }
+}
