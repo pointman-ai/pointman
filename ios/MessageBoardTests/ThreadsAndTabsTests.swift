@@ -55,4 +55,13 @@ final class ThreadsAndTabsTests: XCTestCase {
         }
         XCTAssertEqual(PhoneTabs.homeRows(PhoneTabs(nil).tabs), [.today, .needsYou])
     }
+
+    func testWhereAListThatIsntATabOpens() {
+        let tabs = PhoneTabs(nil).tabs
+        XCTAssertNil(PhoneTabs.host(of: .inbox, in: tabs), "a tab: itself")
+        XCTAssertEqual(PhoneTabs.host(of: .needsYou, in: tabs), .board, "a row on Home")
+        XCTAssertEqual(PhoneTabs.host(of: .today, in: tabs), .board)
+        XCTAssertEqual(PhoneTabs.host(of: .mac, in: tabs), .you)
+        XCTAssertNil(PhoneTabs.host(of: .mac, in: [.board, .inbox]), "neither Home nor You has it")
+    }
 }
