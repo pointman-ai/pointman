@@ -154,7 +154,7 @@ mod tests {
                 let mut t = json!({"id": id, "ref": r, "project": {"id": "project_1", "name": "VEL"},
                     "work": {"title": "Ship it", "kind": "task", "state": {"kind": "task", "name": "Todo", "category": "CATEGORY_TODO"}, "revision": 4}});
                 if let Some(th) = thread {
-                    t["work"]["thread"] = json!({"id": th});
+                    t["work"]["channel"] = json!({"id": th});
                 }
                 t
             };
@@ -223,7 +223,7 @@ mod tests {
         let w = writes(&seen);
         assert_eq!(w[0].0, "/v1/workspaces/ws_1/tasks/task_40:discuss", "{w:?}");
         assert_eq!(w[0].1["task"], json!({"id": "task_40"}));
-        assert_eq!(w[1].1["thread"], json!({"id": "ch_900"}));
+        assert_eq!(w[1].1["channel"], json!({"id": "ch_900"}));
         assert_eq!(w[1].1["blocks"], json!([{"text": {"markdown": "On it"}}]));
         assert_eq!(thread_of(&task(&b, "VEL-40")).as_deref(), Some("ch_900"), "kept on the task");
         b.send(&task_thread("VEL-40"), Outgoing { text: "Done".into(), ..Default::default() }).unwrap();
@@ -306,7 +306,7 @@ mod tests {
         b.send("task:VEL-41", Outgoing { text: "Here".into(), ..Default::default() }).expect("in the scratch thread");
         let w = writes(&seen);
         assert_eq!(w.len(), 1, "{w:?}");
-        assert_eq!(w[0].1["thread"], json!({"id": "ch_43983"}));
+        assert_eq!(w[0].1["channel"], json!({"id": "ch_43983"}));
     }
 
     /// VEL-164: SKILL-336 couldn't be opened from a link or a search: Next read a project's first 200 open tasks once

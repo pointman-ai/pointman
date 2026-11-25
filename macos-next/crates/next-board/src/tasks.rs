@@ -43,7 +43,7 @@ pub fn with_thread(t: &Task, thread: &str) -> Task {
     if let Some(o) = v.as_object_mut() {
         let work = o.entry("work").or_insert_with(|| json!({}));
         if let Some(w) = work.as_object_mut() {
-            w.insert("thread".into(), json!({"id": thread}));
+            w.insert("channel".into(), json!({"id": thread}));
         }
     }
     from(v)

@@ -158,7 +158,8 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 (_, r) if r.contains("/members/velocity") => (200, json!({
                     "member": {"id": "mem_5", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity", "description": "Leads the Next work."},
-                    "profile": {"posts": 2, "channels": [{"channel": {"id": "grp_2", "name": "pm-velocity"}, "posts": 2}]},
+                    "profile": {"posts": 2, "channels": [{"channel": {"id": "ch_2"}, "posts": 2}]},
+                    "linked": {"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "Planning"}]},
                     "posts": [{"id": "post_9", "channel": {"id": "ch_1"}, "author": {"id": "mem_5", "name": "velocity"},
                                "blocks": [{"text": {"markdown": "On it."}}]}]})),
                 _ => (200, json!({})),
@@ -172,7 +173,7 @@ mod tests {
         assert_eq!(p.member.as_option().map(|m| m.name.clone()).as_deref(), Some("Velocity"));
         // what the panel's About says (core's member_pb sets it on GetProfile's member)
         assert_eq!(p.member.as_option().and_then(|m| m.description.clone()).as_deref(), Some("Leads the Next work."));
-        assert_eq!(next_board::profiles::activity_line(&p), "2 posts, mostly in #pm-velocity");
+        assert_eq!(next_board::profiles::activity_line(&p), "2 posts, mostly in “Planning”");
         let asked = |seen: &next_device::stand_in::Seen| seen.lock().unwrap().iter().filter(|(_, p, _)| p.contains("/members/velocity")).count();
         assert_eq!(asked(&seen), 1);
         b.member_profile("velocity");

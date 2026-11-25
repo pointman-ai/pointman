@@ -266,8 +266,7 @@ mod tests {
             let ws = "/v1/workspaces/ws_1";
             match (method, route.strip_prefix(ws).unwrap_or(route)) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/channels") => (200, json!({"channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
-                ("GET", "/threads") => (200, json!({"channels": [{"id": "ch_43983", "kind": "KIND_CHANNEL", "name": "Scratch"},
+                ("GET", "/channels") => (200, json!({"channels": [{"id": "ch_43983", "kind": "KIND_CHANNEL", "name": "Scratch"},
                     {"id": "ch_28818", "kind": "KIND_CHANNEL", "name": "Planning"}]})),
                 ("POST", "/uploads") => (201, json!({"upload": {"id": format!("upl_{}", req["sha256"].as_str().unwrap_or("")[..32].to_string()), "via": "VIA_CORE"}})),
                 ("PUT", r) if r.starts_with("/uploads/") => {

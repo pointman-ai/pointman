@@ -3081,7 +3081,7 @@ fn synth_trace(row: &pb::traces_view::Row) -> pb::WaterfallView {
     let totals = row.totals.as_option().map(|t| json!({"ms": end_all, "costUsd": t.cost_usd, "tokens": t.tokens,
         "tokensCached": t.tokens_cached, "llmCalls": t.llm_calls, "toolCalls": t.tool_calls, "errors": t.errors}));
     from(json!({"title": row.title, "state": "STATE_DONE", "started": iso(start), "totals": totals,
-        "thread": {"id": row.channel.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
+        "channel": {"id": row.channel.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
 }
 
 fn synth(author: &str, texts: &[&str]) -> Vec<Post> {
@@ -3292,7 +3292,7 @@ impl Board for FixtureBoard {
         // trace; `trace`, the planning thread's trace
         let planning = || -> Value {
             let mut v: Value = serde_json::from_str(TRACE_PLANNING).expect("the planning trace is JSON");
-            v["thread"] = json!({"id": "ch_28818"});
+            v["channel"] = json!({"id": "ch_28818"});
             v
         };
         for (i, a) in self.panes_asked.iter().enumerate() {
@@ -5009,8 +5009,8 @@ mod tests {
         assert_eq!((after.needs_you, after.today_waiting), (before.needs_you, before.today_waiting));
         assert!(b.needs_you().iter().any(|t| t.id == "ch_28818"));
         assert_eq!(after.inbox_unread, before.inbox_unread - 2);
-        let ch = b.channels().into_iter().find(|c| c.id == "grp_2").unwrap();
-        assert_eq!(ch.mentions, 0);
+        let ch = b.channel("ch_28818").unwrap();
+        assert_eq!((ch.unread, ch.mentions), (0, 0));
     }
 
     /// VEL-160: Waiting on you's card for a thread with a decision in a side thread is the decision's, as core's is:

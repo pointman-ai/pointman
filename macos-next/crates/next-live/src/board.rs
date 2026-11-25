@@ -194,7 +194,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let w = heard(&seen);
         assert_eq!(w.len(), 2, "{w:?}");
-        assert_eq!((w[0].0.as_str(), w[0].1.as_str(), &w[0].2["thread"]["id"]), ("POST", "/v1/workspaces/ws_1/posts", &json!("ch_9")));
+        assert_eq!((w[0].0.as_str(), w[0].1.as_str(), &w[0].2["channel"]["id"]), ("POST", "/v1/workspaces/ws_1/posts", &json!("ch_9")));
         assert!(w[1].1.contains("ch_9"), "the read mark is ch_9's: {w:?}");
     }
 
@@ -211,7 +211,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(400));
             let mut heard: Vec<String> = heard(&seen)
                 .iter()
-                .map(|(m, p, r)| format!("{m} {}", r["thread"]["id"].as_str().map_or_else(|| p.clone(), |t| format!("post in {t}"))))
+                .map(|(m, p, r)| format!("{m} {}", r["channel"]["id"].as_str().map_or_else(|| p.clone(), |t| format!("post in {t}"))))
                 .collect();
             heard.sort();
             (here, there, heard)

@@ -59,16 +59,16 @@ impl CallsFixture {
         let mut store = CallStore::new(ME);
         let started = now - 372;
         store.take(from(json!({
-            "id": LIVE_CALL, "thread": {"id": LIVE_THREAD}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
+            "id": LIVE_CALL, "channel": {"id": LIVE_THREAD}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_LIVE",
             "startedBy": who("mem_3", "james-briggs"), "startedAt": iso(started),
             "members": [mem("mem_3", "james-briggs", false, started), mem("mem_20805", "velocity", true, started + 4)],
             "joined": [who("mem_3", "james-briggs"), who("mem_20805", "velocity")],
             "agents": [who("mem_20805", "velocity"), who(BUSY_AGENT, "vel29-reply")], "post": {"id": LIVE_CARD},
-            "waiting": [{"agent": who(BUSY_AGENT, "vel29-reply"), "run": {"id": "run_77"}, "thread": {"id": ENDED_THREAD}, "since": iso(started)}],
+            "waiting": [{"agent": who(BUSY_AGENT, "vel29-reply"), "run": {"id": "run_77"}, "channel": {"id": ENDED_THREAD}, "since": iso(started)}],
         })));
         let ended = now - 7_200;
         store.take(from(json!({
-            "id": ENDED_CALL, "thread": {"id": ENDED_THREAD}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_ENDED",
+            "id": ENDED_CALL, "channel": {"id": ENDED_THREAD}, "machine": {"id": "machine_1", "name": "mac-m4"}, "state": "STATE_ENDED",
             "startedBy": who("mem_3", "james-briggs"), "startedAt": iso(ended), "endedAt": iso(ended + 850),
             "endReason": "END_REASON_ENDED", "endedBy": who("mem_3", "james-briggs"),
             "joined": [who("mem_3", "james-briggs"), who("mem_21", "vel23")], "agents": [who("mem_21", "vel23")], "post": {"id": ENDED_CARD},

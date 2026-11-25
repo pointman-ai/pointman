@@ -142,8 +142,7 @@ mod tests {
                    "blocks": [{"id": "block_1", "text": {"markdown": words}}]})
         };
         let linked = json!({"members": [{"id": "mem_7", "kind": "KIND_AGENT", "handle": "velocity", "name": "Velocity"}],
-                            "threads": [{"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning"}],
-                            "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]});
+                            "channels": [{"id": "ch_3", "kind": "KIND_CHANNEL", "name": "Planning"}]});
         let (url, _) = next_device::stand_in::core(move |method, path, _| {
             let path = path.split('?').next().unwrap().to_string();
             seen.lock().unwrap().push(format!("{method} {path}"));
@@ -166,7 +165,7 @@ mod tests {
         let inbox = b.inbox_items().expect("core answered");
         assert_eq!(inbox.iter().map(|i| (i.post.as_str(), i.why, i.unread, i.alert)).collect::<Vec<_>>(),
             [("post_12", Why::Mention, true, true), ("post_11", Why::Reply, false, false)]);
-        assert_eq!((inbox[0].author_name.as_str(), inbox[0].thread_title.as_str(), inbox[0].kind()), ("Velocity", "Planning", "Mentioned you in #pm-velocity".into()));
+        assert_eq!((inbox[0].author_name.as_str(), inbox[0].thread_title.as_str(), inbox[0].kind()), ("Velocity", "Planning", "Mentioned you".into()));
         assert_eq!(b.needs_items().iter().map(|i| (i.post.as_str(), i.why)).collect::<Vec<_>>(), [("post_10", Why::Decision)]);
         assert_eq!(b.asked_items().iter().map(|i| (i.post.as_str(), i.why)).collect::<Vec<_>>(), [("post_9", Why::Question)]);
         let r = &b.need_records().unwrap()[0];
