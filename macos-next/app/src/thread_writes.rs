@@ -1152,6 +1152,20 @@ mod tests {
         (root, cx, fixture)
     }
 
+    /// The window on Needs you, `thread`'s row picked in its list: a channel's own place has no list.
+    fn list_window<'a>(cx: &'a mut TestAppContext, thread: &str) -> (gpui::Entity<Root>, &'a mut VisualTestContext, Fixture) {
+        let (root, cx, fixture) = window(cx, thread);
+        let t = thread.to_string();
+        root.update(cx, |r, _| {
+            r.open_place(Place::NeedsYou);
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str())).expect("its row");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        draw(cx);
+        (root, cx, fixture)
+    }
+
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear());
@@ -1215,7 +1229,7 @@ mod tests {
         draw(cx);
         assert_eq!(title(&fixture, PLANNING), "Planning, part 2");
         assert!(root.read_with(cx, |r, _| r.sheet.is_none()), "put away");
-        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateThread ch_28818 title=Planning, part 2"));
+        assert!(fixture.borrow().acts().iter().any(|a| a == "UpdateChannel ch_28818 name=Planning, part 2"));
     }
 
     /// ⌃⌘E archives the open thread, and again unarchives it; a guest is told they can't.
@@ -1304,7 +1318,7 @@ mod tests {
     /// board; a click outside closes it.
     #[gpui::test]
     fn a_right_click_on_a_row_opens_its_menu_and_mark_complete_clears_its_needs(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, PLANNING);
+        let (root, cx, fixture) = list_window(cx, PLANNING);
         let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
         let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix as u64)).copied()).expect("the row");
         let at = row.center();
@@ -1332,7 +1346,7 @@ mod tests {
     /// ⌘⌫ on the selected row dismisses all its Needs-you posts of yours, saying so.
     #[gpui::test]
     fn cmd_delete_on_the_selected_row_dismisses_its_needs(cx: &mut TestAppContext) {
-        let (root, cx, fixture) = window(cx, PLANNING);
+        let (root, cx, fixture) = list_window(cx, PLANNING);
         let n = {
             let b = fixture.borrow();
             tw::needs_posts(&b.needs_items(), &b.asked_items(), PLANNING).len()
@@ -1365,7 +1379,7 @@ mod tests {
         sync(&root, cx);
         assert!(fixture.borrow().thread_info(PLANNING).is_some_and(|t| !tw::archived(&t)), "open again");
         assert_eq!(label(&root, cx, A_ARCHIVED_BAR), None, "the bar's gone");
-        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreThread ch_28818"));
+        assert!(fixture.borrow().acts().iter().any(|a| a == "RestoreChannel ch_28818"));
     }
 
     /// An Inbox row's menu (ThreadMenuItems for an inbox item), a Needs you post's (NeedsMenuItems) and a record's.
@@ -1410,7 +1424,7 @@ mod tests {
     }
 
     /// A record's row in a Needs you panel (NeedsYou.swift:169): wide, its button at the right beside where it is; narrow
-    /// (the window the stills have, 1280 pt and less), the button under the words at their start, never over the
+    /// (a channel in a window of 1100 pt), the button under the words at their start, never over the
     /// machine chip.
     #[gpui::test]
     fn a_narrow_needs_you_panel_puts_a_records_button_under_its_machine_chip(cx: &mut TestAppContext) {
@@ -1435,7 +1449,7 @@ mod tests {
         assert!(button.top() < chip.bottom() && chip.top() < button.bottom(), "wide: on the chip's line: {chip:?} {button:?}");
         assert!(near(button.right(), foot.right()), "wide: at the right: {button:?} in {foot:?}");
 
-        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.simulate_resize(gpui::size(px(1100.), px(800.)));
         draw(cx);
         let (chip, button, foot) = (at(cx, "chip"), at(cx, "button"), at(cx, "foot"));
         assert!(
@@ -1573,7 +1587,7 @@ mod tests {
     #[gpui::test]
     fn the_row_menu_is_in_the_accessibility_tree_and_its_items_press(cx: &mut TestAppContext) {
         use next_ui::a11y::Screen;
-        let (root, cx, _) = window(cx, PLANNING);
+        let (root, cx, _) = list_window(cx, PLANNING);
         let ix = root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(PLANNING))).unwrap();
         let req = |action, n: u64| ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None };
         assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::ShowContextMenu, A_THREAD_ROW + ix as u64), cx)));

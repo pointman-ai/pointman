@@ -461,8 +461,8 @@ mod tests {
         cx.update(|window, cx| window.focus(&root.read(cx).focus));
         cx.update(|window, cx| root.update(cx, |r, cx| r.run("panels.split_right", window, cx)));
         draw(cx);
-        assert!(key(&root, cx, "1"), "the new panel's picker: Thread");
-        root.update(cx, |r, _| r.open_item(1));
+        assert!(key(&root, cx, "1"), "the new panel's picker: Channel");
+        root.update(cx, |r, _| r.open_place(super::super::Place::Channel("ch_30002".into())));
         draw(cx);
         assert!(run(&root, cx, "thread.select_post"), "a post picked in the window's thread");
         let other = root.read_with(cx, |r, _| {
