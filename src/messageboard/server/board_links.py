@@ -5,9 +5,8 @@ rewrite of today's forms in what core stores (MB-828 runs it).
   S open beside it; `?thread=S&post=M` at a reply in that thread. `[M]` stays a post, wherever it is. There's no
   `thread/` host: an old link the rewrite missed fails loudly rather than naming something else.
 - **The rewrite** knows today's forms only: `thread/N?post=M` (and `&side=1`), an old channel's `channel/N`, and a
-  bare `thr_N`. It reads no database (the move hands it its maps), so MB-828's script for files outside core uses it
-  too. It isn't idempotent: after the move `channel/50` can't be told apart from old channel 50's link, so each text
-  is rewritten once, in one pass."""
+  bare `thr_N`. It reads no database (the move hands it its maps). It isn't idempotent: after the move `channel/50`
+  can't be told apart from old channel 50's link, so each text is rewritten once, in one pass."""
 
 from __future__ import annotations
 
