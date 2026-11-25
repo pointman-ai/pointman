@@ -454,6 +454,16 @@ pub async fn serve(server: String, socket: PathBuf, token: String, watch_every: 
 mod gateway_tests {
     use super::*;
 
+    /// A session lists the gateway's tools from their .proto: each has its inputs, call_tool's `arguments` as any object.
+    #[test]
+    fn its_tools_list_with_their_inputs() {
+        let tools = Bridge::gateway_tools();
+        let names: Vec<_> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["list_tools", "describe_tool", "call_tool"]);
+        let arguments = &tools[2]["inputSchema"]["properties"]["arguments"];
+        assert!(arguments.to_string().contains(r#""type":"object""#), "{arguments}");
+    }
+
     #[test]
     fn a_long_answer_goes_to_a_file_and_a_short_one_stays() {
         let short = json!({"content": [{"type": "text", "text": "filed: Oven"}]});

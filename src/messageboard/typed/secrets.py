@@ -181,7 +181,7 @@ def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
         with db.transaction(x.c):
             fields = [{"name": f.name, "plain": f.plain, "optional": f.optional,
                        **({"title": f.title} if f.HasField("title") else {})} for f in req.fields]
-            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, ch["id"], fields)
+            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, ch["id"], fields, req.title)
             board.in_channel(x.c, x.p.member_id, ch["id"], "posting")
             stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
     except board.BoardError as e:
