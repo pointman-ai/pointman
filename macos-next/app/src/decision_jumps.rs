@@ -198,7 +198,7 @@ fn a_cards_post_core_cant_place_opens_its_thread_and_says_why(cx: &mut TestAppCo
         r.sync_board(cx);
     });
     root.read_with(cx, |r, _| {
-        assert_eq!(r.status, "Couldn't find post 1 in this thread");
+        assert_eq!(r.status, "Couldn't find post 1 in this channel");
         assert_eq!(r.current_thread().as_deref(), Some(thread.as_str()), "its thread still open");
     });
 }

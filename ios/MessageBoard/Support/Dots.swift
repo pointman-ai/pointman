@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Pointman's dots (brand v1: James, thread 7991 [8899]; brand v2's mark, route A "Point", thread 31330, MB-800).
+// Pointman's dots (brand v1: James, channel 7991 [8899]; brand v2's mark, route A "Point", channel 31330, MB-800).
 // The mark's five dots on a 60° lattice are the whole system: the loader is the mark, and Today's rings and
 // progress are dots too. The dots never move or grow; only light does. One colour, the highlight on the sky
 // (white by night, black by day). Colours and timings are in Tokens.swift (Brand, Light). Shared with the Mac.
@@ -209,7 +209,7 @@ struct DotProgress: View {
     var dot: CGFloat = 6
     /// a level, not work moving forward (a pane's meter: rota's usage): only its share lights, all in its tone, with
     /// no frontier and no green "done" at the end. A meter at 0% lit its first dot, and at 100% turned its last one
-    /// green (James, thread 1018 [9112])
+    /// green (James, channel 1018 [9112])
     var meter = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

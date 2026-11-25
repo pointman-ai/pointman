@@ -17,7 +17,7 @@ protocol PaneLink: AnyObject {
 /// What the person is looking at, as ids only (panes.md, "Context"): sent with the open and to every
 /// open pane as it changes.
 struct PaneContext: Hashable {
-    var thread: String?
+    var channel: String?
     var item: String?
     var agent: String?
     var post: String?
@@ -26,12 +26,12 @@ struct PaneContext: Hashable {
     /// As stream.proto and CreatePane carry it: ids as messages, the agent by its handle (without the @) and the item by its
     /// ref, as their names.
     var typed: Components.Schemas.PaneContext {
-        .init(agent: agent.map { a in .init(String(a.drop { $0 == "@" })) }, file: file.map { .init($0) }, item: item.map { .init($0) }, post: post.map { .init($0) },
-              thread: thread.map { .init($0) })
+        .init(agent: agent.map { a in .init(String(a.drop { $0 == "@" })) }, channel: channel.map { .init($0) }, file: file.map { .init($0) },
+              item: item.map { .init($0) }, post: post.map { .init($0) })
     }
 }
 
-/// Core's answer to CreatePane (thread 5179 [5239]): the pane, and its last content when core has
+/// Core's answer to CreatePane (channel 5179 [5239]): the pane, and its last content when core has
 /// it (`snapshot`), so it draws at once. `state` is opening, open, away or closed; an away pane (its
 /// node gone) has no id, only the snapshot.
 struct PaneOpened: Decodable, Hashable {

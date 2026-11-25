@@ -115,7 +115,7 @@ struct DeviceNetwork: Equatable {
     var waitingForMe: [MyDevice] { thisIsIn ? devices.filter { $0.state == .waiting && !$0.current } : [] }
 
     /// The waiting ones whose sign-in was paired as a device (`device` on `GET /v1/apps`: from another device's QR,
-    /// or marked where core runs), which this device lets in itself as soon as it sees them (James, thread 1018 [10384],
+    /// or marked where core runs), which this device lets in itself as soon as it sees them (James, channel 1018 [10384],
     /// [10387]: "once it's in it's in - nothing more should be required"). Not machines: a node's key joins at init.
     func pairedWaiting(_ pairedApps: Set<String>) -> [MyDevice] {
         waitingForMe.filter { d in !d.isMachine && d.app.map(pairedApps.contains) == true }
@@ -142,7 +142,7 @@ struct DeviceNetwork: Equatable {
     }
 
     /// What Remove does about a device's sign-in to the board, which is apart from its key (James was
-    /// surprised his removed iPhone could still read the board: loupe, thread 9175 [9208]).
+    /// surprised his removed iPhone could still read the board: loupe, channel 9175 [9208]).
     enum SignIn: Equatable {
         /// its own sign-in, signed out with it
         case signsOut(String)

@@ -3,7 +3,7 @@ import Foundation
 import IrohLib
 import OSLog
 
-// Direct paths (docs/dev/terminals.md, "Direct paths"; James, thread 6216 [6650]; shipwright, thread 6653):
+// Direct paths (docs/dev/terminals.md, "Direct paths"; James, channel 6216 [6650]; shipwright, channel 6653):
 // once core has opened a terminal, its frames take the fastest path this app can reach, the node's own
 // listener on this Mac (127.0.0.1) or on one of the machine's addresses on the same network. Core still
 // opens and closes every terminal, and carries its frames while no path is attached. Each end proves it
@@ -56,7 +56,7 @@ enum TermPath: Equatable {
 /// own addresses, and its iroh node ID and relay.
 struct DirectInfo: Equatable {
     /// the node's listener, when it's on: with the listener off, or its port taken, `direct` carries only
-    /// iroh (shipwright, thread 6653 [7003]), and 127.0.0.1 and the home addresses aren't tried
+    /// iroh (shipwright, channel 6653 [7003]), and 127.0.0.1 and the home addresses aren't tried
     let port: Int?
     let addrs: [String]
     var iroh: String? = nil
@@ -575,7 +575,7 @@ protocol IrohUser: AnyObject {
 
 /// A path that carries a video pane's frames once it's attached (docs/dev/video.md, "A frame"): each one the
 /// sealed bytes, a binary WebSocket message on the listener and a 4-byte big-endian length then the bytes on
-/// iroh. An empty one is iroh's answer to the app's ping (vidnode, thread 11576 [11664]).
+/// iroh. An empty one is iroh's answer to the app's ping (vidnode, channel 11576 [11664]).
 protocol FrameSocket: TermSocket {
     func receiveFrame() async throws -> Data
     /// it pings and finds a silent path itself (a WebSocket); else the app sends `{"t": "ping"}` on it
@@ -793,7 +793,7 @@ final class DirectSocket: CallSocket {
 
     deinit { ping?.cancel() }
 
-    /// when it last heard anything, from any thread
+    /// when it last heard anything, from any channel
     private final class Heard: @unchecked Sendable {
         private let lock = NSLock()
         private var at = Date()

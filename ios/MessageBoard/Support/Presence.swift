@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The agents in a thread now, as faces at its top (iPhone and Mac). A green ring: active, reading,
+/// The agents in a channel now, as faces at its top (iPhone and Mac). A green ring: active, reading,
 /// posting or working here, and it stays a couple of minutes after its last touch (`until`), so a
-/// quick read still shows the way a person dropping by would. Dimmed: watching, in the thread with
+/// quick read still shows the way a person dropping by would. Dimmed: watching, in the channel with
 /// its session open but not doing anything here.
 struct PresenceRow: View {
     @Environment(AppModel.self) private var model
@@ -12,7 +12,7 @@ struct PresenceRow: View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
             let here = Self.ordered(present, now: context.date.timeIntervalSince1970)
             if !here.isEmpty {
-                // as many faces as fit, then "+N" (MB-863, James, 1018 [34871]: a dozen agents ran past the thread's edge):
+                // as many faces as fit, then "+N" (MB-863, James, 1018 [34871]: a dozen agents ran past the channel's edge):
                 // up to six, fewer in a narrow panel, the summary cut short before any face goes
                 ViewThatFits(in: .horizontal) {
                     ForEach(Self.faceCounts(here.count), id: \.self) { n in row(here, faces: n) }

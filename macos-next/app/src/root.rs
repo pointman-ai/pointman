@@ -671,7 +671,9 @@ impl Root {
             return;
         }
         if let Some(open) = open.filter(|_| matches!(self.place, Place::Today | Place::Threads)) {
-            self.item_ix = self.items.iter().position(|i| i.thread == open.thread);
+            // Threads: by the thread (its channel open isn't it open)
+            let threads = self.place == Place::Threads;
+            self.item_ix = self.items.iter().position(|i| if threads { i.root.is_some() && i.root == open.root } else { i.thread == open.thread });
             self.kept = self.item_ix.is_none().then_some(open);
             return;
         }
@@ -913,11 +915,17 @@ impl Root {
         }
     }
 
-    /// A row picked by ↩ or a click: a panel row (Pinned, Machines) opens its panel with the keys; else as `open_row`.
+    /// A row picked by ↩ or a click: a panel row (Pinned, Machines) opens its panel with the keys; a channel goes in the
+    /// empty panel with the focus, as What goes here? says; else as `open_row`.
     pub fn open_row_in(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.rows.get(ix).and_then(Row::panel) {
             Some(which) => self.open_side_panel(which, window, cx),
-            None => self.open_row(ix),
+            None => {
+                if matches!(self.rows.get(ix).and_then(Row::place), Some(Place::Channel(_))) {
+                    self.fill_picking(window, cx);
+                }
+                self.open_row(ix);
+            }
         }
     }
 
@@ -1875,7 +1883,7 @@ impl Root {
                 true
             }
             "sidebar.open" => {
-                self.open_row(self.cursor);
+                self.open_row_in(self.cursor, window, cx);
                 self.area = self.beside_sidebar();
                 // opening a trace or telemetry row hands it the keyboard on the next draw
                 self.focus_view = self.shows_view();
@@ -2473,14 +2481,15 @@ impl Root {
     /// gives another answer (a resize, a zoom, a pane beside the thread, another screen's title) draws once more, with
     /// the bar where it belongs (search::bar_fits). It goes after the band's toolbar, so a screen's title is measured
     /// first (`A_BAND_TITLE`).
-    fn band_meter(&self, fits: bool, room: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn band_meter(&self, fits: bool, room: f32, pill: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let rects = self.rects.clone();
         let root = cx.entity().downgrade();
         gpui::canvas(
             move |b, window, _| {
                 let title = rects.borrow().get(&A_BAND_TITLE).copied();
                 rects.borrow_mut().insert(A_BAND, b);
-                let (rem, title) = (f32::from(window.rem_size()), band_title(Some(b), title));
+                let rem = f32::from(window.rem_size());
+                let title = band_title(Some(b), title).max(if pill { band_pill_end(&rects, rem) } else { 0. });
                 if search::bar_fits(f32::from(b.size.width), rem, title) != fits || (search::bar_room(rem, title) - room).abs() > 0.5 {
                     window.on_next_frame(move |_, cx| {
                         root.update(cx, |_, cx| cx.notify()).ok();
@@ -2494,6 +2503,12 @@ impl Root {
         .left_0()
         .right_0()
         .bottom_0()
+    }
+
+    /// Whether the call you're in is in the thread's band: the sidebar is hidden, and its bar with it, and a channel has no
+    /// list whose toolbar would have the pill (MB-821).
+    fn band_pill(&self) -> bool {
+        !self.sidebar_shown && !self.list_shown() && !self.shows_view() && self.in_call()
     }
 
     /// How far from the band's left edge a screen's title in it ends, in px (0: no title, the thread's band).
@@ -2850,7 +2865,8 @@ impl Render for Root {
         // the band's width as it was last laid out, and where a screen's title in it ended (band_meter draws again when
         // they give another answer)
         let band_width = self.rects.borrow().get(&A_BAND).map(|b| f32::from(b.size.width));
-        let title_end = self.band_title_end();
+        let band_pill = self.band_pill();
+        let title_end = self.band_title_end().max(if band_pill { band_pill_end(&self.rects, f32::from(window.rem_size())) } else { 0. });
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
         // the panels as they were last laid out, before their rects are forgotten (a hover bar's cover measures by them); the
@@ -3015,7 +3031,8 @@ impl Render for Root {
         self.search_follow_keys(window, cx);
         let field_words = !self.search.field.read(cx).value().is_empty();
         // dd-calls-start (VEL-109): the call's pill in the list's toolbar, as much as last frame's sizes say fits
-        self.pill_fit = calls::pill_fit(calls::pill_sizes(&self.rects), rem, matches!(self.place, Place::Channel(_)));
+        // (no New Thread and Mark All Read beside it: they went with a channel's list)
+        self.pill_fit = calls::pill_fit(calls::pill_sizes(&self.rects), rem, false);
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
@@ -3074,12 +3091,14 @@ impl Render for Root {
         // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
+        // the call's clock and Leave are there too while neither the sidebar nor a list is (calls.rs)
+        let trailing = self.call_band_element(band_pill, cx).into_iter().chain(self.thread_more_button(&p, cx)).collect();
         let band = div()
             .relative()
             .flex_none()
             .w_full()
-            .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), !self.sidebar_shown && !self.list_shown()))
-            .child(self.band_meter(band_fits, self.band_room, cx))
+            .child(crate::columns::toolbar("thread-toolbar", &p, None, None, trailing, !self.sidebar_shown && !self.list_shown()))
+            .child(self.band_meter(band_fits, self.band_room, band_pill, cx))
             .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
         // VEL-147: the focused file panel's keys for its Mac view, for the status line (it needs the window's focus)
         self.panels.view_hints = match self.panels.focused_panel() {
@@ -3185,7 +3204,7 @@ impl Render for Root {
                                     !self.sidebar_shown && !self.search_shown(),
                                     Some((&self.rects, A_BAND_TITLE)),
                                 ))
-                                .child(self.band_meter(band_fits, self.band_room, cx))
+                                .child(self.band_meter(band_fits, self.band_room, false, cx))
                                 .when(!self.bar_in_list && !self.bar_folded, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx))),
                         )
                         .child(div().relative().flex_1().min_h_0().w_full().child(v)),
@@ -3986,7 +4005,7 @@ impl Screen for Root {
         }
         kids.push(NodeId(search::A_SEARCH_FIELD));
         // dd-calls (VEL-109): the call's pill in the toolbar, while the sidebar is hidden (calls.rs)
-        if !self.sidebar_shown && list_shown {
+        if !self.sidebar_shown && (list_shown || self.band_pill()) {
             kids.extend(self.call_bar_nodes(true, &mut nodes));
         }
         if list_shown {
@@ -4125,8 +4144,9 @@ impl Screen for Root {
                 let ix = (i - A_SIDE_ROW) as usize;
                 self.cursor = ix;
                 self.area = Area::Sidebar;
-                if matches!(self.rows.get(ix), Some(Row::Panel { .. })) {
-                    // its panel opens on the next draw, where there's a window
+                let picking = self.panels.count() > 1 && self.panels.picking();
+                if matches!(self.rows.get(ix), Some(Row::Panel { .. })) || (picking && matches!(self.rows.get(ix).and_then(Row::place), Some(Place::Channel(_)))) {
+                    // its panel opens (a channel: in the empty panel with the focus) on the next draw, where there's a window
                     self.deferred = Some(i);
                 } else {
                     self.open_row(ix);
@@ -4177,6 +4197,12 @@ fn typed_in_field(stroke: &Stroke, window_waiting: bool, window: &Window) -> boo
         && !matches!(stroke.key.as_str(), "escape" | "enter" | "tab")
         && !window_waiting
         && field_has_keys(window)
+}
+
+/// How far in from the band's right end the call's pill in it starts, in px: the end's padding, the thread's More, a gap
+/// and the pill as last laid out (0: not yet). The ⌘K bar keeps as much room at each end (search::bar_room).
+fn band_pill_end(rects: &Rects, rem: f32) -> f32 {
+    rects.borrow().get(&next_call::bar::A_PILL).map_or(0., |b| f32::from(b.size.width) + (Space::M + THREAD_MORE_W + Space::S) * rem / 16.)
 }
 
 /// How far from the band's left edge the title in it ends, in px: 0 with no title (the thread's band, or no layout yet).
@@ -5162,8 +5188,15 @@ mod tests {
         let open = ids(cx, window);
         assert!(open.iter().any(in_posts), "the thread's posts are in the tree");
         assert!(open.iter().any(|id| (1_000_000..2_000_000).contains(id)), "some post rows are undrawn ones");
-        assert!(open.contains(&A_THREADS), "the thread list is in the tree");
+        assert!(!open.contains(&A_THREADS), "a channel has no list (MB-821)");
         assert!(open.iter().any(|id| (110_000..120_000).contains(id)), "the reply box is in the tree");
+
+        // the Inbox has its list, and the posts of the one open beside it
+        root.update(cx, |r, _| r.open_place(Place::Inbox));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let inbox = ids(cx, window);
+        assert!(inbox.contains(&A_THREADS), "the Inbox's list is in the tree");
+        assert!(inbox.iter().any(in_posts), "and its first one's posts");
 
         // Projects fills the window: no post-row ids, nothing of the posts, no thread list or reply box
         root.update(cx, |r, _| r.open_place(Place::Projects));
@@ -5396,11 +5429,13 @@ mod tests {
             })
         };
         let run = |cx: &mut gpui::VisualTestContext, id: &str| root.update_in(cx, |r, window, cx| assert!(r.run(id, window, cx), "{id}"));
-        root.update(cx, |r, _| {
-            r.open_place(Place::Channel(channel));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
-            r.open_item(ix);
-        });
+        // a channel has no list: from the sidebar the keys go to its posts; the Inbox has one
+        root.update(cx, |r, _| r.open_place(Place::Channel(channel)));
+        run(cx, "focus.sidebar");
+        assert_eq!(outlines(cx), ["sidebar"], "the keys in the sidebar");
+        run(cx, "focus.threads");
+        assert_eq!(outlines(cx), ["panel"], "the keys in the channel's posts");
+        root.update(cx, |r, _| r.open_place(Place::Inbox));
         run(cx, "focus.sidebar");
         assert_eq!(outlines(cx), ["sidebar"], "the keys in the sidebar");
         run(cx, "focus.threads");
@@ -5778,7 +5813,6 @@ mod tests {
             next_ui::text_input::bind_keys(cx);
         });
         let board = next_board::fixture();
-        let channel = "ch_28818".to_string();
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
             Root::new(board, Settings::default(), window, cx)
@@ -5800,14 +5834,12 @@ mod tests {
         root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
         assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar again");
 
-        // a thread open and the reply box typing: its field
+        // the Inbox's list (a channel has none: MB-821), then the reply box typing: its field
         root.update(cx, |r, _| {
-            r.open_place(Place::Channel(channel));
-            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("ch_28818")).expect("the thread");
-            r.open_item(ix);
+            r.open_place(Place::Inbox);
             r.area = Area::List;
         });
-        assert_eq!(ax_focus(cx), (A_THREADS, Role::List), "the thread open, the keys in the list");
+        assert_eq!(ax_focus(cx), (A_THREADS, Role::List), "the Inbox open, the keys in the list");
         root.update_in(cx, |r, window, cx| r.run("list.reply", window, cx));
         let (field, role) = ax_focus(cx);
         assert!((110_000..120_000).contains(&field), "the reply box's field, not {field} ({role:?})");
@@ -6204,7 +6236,7 @@ mod tests {
         // one this board hasn't: the thread stays, the status says
         tap(&root, vcx, "pointman://channel/99999");
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("ch_28818"));
-        assert_eq!(status(&root, vcx), "Couldn't find thread 99999 on this board");
+        assert_eq!(status(&root, vcx), "Couldn't find channel 99999 on this board");
         assert_eq!(vcx.opened_url(), None);
     }
 
@@ -6531,12 +6563,14 @@ mod tests {
         assert_eq!(root.read_with(vcx, |r, _| (r.item_ix, r.cursor, r.post_ix, r.area, r.current_thread())), before, "j wasn't Root's");
         assert_eq!(status(&root, vcx), "", "nothing waiting for a next key");
         assert!(vcx.update(|window, cx| Terminals::focused(window, cx)), "the terminal still has the keys");
-        // with the keys back in the list, j is Root's again: the next thread
+        // with the keys back in a list (the Inbox's), j is Root's again: the next one
+        root.update(vcx, |r, _| r.open_place(Place::Inbox));
         vcx.update(|window, cx| root.update(cx, |r, cx| r.run("focus.threads", window, cx)));
         vcx.update(|window, cx| window.draw(cx).clear());
         assert!(!vcx.update(|window, cx| Terminals::focused(window, cx)));
-        root.update(vcx, |r, _| r.area = Area::List);
+        let first = root.read_with(vcx, |r, _| (r.area, r.item_ix));
+        assert_eq!(first, (Area::List, Some(0)));
         vcx.simulate_keystrokes("j");
-        assert_ne!(root.read_with(vcx, |r, _| r.item_ix), before.0, "j moved the list");
+        assert_eq!(root.read_with(vcx, |r, _| r.item_ix), Some(1), "j moved the list");
     }
 }

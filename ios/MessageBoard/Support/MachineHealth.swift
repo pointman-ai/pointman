@@ -78,7 +78,7 @@ enum MachineHealth {
                                       title: n == 1 ? "\(last.name)'s run failed" : "\(n) agent runs failed today",
                                       detail: "\(n == 1 ? "" : "\(last.name): ")\(last.error ?? "it stopped") · \(Fmt.ago(last.finishedAt ?? last.startedAt))",
                                       at: last.finishedAt ?? last.startedAt,
-                                      route: last.threadId.map { .thread($0, focus: last.triggerMessageId) },      // at the post that started it (MB-610)
+                                      route: last.channelId.map { .channel($0, focus: last.triggerMessageId) },      // at the post that started it (MB-610)
                                       refs: [RefTarget(RefLook(.run, "\(last.name)'s run", state: "failed"), Ref.run(String(last.id))),
                                              .member(last.handle)]))
         }
@@ -131,7 +131,7 @@ struct AllGoodRow: View {
     }
 
     /// What it says: with no machines yet, that there's nothing to check ("All 0 machines are online" was
-    /// a new board's first sight of Machines; iobugs, thread 7376).
+    /// a new board's first sight of Machines; iobugs, channel 7376).
     static func words(_ machines: Int) -> String {
         if machines == 0 { return "No machines yet, so nothing to check." }
         let who = machines == 1 ? "The machine is" : machines == 2 ? "Both machines are" : "All \(machines) machines are"

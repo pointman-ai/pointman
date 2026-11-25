@@ -148,7 +148,7 @@ struct PaneTraceView: View {
                 TraceStatePill(live: trace.state == .live)
             }
             .font(.headline)
-            .refTargets(trace.title, trace.refs, level: .header)        // ⌥⌘L: its thread, agents, machines (MB-660)
+            .refTargets(trace.title, trace.refs, level: .header)        // ⌥⌘L: its channel, agents, machines (MB-660)
             TraceStats(trace: trace, now: now)
             HStack(spacing: Space.s) {
                 HStack(spacing: Space.xs) {
@@ -436,7 +436,7 @@ struct PaneTraceView: View {
     var wantsKeys: Bool { panelFocused && enabled }
 
     /// The keys to its rows while its panel has the focus, and away from it once the panel hasn't (MB-619; James, 1018
-    /// [19150]: with the trace's panel focused, ↑↓ and j/k moved the thread above). Asked again a moment later, since a
+    /// [19150]: with the trace's panel focused, ↑↓ and j/k moved the channel above). Asked again a moment later, since a
     /// view just drawn can miss the first ask; a change of mind before then cancels it (`task(id:)`).
     func takeKeys(_ want: Bool) async {
         guard want else {
@@ -449,13 +449,13 @@ struct PaneTraceView: View {
     }
     #endif
 
-    /// A compact trace's ↩: `/trace thread <n>` (patchbay, 17979 [18125]), run in that thread (commands/run), whose answer
+    /// A compact trace's ↩: `/trace channel <n>` (patchbay, 17979 [18125]), run in that channel (commands/run), whose answer
     /// opens the whole trace.
     static func openWhole(_ trace: PaneTrace, model: AppModel?) {
-        guard let thread = trace.thread, let n = Int(thread.hasPrefix("thr_") ? String(thread.dropFirst(4)) : thread),
+        guard let channel = trace.channel, let n = Int(channel.hasPrefix("ch_") ? String(channel.dropFirst(3)) : channel),
               let api = model?.api else { return }
         Task { @MainActor in
-            do { _ = try await api.runCommand("/trace thread \(n)", thread: n) }
+            do { _ = try await api.runCommand("/trace channel \(n)", channel: n) }
             catch { model?.notice = LoadFailure(error).message }
         }
     }
@@ -560,7 +560,7 @@ struct PaneTraceList: View {
         if on { list = (selected, keys) }
     }
 
-    /// the navigator's (EXT-70): what it lists, the line picked, the thread open on its right, and what has the keys
+    /// the navigator's (EXT-70): what it lists, the line picked, the channel open on its right, and what has the keys
     /// (`list`, `search`, `trace` or nil)
     static var navigator: (shown: [String], selected: String?, opened: Int?, keys: String?)?
     /// the panel the navigator last asked for (⌥↩)
@@ -1180,31 +1180,31 @@ private struct TraceCompact: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).clickable()
-        .disabled(trace.thread == nil)
-        .contextMenu { RefMenuItems(trace.refs) }        // its thread, agents and machines (MB-660)
+        .disabled(trace.channel == nil)
+        .contextMenu { RefMenuItems(trace.refs) }        // its channel, agents and machines (MB-660)
         .accessibilityIdentifier("trace-compact")
     }
 }
 
-// MB-660: what a trace names opens it: its thread, a run's page, an agent's profile, the machine it ran on.
+// MB-660: what a trace names opens it: its channel, a run's page, an agent's profile, the machine it ran on.
 extension PaneTrace {
-    /// its thread's number: `thr_21420` or `21420`
-    var threadNumber: Int? { thread.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
+    /// its channel's number: `ch_21420` or `21420`
+    var channelNumber: Int? { channel.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
 
-    /// what it names, for a menu: its thread, its agents and the machines they're on
+    /// what it names, for a menu: its channel, its agents and the machines they're on
     var refs: [RefTarget] {
         var out: [RefTarget] = []
-        if let n = threadNumber { out.append(.thread(n, title: title)) }
+        if let n = channelNumber { out.append(.channel(n, title: title)) }
         var seen = Set<String>()
         for s in spans where s.kind == .agent { if let a = s.agent, seen.insert(a).inserted { out.append(.member(a)) } }
         out += machines.map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) }
         return out
     }
 
-    /// its title, a link to its thread when it has one
+    /// its title, a link to its channel when it has one
     var titleLinked: AttributedString {
         var out = AttributedString(title)
-        if let n = threadNumber { out.link = Ref.thread(n) }
+        if let n = channelNumber { out.link = Ref.channel(n) }
         return out
     }
 }

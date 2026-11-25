@@ -46,7 +46,7 @@ extension BoardV1 {
         var auto: Bool? = nil
         var priority: String? = nil
         var estimate: Double? = nil
-        /// posts about it outside its own thread (MB-618)
+        /// posts about it outside the channels for it (MB-618)
         var postCount: Int? = nil
         /// evidence that closes it by itself: pr.merged
         var doneWhen: [String]? = nil
@@ -72,8 +72,7 @@ extension BoardV1 {
         var projectRef: ItemRef? = nil
         var sprintRef: ItemRef? = nil
         var milestoneRef: ItemRef? = nil
-        var threadRef: ItemRef? = nil
-        /// a project's
+        /// its own channel, what Discuss opens (`Work.channel`)
         var channelRef: ItemRef? = nil
         var doerRefs: [ItemRef] = []
         var reviewerRefs: [ItemRef] = []
@@ -308,11 +307,16 @@ extension BoardV1 {
         return p
     }
 
-    /// A project's threads, by its key: its channel's and its items' own, latest activity first, at most 500 in one page.
-    func projectThreads(_ key: String, in ws: String) async throws -> [Int] {
-        switch try await client.listThreads(path: .init(workspace_id: ws), query: .init(project: key)) {
-        case .ok(let ok): return (try ok.body.json.threads ?? []).compactMap { BoardV1.number($0.id) }
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    /// An item's whole set of channels, by its key or ref (MB, MB-12): those linked to it or to anything under it, and
+    /// those with a post about one of them, every page.
+    func channels(of item: String, in ws: String) async throws -> [Int] {
+        try await Self.everyPage { after in
+            switch try await client.listChannels(path: .init(workspace_id: ws), query: .init(after: after, limit: Self.most, item: item)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                return ((page.channels ?? []).compactMap { BoardV1.number($0.id) }, page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
@@ -372,8 +376,8 @@ extension BoardV1 {
         }
     }
 
-    /// The posts about a task (MB-526), newest first, each with its thread: `elsewhere` leaves out its own thread's,
-    /// which its card shows as the comments. `after`: the last page's `next`. (the old /v1 answered an epic's too; the typed
+    /// The posts about a task (MB-526), newest first, each with its channel: `elsewhere` leaves out those in channels for
+    /// it, which its card shows as the comments. `after`: the last page's `next`. (the old /v1 answered an epic's too; the typed
     /// ListPosts takes a task.)
     func posts(of item: String, in ws: String, elsewhere: Bool = true, after: String? = nil,
                limit: Int = 20) async throws -> (posts: [TaskPosts.Entry], next: String?) {
@@ -576,9 +580,9 @@ extension BoardV1 {
         }
     }
 
-    /// An item's own thread (`thr_868`), made the first time it's asked for: in its project's channel, titled with its
-    /// ref. Read and reply to it with the thread routes.
-    func thread(of item: String, level: String, in ws: String) async throws -> String {
+    /// An item's own channel (`ch_868`), made the first time it's asked for, named with its ref. Read and post in it with
+    /// the channel routes.
+    func channel(of item: String, level: String, in ws: String) async throws -> String {
         let name = Self.named(item, level)
         let work: Components.Schemas.Work?
         switch level {
@@ -605,8 +609,8 @@ extension BoardV1 {
             case .undocumented(let status, let payload): throw await Failure(status, payload)
             }
         }
-        guard let thread = work?.thread?.id else { throw Failure.answer("thread") }
-        return thread
+        guard let channel = work?.channel?.id else { throw Failure.answer("channel") }
+        return channel
     }
 
     /// Open on GitHub: an issue for one task in its project's repo, linked to it, so closing either
@@ -728,7 +732,6 @@ extension BoardV1.Item {
         ref = p.key
         rank = p.rank ?? ""
         leadRef = p.lead.map { ItemRef(member: $0, linked) }
-        channelRef = p.channel?.id.map(ItemRef.init)
         parentRef = p.initiative?.number.map { ItemRef("item_\($0)") }
         goal = p.goal
         team = p.team
@@ -778,7 +781,7 @@ extension BoardV1.Item {
         relateRefs = (w?.relates ?? []).compactMap { ItemRef(item: $0, linked) }
         linkRefs = (w?.links ?? []).map(ItemRef.init)
         labelRefs = (w?.labels ?? []).map(ItemRef.init)
-        threadRef = w?.thread?.id.map(ItemRef.init)
+        channelRef = w?.channel?.id.map(ItemRef.init)
     }
 
     /// the project it's in, by its key (MB), as the boards key them

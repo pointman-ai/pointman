@@ -607,8 +607,9 @@ mod tests {
         let general = |f: &Fixture| f.borrow().groups().iter().find(|g| g.name == "general").map(|g| sg::ids(g).map(str::to_string).collect::<Vec<_>>()).unwrap();
         drop(cx, "ch_34001", "general");
         assert_eq!(general(&fixture), ["ch_34001", "ch_32001", "ch_32002"], "first in the group");
-        drop(cx, "ch_34002", "Welcome");
-        assert_eq!(general(&fixture), ["ch_34001", "ch_32001", "ch_34002", "ch_32002"], "after that channel");
+        // (one from another group: with none left out of a group, Channels has no heading to drop on)
+        drop(cx, "ch_31003", "Welcome");
+        assert_eq!(general(&fixture), ["ch_34001", "ch_32001", "ch_31003", "ch_32002"], "after that channel");
         drop(cx, "ch_34001", "Channels");
         assert_eq!(group_name(&fixture, "ch_34001"), None, "out of its group");
         let today = row(&root, cx, "Today");

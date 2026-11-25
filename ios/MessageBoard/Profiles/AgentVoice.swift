@@ -1,6 +1,6 @@
 import Foundation
 
-// An agent's voice in calls (VOICE-8; James picked Kokoro's fixed voices, one per agent, thread 17032 [17048]). The voices
+// An agent's voice in calls (VOICE-8; James picked Kokoro's fixed voices, one per agent, channel 17032 [17048]). The voices
 // and their samples come from the voice extension on the agent's own machine, where its calls run (`voice.voices`,
 // `voice.sample`: patchbay [17604]); a pick goes to core, which keeps one agent per voice in a workspace (PATCH
 // …/agents/{handle} with only `voice` and `voice_speed`; a 409 names the agent that has it). The picker is
@@ -109,7 +109,7 @@ struct VoiceDesk {
                 return list
             },
             sample: { voice, speed in
-                // the first in a fresh environment takes about 90 s (loupe, thread 17032 [18883]), the first after the
+                // the first in a fresh environment takes about 90 s (loupe, channel 17032 [18883]), the first after the
                 // model loads about 5.5 s, and one asked before comes back at once
                 let got = try await api.runCommand("voice.sample", machine: machine,
                                                    params: VoiceSample.params(voice: voice, speed: speed, name: name), wait: .seconds(180))

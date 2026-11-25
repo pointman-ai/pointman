@@ -459,29 +459,13 @@ impl Root {
         match tile.and_then(|t| self.panels.key_of(t)).and_then(|k| self.panels.held.get_mut(&k)) {
             Some(Panel::Card(Card::Form(shown))) => {
                 *shown = v;
-                let tile = self.bring(tile.unwrap_or_default(), window, cx);
-                self.give_form_room(tile, window);
+                self.bring(tile.unwrap_or_default(), window, cx);
             }
             _ => {
                 // in a panel closed before: Reopen doesn't show it twice
                 self.forget_form(&v);
-                let tile = self.open_beside(Panel::Card(Card::Form(v)), window, cx);
-                self.give_form_room(tile, window);
+                self.open_beside(Panel::Card(Card::Form(v)), window, cx);
             }
-        }
-    }
-
-    /// With no room for it beside the thread at its least width (a narrow window, or large text) the form takes the
-    /// panels' whole place, as Zoom does: closing it gives the thread its place back.
-    fn give_form_room(&mut self, tile: next_panes::tiles::TileId, window: &Window) {
-        let whole = self.rects.borrow().get(&super::super::A_PANELS).map(|b| f32::from(b.size.width));
-        let share = self.panels.tiles.rects().into_iter().find(|(id, _)| *id == tile).map(|(_, r)| r.w);
-        let least = f32::from(window.rem_size()) * crate::layout::MIN_REMS;
-        if let (Some(whole), Some(share)) = (whole, share)
-            && share < 1.
-            && whole * share < least
-        {
-            self.panels.tiles.zoomed = Some(tile);
         }
     }
 
@@ -817,36 +801,6 @@ mod tests {
         ask(&root, one(), cx);
         assert_eq!(values(&root, cx), ["lin_123", ""]);
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count, "in the same panel");
-    }
-
-    /// No room for two panels at their least width (a narrow window; the same at large text): the form takes the thread's
-    /// place, and Esc gives it back. With room it's beside the thread.
-    #[gpui::test]
-    fn with_no_room_beside_the_thread_the_form_takes_its_place(cx: &mut TestAppContext) {
-        let (root, cx, _) = window(cx);
-        ask(&root, one(), cx);
-        assert_eq!(root.read_with(cx, |r, _| r.panels.tiles.zoomed), None, "room for both");
-        cx.simulate_keystrokes("escape");
-        draw(cx);
-        // text so large that half the panels isn't the least a panel takes
-        let before = root.read_with(cx, |r, _| r.panels.count());
-        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(420.)));
-        root.update_in(cx, |r, window, cx| {
-            r.set_zoom(2.0, window, false);
-            cx.notify();
-        });
-        draw(cx);
-        assert!(root.read_with(cx, |r, _| matches!(r.room_for_new(), next_panes::tiles::Axis::H)), "its room is to the right");
-        ask(&root, one(), cx);
-        let v = form(&root, cx).expect("the form's panel");
-        root.read_with(cx, |r, _| {
-            let tile = r.card_tile(|c| matches!(c, Card::Form(f) if *f == v));
-            assert!(tile.is_some() && r.panels.tiles.zoomed == tile, "in the thread's place");
-        });
-        assert_eq!(at(&root, cx), 0, "ready to type");
-        cx.simulate_keystrokes("escape");
-        draw(cx);
-        root.read_with(cx, |r, _| assert_eq!((r.panels.tiles.zoomed, r.panels.count()), (None, before), "the thread has its place back"));
     }
 
     /// While core has it Done can't send it twice, and says Saving… once it's slow. Turned down: core's words in the

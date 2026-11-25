@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// A shell core won't open shows why, in the iPad's terminal tile as in the phone's sheet (James, thread 1018 [10359]:
+/// A shell core won't open shows why, in the iPad's terminal tile as in the phone's sheet (James, channel 1018 [10359]:
 /// "it connects but then nothing in the terminal shows": core refused the iPad's open with a 403, an app not paired as
 /// a device, and the tile showed only an empty terminal with its cursor).
 @MainActor
@@ -28,7 +28,7 @@ final class TerminalRefusalTests: XCTestCase {
 
     #if os(iOS)
     /// The iPad's terminal tile, as the refusal leaves it: why, with Open again and Done over the terminal, as a PNG in
-    /// TERMINAL_REFUSAL_DIR (TEST_RUNNER_TERMINAL_REFUSAL_DIR) for the thread. Skipped without it.
+    /// TERMINAL_REFUSAL_DIR (TEST_RUNNER_TERMINAL_REFUSAL_DIR) for the channel. Skipped without it.
     func testTheIPadsTileShowsWhy() async throws {
         guard let dir = ProcessInfo.processInfo.environment["TERMINAL_REFUSAL_DIR"] else { throw XCTSkip("TERMINAL_REFUSAL_DIR not set") }
         let session = try await refused()

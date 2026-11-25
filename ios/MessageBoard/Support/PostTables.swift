@@ -31,7 +31,7 @@ extension MarkdownTable {
     }
 }
 
-/// The cells a drag across a table picks, on the Mac (TablePicks; James, thread 649 [10049]: "I can't
+/// The cells a drag across a table picks, on the Mac (TablePicks; James, channel 649 [10049]: "I can't
 /// highlight multiple cells and rows in tables"): every one between the two corners, as a spreadsheet
 /// picks them. Where each cell is comes from the table's layout as it places them.
 @Observable
@@ -225,7 +225,7 @@ enum PostSegments {
 
 /// A table in a post. `rows` shows only the first few (a folded post). With `tap`, a row is a button
 /// that gives its index (a pane's `table` block with `tap`, PaneBlocksView); without, each cell's text
-/// can be selected and copied, as the post's other text (James, thread 1018 [9167]). Too wide to fit,
+/// can be selected and copied, as the post's other text (James, channel 1018 [9167]). Too wide to fit,
 /// a row each, or with `scrolls` (a post's components) the table scrolled sideways.
 struct PostTable: View {
     @Environment(AppModel.self) private var model: AppModel?
@@ -356,7 +356,7 @@ struct PostTable: View {
     }
 }
 
-/// A table's column floors and its cells' text, made once (iothread, thread 7376): every draw of a post
+/// A table's column floors and its cells' text, made once (iothread, channel 7376): every draw of a post
 /// with a table read each cell's Markdown three times (both layouts ViewThatFits builds, and the floors)
 /// and measured every word in the table with CoreText. Cells with a link in them are made each time: a
 /// link to a channel or thread is named from what the app has loaded.

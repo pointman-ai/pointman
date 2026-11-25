@@ -3150,7 +3150,7 @@ impl Board for FixtureBoard {
     }
 
     fn channel(&self, id: &str) -> Option<Channel> {
-        self.channels.iter().find(|t| t.id == id).cloned()
+        self.channels.iter().find(|t| t.id == id && !self.threads_later.contains(&t.id)).cloned()
     }
 
     fn members(&self) -> Vec<Member> {

@@ -616,44 +616,77 @@ POST_STEP = re.compile(r'^\[\[node\]\]', re.M)
 
 def _workflow_posts(x) -> list[str]:
     """Each workflow's post steps that name an old channel by '#name': with a thread's title, the channel that
-    was that thread (its name maybe suffixed); else listed to check by hand."""
-    import tomllib
-
+    was that thread (its name maybe suffixed); else listed to check by hand. In its newest text and in every kept
+    revision, in place: what's switched on, and a run going on (the release's own), run a revision's text
+    (workflows.live_text, workflow_engine._load)."""
     check = []
     for wid, name, text in x("SELECT id, name, text FROM workflows").fetchall():
-        try:
-            graph = tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
-            continue
-        parts = POST_STEP.split(text)
-        nodes = graph.get("node") or []
-        if len(parts) - 1 != len(nodes):
-            continue
-        changed = False
-        for i, node in enumerate(nodes):
-            w = node.get("with") or {}
-            ch = w.get("channel")
-            if node.get("kind") != "post" or not isinstance(ch, str) or not ch.startswith("#"):
-                continue
-            title = w.get("thread")
-            found = None
-            if isinstance(title, str) and not title.startswith("post_"):
-                found = x("""SELECT c.id FROM channels c JOIN flat_old_channel f ON f.thread = c.id
-                             JOIN old_channels oc ON oc.id = f.old
-                             WHERE c.kind = 'channel' AND oc.name = %s AND (c.name = %s OR c.name = %s)
-                             ORDER BY c.archived_at IS NULL DESC, c.id DESC LIMIT 1""",
-                          (ch[1:], title, title + SUFFIX + ch[1:])).fetchone()
-            if not found:
-                check.append(f"{name} (flow_{wid}): step {node.get('id', i)} posts in {ch}")
-                continue
-            body = parts[i + 1]
-            body = re.sub(r'^(\s*)channel\s*=\s*"#[^"]*"', rf'\1channel = "ch_{found[0]}"', body, count=1, flags=re.M)
-            body = re.sub(r'^\s*thread\s*=\s*"[^"]*"\s*\n', "", body, count=1, flags=re.M)
-            parts[i + 1] = body
-            changed = True
-        if changed:
-            x("UPDATE workflows SET text = %s WHERE id = %s", ("[[node]]".join(parts), wid))
+        new, left = _post_steps(x, text)
+        check += [f"{name} (flow_{wid}): step {step}" for step in left]
+        if new != text:
+            x("UPDATE workflows SET text = %s WHERE id = %s", (new, wid))
+    for wid, revision, text in x("SELECT workflow_id, revision, text FROM workflow_revisions").fetchall():
+        new, _ = _post_steps(x, text)
+        if new != text:
+            x("UPDATE workflow_revisions SET text = %s WHERE workflow_id = %s AND revision = %s", (new, wid, revision))
     return check
+
+
+def _post_steps(x, text: str) -> tuple[str, list[str]]:
+    """A workflow file with its post steps in the new shape, and the steps that name a channel it can't place."""
+    import tomllib
+
+    try:
+        graph = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return text, []
+    parts = POST_STEP.split(text)
+    nodes = graph.get("node") or []
+    if len(parts) - 1 != len(nodes):
+        return text, []
+    left = []
+    for i, node in enumerate(nodes):
+        w = node.get("with") or {}
+        ch = w.get("channel")
+        if node.get("kind") != "post" or not isinstance(ch, str) or not ch.startswith("#"):
+            continue
+        title = w.get("thread")
+        found = None
+        if isinstance(title, str) and not title.startswith("post_"):
+            found = x("""SELECT c.id FROM channels c JOIN flat_old_channel f ON f.thread = c.id
+                         JOIN old_channels oc ON oc.id = f.old
+                         WHERE c.kind = 'channel' AND oc.name = %s AND (c.name = %s OR c.name = %s)
+                         ORDER BY c.archived_at IS NULL DESC, c.id DESC LIMIT 1""",
+                      (ch[1:], title, title + SUFFIX + ch[1:])).fetchone()
+        if not found:
+            left.append(f"{node.get('id', i)} posts in {ch}")
+            continue
+        body = parts[i + 1]
+        body = re.sub(r'^(\s*)channel\s*=\s*"#[^"]*"', rf'\1channel = "ch_{found[0]}"', body, count=1, flags=re.M)
+        parts[i + 1] = re.sub(r'^\s*thread\s*=\s*"[^"]*"\s*\n', "", body, count=1, flags=re.M)
+    return "[[node]]".join(parts), left
+
+
+def unread_workflows(raw) -> list[str]:
+    """What this core can't read of the workflows that run: each one's live text (newest when it's off), and the
+    revision of each run going on. A run whose text can't be read stops, and its workflow's schedule is passed over."""
+    from . import workflows
+
+    out = []
+    for what, text in raw.execute("""
+            SELECT w.name || CASE WHEN w.enabled = 1 THEN ' (on)' ELSE ' (off)' END, coalesce(r.text, w.text)
+            FROM workflows w LEFT JOIN workflow_revisions r
+                ON w.enabled = 1 AND r.workflow_id = w.id AND r.revision = w.live_revision
+            WHERE w.archived_at IS NULL
+            UNION ALL
+            SELECT w.name || ' run ' || g.id, r.text FROM workflow_runs g JOIN workflows w ON w.id = g.workflow_id
+            JOIN workflow_revisions r ON r.workflow_id = g.workflow_id AND r.revision = g.revision
+            WHERE g.state IN ('queued', 'running', 'waiting') ORDER BY 1""").fetchall():
+        try:
+            workflows.parse(text)
+        except workflows.Problems as e:
+            out.append(f"{what}: {e}")
+    return out
 
 
 def counts(raw) -> dict:
@@ -706,7 +739,8 @@ SIDEBAR_MAX = 50           # a person in more channels than this after the move:
 
 def checks(raw) -> dict:
     """After the move: no old thread link left in stored text (one with a number: words about the form, as
-    `pointman://thread/<n>`, stay as written), and no row naming a channel that isn't there."""
+    `pointman://thread/<n>`, stay as written), no row naming a channel that isn't there, and the workflows this core
+    can't read."""
     x = raw.execute
     left = {}
     for tbl, _, col, _ in TEXTS:
@@ -719,7 +753,7 @@ def checks(raw) -> dict:
                   AND channel_id NOT IN (SELECT id FROM channels)""").fetchone()[0]
         if n:
             orphans[tbl] = n
-    return {"old_thread_links": left, "rows_without_a_channel": orphans}
+    return {"old_thread_links": left, "rows_without_a_channel": orphans, "unread_workflows": unread_workflows(raw)}
 
 
 def rehearse(url: str, log=print) -> dict:

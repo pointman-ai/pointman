@@ -15,8 +15,9 @@ filter:
     - approveApproval
     - approveMachine
     - approvePermission
+    - archiveChannel
     - archiveProject
-    - archiveThread
+    - browseChannels
     - cancelJob
     - checkHealth
     - checkSignIn
@@ -34,6 +35,7 @@ filter:
     - createFollow
     - createGithubFollow
     - createGithubIssue
+    - createGroup
     - createJob
     - createMcpServer
     - createMyMachine
@@ -48,18 +50,17 @@ filter:
     - createSignIn
     - createSync
     - createTerminal
-    - createThread
     - createUpload
     - declinePermission
     - deleteApp
     - deleteAvatar
-    - deleteChannel
     - deleteDevice
     - deleteEpic
     - deleteFile
     - deleteFollow
     - deleteGithubFollow
     - deleteGithubInstallation
+    - deleteGroup
     - deleteMcpServer
     - deleteNote
     - deletePane
@@ -80,6 +81,7 @@ filter:
     - getAgent
     - getApproval
     - getCall
+    - getChannel
     - getConfig
     - getEpic
     - getFile
@@ -114,8 +116,10 @@ filter:
     - installExtension
     - inviteCall
     - joinCall
+    - joinChannel
     - joinDevice
     - leaveCall
+    - leaveChannel
     - leaveDevice
     - linkPost
     - listAgents
@@ -124,6 +128,8 @@ filter:
     - listAsked
     - listAvailable
     - listCalls
+    - listChannelFiles
+    - listChannelMembers
     - listChannels
     - listCommands
     - listDevices
@@ -137,6 +143,7 @@ filter:
     - listGithubFollows
     - listGithubInstallations
     - listGithubRepos
+    - listGroups
     - listHealth
     - listInbox
     - listInitiatives
@@ -161,14 +168,13 @@ filter:
     - listTasks
     - listTelemetryEvents
     - listThemes
-    - listThreadFiles
-    - listThreads
     - listTodoDays
     - listTodos
     - listUnreadMentions
     - listWorkflowEvents
     - listWorkflowRuns
     - listWorkflows
+    - moveChannel
     - moveTask
     - offerGithubApp
     - openDm
@@ -185,7 +191,6 @@ filter:
     - rekeyWorkflow
     - restoreChannel
     - restoreProject
-    - restoreThread
     - revealSecret
     - revokeAgentExtension
     - revokeSecret
@@ -215,6 +220,7 @@ filter:
     - updateConfig
     - updateDevice
     - updateEpic
+    - updateGroup
     - updateInboxReadState
     - updateInitiative
     - updateMcpServer
@@ -227,7 +233,6 @@ filter:
     - updateSecret
     - updateTask
     - updateTelemetryLayout
-    - updateThread
     - updateThreadReadState
     - updateWorkflowSenderKey
     - updateWorkspace
@@ -252,12 +257,15 @@ filter:
     - Available
     - Block
     - BlockRef
+    - BrowseChannelsRequest
     - Call
     - CallMember
     - CallRef
     - CallShareRef
     - CallWait
     - Channel
+    - ChannelFile
+    - ChannelPin
     - ChannelRef
     - ChannelSummary
     - Chart
@@ -272,6 +280,7 @@ filter:
     - ControlPaneRequest
     - CreateAppRequest
     - CreateAppResponse
+    - CreateChannelRequest
     - CreateEngagementRequest
     - CreateExtensionRequest
     - CreateFileRequest
@@ -285,7 +294,6 @@ filter:
     - CreateSignInRequest
     - CreateSyncRequest
     - CreateTerminalRequest
-    - CreateThreadRequest
     - CreateUploadRequest
     - Date
     - Device
@@ -317,6 +325,7 @@ filter:
     - Follow
     - Frame
     - GetApprovalResponse
+    - GetChannelResponse
     - GetConfigResponse
     - GetGithubLinkResponse
     - GetPaneLayoutResponse
@@ -336,6 +345,8 @@ filter:
     - GithubLink
     - GithubWatchRef
     - GrantAgentExtensionRequest
+    - Group
+    - GroupRef
     - Health
     - HealthJob
     - HealthPart
@@ -385,6 +396,7 @@ filter:
     - Milestone
     - MilestoneRef
     - Move
+    - MoveChannelRequest
     - MoveRef
     - NeedRecord
     - NeedRecordRef
@@ -396,6 +408,7 @@ filter:
     - NodeSettings
     - Note
     - NoteRef
+    - ObjectRef
     - OpenDmRequest
     - Pane
     - PaneContent
@@ -460,7 +473,6 @@ filter:
     - SecretVersionRef
     - SettleDecisionRequest
     - ShowCallRequest
-    - SideThread
     - SignIn
     - SignInRef
     - Signed
@@ -485,10 +497,6 @@ filter:
     - TextRef
     - ThemeRef
     - Thread
-    - ThreadFile
-    - ThreadPin
-    - ThreadRef
-    - ThreadSummary
     - TimingRef
     - TodayAvailable
     - TodayInput
@@ -508,6 +516,7 @@ filter:
     - UpdateChannelRequest
     - UpdateConfigRequest
     - UpdateDeviceRequest
+    - UpdateGroupRequest
     - UpdateMcpServerRequest
     - UpdateMeRequest
     - UpdateNodeSettingsRequest
@@ -515,7 +524,6 @@ filter:
     - UpdatePaneLayoutRequest
     - UpdateSecretRequest
     - UpdateThreadReadStateRequest
-    - UpdateThreadRequest
     - UpdateWorkflowSenderKeyRequest
     - UpdateWorkspaceRequest
     - Upload

@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Brand v1 in the apps (James, thread 7991 [8899]; loupe's task [8906]): Today's rings, the loader and
+/// Brand v1 in the apps (James, channel 7991 [8899]; loupe's task [8906]): Today's rings, the loader and
 /// dot progress, light and dark, at the default and the largest text sizes. PNGs go to BRAND_RENDER_DIR
 /// (TEST_RUNNER_BRAND_RENDER_DIR), else the simulator's tmp folder; each path is printed ("render: …").
 /// The loader's frames (brand-loader-frames-…) make its GIF.
@@ -28,9 +28,9 @@ final class BrandRenderTests: XCTestCase {
 
     private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double,
                          decision: [String: Any]? = nil) -> [String: Any] {
-        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": author, "body": body,
+        var m: [String: Any] = ["id": id, "channel_id": 649, "author": author, "body": body,
                                 "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
-                                "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                "attachments": [], "attachment_count": 0, "reactions": [],
                                 "mentions": []]
         if let decision { m["decision"] = decision }
         return m
@@ -98,8 +98,8 @@ final class BrandRenderTests: XCTestCase {
         }
     }
 
-    /// Twelve agents at the top of a thread stay inside the iPhone's width, at the default and the largest text sizes, and
-    /// render as presence-12-… (MB-863, James, 1018 [34871]: they ran past the thread's edge).
+    /// Twelve agents at the top of a channel stay inside the iPhone's width, at the default and the largest text sizes, and
+    /// render as presence-12-… (MB-863, James, 1018 [34871]: they ran past the channel's edge).
     func testRenderPresenceRowWithTwelveAgents() throws {
         let present = (1...12).map { i in
             Presence(handle: "agent\(i)", name: "agent\(i)", state: i <= 9 ? "active" : "watching", doing: "reading",
@@ -109,7 +109,7 @@ final class BrandRenderTests: XCTestCase {
         for (scheme, size) in looks {
             let renderer = ImageRenderer(content: PresenceRow(present: present).environment(model)
                 .environment(\.colorScheme, scheme).dynamicTypeSize(size))
-            renderer.proposedSize = ProposedViewSize(width: 358, height: nil)     // an iPhone's thread, less its margins
+            renderer.proposedSize = ProposedViewSize(width: 358, height: nil)     // an iPhone's channel, less its margins
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.uiImage)
             XCTAssertLessThanOrEqual(image.size.width, 358.5, "\(scheme) \(size)")
@@ -128,12 +128,11 @@ final class BrandRenderTests: XCTestCase {
             decode(NeedsYouItem.self, ["kind": "decision",
                                        "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
                                                           ago: 600, decision: decision),
-                                       "thread": ["id": 649, "title": "UI/UX"],
-                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+                                       "channel": ["id": 649, "title": "UI/UX", "kind": "channel"]]),
         ]
         let events = try [
             decode(InboxItem.self, ["message": message(1203, by: shipwright, "✅ **Inbox keeps Needs you on top** on iPhone, iPad and Mac.", ago: 900),
-                                    "why": "mention", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+                                    "why": "mention", "unread": true, "channel_title": "UI/UX"]),
         ]
         let working = try [run(1, "shipwright", "Shipwright", "running", ago: 840)]
         let today = try working + [run(3, "loupe", "Loupe", "done", ago: 5000), run(4, "patchbay", "Patchbay", "done", ago: 7000)]
@@ -186,7 +185,7 @@ final class BrandRenderTests: XCTestCase {
         try render("brand-dots", sheet, width: 560, looks: [(.light, .large), (.dark, .large)])
     }
 
-    /// A pane's meters (rota's usage) as levels: only their share lit, in their tone, at 0, 58 and 100% (thread 1018 [9112]).
+    /// A pane's meters (rota's usage) as levels: only their share lit, in their tone, at 0, 58 and 100% (channel 1018 [9112]).
     func testRenderMeters() throws {
         let sheet = VStack(alignment: .leading, spacing: Space.m) {
             ForEach([(0, Tone.done), (0.58, Tone.warm), (1, Tone.needsYou)] as [(Double, Color)], id: \.0) { level, tone in
