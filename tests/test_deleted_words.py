@@ -162,6 +162,7 @@ def test_the_start_clears_the_words_of_memories_and_notes_deleted_before(env):
         with db.transaction(conn):
             board.archive_channel(conn, blerp_channel, ids["james"])
         assert all(anywhere(conn, w) for w in ("wumbleton", "drazzle", "klaxit", "gromble", "blerp"))
+        c.__exit__(None, None, None)   # core stops first, as before any restart: its reads can deadlock with the script (MB-986)
         db.migrate(conn)
         for word in ("wumbleton", "drazzle", "klaxit", "gromble"):
             assert anywhere(conn, word) == [], word

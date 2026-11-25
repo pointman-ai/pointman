@@ -469,7 +469,7 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
         board.post(conn, held["channel_id"], me,
                    f"⏸ `@{handle}` has started its most runs an hour from other agents' posts (the loop guard), so this "
                    f"waits until {time.strftime('%H:%M', time.gmtime(until))} UTC. A person's post wakes it now.",
-                   in_thread=held["in_thread"])
+                   in_thread=held["in_thread"], meta={"held": handle})
         conn.execute("UPDATE core_wakes SET held_at = ? WHERE member_id = (SELECT id FROM members WHERE handle = ?)",
                      (db.now(), handle))
 
