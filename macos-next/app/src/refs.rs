@@ -180,11 +180,11 @@ impl Root {
         (!targets.is_empty()).then_some((title, targets))
     }
 
-    /// The channel a thread is in, as a reference.
+    /// The channel open here (Next's `thread`: VEL-186), as a reference: #name, or a DM's people.
     fn channel_ref(&self, thread: &str) -> Option<Ref> {
-        let b = self.board.borrow();
-        let c = b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread))?.clone();
-        Some(Ref { title: format!("#{}", next_board::title(&c)), target: Target::Channel(c.id.clone()) })
+        let c = self.board.borrow().channel(thread)?;
+        let title = if next_board::is_dm(&c) { next_board::title(&c) } else { format!("#{}", next_board::title(&c)) };
+        Some(Ref { title, target: Target::Channel(c.id.clone()) })
     }
 
     /// ⌥⌘L: the picker for what has the keys, its field with them; else the status says why not.

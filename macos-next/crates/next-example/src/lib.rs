@@ -12,7 +12,7 @@ use gpui::{
     list, prelude::*, px,
 };
 use next_actions::Action;
-use next_board::{Channel, SharedBoard, title};
+use next_board::{SharedBoard, Thread};
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -22,21 +22,23 @@ use next_ui::{Rects, arect, forget, track};
 const A_LIST: u64 = 50_000;
 const A_ROW0: u64 = 50_100;
 
-pub struct ChannelsView {
+pub struct ThreadsView {
     board: SharedBoard,
-    channels: Vec<Channel>,
+    channel: String,
+    threads: Vec<Thread>,
     selected: usize,
     list: ListState,
     rects: Rects,
     focus: FocusHandle,
 }
 
-/// The screen: your channels.
-pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ChannelsView> {
+/// The screen: your channels (Next's own names are the old ones until VEL-186: a `Thread` is a channel).
+pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ThreadsView> {
+    let channel = board.borrow().channels().first().map(|c| c.id.clone()).unwrap_or_default();
     cx.new(|cx| {
-        let channels = board.borrow().channels();
-        let list = ListState::new(channels.len(), ListAlignment::Top, px(200.));
-        ChannelsView { board, channels, selected: 0, list, rects: Rects::default(), focus: cx.focus_handle() }
+        let threads = board.borrow().channels();
+        let list = ListState::new(threads.len(), ListAlignment::Top, px(200.));
+        ThreadsView { board, channel, threads, selected: 0, list, rects: Rects::default(), focus: cx.focus_handle() }
     })
 }
 
@@ -45,9 +47,9 @@ pub fn actions() -> Vec<Action> {
     vec![Action::custom("example.reload", "Reload the Example", &[])]
 }
 
-impl ChannelsView {
+impl ThreadsView {
     pub fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < self.channels.len() {
+        if ix < self.threads.len() {
             self.selected = ix;
             cx.notify();
         }
@@ -56,17 +58,17 @@ impl ChannelsView {
     /// what the `example.reload` action does: asks the board again
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().refresh();
-        self.channels = self.board.borrow().channels();
-        self.list.reset(self.channels.len());
+        self.threads = self.board.borrow().channels();
+        self.list.reset(self.threads.len());
         cx.notify();
     }
 
-    pub fn selected(&self) -> Option<&Channel> {
-        self.channels.get(self.selected)
+    pub fn selected(&self) -> Option<&Thread> {
+        self.threads.get(self.selected)
     }
 
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(t) = self.channels.get(ix) else { return div().into_any_element() };
+        let Some(t) = self.threads.get(ix) else { return div().into_any_element() };
         let p = palette(cx);
         let on = ix == self.selected;
         div()
@@ -80,20 +82,20 @@ impl ChannelsView {
             .cursor_pointer()
             .when(on, |d| d.bg(p.surface).border_1().border_color(p.edge))
             .child(track(&self.rects, A_ROW0 + ix as u64))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title(t)))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(next_board::title(t)))
             .child(div().text_color(p.dim).text_xs().child(t.topic.clone().unwrap_or_default()))
             .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
             .into_any_element()
     }
 }
 
-impl Focusable for ChannelsView {
+impl Focusable for ThreadsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl Render for ChannelsView {
+impl Render for ThreadsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         forget(&self.rects, A_LIST..A_ROW0 + 1_000_000);
         a11y::request(window, cx);
@@ -106,11 +108,11 @@ impl Render for ChannelsView {
             .p_2()
             .child(track(&self.rects, A_LIST))
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(div().p_2().text_xs().text_color(palette(cx).dim).child(format!("{} channels", self.channels.len())))
+            .child(div().p_2().text_xs().text_color(palette(cx).dim).child(format!("{} channels", self.threads.len())))
     }
 }
 
-impl Screen for ChannelsView {
+impl Screen for ThreadsView {
     fn rects(&self) -> Rects {
         self.rects.clone()
     }
@@ -118,13 +120,13 @@ impl Screen for ChannelsView {
     fn fragment(&self, _cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut visible: Vec<usize> =
-            rects.keys().filter(|k| **k >= A_ROW0).map(|k| (*k - A_ROW0) as usize).filter(|i| *i < self.channels.len()).collect();
+            rects.keys().filter(|k| **k >= A_ROW0).map(|k| (*k - A_ROW0) as usize).filter(|i| *i < self.threads.len()).collect();
         visible.sort();
         let mut nodes = vec![];
         for ix in &visible {
-            let t = &self.channels[*ix];
+            let t = &self.threads[*ix];
             let mut n = Node::new(Role::ListItem);
-            n.set_label(format!("{}: {}", title(t), t.topic.clone().unwrap_or_default()));
+            n.set_label(format!("{}: {}", next_board::title(t), t.topic.clone().unwrap_or_default()));
             n.set_selected(*ix == self.selected);
             n.add_action(A11yAction::Click);
             if let Some(b) = rects.get(&(A_ROW0 + *ix as u64)) {
@@ -133,7 +135,7 @@ impl Screen for ChannelsView {
             nodes.push((NodeId(A_ROW0 + *ix as u64), n));
         }
         let mut list = Node::new(Role::List);
-        list.set_label("Your channels");
+        list.set_label("Your channels".to_string());
         list.set_children(visible.iter().map(|i| NodeId(A_ROW0 + *i as u64)).collect::<Vec<_>>());
         if let Some(b) = rects.get(&A_LIST) {
             list.set_bounds(arect(*b));
@@ -158,17 +160,16 @@ mod tests {
     use gpui::TestAppContext;
 
     #[gpui::test]
-    fn the_view_lists_your_channels(cx: &mut TestAppContext) {
+    fn the_view_lists_the_first_channels_threads(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
         let board = next_board::fixture();
-        let names: Vec<String> = board.borrow().channels().iter().map(title).collect();
         let v = cx.update(|cx| view(board, cx));
         v.read_with(cx, |v, _| {
-            assert_eq!(v.channels.len(), names.len());
-            assert_eq!(v.selected().map(title), names.first().cloned());
+            assert_eq!(v.threads.len(), 4);
+            assert_eq!(v.selected().unwrap().title, "Planning");
         });
         v.update(cx, |v, cx| v.select(2, cx));
-        v.read_with(cx, |v, _| assert_eq!(v.selected().map(title), names.get(2).cloned()));
+        v.read_with(cx, |v, _| assert_eq!(v.selected().unwrap().title, "VEL-29 shell: window and sidebar"));
     }
 
     #[test]

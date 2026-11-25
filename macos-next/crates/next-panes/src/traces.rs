@@ -139,7 +139,7 @@ fn unix_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.).unwrap_or(0.)
 }
 
-/// A compact trace's thread as a number (`ch_17979` or `17979`): ↩ or a click on it runs `/trace thread <n>` there.
+/// A compact trace's thread as a number (`ch_17979` or `17979`): ↩ or a click on it runs `/trace channel <n>` there.
 pub fn thread_number(w: &pb::WaterfallView) -> Option<i64> {
     let t = w.channel.as_option()?.id.as_str();
     t.strip_prefix("ch_").unwrap_or(t).parse().ok()
