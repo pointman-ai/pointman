@@ -23,7 +23,7 @@ extensionLinkPanes = "the pane each extension link opens in"
 extensionMenuPanes = "the extensions' panes for the + menu"
 extensionPaneFormats = "each extension pane's format, so a video pane opens with its key and signature"
 extensionMachines = "the machines whose nodes run each extension, for a video pane that names none"
-"panels.touch.v1" = "the iPad's panels as they were left"
+"panels.touch.v2" = "the iPad's panels as they were left"
 "panels.touch.tests" = "the panels the app's tests leave"
 "panels.window.v1" = "the Mac's panels as they were left"
 "panels.window.tests" = "the panels the app's tests leave"
@@ -111,7 +111,7 @@ how = "Pointman › Settings (⌘,)"
 key = "notify"
 type = "bool"
 default = true
-doc = "Banners for mentions, DMs and replies in your threads."
+doc = "Banners for mentions, DMs and replies in threads you follow."
 source = "macos/MessageBoardMac/App/Notifier.swift"
 platforms = ["Mac"]
 
@@ -247,14 +247,6 @@ key = "DailiesChannel"
 type = "int"
 default = 0
 doc = "A channel to open at launch, by id."
-source = "ios/MessageBoard/App/AppModel.swift"
-debug = true
-
-[[group.setting]]
-key = "DailiesThread"
-type = "int"
-default = 0
-doc = "A thread to open at launch, by id."
 source = "ios/MessageBoard/App/AppModel.swift"
 debug = true
 
