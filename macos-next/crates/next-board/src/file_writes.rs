@@ -1,7 +1,7 @@
-//! Files as writes (VEL-46): Files' Share to a Thread… and Delete from Board…, as the Swift app has them.
+//! Files as writes (VEL-46): Files' Share to a Channel… and Delete from Board…, as the Swift app has them.
 //!
-//! Share (iOS's ShareToThreadSheet, BoardViews.swift) posts the file, at the version shown, with a few words if there
-//! are any: a post in one of a channel's threads (CreatePost), or a new thread whose first post has it (CreateThread).
+//! Share (iOS's ShareToChannelSheet) posts the file, at the version shown, with a few words if there are any: a post
+//! in one of your channels (CreatePost). It makes no channel.
 //! Its blocks are Swift's `BoardV1.blocks(text:files:)`: the words, then the file; here the file names its version
 //! too, so the post shows the one that was open.
 //!
@@ -228,7 +228,7 @@ mod tests {
     use super::*;
 
     fn ids(b: &FixtureBoard, thread: &str) -> Vec<String> {
-        b.thread_files(thread).thread_files.iter().filter_map(|f| f.file.as_option().map(|r| r.id.clone())).collect()
+        b.thread_files(thread).channel_files.iter().filter_map(|f| f.file.as_option().map(|r| r.id.clone())).collect()
     }
 
     fn shows(p: &Post, file: &str) -> bool {
@@ -308,11 +308,11 @@ mod tests {
     }
 
     #[test]
-    fn a_share_to_a_thread_shows_there_at_once_with_the_words_and_the_file() {
+    fn a_share_to_a_channel_shows_there_at_once_with_the_words_and_the_file() {
         let mut b = FixtureBoard::new();
         let before = b.posts("ch_28818").len();
         let replies = b.channels.iter().find(|t| t.id == "ch_28818").unwrap().post_count;
-        b.share_file("file_9001", Some("ver_9101"), ShareTo::Thread("ch_28818".into()), "  The first cut  ").unwrap();
+        b.share_file("file_9001", Some("ver_9101"), "ch_28818", "  The first cut  ").unwrap();
         let posts = b.posts("ch_28818");
         assert_eq!(posts.len(), before + 1, "at the thread's end at once");
         let p = posts.last().unwrap();
@@ -325,40 +325,10 @@ mod tests {
         assert_eq!(b.acts(), ["CreatePost ch_28818 file_9001"]);
         assert!(b.take_refused().is_empty());
         // something wrong: refused at once, nothing asked
-        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("ch_28818".into()), ""), Err(NOT_ON_BOARD.into()));
-        assert!(b.share_file("file_9001", None, ShareTo::Thread("ch_nope".into()), "").is_err());
-        assert!(b.share_file("file_9001", Some("ver_1"), ShareTo::Thread("ch_28818".into()), "").is_err());
+        assert_eq!(b.share_file("file_1", None, "ch_28818", ""), Err(NOT_ON_BOARD.into()));
+        assert!(b.share_file("file_9001", None, "ch_nope", "").is_err());
+        assert!(b.share_file("file_9001", Some("ver_1"), "ch_28818", "").is_err());
         assert_eq!(b.acts().len(), 1);
-    }
-
-    #[test]
-    fn a_share_to_a_new_thread_makes_it_first_in_its_channel_with_the_file_in_its_first_post() {
-        let mut b = FixtureBoard::new();
-        let channel = b.threads("grp_2")[0].channel.as_option().unwrap().id.clone();
-        let count = b.channels().into_iter().find(|c| c.id == channel).unwrap().thread_count;
-        b.share_file(
-            "file_9002",
-            None,
-            ShareTo::NewThread { channel: channel.clone(), title: " Demo cut ".into() },
-            "",
-        )
-        .unwrap();
-        let t = b.threads(&channel)[0].clone();
-        assert_eq!(t.title, "Demo cut");
-        let posts = b.posts(&t.id);
-        assert_eq!(posts.len(), 1);
-        assert_eq!(posts[0].blocks.len(), 1, "no words: the file alone");
-        assert!(shows(&posts[0], "file_9002"));
-        assert_eq!(b.channels().into_iter().find(|c| c.id == channel).unwrap().thread_count, count + 1);
-        assert_eq!(b.acts(), [format!("CreateThread {channel} file_9002")]);
-        assert_eq!(
-            b.share_file("file_9002", None, ShareTo::NewThread { channel: channel.clone(), title: "  ".into() }, ""),
-            Err("Give the new thread a title".into())
-        );
-        assert!(
-            b.share_file("file_9002", None, ShareTo::NewThread { channel: "ch_nope".into(), title: "A".into() }, "")
-                .is_err()
-        );
     }
 
     #[test]
@@ -366,18 +336,10 @@ mod tests {
         let mut b = FixtureBoard::new();
         let before = b.posts("ch_28818");
         b.refuse_writes(Some("you can't post in that thread"));
-        b.share_file("file_9001", None, ShareTo::Thread("ch_28818".into()), "Look").unwrap();
+        b.share_file("file_9001", None, "ch_28818", "Look").unwrap();
         assert_eq!(b.posts("ch_28818").len(), before.len() + 1, "shown at once");
         assert_eq!(b.take_refused(), ["Couldn't share it: you can't post in that thread"]);
         assert_eq!(b.posts("ch_28818"), before, "taken back");
-        // a new thread: it goes too
-        let channel = b.threads("grp_2")[0].channel.as_option().unwrap().id.clone();
-        let threads = b.threads(&channel);
-        b.share_file("file_9001", None, ShareTo::NewThread { channel: channel.clone(), title: "Hero".into() }, "")
-            .unwrap();
-        assert_eq!(b.threads(&channel).len(), threads.len() + 1);
-        assert_eq!(b.take_refused(), ["Couldn't share it: you can't post in that thread"]);
-        assert_eq!(b.threads(&channel), threads, "the thread it made, gone");
     }
 
     #[test]
@@ -479,7 +441,7 @@ mod tests {
         }
         let mut b = Bare;
         assert_eq!(b.delete_file("file_1"), Err(CANT.into()));
-        assert_eq!(b.share_file("file_1", None, ShareTo::Thread("ch_1".into()), ""), Err(CANT.into()));
+        assert_eq!(b.share_file("file_1", None, "ch_1", ""), Err(CANT.into()));
         assert_eq!(b.create_request("publish", json!({"path": "a.png"})), Err(CANT.into()));
         assert_eq!(b.web_url("/media/1"), None, "no address");
         assert_eq!(b.web_url("https://x.example/a").as_deref(), Some("https://x.example/a"));

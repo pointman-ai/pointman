@@ -1,5 +1,4 @@
-//! Files on a live board, read as the Swift app reads them: a thread's files (ListThreadFiles, BoardV1's
-//! `threadFiles`), and a file with its notes and the posts it's on (GetFile and ListNotes together, as API's `asset`;
+//! Files on a live board, read as the Swift app reads them: a channel's files (ListChannelFiles), and a file with its notes and the posts it's on (GetFile and ListNotes together, as API's `asset`;
 //! ListFilePosts every page, as `assetMessages`). Each is asked for the first time a screen wants it, then kept; asked
 //! again when a post comes into, changes or goes from a thread whose files are kept. A reload reads the threads' files
 //! again and lets the files go, each read again when a screen next asks (Swift reads the open one each time it shows).
@@ -28,13 +27,13 @@ const POSTS_PAGE: i32 = 50;
 /// The most pages read of either (a file on 2,500 posts is 50 calls).
 const MOST_PAGES: usize = 50;
 
-/// A thread's files (Want::ThreadFiles). A thread core says isn't there (404, or 403: not yours) is kept with none, so
+/// A channel's files (Want::ThreadFiles: ListChannelFiles). A channel core says isn't there (404, or 403: not yours) is kept with none, so
 /// it isn't asked again until a reload: a failed read is a change, and a screen showing the thread asks on every change
 /// (VEL-159: a request a second). Core not answering is an error, and it's asked again.
 pub(crate) fn thread_files_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
-    let got: pb::ListThreadFilesResponse = match call_as(client, "ListThreadFiles", json!({"thread": ws(thread)})) {
+    let got: pb::ListChannelFilesResponse = match call_as(client, "ListChannelFiles", json!({"channel": ws(thread)})) {
         Ok(got) => got,
-        Err(pointman_client::Error::Status { status: 403 | 404, .. }) => pb::ListThreadFilesResponse::default(),
+        Err(pointman_client::Error::Status { status: 403 | 404, .. }) => pb::ListChannelFilesResponse::default(),
         Err(e) => return Err(e.to_string()),
     };
     shared.state.lock().unwrap().thread_files.insert(thread.to_string(), got);
@@ -134,7 +133,7 @@ pub(crate) fn kept(st: &State) -> Vec<Want> {
 /// A post came into `thread` or went from it: its files again, if they're kept, and each file it shows (a new version,
 /// another post it's on).
 pub(crate) fn post_moved(shared: &Shared, thread: &str, post: Option<&pb::Post>) {
-    let thread = post.map(|p| p.thread.id.as_str()).filter(|t| thread.is_empty() && !t.is_empty()).unwrap_or(thread);
+    let thread = post.map(|p| p.channel.id.as_str()).filter(|t| thread.is_empty() && !t.is_empty()).unwrap_or(thread);
     let again: Vec<Want> = {
         let st = shared.state.lock().unwrap();
         let mut again = vec![];
@@ -157,7 +156,7 @@ pub(crate) fn post_moved(shared: &Shared, thread: &str, post: Option<&pb::Post>)
 /// core: the threads' files and it read again.
 pub(crate) fn forget(st: &mut State, file: &str) {
     for got in st.thread_files.values_mut() {
-        got.thread_files.retain(|tf| tf.file.as_option().is_none_or(|f| f.id != file));
+        got.channel_files.retain(|tf| tf.file.as_option().is_none_or(|f| f.id != file));
     }
     if let Some(read) = st.files.get_mut(file) {
         *read = Read::default();
@@ -204,14 +203,14 @@ mod tests {
             let ws = "/v1/workspaces/ws_1";
             match (method, route.strip_prefix(ws).unwrap_or(route)) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
-                ("GET", "/threads/ch_9/files") => {
+                ("GET", "/channels/ch_9/files") => {
                     let mut tf = vec![json!({"file": {"id": "file_7"}, "version": {"id": "ver_71"}, "post": {"id": "post_2"}})];
                     let mut files = vec![summary("file_7", "ver_71", "render.jpg")];
                     if c.second.load(Ordering::SeqCst) {
                         tf.push(json!({"file": {"id": "file_8"}, "version": {"id": "ver_80"}, "post": {"id": "post_3"}}));
                         files.push(summary("file_8", "ver_80", "cut.jpg"));
                     }
-                    (200, json!({"threadFiles": tf, "linked": {"files": files}}))
+                    (200, json!({"channelFiles": tf, "linked": {"files": files}}))
                 }
                 ("GET", "/files/file_7") if c.gone.load(Ordering::SeqCst) => {
                     (404, json!({"error": {"code": "not_found", "message": "no such file"}}))
@@ -224,12 +223,12 @@ mod tests {
                                      {"id": "ver_71", "number": 1, "renditions": [{"role": "image", "sha256": "ab", "url": "/media/v1", "name": "render.jpg"}]}]}}),
                 ),
                 ("GET", "/files/file_404") => (404, json!({"error": {"code": "not_found", "message": "no such file"}})),
-                ("GET", "/threads/ch_404/files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
-                ("GET", "/threads/ch_403/files") => {
+                ("GET", "/channels/ch_404/files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
+                ("GET", "/channels/ch_403/files") => {
                     (403, json!({"error": {"code": "permission_denied", "message": "not a member of this thread"}}))
                 }
                 // core's answer to no thread, as James's Next got it (VEL-159)
-                ("GET", "/threads//files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
+                ("GET", "/channels//files") => (404, json!({"error": {"code": "not_found", "message": "no such thread"}})),
                 ("GET", "/notes") if query.contains("after=n2") => (
                     200,
                     json!({"notes": [{"id": "note_3", "file": {"id": "file_7"}, "text": "no time", "author": {"id": "mem_5"}}],
@@ -274,7 +273,7 @@ mod tests {
     }
 
     fn ids(b: &LiveBoard) -> Vec<String> {
-        b.thread_files("ch_9").thread_files.iter().map(|tf| tf.file.id.clone()).collect()
+        b.thread_files("ch_9").channel_files.iter().map(|tf| tf.file.id.clone()).collect()
     }
 
     #[test]
@@ -286,7 +285,7 @@ mod tests {
         assert_eq!(ids(&b), ["file_7"]);
         let got = b.thread_files("ch_9");
         assert_eq!(got.linked.files[0].name, "render.jpg", "with their summaries");
-        assert_eq!(got.thread_files[0].post.id, "post_2");
+        assert_eq!(got.channel_files[0].post.id, "post_2");
         assert_eq!(b.file("file_7"), None, "not read yet");
         until("the file", || b.file("file_7").is_some());
         let f = b.file("file_7").unwrap();
@@ -309,7 +308,7 @@ mod tests {
             b.file_posts("file_7");
         }
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(reads(&seen, "/threads/ch_9/files").len(), 1);
+        assert_eq!(reads(&seen, "/channels/ch_9/files").len(), 1);
         assert_eq!(reads(&seen, "/files/file_7").len(), 2, "GetFile and ListFilePosts: {:?}", reads(&seen, "/files/file_7"));
         let notes = reads(&seen, "/notes");
         assert_eq!(notes.len(), 2, "two pages");
@@ -331,7 +330,7 @@ mod tests {
     }
 
     fn thread_reads(seen: &next_device::stand_in::Seen) -> Vec<String> {
-        reads(seen, "/files").into_iter().filter(|p| p.contains("/threads/")).collect()
+        reads(seen, "/files").into_iter().filter(|p| p.contains("/channels/")).collect()
     }
 
     /// VEL-159: a thread core hasn't got (or won't show) is read once and kept with no files, though a screen showing
@@ -340,19 +339,19 @@ mod tests {
     fn a_thread_core_hasnt_got_is_asked_once() {
         let (b, seen) = board(&Core::default());
         for t in ["ch_404", "ch_403"] {
-            assert!(b.thread_files(t).thread_files.is_empty());
+            assert!(b.thread_files(t).channel_files.is_empty());
             until("its answer", || b.shared.state.lock().unwrap().thread_files.contains_key(t));
         }
         // the Files screen's board_moved: asked again each time anything changes
         for _ in 0..10 {
             for t in ["ch_404", "ch_403"] {
-                assert!(b.thread_files(t).thread_files.is_empty(), "{t}: none");
+                assert!(b.thread_files(t).channel_files.is_empty(), "{t}: none");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(reads(&seen, "/threads/ch_404/files").len(), 1, "once");
-        assert_eq!(reads(&seen, "/threads/ch_403/files").len(), 1, "once");
+        assert_eq!(reads(&seen, "/channels/ch_404/files").len(), 1, "once");
+        assert_eq!(reads(&seen, "/channels/ch_403/files").len(), 1, "once");
     }
 
     /// VEL-159: no thread (a Files screen or file panel made before any thread was open) asks core nothing, however
@@ -361,7 +360,7 @@ mod tests {
     fn no_thread_asks_core_nothing() {
         let (b, seen) = board(&Core::default());
         for _ in 0..10 {
-            assert!(b.thread_files("").thread_files.is_empty());
+            assert!(b.thread_files("").channel_files.is_empty());
             std::thread::sleep(Duration::from_millis(50));
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -396,9 +395,9 @@ mod tests {
             "no file read for ch_1"
         );
         // a reload: the thread's files again; the file let go, and read again when it's next asked for
-        let (t, f) = (reads(&seen, "/threads/ch_9/files").len(), reads(&seen, "/notes").len());
+        let (t, f) = (reads(&seen, "/channels/ch_9/files").len(), reads(&seen, "/notes").len());
         b.refresh();
-        until("the thread's files again", || reads(&seen, "/threads/ch_9/files").len() > t);
+        until("the thread's files again", || reads(&seen, "/channels/ch_9/files").len() > t);
         until("the file let go", || !b.shared.state.lock().unwrap().files.contains_key("file_7"));
         assert_eq!(reads(&seen, "/notes").len(), f, "not read till it's asked for");
         b.file("file_7");
