@@ -168,6 +168,19 @@ fn filters_and_search_narrow_the_grid(cx: &mut TestAppContext) {
     assert_eq!((at(&v, cx).as_deref(), v.read_with(cx, |v, _| v.zone)), (Some("elevenlabs"), Zone::Page), "Return opens the first");
     cx.simulate_keystrokes("escape escape");
     assert!(card_words(&v, cx).len() > 5, "cleared");
+    // ↑ stays in the search; ↓ goes into the cards, though the filters had the keys before
+    let typing = |v: &Entity<ManagerView>, cx: &mut VisualTestContext| cx.update(|w, cx| v.read(cx).field.focus_handle(cx).is_focused(w));
+    cx.simulate_keystrokes("/");
+    v.update(cx, |v, _| v.zone = Zone::Filters);
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    assert!(typing(&v, cx), "up: still typing");
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert!(!typing(&v, cx), "down: the cards have the keys");
+    assert_eq!(v.read_with(cx, |v, _| v.zone), Zone::Grid);
+    cx.simulate_keystrokes("l");
+    assert_eq!(at(&v, cx), cx.update(|_, cx| v.read(cx).cards(cx).get(1).map(|e| e.id.clone())), "and move from the first");
     cx.simulate_keystrokes("/");
     cx.simulate_input("zzz");
     let n = nodes(&v, cx);
