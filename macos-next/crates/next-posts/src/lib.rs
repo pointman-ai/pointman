@@ -493,8 +493,8 @@ impl ThreadView {
         (self.loading && self.posts.is_empty()).then_some("Loading posts…")
     }
 
-    /// The header's where-line (ThreadView.swift:612's wherePieces): "#board-eng · Thread 2255 · 13 replies · 2 files",
-    /// with "loading older…" while older pages are still coming (VEL-64).
+    /// The header's where-line: the channel's topic when it has one, then "Channel 2255 · 13 posts · 2 files" (a DM says
+    /// "Direct message 2255"), with "loading older…" while older pages are still coming (VEL-64).
     pub fn where_line(&self) -> String {
         self.pieces(true).join(" · ")
     }
@@ -2583,13 +2583,22 @@ mod tests {
         });
     }
 
-    /// The header's where-line names a channel as Swift's does (ThreadView.swift:612, core's channel title): "#pm-velocity".
+    /// The header's where-line says the channel's number and counts (its name is the title over it), after its topic
+    /// when it has one.
     #[gpui::test]
-    fn the_where_line_names_the_channel_with_its_hash(cx: &mut TestAppContext) {
+    fn the_where_line_says_the_topic_then_the_channels_number(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
-        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
-        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "ch_28818", cx));
-        view.read_with(cx, |v, _| assert!(v.where_line().starts_with("#pm-velocity · Thread 28818 · "), "{}", v.where_line()));
+        let mut fixture = next_board::FixtureBoard::new();
+        let made = next_board::Board::create_channel(&mut fixture, "Launch plan", Some("Getting it out")).unwrap().id;
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(fixture));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "ch_28818", cx));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.where_line(), format!("Channel 28818 · {} posts · 6 files", v.posts().len()), "no topic: nothing before it")
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, &made, cx));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.where_line(), format!("Getting it out · Channel {} · 0 posts", made.trim_start_matches("ch_")))
+        });
     }
 
     /// VEL-64: a thread whose posts are still coming says "Loading posts…", in the window and to VoiceOver, rather than

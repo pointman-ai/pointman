@@ -58,7 +58,7 @@ pub struct RowItem {
     pub id: String,
     /// what a click opens
     pub open: Open,
-    /// its first line: "Mentioned you in #pm-velocity", "Question", "Blocked · waiting for permission"
+    /// its first line: "Mentioned you", "Question", "Blocked · waiting for permission"
     pub label: String,
     pub symbol: &'static str,
     /// red (needs you), orange (asked of you) or the accent
@@ -1030,9 +1030,9 @@ mod tests {
             [
                 ("question", "Question".to_string(), "questionmark.bubble.fill"),
                 ("dm", "Direct message".to_string(), "bubble.left.fill"),
-                ("mention", "Mentioned you in #pm-velocity".to_string(), "at"),
-                ("reply", "Replied to you in #pm-velocity".to_string(), "arrowshape.turn.up.left.fill"),
-                ("side", "Thread you follow in #random".to_string(), "bubble.left.and.bubble.right.fill"),
+                ("mention", "Mentioned you".to_string(), "at"),
+                ("reply", "Replied to you".to_string(), "arrowshape.turn.up.left.fill"),
+                ("side", "Thread you follow".to_string(), "bubble.left.and.bubble.right.fill"),
             ]
         );
         let keys: Vec<&str> = inbox.iter().map(|r| r.key()).collect();

@@ -536,7 +536,8 @@ mod tests {
     #[test]
     fn the_next_mention_is_the_oldest_post_that_names_you_while_it_shows_at_n() {
         let mut b = board();
-        let thread = b.channels().into_iter().find(|t| t.mentions > 0).expect("a channel with @N");
+        // not the first with @N: the list is newest first now, and that's the DM, whose @1 no post of the fixture's names
+        let thread = b.channel("ch_28818").filter(|t| t.mentions > 0).expect("a channel with @N");
         b.find_mention(&thread.id);
         let me = format!("@{}", b.me());
         match b.take_mention(&thread.id) {

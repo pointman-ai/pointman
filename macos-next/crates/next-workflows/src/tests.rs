@@ -854,7 +854,7 @@ fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
     v.update(cx, |v, _| v.on_open(move |link, _| o.borrow_mut().push(link.to_string())));
     select_named(&v, cx, "release-push-checks");
     press(cx, "enter");
-    // an event naming an author, a machine and a thread (the fixture's pushes name nothing the app opens)
+    // an event naming an author, a channel and a machine, its keys A to Z (the fixture's pushes name nothing the app opens)
     v.update(cx, |v, cx| {
         let e = v.editor.as_mut().unwrap();
         e.events.clear();
@@ -862,8 +862,8 @@ fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
         cx.notify();
     });
     frame(cx);
-    let (author, count, machine, thread) = (A_SAMPLE_FIELD, A_SAMPLE_FIELD + 1, A_SAMPLE_FIELD + 2, A_SAMPLE_FIELD + 3);
-    assert_eq!(node_label(&v, cx, thread).as_deref(), Some("thread: “ch_28818”"));
+    let (author, channel, count, machine) = (A_SAMPLE_FIELD, A_SAMPLE_FIELD + 1, A_SAMPLE_FIELD + 2, A_SAMPLE_FIELD + 3);
+    assert_eq!(node_label(&v, cx, channel).as_deref(), Some("channel: “ch_28818”"));
     let a = node_of(&v, cx, author).unwrap();
     assert!(a.supports_action(A11yAction::ShowContextMenu));
     assert_eq!(a.description(), Some("Its menu opens a person or an agent"));
@@ -882,18 +882,18 @@ fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
     assert_eq!(focused(&v, cx), Some(A_SAMPLE), "Esc: back on the event");
     assert!(opened.borrow().is_empty());
 
-    // ⌥⌘L with the keys on the event: the field the cursor's on (G: the last, thread); Return opens it
-    press(cx, "shift-g");
+    // ⌥⌘L with the keys on the event: the field the cursor's on (g g then j: the second, channel); Return opens it
+    press(cx, "g g j");
     assert!(v.update_in(cx, |v, window, cx| v.open_references(window, cx)));
     frame(cx);
-    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open ch_28818, a thread"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open ch_28818, a channel"));
     press(cx, "enter");
     assert_eq!(*opened.borrow(), ["pm:channel:ch_28818"]);
     assert!(node_label(&v, cx, A_PICKER).is_none());
     assert_eq!(focused(&v, cx), Some(A_SAMPLE));
     assert!(!v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.contains("where")), "opening it adds no condition");
     // on count, ⌥⌘L has nothing to open: the window's own picker says why
-    press(cx, "g g j");
+    press(cx, "g g j j");
     assert!(!v.update_in(cx, |v, window, cx| v.open_references(window, cx)));
 
     // a right click on author: its menu; 1 picks the row
