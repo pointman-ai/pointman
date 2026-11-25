@@ -118,17 +118,8 @@ fn provisional(st: &State, post: &str, side: bool) -> Option<Pin> {
         st.sides.values().find_map(|s| s.posts.iter().find(|p| p.id == post).map(|p| (s.thread.clone(), p.clone())))
     });
     let (thread, p) = found?;
-    let (channel, title) = st
-        .threads
-        .iter()
-        .find_map(|(c, ts)| ts.iter().find(|t| t.id == thread).map(|t| (c.clone(), t.title.clone())))
-        .or_else(|| st.extra.get(&thread).map(|t| (t.channel.as_option().map(|c| c.id.clone()).unwrap_or_default(), t.title.clone())))
-        .unwrap_or_default();
-    let ch_name = st.channels.iter().find(|c| c.id == channel).map(|c| {
-        if next_board::is_dm(c) { "a DM".to_string() } else { format!("#{}", c.name.as_deref().unwrap_or_default()) }
-    });
-    let ch = ch_name.as_deref().map(|n| (channel.as_str(), n));
-    Some(next_board::writes::provisional(&p, &thread, &title, ch, None, side, next_board::unix_now()))
+    let title = crate::find(st, &thread).map(|c| if next_board::is_dm(c) { "a DM".to_string() } else { next_board::title(c) }).unwrap_or_default();
+    Some(next_board::writes::provisional(&p, &thread, &title, None, None, side, next_board::unix_now()))
 }
 
 fn set_pin(st: &mut State, post: &str, pin: Option<Pin>) {
@@ -226,7 +217,7 @@ pub(crate) fn pin(shared: &Arc<Shared>, client: &Client, post: &str, side: bool)
     let (p1, p2) = (post.to_string(), post.to_string());
     send(shared, client, Job {
         method: "PinPost",
-        req: json!({"post": post_ref(post), "side": side}),
+        req: json!({"post": post_ref(post), "withThread": side}),
         late: None,
         back: Box::new(move |st, e| {
             (pinned(st, &p1) == Some(side)).then(|| {
@@ -373,10 +364,9 @@ mod tests {
         next_device::stand_in::core(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             let linked = json!({"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}],
-                "channels": [{"id": "grp_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
-                "threads": [{"id": "ch_9", "title": "Planning", "channel": {"id": "grp_2"}}]});
+                "channels": [{"id": "ch_9", "kind": "KIND_CHANNEL", "name": "Planning"}]});
             let pin = |post: &str, side: bool| json!({"post": {"id": post}, "channel": {"id": "ch_9"},
-                "side": side, "pinnedAt": "2026-11-07T00:00:00Z", "author": {"id": "mem_5"}, "excerpt": "core's words"});
+                "withThread": side, "pinnedAt": "2026-11-07T00:00:00Z", "author": {"id": "mem_5"}, "excerpt": "core's words"});
             let refused = || (422, json!({"error": {"code": "invalid_request", "message": "not today"}}));
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -458,11 +448,11 @@ mod tests {
         b.pin_post("post_1", false).unwrap();
         assert_eq!(b.pinned("post_1"), Some(false), "at once");
         let row = b.pins().unwrap()[0].clone();
-        assert_eq!((row.post.as_str(), row.excerpt.as_str(), row.place()), ("post_1", "first words", "Planning · #pm-velocity".into()));
+        assert_eq!((row.post.as_str(), row.excerpt.as_str(), row.place()), ("post_1", "first words", "Planning".into()));
         until("PinPost", || !writes(&seen).is_empty());
         let (m, path, body) = writes(&seen)[0].clone();
         assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/posts/post_1:pin"));
-        assert_eq!(body["side"], json!(false));
+        assert_eq!(body["withThread"], json!(false));
         until("core's row", || b.pins().unwrap()[0].excerpt == "core's words");
         assert_eq!(b.pins().unwrap()[0].author_name, "Velocity", "named from core's linked");
         // the side thread's pin, then unpinned: in that order on core
@@ -471,7 +461,7 @@ mod tests {
         assert_eq!(b.pinned("post_1"), None);
         until("both", || writes(&seen).len() == 3);
         let w = writes(&seen);
-        assert_eq!((w[1].1.as_str(), w[1].2["side"].clone()), ("/v1/workspaces/ws_1/posts/post_1:pin", json!(true)));
+        assert_eq!((w[1].1.as_str(), w[1].2["withThread"].clone()), ("/v1/workspaces/ws_1/posts/post_1:pin", json!(true)));
         assert_eq!(w[2].1, "/v1/workspaces/ws_1/posts/post_1:unpin");
         assert!(b.take_refused().is_empty());
     }
