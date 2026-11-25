@@ -532,6 +532,13 @@ fn cases() -> Vec<Case> {
                 draw(cx);
             },
         },
+        Case {
+            name: "Extensions",
+            set: |root, cx| {
+                open_thread(root, cx, "ch_28818");
+                act(root, cx, "go.extensions");
+            },
+        },
     ];
     // a terminal panel runs a shell: the Mac's
     if cfg!(target_os = "macos") {
@@ -843,7 +850,7 @@ fn shown_inputs(vcx: &mut VisualTestContext, before: &HashSet<EntityId>) -> Vec<
 /// How many inputs each layout shows, so a field that stops being drawn fails here by its layout's name (VEL-193: ten
 /// layouts lost the ⌘K bar and the sweep only typed less). Several panels on a channel have the bar's button, not its
 /// field. A layout that gains or loses an input changes its number here.
-const SHOWS: [(&str, usize); 32] = [
+const SHOWS: [(&str, usize); 33] = [
     ("a thread alone", 2),
     ("a thread with a side thread open in it", 3),
     ("a thread beside a thread", 2),
@@ -872,6 +879,7 @@ const SHOWS: [(&str, usize); 32] = [
     ("Traces", 2),
     ("a trace", 3),
     ("Files", 2),
+    ("Extensions", 2),
     ("Settings as it opens", 1),
     ("Settings: Add MCP Server", 1),
     ("Settings: Add MCP Server, typing its Name", 2),
