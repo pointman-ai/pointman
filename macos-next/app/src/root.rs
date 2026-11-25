@@ -193,8 +193,12 @@ pub struct Root {
     /// VEL-181: an agent's form waiting for the frame, and its thread (form_panel.rs)
     form_wanted: Option<(next_posts::secret_ask::FormAsk, Option<String>)>,
     /// VEL-181: the forms opened and not stored yet, by their post and whether it's a Change: what's typed in each, in
-    /// memory only, until it's stored or the app quits
+    /// memory only, until it's stored, its person signs out or the app quits
     forms: std::collections::HashMap<(String, bool), gpui::Entity<panels::task_panels::form::FormView>>,
+    /// VEL-181: whose `forms` are: the sign-outs the board had counted, and the person signed in as core last said. Theirs
+    /// go when either moves on (`sync_forms`), their panels in the next frame (`forms_gone`)
+    forms_of: (u64, String),
+    forms_gone: Vec<gpui::Entity<panels::task_panels::form::FormView>>,
     /// VEL-105: the secrets this window's form is storing, by name: it takes only their answers (Settings takes its own)
     secrets_storing: Vec<String>,
     /// VEL-103: the pane a credential sheet is for (its view, the pane's id, the block's): told once it's stored
@@ -445,6 +449,8 @@ impl Root {
             secret_wanted: None,
             form_wanted: None,
             forms: Default::default(),
+            forms_of: Default::default(),
+            forms_gone: vec![],
             secrets_storing: vec![],
             credential_for: None,
             words_wanted: None,
@@ -703,6 +709,8 @@ impl Root {
         if self.note_machines_seen() {
             cx.notify();
         }
+        // VEL-181: what one person typed goes when they sign out or someone else signs in (form_panel.rs)
+        self.sync_forms(cx);
         self.open_wanted_projects(cx);
         // dd-tasks: kept task panels whose task has come since (task_panels.rs)
         self.open_wanted_cards(cx);

@@ -17,7 +17,8 @@ pub struct SecretVar {
 
 /// What a store sends: the item's name and value (or `vars`, several values in one record), when to use it (agents
 /// read it: it isn't sealed), the ask it answers (its post), the thread it was added in (core says there that it's in),
-/// and who else may use it (handles).
+/// who else may use it (handles), and who typed it (their member id): not stored once core says someone else is signed
+/// in (empty: whoever is).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretDraft {
     pub name: String,
@@ -27,6 +28,7 @@ pub struct SecretDraft {
     pub request: Option<String>,
     pub thread: Option<String>,
     pub access: Vec<String>,
+    pub person: String,
 }
 
 /// Never its value.
@@ -40,6 +42,7 @@ impl std::fmt::Debug for SecretDraft {
             .field("request", &self.request)
             .field("thread", &self.thread)
             .field("access", &self.access)
+            .field("person", &self.person)
             .finish()
     }
 }

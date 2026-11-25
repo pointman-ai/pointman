@@ -16,6 +16,9 @@ use crate::Shared;
 /// The vault's seal's domain for a secret (VaultSeal.info).
 pub(crate) const SECRET_INFO: &[u8] = b"messageboard secret v1";
 
+/// A form filled in by someone who has since signed out.
+pub(crate) const SOMEONE_ELSE: &str = "Someone else is signed in now. Fill it in again.";
+
 /// `d` stored: sealed here and sent, on a thread; its answer goes in the board's state.
 pub(crate) fn store(shared: &Arc<Shared>, client: &Client, d: SecretDraft) -> Result<(), String> {
     let (s, c) = (shared.clone(), client.clone());
@@ -63,6 +66,10 @@ fn secret_ref(name: &str) -> Value {
 
 fn stored(client: &Client, d: &SecretDraft) -> Result<Stored, String> {
     let me: Value = crate::call(client, "GetMe", json!({}))?;
+    // typed by whoever was signed in then: never stored as someone else
+    if !d.person.is_empty() && me["me"]["id"].as_str() != Some(d.person.as_str()) {
+        return Err(SOMEONE_ELSE.into());
+    }
     let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or("You're in no workspace here.")?.to_string();
     let mut ask = json!({"workspace": {"id": ws}, "secret": secret_ref(&d.name)});
     if !d.access.is_empty() {
@@ -203,5 +210,31 @@ mod tests {
         };
         assert!(got.result.as_ref().is_err_and(|e| e.contains("Only the board's owner stores secrets")), "{:?}", got.result);
         assert!(!seen.lock().unwrap().iter().any(|(_, p, _)| p.ends_with(":seal")));
+    }
+
+    /// VEL-181: filled in by one person and Done once core says another is signed in: nothing is made or sealed. Its own
+    /// person's goes through.
+    #[test]
+    fn what_one_person_typed_isnt_stored_as_another() {
+        let (url, seen) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_2", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("POST", p) if p.ends_with("/versions") => (200, json!({"secretVersion": {"id": "sec_12", "secret": {"name": "X"}, "version": 1}, "sealTo": []})),
+            _ => (200, json!({})),
+        });
+        let mut b = crate::LiveBoard::open(&url, "tok");
+        let mut store = |person: &str| {
+            b.store_secret(SecretDraft { name: "X".into(), value: "y".into(), person: person.into(), ..Default::default() }).unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(s) = b.take_secret_stored() {
+                    break s.result;
+                }
+                assert!(Instant::now() < end, "timed out waiting for the store");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert_eq!(store("mem_7"), Err(SOMEONE_ELSE.into()));
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && (p.ends_with("/versions") || p.ends_with(":seal"))), "nothing sent");
+        assert!(store("mem_2").is_ok());
     }
 }

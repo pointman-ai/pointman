@@ -1,6 +1,6 @@
 //! VEL-181 (MB-935's A): an agent's form in a panel beside its thread, never over the window (James, thread 649 [67183]:
 //! "let's have it appear in a pane though - in general i don't want pop ups in that app"). Its card's Continue opens it
-//! (next-posts' secret_ask.rs): Cancel, its title and Done; a field per value, its label above it, the hidden ones drawn
+//! (next-posts' secret_ask.rs): Cancel and Done (its title is the panel's); a field per value, its label above it, the hidden ones drawn
 //! as dots; When to use, which agents read; who sees the values. Tab and ⇧Tab move, Return goes on to the next, ⌘↩ is
 //! Done, Esc is Cancel: the panels' status line says so, as a file panel's keys are there.
 //!
@@ -8,7 +8,9 @@
 //! that needs a value says Needed beside its label and takes the keys. While it waits, Done can't be pressed again, and
 //! it says Saving… once that takes a while; turned down or offline, it says why, keeps the values and offers Retry. Closed before
 //! Done, however it closes, what was typed stays in memory until the app quits (`Root::forms`); it's never written to
-//! disk, so the panel isn't kept for the next launch. There's one form panel: another form asked for takes its place.
+//! disk, so the panel isn't kept for the next launch. It goes when its person signs out of this Mac or someone else signs
+//! in (`sync_forms`), and stays through core refusing a token they sign in again for. There's one form panel: another
+//! form asked for takes its place.
 //!
 //! A child module of task_panels.rs.
 
@@ -178,7 +180,7 @@ impl FormView {
             note: Some(note.trim().to_string()).filter(|n| !n.is_empty()),
             request: (!self.ask.change).then(|| self.ask.post.clone()),
             thread: self.thread.clone(),
-            access: vec![],
+            ..Default::default()
         })
     }
 
@@ -263,7 +265,7 @@ impl Render for FormView {
             .border_b_1()
             .border_color(p.edge)
             .child(button("form-cancel", A_CANCEL, "Cancel", false).on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancel))))
-            .child(div().flex_1().min_w_0().text_center().typed(TypeStyle::Headline, &p).line_clamp(2).child(self.ask.title.clone()))
+            .child(div().flex_1())
             .child(button("form-done", A_DONE, self.done_label(), true).on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Done))));
         let mut body = div()
             .id("form")
@@ -460,6 +462,8 @@ impl Root {
                 self.bring(tile.unwrap_or_default(), window, cx);
             }
             _ => {
+                // in a panel closed before: Reopen doesn't show it twice
+                self.forget_form(&v);
                 self.open_beside(Panel::Card(Card::Form(v)), window, cx);
             }
         }
@@ -477,12 +481,61 @@ impl Root {
         cx.notify();
     }
 
+    /// No panel shows it now, and Reopen won't bring it back: what's typed in it would be kept by nothing.
+    fn forget_form(&mut self, v: &Entity<FormView>) {
+        let its = |p: &Panel| matches!(p, Panel::Card(Card::Form(f)) if f == v);
+        let keys: Vec<String> = self.panels.held.iter().filter(|(_, p)| its(p)).map(|(k, _)| k.clone()).collect();
+        for k in keys {
+            self.panels.tiles.forget_closed(&k);
+            self.panels.held.remove(&k);
+        }
+    }
+
+    /// Each look at the board (`sync_board`): signed out of this Mac, or someone else signed in, and every form's values
+    /// go at once; their panels in the next frame. Core not having said who it is yet is no change, nor is it refusing a
+    /// token: the same person signs in again and goes on.
+    pub(crate) fn sync_forms(&mut self, cx: &mut Context<Self>) {
+        let (outs, me) = (self.board.borrow().sign_outs(), self.board.borrow().me_id());
+        let (had_outs, had) = &self.forms_of;
+        let gone = outs != *had_outs || (!me.is_empty() && !had.is_empty() && me != *had);
+        self.forms_of.0 = outs;
+        if !me.is_empty() {
+            self.forms_of.1 = me;
+        }
+        if !gone {
+            return;
+        }
+        self.form_wanted = None;
+        for (_, v) in std::mem::take(&mut self.forms) {
+            v.update(cx, |v, cx| v.clear(cx));
+            self.forms_gone.push(v);
+        }
+        cx.notify();
+    }
+
+    /// The panels of forms whose person has gone close; the keys stay where they are unless it had them (the sign-in
+    /// sheet's).
+    fn close_gone_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for v in std::mem::take(&mut self.forms_gone) {
+            let keys = (!v.read(cx).focus.contains_focused(window, cx)).then(|| (window.focused(cx), self.area));
+            self.close_form(&v, window, cx);
+            self.forget_form(&v);
+            if let Some((focus, area)) = keys {
+                if let Some(f) = focus {
+                    window.focus(&f);
+                }
+                self.area = area;
+            }
+        }
+    }
+
     /// Done: sealed here and sent; the form waits for core's answer (`follow_forms`).
     fn form_done(&mut self, v: &Entity<FormView>, window: &mut Window, cx: &mut Context<Self>) {
         if v.read(cx).saving() {
             return;
         }
-        let Some(draft) = v.update(cx, |v, cx| v.draft(window, cx)) else { return };
+        let Some(mut draft) = v.update(cx, |v, cx| v.draft(window, cx)) else { return };
+        draft.person = self.forms_of.1.clone();
         let name = draft.name.clone();
         let started = self.board.borrow_mut().store_secret(draft);
         match started {
@@ -496,8 +549,9 @@ impl Root {
         cx.notify();
     }
 
-    /// Each frame (`follow_secrets`): the form a Continue asked for.
+    /// Each frame (`follow_secrets`): the forms whose person has gone, and the form a Continue asked for.
     pub(crate) fn follow_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_gone_forms(window, cx);
         if let Some((ask, thread)) = self.form_wanted.take() {
             self.open_form(ask, thread, window, cx);
         }
@@ -514,6 +568,7 @@ impl Root {
                 self.forms.remove(&id);
                 v.update(cx, |v, cx| v.clear(cx));
                 self.close_form(&v, window, cx);
+                self.forget_form(&v);
                 self.status = made.said();
             }
             Err(why) => {
@@ -819,5 +874,115 @@ mod tests {
             assert_eq!((v.ask.title.as_str(), v.ask.why.as_str(), v.ask.fields[0].label.as_str()), ("Zoom login", "To book the meetup.", "Email"));
             assert_eq!(v.thread.as_deref(), Some("thr_30003"));
         });
+    }
+
+    fn sync(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        draw(cx);
+    }
+
+    /// Two forms with something typed, one closed and one open; their views.
+    fn two_typed(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<Entity<FormView>> {
+        ask(root, one(), cx);
+        cx.simulate_input("lin_123");
+        let a = form(root, cx).unwrap();
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        ask(root, login(), cx);
+        cx.simulate_input("a@b.c");
+        draw(cx);
+        vec![a, form(root, cx).unwrap()]
+    }
+
+    fn all_empty(forms: &[Entity<FormView>], cx: &mut VisualTestContext) -> bool {
+        forms.iter().all(|v| v.read_with(cx, |v, cx| (0..v.fields.len()).all(|i| v.text(i, cx).is_empty())))
+    }
+
+    /// Gone: the values wiped, the panel closed, nothing of them behind Continue or Reopen.
+    fn assert_gone(root: &Entity<Root>, forms: &[Entity<FormView>], cx: &mut VisualTestContext) {
+        assert!(all_empty(forms, cx), "wiped, not only let go");
+        assert!(form(root, cx).is_none(), "its panel goes");
+        root.update(cx, |r, _| {
+            assert!(r.forms.is_empty());
+            while r.panels.tiles.reopen().is_some() {}
+        });
+        draw(cx);
+        assert!(form(root, cx).is_none(), "Reopen has none");
+        ask(root, one(), cx);
+        assert_eq!(values(root, cx), ["", ""], "Continue: a new one");
+        ask(root, login(), cx);
+        assert_eq!(values(root, cx), ["", "", "", ""]);
+    }
+
+    /// Signed out of this Mac: what was typed goes at once, before anyone signs in, in a form that's open or closed.
+    #[gpui::test]
+    fn signing_out_takes_what_was_typed(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        sync(&root, cx);
+        let forms = two_typed(&root, cx);
+        fixture.borrow_mut().sign_out_here().unwrap();
+        sync(&root, cx);
+        assert_gone(&root, &forms, cx);
+        assert!(acts(&fixture).is_empty());
+    }
+
+    /// Someone else signs in, as after core refused the token: the last person's values go, whoever is signed in says so
+    /// first; the keys stay in the sheet that's up.
+    #[gpui::test]
+    fn someone_else_signing_in_takes_what_was_typed(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        sync(&root, cx);
+        let forms = two_typed(&root, cx);
+        root.update_in(cx, |r, window, cx| r.open_sign_in("https://pointman.ai".into(), std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx));
+        draw(cx);
+        let focus = cx.update(|window, cx| window.focused(cx));
+        fixture.borrow_mut().sign_in_as("mem_7");
+        sync(&root, cx);
+        assert!(root.read_with(cx, |r, _| r.sheet.is_some()), "the sheet stays");
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), focus, "and has the keys");
+        root.update_in(cx, |r, window, cx| r.close_sheet(window, cx));
+        assert_gone(&root, &forms, cx);
+    }
+
+    /// Core refuses the token and the same person signs in again: what was typed is there, and it's stored as theirs.
+    #[gpui::test]
+    fn the_same_person_signing_in_again_keeps_what_was_typed(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx);
+        sync(&root, cx);
+        two_typed(&root, cx);
+        // refused: signed out, with no sign-out of this Mac counted
+        fixture.borrow_mut().account.signed_out_here = true;
+        sync(&root, cx);
+        assert!(fixture.borrow().signed_out());
+        assert_eq!(values(&root, cx)[0], "a@b.c", "kept while it's out");
+        // and while core hasn't said who it is yet
+        fixture.borrow_mut().me_unknown = true;
+        fixture.borrow_mut().account.signed_out_here = false;
+        sync(&root, cx);
+        fixture.borrow_mut().sign_in_as("mem_2");
+        sync(&root, cx);
+        assert_eq!(values(&root, cx)[0], "a@b.c", "kept");
+        ask(&root, one(), cx);
+        assert_eq!(values(&root, cx), ["lin_123", ""], "the closed one's too");
+        root.read_with(cx, |r, _| assert_eq!(r.forms_of.1, "mem_2"));
+        cx.simulate_keystrokes("cmd-enter");
+        draw(cx);
+        assert_eq!(acts(&fixture), ["StoreSecret linear.work for post_70007"]);
+    }
+
+    /// A stored form's panel isn't one Reopen brings back: nothing would keep or store what's typed in it.
+    #[gpui::test]
+    fn reopen_has_no_stored_form(cx: &mut TestAppContext) {
+        let (root, cx, _) = window(cx);
+        ask(&root, one(), cx);
+        cx.simulate_input("lin_123");
+        cx.simulate_keystrokes("cmd-enter");
+        draw(cx);
+        draw(cx);
+        assert!(form(&root, cx).is_none(), "stored");
+        root.update(cx, |r, _| while r.panels.tiles.reopen().is_some() {});
+        draw(cx);
+        assert!(form(&root, cx).is_none());
     }
 }

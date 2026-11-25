@@ -247,6 +247,11 @@ impl Tiles {
         Some(self.open(c))
     }
 
+    /// Reopen won't bring this view back.
+    pub fn forget_closed(&mut self, key: &str) {
+        self.closed.retain(|c| c.key().as_deref() != Some(key));
+    }
+
     pub fn toggle_zoom(&mut self) {
         self.zoomed = if self.zoomed.is_some() || self.count() == 1 { None } else { Some(self.focused) };
     }
@@ -514,6 +519,20 @@ mod tests {
         assert!(t.can_reopen());
         t.reopen();
         assert_eq!(keys(&t), ["pane_1", "pane_2"]);
+        assert!(!t.can_reopen());
+    }
+
+    #[test]
+    fn a_forgotten_one_isnt_reopened() {
+        let mut t = Tiles::new();
+        t.open(pane("pane_1"));
+        t.open(pane("pane_2"));
+        t.open(pane("pane_3"));
+        t.close(None);
+        t.close(None);
+        t.forget_closed("pane_2");
+        t.reopen();
+        assert_eq!(keys(&t), ["pane_1", "pane_3"]);
         assert!(!t.can_reopen());
     }
 

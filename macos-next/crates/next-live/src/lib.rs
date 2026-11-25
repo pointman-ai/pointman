@@ -2446,6 +2446,10 @@ impl Board for LiveBoard {
         self.client.signed_out() || self.shared.state.lock().unwrap().approvals.signed_out_here
     }
 
+    fn sign_outs(&self) -> u64 {
+        self.shared.state.lock().unwrap().approvals.sign_outs
+    }
+
     /// The Keychain read again after a pairing: a new token goes on at once (the stream connects, everything reloads).
     fn sign_in_again(&mut self) -> bool {
         let renewed = self.client.refresh_now();
